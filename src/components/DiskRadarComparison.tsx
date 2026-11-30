@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { currentLang, formatSize, t } from "../i18n";
+import { currentLang, formatSize, t, type Strings } from "../i18n";
 import {
   compareDiskRadar, DISK_RADAR_SNAPSHOT_KEY, readDiskRadarSnapshot, snapshotDiskRadar,
   type DiskRadarChange,
@@ -8,7 +8,7 @@ import type { DirSizeRow } from "../types";
 import { cssStyles as css } from "../styles";
 import "./DiskRadarComparison.css";
 
-export type RadarScope = { volume: string; range: string };
+export type RadarScope = { volume: string | null; range: string; driveLetter?: string };
 
 type GrowingDirectory = DiskRadarChange & { before: number; after: number; delta: number; row: DirSizeRow };
 const GROWTH_LIMIT = 5;
@@ -20,6 +20,17 @@ function grew(change: DiskRadarChange): change is GrowingDirectory {
 
 function measuredSize(size: number) {
   return size === 0 ? "0 KB" : formatSize(size);
+}
+
+function scanRange(range: string, L: Strings, driveLetter?: string) {
+  if (range === "system:v1") return L.diskRadarRangeSystem;
+  if (range === "volume:v1") return L.diskRadarRangeVolume(driveLetter ?? "");
+  const prefix = "directory:v1:";
+  if (range.startsWith(prefix)) {
+    const path = range.slice(prefix.length);
+    if (path) return L.diskRadarRangeDirectory(driveLetter ? `${driveLetter}:${path}` : path);
+  }
+  return L.diskRadarRangeUnknown;
 }
 
 function scanTime(time: number) {
@@ -48,12 +59,13 @@ export function DiskRadarComparison({ scope, rows, measuredAt, busy, stale, onIn
   });
   const snapshot = saved.snapshot;
   if (!rows && !snapshot && !saved.failed) return null;
-  const changes = snapshot && scope && rows ? compareDiskRadar(snapshot, scope.volume, scope.range, rows) : null;
+  const changes = snapshot && scope?.volume && rows ? compareDiskRadar(snapshot, scope.volume, scope.range, rows) : null;
+  const hasComparableRows = changes?.some(change => change.row && !change.row.aggregate && change.delta !== undefined);
   const top = changes?.filter(grew).slice(0, GROWTH_LIMIT) ?? [];
   const other = changes?.filter(change => !top.some(item => item.key === change.key)) ?? [];
   const previous = busy || stale;
   const remember = () => {
-    if (!scope || !rows || measuredAt === null || previous) return;
+    if (!scope?.volume || !rows || measuredAt === null || previous) return;
     try {
       const next = snapshotDiskRadar(scope.volume, scope.range, rows, measuredAt);
       localStorage.setItem(DISK_RADAR_SNAPSHOT_KEY, JSON.stringify(next));
@@ -79,20 +91,24 @@ export function DiskRadarComparison({ scope, rows, measuredAt, busy, stale, onIn
     <section className="disk-radar-comparison" aria-labelledby={titleId}>
       <header className="disk-radar-comparison-heading">
         <h3 id={titleId}>{L.diskRadarCompareTitle}</h3>
-        <button type="button" style={css.btnGhost} onClick={remember} disabled={previous || !scope || !rows || measuredAt === null}>
+        <button type="button" style={css.btnGhost} onClick={remember} disabled={previous || !scope?.volume || !rows || measuredAt === null}>
           {snapshot ? L.diskRadarReplaceSnapshot : L.diskRadarSaveSnapshot}
         </button>
         {(snapshot || saved.failed) && <button type="button" style={css.btnGhost} onClick={clear}>{L.diskRadarClearSnapshot}</button>}
       </header>
       {saved.failed && <p role="status">{L.diskRadarSnapshotError}</p>}
       {!snapshot && <p className="disk-radar-comparison-note">{L.diskRadarNeedBaseline}</p>}
-      {snapshot && <p className="disk-radar-comparison-note">{L.diskRadarSavedAt(scanTime(snapshot.takenAt))}</p>}
-      {measuredAt !== null && <p className="disk-radar-comparison-note">
-        {L.diskRadarMeasuredAt(scanTime(measuredAt))} {previous && L.diskRadarShowingPrevious}
+      {snapshot && <p className="disk-radar-comparison-note">
+        {L.diskRadarSavedAt(scanTime(snapshot.takenAt))} · {L.diskRadarScanRange(scanRange(snapshot.scope, L))}
       </p>}
-      {!busy && rows && !scope && <p className="disk-radar-comparison-note">{L.diskRadarScopeUnknown}</p>}
-      {!busy && snapshot && scope && rows && !changes && <p role="status">{L.diskRadarScopeMismatch}</p>}
-      {changes && top.length === 0 && <p role="status">{L.diskRadarNoGrowth}</p>}
+      {measuredAt !== null && <p className="disk-radar-comparison-note">
+        {L.diskRadarMeasuredAt(scanTime(measuredAt))}
+        {scope && ` · ${L.diskRadarScanRange(scanRange(scope.range, L, scope.driveLetter))}`}
+        {previous && ` ${L.diskRadarShowingPrevious}`}
+      </p>}
+      {!busy && rows && !scope?.volume && <p className="disk-radar-comparison-note">{L.diskRadarScopeUnknown}</p>}
+      {!busy && snapshot && scope?.volume && rows && !changes && <p role="status">{L.diskRadarScopeMismatch}</p>}
+      {changes && top.length === 0 && <p role="status">{hasComparableRows ? L.diskRadarNoGrowth : L.diskRadarNoComparables}</p>}
       {top.length > 0 && <>
         <strong id={growthId}>{L.diskRadarLargestGrowth}</strong>
         <p className="disk-radar-comparison-note">{L.diskRadarGrowthNotSavings}</p>

@@ -12,7 +12,7 @@
   gap: 8px 12px;
 }
 .disk-radar-comparison-heading > h3 { flex: 1 1 150px; margin: 0; font-size: 14px; }
-.disk-radar-comparison-note { margin: 6px 0; color: var(--muted); }
+.disk-radar-comparison-note { margin: 6px 0; color: var(--muted); overflow-wrap: anywhere; }
 .disk-radar-comparison-list { list-style: none; padding: 0; margin: 8px 0; }
 .disk-radar-comparison details > .disk-radar-comparison-list { max-height: 180px; overflow-y: auto; }
 .disk-radar-comparison-row {

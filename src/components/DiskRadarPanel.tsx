@@ -69,8 +69,8 @@ export function DiskRadarPanel({
         letter = root?.letter;
         system = Boolean(root?.is_system);
       }
+      const driveLetter = (parent ?? letter ?? "").match(/^[a-z](?=:|$)/i)?.[0];
       const mountedVolume = async () => {
-        const driveLetter = (parent ?? letter ?? "").match(/^[a-z](?=:|$)/i)?.[0];
         if (!driveLetter) return null;
         try { return await api.diskRadarVolumeId?.(driveLetter) ?? null; }
         catch { return null; }
@@ -102,7 +102,7 @@ export function DiskRadarPanel({
         setRows(result.rows);
         setPartial(result.partial);
         setCrumbs(nextCrumbs);
-        setScope(volume ? { volume, range } : null);
+        setScope(driveLetter ? { volume, range, driveLetter } : null);
         setMeasuredAt(Date.now());
         if (!parent) setDrive(letter ?? "");
       }

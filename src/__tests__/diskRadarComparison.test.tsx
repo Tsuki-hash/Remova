@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { DiskRadarComparison } from "../components/DiskRadarComparison";
-import { t } from "../i18n";
+import { setLang, t } from "../i18n";
 import { compareDiskRadar, DISK_RADAR_SNAPSHOT_KEY, readDiskRadarSnapshot, snapshotDiskRadar } from "../lib/diskRadarSnapshot";
 import type { DirSizeRow } from "../types";
 
@@ -11,7 +11,7 @@ const row = (name: string, size_kb: number, capped = false, drive = "D"): DirSiz
   name, size_kb, capped, path: `${drive}:\\${name}`, parent: `${drive}:\\`,
 });
 
-afterEach(() => { cleanup(); localStorage.clear(); });
+afterEach(() => { cleanup(); localStorage.clear(); setLang("zh"); });
 
 it("requires the same volume and scope, and compares only complete matching rows", () => {
   const saved = snapshotDiskRadar(scope.volume, scope.range, [row("Large", 100), row("Floor", 30, true), row("Gone", 20)]);
@@ -73,6 +73,42 @@ it("ranks the five largest measured gains without treating missing or capped row
     measuredAt={saved.takenAt + 20} busy={false} stale={false} />);
   expect(screen.queryByRole("list", { name: L.diskRadarLargestGrowth })).toBeNull();
   expect(screen.getByText(L.diskRadarScopeMismatch)).toBeTruthy();
+});
+
+it("shows the saved and current scan ranges together when they do not match", () => {
+  const saved = snapshotDiskRadar(scope.volume, "system:v1", [row("Large", 100)]);
+  localStorage.setItem(DISK_RADAR_SNAPSHOT_KEY, JSON.stringify(saved));
+  const L = t();
+  render(<DiskRadarComparison scope={{ ...scope, range: "directory:v1:/Sample" }} rows={[row("Large", 180)]}
+    measuredAt={saved.takenAt + 1000} busy={false} stale={false} />);
+  expect(screen.getByText(/扫描范围：系统盘常用目录/)).toBeTruthy();
+  expect(screen.getByText(/扫描范围：目录.*Sample/)).toBeTruthy();
+  expect(screen.getByText(L.diskRadarScopeMismatch)).toBeTruthy();
+  expect(screen.queryByText("+80 KB")).toBeNull();
+});
+
+it("shows a known scan range without creating a baseline for an unidentified volume", () => {
+  setLang("en");
+  const L = t();
+  render(<DiskRadarComparison scope={{ volume: null, range: "volume:v1", driveLetter: "D" }}
+    rows={[row("Large", 10)]} measuredAt={1_700_000_000_000} busy={false} stale={false} />);
+  expect(screen.getByText(/Scan scope: top-level folders on D:/)).toBeTruthy();
+  expect(screen.getByText(L.diskRadarScopeUnknown)).toBeTruthy();
+  const save = screen.getByRole<HTMLButtonElement>("button", { name: L.diskRadarSaveSnapshot });
+  expect(save.disabled).toBe(true);
+  expect(readDiskRadarSnapshot(localStorage)).toBeNull();
+});
+
+it("does not say nothing grew when there are no fully measured matching rows", () => {
+  const saved = snapshotDiskRadar(scope.volume, scope.range, [row("Floor", 100, true), row("Missing", 20)]);
+  localStorage.setItem(DISK_RADAR_SNAPSHOT_KEY, JSON.stringify(saved));
+  const L = t();
+  const props = { scope, measuredAt: saved.takenAt + 1000, busy: false, stale: false };
+  const view = render(<DiskRadarComparison {...props} rows={[row("Floor", 180), row("Only current", 50)]} />);
+  expect(screen.getByText("没有两次都完整测得的可比目录，无法判断增长。", { exact: true })).toBeTruthy();
+  expect(screen.queryByText(L.diskRadarNoGrowth)).toBeNull();
+  view.rerender(<DiskRadarComparison {...props} rows={[row("Missing", 10)]} />);
+  expect(screen.getByText(L.diskRadarNoGrowth)).toBeTruthy();
 });
 
 it("marks carried-over results and cannot replace the baseline after an unfinished scan", () => {
