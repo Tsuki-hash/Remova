@@ -13,12 +13,13 @@ export function cleanupItemReasonText(message: string, L: Strings): string {
   return known;
 }
 
+export type CleanupDetailOutcome = "delayed" | "failed" | "skipped";
+
 export function cleanupReportNextStep(report: FullCleanupReport, L: Strings) {
   const status = report.failed > 0 ? "failed" : report.skipped > 0 ? "skipped" : report.delayed ? "delayed" : null;
   if (!status && !report.aborted) return null;
 
   const items = status ? report.item_details.filter(item => item.status === status) : [];
-  const target = items.length ? status : null;
   let message: string | null = report.aborted && !status ? L.reportNextCheck : null;
   if (status === "failed" || status === "skipped") {
     const reason = cleanupItemReasonText(items[0]?.message ?? "", L);
@@ -30,13 +31,14 @@ export function cleanupReportNextStep(report: FullCleanupReport, L: Strings) {
       ? L.reportNextBusy : L.reportNextReason(reason);
     else message = status === "failed" ? L.reportNextFailed : L.reportNextSkippedSummary;
   }
-  return {
-    message,
-    restart: report.delayed ? L.reportNextDelayed : null,
-    target,
-    label: target === "failed" ? L.reportViewFailed : target === "skipped" ? L.reportViewSkipped
-      : target === "delayed" ? L.reportViewDelayed : L.reportViewDetails,
-  };
+  const available = new Set(report.item_details.map(item => item.status));
+  const groups = [["delayed", L.reportViewDelayed], ["failed", L.reportViewFailed],
+    ["skipped", L.reportViewSkipped]] as const;
+  const actions: { target: CleanupDetailOutcome | null; label: string }[] = groups
+    .filter(([target]) => (report[target] ?? 0) > 0 && available.has(target))
+    .map(([target, label]) => ({ target, label }));
+  if (!actions.length) actions.push({ target: null, label: L.reportViewDetails });
+  return { message, restart: report.delayed ? L.reportNextDelayed : null, actions };
 }
 
 export function isLegacyHistoryWarning(error: string): boolean {

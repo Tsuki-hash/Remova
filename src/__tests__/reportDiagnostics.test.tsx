@@ -136,6 +136,42 @@ it.each(["zh", "en"] as const)("keeps reboot guidance visible and focuses the pe
   expect(onRescan).not.toHaveBeenCalled();
 });
 
+it.each(["zh", "en"] as const)("opens each available mixed outcome directly in %s", lang => {
+  setLang(lang);
+  const L = t();
+  const onRescan = vi.fn();
+  const report: FullCleanupReport = { app_name: "sample", dry_run: false, backup_dir: "", uninstall_ok: true,
+    uninstall_message: "", deleted: 1, failed: 1, skipped: 1, delayed: 1, aborted: false,
+    restore_point_ok: false, restore_point_msg: "", errors: [],
+    item_details: (["failed", "skipped", "delayed"] as const).map(status => ({
+      path: `C:/Sample/${status}.bin`, kind: "file", status, message: "native diagnostic",
+    })) };
+  const props = { aiEnabled: false, aiReportBusy: false, aiReportNote: null,
+    verifyRows: null, onRescan, onDismiss: () => {}, onRegenerate: () => {} };
+  const view = render(<ReportPanel {...props} report={report} />);
+  const details = screen.getByText(L.cleanupReportDetails).closest("details")!;
+  expect(screen.getByText(L.reportNextDelayed).closest("details")).toBeNull();
+  for (const [label, group] of [[L.reportViewDelayed, L.reportPendingReboot],
+    [L.reportViewFailed, L.reportFailed], [L.reportViewSkipped, L.reportSkipped]]) {
+    details.open = false;
+    const summary = screen.getByText(`${group} · 1`);
+    summary.closest("details")!.open = false;
+    const button = screen.getByRole("button", { name: label });
+    expect(button.closest("details")).toBeNull();
+    expect(button.getAttribute("aria-controls")).toBe(details.id);
+    fireEvent.click(button);
+    expect(details.open).toBe(true);
+    expect(summary.closest("details")!.open).toBe(true);
+    expect(document.activeElement).toBe(summary);
+  }
+  view.rerender(<ReportPanel {...props} report={{ ...report, item_details: [] }} />);
+  expect(screen.queryByRole("button", { name: L.reportViewDelayed })).toBeNull();
+  expect(screen.getByText(L.reportNextDelayed)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: L.reportViewDetails }));
+  expect(document.activeElement).toBe(screen.getByText(L.cleanupReportDetails));
+  expect(onRescan).not.toHaveBeenCalled();
+});
+
 it.each([
   { scenario: "known file lock", count: 1, reasons: ["sharing violation (os error 32)"], busy: true },
   { scenario: "mixed reasons", count: 2, reasons: ["sharing violation (os error 32)", "access is denied (os error 5)"], busy: false },

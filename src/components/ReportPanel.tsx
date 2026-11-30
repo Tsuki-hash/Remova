@@ -12,7 +12,7 @@ import { CleanupResultDetails } from "./CleanupResultDetails";
 import { DeepRegistryCheck } from "./DeepRegistryCheck";
 import { requestBackupSession } from "../lib/backupSessionNavigation";
 import { backendText } from "../lib/backendText";
-import { cleanupAbortText, cleanupReportNextStep, hasHistorySaveWarning } from "../lib/cleanupFeedback";
+import { cleanupAbortText, cleanupReportNextStep, hasHistorySaveWarning, type CleanupDetailOutcome } from "../lib/cleanupFeedback";
 import { downloadAudit } from "../lib/exportAuditReport";
 import { reviewSessionFor, reviewVerdictFor } from "../lib/rescanRounds";
 import { requestConfirmEx } from "../lib/confirm";
@@ -123,12 +123,12 @@ export function ReportPanel({
   const nextStep = result && cleanupReportNextStep(result, L);
   const detailsRef = useRef<HTMLDetailsElement>(null);
   const detailsId = useId();
-  const showDetails = () => {
+  const showDetails = (outcome: CleanupDetailOutcome | null) => {
     const details = detailsRef.current;
     if (!details) return;
     details.open = true;
-    const target = nextStep?.target
-      ? details.querySelector<HTMLDetailsElement>(`details[data-cleanup-outcome="${nextStep.target}"]`)
+    const target = outcome
+      ? details.querySelector<HTMLDetailsElement>(`details[data-cleanup-outcome="${outcome}"]`)
       : null;
     if (target) target.open = true;
     (target ?? details).querySelector("summary")?.focus();
@@ -213,9 +213,12 @@ export function ReportPanel({
             {nextStep.restart && <div style={{ color: "var(--warn-ink)", fontWeight: 600 }}>{nextStep.restart}</div>}
             {nextStep.message && <div>{nextStep.message}</div>}
           </div>
-          <button type="button" style={css.btnGhost} aria-controls={detailsId} onClick={showDetails}>
-            {nextStep.label}
-          </button>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+            {nextStep.actions.map(({ target, label }) => (
+              <button key={target ?? "all"} type="button" style={css.btnGhost} aria-controls={detailsId}
+                onClick={() => showDetails(target)}>{label}</button>
+            ))}
+          </div>
         </div>
       )}
       {(result || onRescan) && (
