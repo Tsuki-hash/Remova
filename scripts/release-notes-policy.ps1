@@ -20,15 +20,21 @@ function Assert-ReleaseDownloadNotes([string]$Body, [string]$Version, [switch]$U
         ''
         '将输出的 Hash 与 `SHA256SUMS.txt` 中同名文件的摘要比对。一致后再运行安装程序或解压便携版。'
     )
-    if ($Unsigned) {
-        $expected = @('本版提供未签名安装包，更新请手动下载。Windows 可能显示发布者或 SmartScreen 提示。', '') + $expected
-    }
-
     # The instructions must be visible at the start of the release, after its
     # optional Markdown heading. Tokens in comments or later examples do not count.
     $index = 0
     if ($lines[0] -cne $expected[0] -and $lines[0] -match '^#{1,6} [^<]+$') { $index++ }
     while ($index -lt $lines.Count -and !$lines[$index].Trim()) { $index++ }
+    if ($Unsigned) {
+        $notices = @(
+            '本版提供未签名安装包，更新请手动下载。Windows 可能显示发布者或 SmartScreen 提示。',
+            '本版提供未签名 Windows 安装包。Windows 可能显示发布者或 SmartScreen 提示。'
+        )
+        if ($index + 1 -ge $lines.Count -or $lines[$index].TrimEnd() -cnotin $notices -or $lines[$index + 1].Trim()) {
+            throw 'Release notes must start with the download verification instructions and the applicable unsigned notice.'
+        }
+        $index += 2
+    }
     foreach ($line in $expected) {
         if ($index -ge $lines.Count -or $lines[$index].TrimEnd() -cne $line) {
             throw 'Release notes must start with the download verification instructions and the applicable unsigned notice.'

@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [1.5.3]
 
-本版提供未签名 Windows 安装包。Windows 可能显示发布者或 SmartScreen 提示。从旧版升级请手动下载。从本版起，以普通权限运行的当前用户 NSIS 安装版可通过 Remova 安装后续通过更新签名验证的版本。MSI、便携版和管理员启动时请手动更新。
+本版提供未签名 Windows 安装包。Windows 可能显示发布者或 SmartScreen 提示。
 
 ### 下载与校验
 
@@ -19,6 +19,8 @@ Get-FileHash -LiteralPath '.\Remova_1.5.3_x64-setup.exe' -Algorithm SHA256
 ```
 
 将输出的 Hash 与 `SHA256SUMS.txt` 中同名文件的摘要比对。一致后再运行安装程序或解压便携版。
+
+从旧版升级请手动下载。从本版起，以普通权限运行的当前用户 NSIS 安装版可通过 Remova 安装后续通过更新签名验证的版本。MSI、便携版和管理员启动时请手动更新。
 
 ### 本版重点
 
