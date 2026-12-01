@@ -53,7 +53,7 @@ $vendorKey = "HKCU:\Software\$product"
 $appKey = Join-Path $vendorKey $product
 $uninstallKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$product"
 
-function Build-Setup([string]$FileName, [string]$Version, [switch]$PrepareUninstaller) {
+function Build-Setup([string]$FileName, [string]$Version, [switch]$PrepareUninstaller, [switch]$ProbeRunningCancel) {
     $exe = Join-Path $lab $FileName
     $defines = @{
         PRODUCTNAME = $product; MANUFACTURER = $product; BUNDLEID = $product; STARTMENUFOLDER = $product
@@ -62,6 +62,23 @@ function Build-Setup([string]$FileName, [string]$Version, [switch]$PrepareUninst
         INSTALLWEBVIEW2MODE = 'skip'; DISPLAYLANGUAGESELECTOR = 'false'
     }
     $script = $template
+    if ($ProbeRunningCancel) {
+        # Keep Restart Manager detection and the real cancel branch. Select
+        # Cancel at the message box decision point on the headless runner.
+        $utils = Get-Content -LiteralPath (Join-Path $source 'utils.nsh') -Raw
+        $before = '        IfSilent kill_${UniqueID} 0'
+        if (!$utils.Contains($before)) { throw 'Running-app probe cannot find the cancel decision.' }
+        $probe = @'
+        ${GetOptions} $CMDLINE "/CANCELRUNNINGPROBE" $9
+        ${IfNot} ${Errors}
+          SetErrorLevel 7
+          Goto cancel_${UniqueID}
+        ${EndIf}
+'@
+        $probeUtils = Join-Path $lab 'running-probe-utils.nsh'
+        $utils.Replace($before, $probe + "`n" + $before) | Set-Content -LiteralPath $probeUtils -Encoding utf8BOM
+        $script = $script.Replace('!include "utils.nsh"', ('!include "{0}"' -f $probeUtils))
+    }
     foreach ($name in $defines.Keys) {
         $pattern = [regex]::new('(?m)^!define ' + $name + ' "[^"\r\n]*"(?=\r?$)')
         if ($pattern.Matches($script).Count -ne 1) { throw "Missing or repeated NSIS define: $name" }
@@ -281,6 +298,39 @@ SectionEnd
         }
         Write-Host 'NSIS fixture passed: standard setup, upgrade, reinstall, validated maintenance and uninstall'
         Write-Host 'NSIS fixture passed: invalid paths and commands refused, unrelated file preserved'
+
+        $runner = @'
+Unicode true
+Name "Running app fixture"
+OutFile "${OUTPUT}"
+RequestExecutionLevel user
+SilentInstall silent
+Section
+  Sleep 30000
+SectionEnd
+'@
+        $runnerScript = Join-Path $lab 'running-app.nsi'
+        $runner | Set-Content -LiteralPath $runnerScript -Encoding utf8
+        & $MakeNsis /V2 "/DOUTPUT=$payload" $runnerScript | Out-Host
+        if ($LASTEXITCODE) { throw 'Could not build a running-app fixture.' }
+        $probeSetup = Build-Setup 'cancel-running.exe' '1.4.1' -ProbeRunningCancel
+        Invoke-Setup $probeSetup "/S /NS /D=$install"
+        $channelMarker = Join-Path $install '.remova-install-channel'
+        $before = Get-Content -LiteralPath $channelMarker -Raw
+        $app = Start-Process -FilePath $binary -WindowStyle Hidden -PassThru
+        try {
+            Invoke-Setup $uninstaller "/S /CANCELRUNNINGPROBE _?=$install" 7
+            Assert-Installed '1.4.1'
+            if ((Get-Content -LiteralPath $channelMarker -Raw) -cne $before -or $app.HasExited) {
+                throw 'Canceling the running-app prompt changed the installation or stopped the app.'
+            }
+        } finally {
+            if (!$app.HasExited) { $app.Kill(); $app.WaitForExit() }
+            $app.Dispose()
+        }
+        Invoke-Setup $uninstaller '/S'
+        if (Test-Path -LiteralPath $channelMarker) { throw 'Normal uninstall kept the channel marker.' }
+        Write-Host 'NSIS fixture passed: running-app cancellation preserved the install channel'
     }
 
     if ($VerifyElevation -and !$elevated) {
