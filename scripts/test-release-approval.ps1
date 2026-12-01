@@ -484,6 +484,7 @@ $reference | ConvertTo-Json -Depth 3
     $approval = & $check @params @prepare -LaunchRecord $evidence
     $null = & $check @params -ApprovalJson $approval -PublicKeyPem $publicKey
     Must-Refuse { & $check @params -ApprovalJson $approval -PublicKeyPem $publicKey -UpdaterEnabled 'true' } 'draft lacks updater attachments'
+    Must-Refuse { & $check @params -ApprovalJson $approval -PublicKeyPem $publicKey -UpdaterEnabled 'TRUE' } 'UPDATER_ENABLED must be true or false'
     Must-Refuse { & $check @params @prepare -LaunchRecord $evidence[0] } 'Local launch records'
     Must-Refuse { & $check @params @prepare -LaunchRecord @($evidence[0], $evidence[0]) } 'Duplicate local launch record'
     Must-Refuse { & $check @params -ApprovalJson '{}' -PublicKeyPem $publicKey } 'signed release approval is required'

@@ -18,6 +18,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($UpdaterEnabled -and $UpdaterEnabled -cnotin @('true', 'false')) { throw 'UPDATER_ENABLED must be true or false.' }
 . "$PSScriptRoot/acceptance/acceptance-common.ps1"
 $version = $Tag.Substring(1)
 $names = [ordered]@{
