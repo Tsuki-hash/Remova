@@ -63,9 +63,18 @@ if ($updaterEnabled) {
     $publicLines = $publicText.Trim() -split '\r?\n'
     if ($publicLines.Count -ne 2 -or $publicLines[0] -notmatch '^untrusted comment:' -or
         [Convert]::FromBase64String($publicLines[1]).Length -ne 42) { throw 'Invalid Tauri updater public key.' }
-    # A passwordless (unencrypted) private key would make the password requirement moot.
-    $privateText = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:TAURI_SIGNING_PRIVATE_KEY.Trim()))
-    if ($privateText -notmatch 'minisign-encrypted-secret') { throw 'Updater private key must be password-encrypted (minisign-encrypted-secret).' }
+    # Tauri's base64 wrapper contains a Minisign key with an arbitrary comment.
+    # The binary packet identifies Ed25519, scrypt and BLAKE2b respectively.
+    try {
+        $privateText = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:TAURI_SIGNING_PRIVATE_KEY.Trim()))
+        $privateLines = $privateText.Trim() -split '\r?\n'
+        $privatePacket = [Convert]::FromBase64String($privateLines[1])
+        $encrypted = $privateLines.Count -eq 2 -and $privateLines[0].StartsWith('untrusted comment:') -and
+            $privatePacket.Length -eq 158 -and [Text.Encoding]::ASCII.GetString($privatePacket, 0, 6) -ceq 'EdScB2'
+    } catch {
+        $encrypted = $false
+    }
+    if (-not $encrypted) { throw 'Updater private key must be a password-encrypted Minisign key.' }
     @{ plugins = @{ updater = @{ pubkey = $env:TAURI_UPDATER_PUBLIC_KEY.Trim() } } } |
         ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $dir 'tauri.release.json') -Encoding utf8NoBOM
     Write-Host 'Release mode: updater signing enabled.'

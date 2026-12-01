@@ -6,7 +6,7 @@ $KeyDirectory = [IO.Path]::GetFullPath($KeyDirectory)
 if (Test-Path -LiteralPath $KeyDirectory) { throw "Key directory already exists; refusing to replace keys: $KeyDirectory" }
 New-Item -ItemType Directory -Path $KeyDirectory | Out-Null
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-& icacls $KeyDirectory /inheritance:r /grant:r "${sid}:(OI)(CI)F" '*S-1-5-18:(OI)(CI)F' | Out-Null
+& icacls $KeyDirectory /inheritance:r /grant:r "*${sid}:(OI)(CI)F" '*S-1-5-18:(OI)(CI)F' | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Could not protect the signing key directory.' }
 $password = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
 $key = Join-Path $KeyDirectory 'updater.key'

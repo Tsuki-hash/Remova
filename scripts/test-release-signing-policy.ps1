@@ -52,10 +52,12 @@ try {
     $packet[0] = 69; $packet[1] = 100
     $keyText = "untrusted comment: release policy test`n" + [Convert]::ToBase64String($packet)
     $env:TAURI_UPDATER_PUBLIC_KEY = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($keyText))
-    # The policy rejects passwordless (unencrypted) private keys: the fixture
-    # must be a base64 payload carrying the minisign-encrypted-secret marker.
+    # The structural gate reads the packet header. This fixture exercises
+    # only policy; the separate signature test uses cryptographic keys.
+    $secretPacket = [byte[]]::new(158)
+    [Text.Encoding]::ASCII.GetBytes('EdScB2').CopyTo($secretPacket, 0)
     $script:fixturePrivateKey = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(
-        "untrusted comment: release policy fixture`nminisign-encrypted-secret: Zml4dHVyZQ=="))
+        "untrusted comment: release policy fixture`n" + [Convert]::ToBase64String($secretPacket)))
     $env:TAURI_SIGNING_PRIVATE_KEY = $script:fixturePrivateKey
     $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = 'test-placeholder'
     # This fixture exercises the updater path, so the explicit policy switch is
@@ -114,10 +116,11 @@ try {
     $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = $savedPassword
     $passed++
 
-    # A private key WITHOUT the encrypted-secret marker must be refused even
-    # when it is valid base64 (passwordless keys make the password moot).
+    # A passwordless packet has no KDF so a supplied password provides no protection.
+    $secretPacket[2] = 0
+    $secretPacket[3] = 0
     $env:TAURI_SIGNING_PRIVATE_KEY = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(
-        "untrusted comment: passwordless fixture`nplain-unencrypted-payload"))
+        "untrusted comment: passwordless fixture`n" + [Convert]::ToBase64String($secretPacket)))
     Assert-Throws { & $prepare } 'password-encrypted'
     $env:TAURI_SIGNING_PRIVATE_KEY = $script:fixturePrivateKey
     $passed++
