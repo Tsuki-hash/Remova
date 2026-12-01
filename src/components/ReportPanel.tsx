@@ -121,6 +121,7 @@ export function ReportPanel({
   const planned = report.dry_run ? ("deleted_planned" in report ? report.deleted_planned : report.deleted) : null;
   const result = !report.dry_run && "deleted" in report ? report : null;
   const nextStep = result && cleanupReportNextStep(result, L);
+  const reportSize = (kb?: number) => kb === undefined ? L.reportSizeUnknown : kb === 0 ? "0 KB" : formatSize(kb);
   const detailsRef = useRef<HTMLDetailsElement>(null);
   const detailsId = useId();
   const showDetails = (outcome: CleanupDetailOutcome | null) => {
@@ -195,15 +196,11 @@ export function ReportPanel({
           {residualRestart === "required" ? L.backendRebootRequired : L.backendUninstallRebootBeforeVerify}
         </div>
       )}
-      {!report.dry_run && "deleted" in report &&
-      (report.reclaimed_kb || report.kept_kb || report.delayed_kb) ? (
+      {result && (result.reclaimed_kb || result.kept_kb || result.delayed_kb) ? (
         <div style={{ ...css.muted, marginTop: 6, fontSize: 12 }}>
-          {L.reportReclaimedKept(
-            formatSize(report.reclaimed_kb ?? 0),
-            formatSize(report.kept_kb ?? 0),
-          )}
-          {report.delayed_kb
-            ? ` · ${L.reportPendingKb(formatSize(report.delayed_kb))}`
+          {L.reportReclaimedKept(reportSize(result.reclaimed_kb), reportSize(result.kept_kb))}
+          {(result.delayed || result.delayed_kb)
+            ? ` · ${L.reportPendingKb(reportSize(result.delayed_kb))}`
             : null}
         </div>
       ) : null}

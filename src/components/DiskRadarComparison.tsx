@@ -23,7 +23,7 @@ function measuredSize(size: number) {
 }
 
 function scanRange(range: string, L: Strings, driveLetter?: string) {
-  if (range === "system:v1") return L.diskRadarRangeSystem;
+  if (range === "system:v1") return driveLetter ? `${driveLetter}: ${L.diskRadarRangeSystem}` : L.diskRadarRangeSystem;
   if (range === "volume:v1") return L.diskRadarRangeVolume(driveLetter ?? "");
   const prefix = "directory:v1:";
   if (range.startsWith(prefix)) {
@@ -67,7 +67,7 @@ export function DiskRadarComparison({ scope, rows, measuredAt, busy, stale, onIn
   const remember = () => {
     if (!scope?.volume || !rows || measuredAt === null || previous) return;
     try {
-      const next = snapshotDiskRadar(scope.volume, scope.range, rows, measuredAt);
+      const next = snapshotDiskRadar(scope.volume, scope.range, rows, measuredAt, scope.driveLetter);
       localStorage.setItem(DISK_RADAR_SNAPSHOT_KEY, JSON.stringify(next));
       setSaved({ snapshot: next, failed: false });
     } catch {
@@ -99,7 +99,7 @@ export function DiskRadarComparison({ scope, rows, measuredAt, busy, stale, onIn
       {saved.failed && <p role="status">{L.diskRadarSnapshotError}</p>}
       {!snapshot && <p className="disk-radar-comparison-note">{L.diskRadarNeedBaseline}</p>}
       {snapshot && <p className="disk-radar-comparison-note">
-        {L.diskRadarSavedAt(scanTime(snapshot.takenAt))} · {L.diskRadarScanRange(scanRange(snapshot.scope, L))}
+        {L.diskRadarSavedAt(scanTime(snapshot.takenAt))} · {L.diskRadarScanRange(scanRange(snapshot.scope, L, snapshot.driveLetter))}
       </p>}
       {measuredAt !== null && <p className="disk-radar-comparison-note">
         {L.diskRadarMeasuredAt(scanTime(measuredAt))}

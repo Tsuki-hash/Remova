@@ -87,6 +87,35 @@ it("shows the saved and current scan ranges together when they do not match", ()
   expect(screen.queryByText("+80 KB")).toBeNull();
 });
 
+it("keeps the saved drive after a remount and names both drives when the volume changes", () => {
+  setLang("en");
+  const L = t();
+  const measuredAt = 1_700_000_000_000;
+  const initial = render(<DiskRadarComparison scope={{ ...scope, driveLetter: "D" }}
+    rows={[row("Large", 100)]} measuredAt={measuredAt} busy={false} stale={false} />);
+  fireEvent.click(screen.getByRole("button", { name: L.diskRadarSaveSnapshot }));
+  expect(readDiskRadarSnapshot(localStorage)?.driveLetter).toBe("D");
+  initial.unmount();
+
+  render(<DiskRadarComparison scope={{ ...scope, volume: "other-volume", driveLetter: "E" }}
+    rows={[row("Large", 180, false, "E")]} measuredAt={measuredAt + 1000} busy={false} stale={false} />);
+  expect(screen.getByText(/Scan scope: top-level folders on D:/)).toBeTruthy();
+  expect(screen.getByText(/Scan scope: top-level folders on E:/)).toBeTruthy();
+  expect(screen.getByText(L.diskRadarScopeMismatch)).toBeTruthy();
+  expect(screen.queryByText("+80 KB")).toBeNull();
+});
+
+it("keeps a usable comparison for a legacy baseline without attributing it to the current drive", () => {
+  setLang("en");
+  const saved = snapshotDiskRadar(scope.volume, scope.range, [row("Large", 100)]);
+  localStorage.setItem(DISK_RADAR_SNAPSHOT_KEY, JSON.stringify(saved));
+  render(<DiskRadarComparison scope={{ ...scope, driveLetter: "E" }}
+    rows={[row("Large", 180, false, "E")]} measuredAt={saved.takenAt + 1000} busy={false} stale={false} />);
+  expect(screen.getByText(/Scan scope: top-level folders on the volume/)).toBeTruthy();
+  expect(screen.getByText(/Scan scope: top-level folders on E:/)).toBeTruthy();
+  expect(screen.getByText("+80 KB")).toBeTruthy();
+});
+
 it("shows a known scan range without creating a baseline for an unidentified volume", () => {
   setLang("en");
   const L = t();

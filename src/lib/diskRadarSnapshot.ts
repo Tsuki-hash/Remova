@@ -12,6 +12,7 @@ type SnapshotRow = {
 export type DiskRadarSnapshot = {
   volume: string;
   scope: string;
+  driveLetter?: string;
   takenAt: number;
   rows: SnapshotRow[];
 };
@@ -21,10 +22,17 @@ function rowKey(row: DirSizeRow) {
   return `${row.aggregate ? "total" : "folder"}:${path}`;
 }
 
-export function snapshotDiskRadar(volume: string, scope: string, rows: DirSizeRow[], takenAt = Date.now()): DiskRadarSnapshot {
+export function snapshotDiskRadar(
+  volume: string,
+  scope: string,
+  rows: DirSizeRow[],
+  takenAt = Date.now(),
+  driveLetter?: string,
+): DiskRadarSnapshot {
   return {
     volume,
     scope,
+    ...(driveLetter && { driveLetter }),
     takenAt,
     rows: rows.map(row => ({ key: rowKey(row), name: row.name, size: row.size_kb, capped: Boolean(row.capped) })),
   };
@@ -36,6 +44,7 @@ export function readDiskRadarSnapshot(storage: Pick<Storage, "getItem">) {
   if (raw.length > 256 * 1024) throw new Error("invalid disk radar snapshot");
   const value = JSON.parse(raw) as DiskRadarSnapshot | null;
   if (!value || typeof value.volume !== "string" || typeof value.scope !== "string" ||
+      (value.driveLetter !== undefined && (typeof value.driveLetter !== "string" || !/^[A-Z]$/i.test(value.driveLetter))) ||
       !Number.isSafeInteger(value.takenAt) || !Array.isArray(value.rows) || value.rows.length > 40 ||
       value.rows.some(row => !row || typeof row.key !== "string" || typeof row.name !== "string" ||
         !Number.isSafeInteger(row.size) || row.size < 0 || typeof row.capped !== "boolean")) {

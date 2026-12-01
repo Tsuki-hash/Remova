@@ -226,6 +226,20 @@ it("shows deleted, kept, and pending-reboot sizes in the report", () => {
   expect(container.textContent).toContain(t().reportPendingKb("512 KB"));
 });
 
+it.each(["zh", "en"] as const)("labels sizes as estimates and distinguishes omitted sizes from zero in %s", lang => {
+  setLang(lang);
+  const report: FullCleanupReport = { app_name: "sample", dry_run: false, backup_dir: "",
+    uninstall_ok: true, uninstall_message: "", deleted: 1, failed: 0, skipped: 0, delayed: 1,
+    reclaimed_kb: 1024, kept_kb: 0, aborted: false,
+    restore_point_ok: false, restore_point_msg: "", errors: [], item_details: [] };
+  render(<ReportPanel report={report} aiEnabled={false} aiReportBusy={false} aiReportNote={null}
+    verifyRows={null} onDismiss={() => {}} onRegenerate={() => {}} />);
+  const summary = screen.getByText(lang === "zh" ? /^按扫描估算的项目体积/ : /^Estimated item sizes from the scan/);
+  expect(summary.textContent).toContain("1.0 MB");
+  expect(summary.textContent).toContain("0 KB");
+  expect(summary.textContent).toContain(lang === "zh" ? "待重启 未知" : "pending reboot unknown");
+});
+
 it.each(["zh", "en"] as const)("shows the explicit sort control and backup prerequisite in %s", lang => {
   setLang(lang);
   const sortBy = vi.fn();
