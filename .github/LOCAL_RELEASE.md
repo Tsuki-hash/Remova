@@ -1,6 +1,8 @@
 # Build an unsigned Windows release locally
 
-Use this procedure when the tag workflow cannot create a draft. The local build produces the same five manual-download attachments. The draft must still pass the exact-commit CI check and the existing approval workflow.
+Use this procedure for a manual-download release with `UPDATER_ENABLED` disabled. The local build produces five attachments. The draft must pass the exact-commit CI check and approval workflow.
+
+For a release with `UPDATER_ENABLED=true`, use the tag workflow to build and verify all eight attachments. If it fails, keep the release unpublished and repair the workflow. Draft publication checks the attachment set against the configured update mode.
 
 ## Build and stage the candidate
 

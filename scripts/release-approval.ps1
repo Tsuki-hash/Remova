@@ -7,6 +7,7 @@ param(
     [Parameter(Mandatory)][string]$BundleDir,
     [string]$SevenZip,
     [string]$WixDark = $env:RELEASE_WIX_DARK,
+    [ValidateSet('', 'true', 'false')][string]$UpdaterEnabled = $env:UPDATER_ENABLED,
     [Parameter(Mandatory, ParameterSetName = 'Prepare')][string[]]$LaunchRecord,
     [Parameter(Mandatory, ParameterSetName = 'Prepare')][string]$PackageExeReference,
     [Parameter(Mandatory, ParameterSetName = 'Prepare')][string]$ReleaseMetadataPath,
@@ -52,6 +53,8 @@ foreach ($asset in Get-ChildItem -LiteralPath $BundleDir -File | Sort-Object Nam
     $hashes[$asset.Name] = (Get-FileHash -LiteralPath $asset.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 $includesUpdater = @($updaterAssets | Where-Object { $hashes.Contains($_) }).Count -gt 0
+if ($UpdaterEnabled -ceq 'true' -and !$includesUpdater) { throw 'Application update signing is enabled, but the draft lacks updater attachments.' }
+if ($UpdaterEnabled -ceq 'false' -and $includesUpdater) { throw 'Application update signing is disabled, but the draft includes updater attachments.' }
 $expectedAssets = if ($includesUpdater) { $requiredAssets + $updaterAssets } else { $requiredAssets }
 Assert-SameKeys $hashes.Keys $expectedAssets 'Release attachments'
 
