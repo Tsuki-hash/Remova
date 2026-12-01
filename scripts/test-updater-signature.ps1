@@ -15,14 +15,16 @@ try {
     $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = 'temporary-test-only'
     $file = Join-Path $temp 'installer.exe'
     [IO.File]::WriteAllText($file, 'final signed installer fixture')
-    $output = & npx tauri signer sign $file 2>&1
+    $output = & npx tauri signer sign --app-version 1.5.3 $file 2>&1
     if ($LASTEXITCODE -ne 0) { throw 'Could not sign fixture.' }
-    & cargo run --quiet --locked --manifest-path (Join-Path $root 'src-tauri/Cargo.toml') --bin verify_update -- $file
+    & cargo run --quiet --locked --manifest-path (Join-Path $root 'src-tauri/Cargo.toml') --bin verify_update -- $file 1.5.3
     if ($LASTEXITCODE -ne 0) { throw 'Correct signature was rejected.' }
+    $output = & cargo run --quiet --locked --manifest-path (Join-Path $root 'src-tauri/Cargo.toml') --bin verify_update -- $file 1.5.4 2>&1
+    if ($LASTEXITCODE -eq 0) { throw 'Installer for a different version was accepted.' }
     [IO.File]::AppendAllText($file, 'changed after signing')
-    $output = & cargo run --quiet --locked --manifest-path (Join-Path $root 'src-tauri/Cargo.toml') --bin verify_update -- $file 2>&1
+    $output = & cargo run --quiet --locked --manifest-path (Join-Path $root 'src-tauri/Cargo.toml') --bin verify_update -- $file 1.5.3 2>&1
     if ($LASTEXITCODE -eq 0) { throw 'Changed installer bytes were accepted.' }
-    Write-Host 'OK: final bytes accepted; installer modified after signing rejected.'
+    Write-Host 'OK: final bytes accepted; version mismatch and modified installer rejected.'
 } finally {
     $env:TAURI_UPDATER_PUBLIC_KEY = $originalPublic
     $env:TAURI_SIGNING_PRIVATE_KEY = $originalPrivate

@@ -25,9 +25,11 @@ fn expected_build_pubkey() -> Result<Option<String>, Box<dyn std::error::Error>>
 }
 
 fn verify() -> Result<(), Box<dyn std::error::Error>> {
-    let file = std::env::args()
-        .nth(1)
-        .ok_or("usage: verify_update <installer>")?;
+    let mut args = std::env::args().skip(1);
+    let file = args
+        .next()
+        .ok_or("usage: verify_update <installer> <version>")?;
+    let version = args.next().ok_or("missing application version")?;
     let public = std::env::var("TAURI_UPDATER_PUBLIC_KEY")?;
     // Cross-check: the verification key must be exactly the key the app was
     // built with — a drifted or mismatched env key fails the gate before any
@@ -44,12 +46,20 @@ fn verify() -> Result<(), Box<dyn std::error::Error>> {
     let public = String::from_utf8(STANDARD.decode(public.trim())?)?;
     let signature = std::fs::read_to_string(format!("{file}.sig"))?;
     let signature = String::from_utf8(STANDARD.decode(signature.trim())?)?;
+    let signature = Signature::decode(&signature)?;
     PublicKey::decode(&public)?.verify(
         &std::fs::read(file)?,
-        &Signature::decode(&signature)?,
+        &signature,
         true, // Match Tauri's verifier, including non-prehashed minisign signatures.
     )?;
-    println!("Updater signature verified against configured public key.");
+    let signed_version = signature
+        .trusted_comment()
+        .split('\t')
+        .find_map(|field| field.strip_prefix("version:"));
+    if signed_version != Some(version.as_str()) {
+        return Err("signature does not bind the expected application version".into());
+    }
+    println!("Updater signature verified against configured public key and version.");
     Ok(())
 }
 

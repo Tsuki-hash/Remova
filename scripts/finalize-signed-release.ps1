@@ -19,14 +19,14 @@ try {
             [string]::IsNullOrWhiteSpace($env:TAURI_UPDATER_PUBLIC_KEY)) {
             throw 'Updater signing mode requires private key/password/public key.'
         }
-        foreach ($installer in @($nsis[0], $msi[0])) {
-            & npx tauri signer sign $installer.FullName
-            if ($LASTEXITCODE -ne 0) { throw 'Tauri updater signing failed.' }
-            & cargo run --quiet --locked --manifest-path (Join-Path $root 'src-tauri/Cargo.toml') --bin verify_update -- $installer.FullName
-            if ($LASTEXITCODE -ne 0) { throw 'Updater signature does not match the public key embedded in this release.' }
-        }
         $version = (Get-Content -LiteralPath (Join-Path $root 'package.json') -Raw | ConvertFrom-Json).version
         if ($env:GITHUB_REF_NAME -cne "v$version") { throw 'Version/tag mismatch.' }
+        foreach ($installer in @($nsis[0], $msi[0])) {
+            & npx tauri signer sign --app-version $version $installer.FullName
+            if ($LASTEXITCODE -ne 0) { throw 'Tauri updater signing failed.' }
+            & cargo run --quiet --locked --manifest-path (Join-Path $root 'src-tauri/Cargo.toml') --bin verify_update -- $installer.FullName $version
+            if ($LASTEXITCODE -ne 0) { throw 'Updater signature does not match the key or version for this release.' }
+        }
         $url = "https://github.com/$($env:GITHUB_REPOSITORY)/releases/download/$($env:GITHUB_REF_NAME)/$($nsis[0].Name)"
         @{
             version = $version

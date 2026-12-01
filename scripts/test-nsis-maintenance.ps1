@@ -4,7 +4,8 @@ param(
     [string]$MakeNsis = (Join-Path $env:LOCALAPPDATA 'tauri/NSIS/makensis.exe'),
     [string]$TemplateDirectory = (Join-Path $PSScriptRoot '../src-tauri/target/release/nsis/x64'),
     [ValidateSet('Standard', 'Elevated')][string]$ExpectedToken,
-    [switch]$VerifyElevation
+    [switch]$VerifyElevation,
+    [string]$UpdaterProbe
 )
 
 $ErrorActionPreference = 'Stop'
@@ -13,6 +14,9 @@ $elevated = [Security.Principal.WindowsPrincipal]::new($identity).IsInRole(
     [Security.Principal.WindowsBuiltInRole]::Administrator)
 if ($ExpectedToken -and ($elevated -ne ($ExpectedToken -eq 'Elevated'))) {
     throw "NSIS fixture expected a $ExpectedToken Windows token."
+}
+if ($UpdaterProbe -and ($elevated -or $VerifyElevation)) {
+    throw 'Run the updater fixture with a normal Windows token.'
 }
 $source = (Resolve-Path -LiteralPath $TemplateDirectory).Path
 $template = Get-Content -Raw -LiteralPath (Join-Path $source 'installer.nsi')
@@ -109,12 +113,87 @@ function Assert-Installed([string]$Version) {
     }
 }
 
+function Test-Updater([string]$Probe) {
+    $currentVersion = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../package.json') | ConvertFrom-Json).version
+    $parts = [Version]$currentVersion
+    $nextVersion = '{0}.{1}.{2}' -f $parts.Major, $parts.Minor, ($parts.Build + 1)
+    $prior = Build-Setup 'updater-seed.exe' $currentVersion
+    Invoke-Setup $prior "/S /NS /D=$install"
+    Assert-Installed $currentVersion
+    [IO.File]::WriteAllText($payload, 'upgraded fixture')
+    $next = Build-Setup 'asset.exe' $nextVersion
+    $key = Join-Path $lab 'fixture.key'
+    $password = 'temporary-installer-fixture'
+    $output = & npx tauri signer generate --ci --password $password --write-keys $key 2>&1
+    if ($LASTEXITCODE -ne 0) { throw 'Could not generate a temporary updater key.' }
+    $output = & npx tauri signer sign --private-key-path $key --password $password --app-version $nextVersion $next 2>&1
+    if ($LASTEXITCODE -ne 0) { throw 'Could not sign the updater fixture.' }
+
+    $web = @'
+const http = require("node:http");
+const fs = require("node:fs");
+const assets = new Map([["/release.json", "release.json"], ["/asset.exe", "asset.exe"], ["/modified.exe", "modified.exe"]]);
+const server = http.createServer((req, res) => {
+  const file = assets.get(req.url);
+  if (req.method !== "GET" || !file || !fs.existsSync(file)) return res.writeHead(404).end();
+  res.setHeader("Content-Length", fs.statSync(file).size);
+  fs.createReadStream(file).pipe(res);
+});
+server.listen(0, "127.0.0.1", () => fs.writeFileSync("port", String(server.address().port)));
+'@
+    Set-Content -LiteralPath (Join-Path $lab 'fixture.cjs') -Value $web -Encoding utf8NoBOM
+    $server = Start-Process -FilePath (Get-Command node.exe).Source -ArgumentList 'fixture.cjs' -WorkingDirectory $lab -WindowStyle Hidden -PassThru
+    try {
+        $portFile = Join-Path $lab 'port'
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        while (!(Test-Path -LiteralPath $portFile) -and !$server.HasExited -and $timer.Elapsed.TotalSeconds -lt 10) {
+            Start-Sleep -Milliseconds 100
+        }
+        $port = [int](Get-Content -Raw -LiteralPath $portFile)
+        $signature = (Get-Content -Raw -LiteralPath "$next.sig").Trim()
+        $modified = Join-Path $lab 'modified.exe'
+        Copy-Item -LiteralPath $next -Destination $modified
+        [IO.File]::AppendAllText($modified, 'changed after signing')
+        foreach ($case in @(
+            @{ Outcome = 'equal'; Version = $currentVersion; Asset = 'asset.exe' },
+            @{ Outcome = 'reject'; Version = $nextVersion; Asset = 'modified.exe' },
+            @{ Outcome = 'mismatch'; Version = "$($parts.Major).$($parts.Minor).$($parts.Build + 2)"; Asset = 'asset.exe' },
+            @{ Outcome = 'install'; Version = $nextVersion; Asset = 'asset.exe' }
+        )) {
+            @{ version = $case.Version; platforms = @{ 'windows-x86_64-nsis' = @{
+                url = "http://127.0.0.1:${port}/$($case.Asset)"; signature = $signature
+            } } } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $lab 'release.json') -Encoding utf8NoBOM
+            & $Probe $port "$key.pub" $case.Outcome
+            if ($LASTEXITCODE -ne 0) { throw "Updater probe failed: $($case.Outcome)." }
+            if ($case.Outcome -ne 'install') { Assert-Installed $currentVersion }
+        }
+        $timer.Restart()
+        while ((Get-ItemProperty -LiteralPath $uninstallKey -ErrorAction SilentlyContinue).DisplayVersion -cne $nextVersion -and
+            $timer.Elapsed.TotalSeconds -lt 30) {
+            Start-Sleep -Milliseconds 200
+        }
+        Assert-Installed $nextVersion
+        if ((Get-Content -Raw -LiteralPath $binary) -cne 'upgraded fixture') {
+            throw 'Upgrade did not replace the installed program.'
+        }
+        Invoke-Setup $uninstaller '/S'
+        Write-Host "Updater fixture passed: $currentVersion to $nextVersion in the original directory; same, changed and mislabeled updates refused."
+    } finally {
+        if (!$server.HasExited) { $server.Kill() }
+        $server.Dispose()
+    }
+}
+
 try {
     foreach ($include in 'utils.nsh', 'FileAssociation.nsh', 'English.nsh', 'SimpChinese.nsh') {
         Copy-Item -LiteralPath (Join-Path $source $include) -Destination $lab
     }
     [IO.File]::WriteAllText($payload, 'NSIS maintenance fixture')
     [IO.File]::WriteAllText($sentinel, 'keep')
+    if ($UpdaterProbe) {
+        Test-Updater (Resolve-Path -LiteralPath $UpdaterProbe).Path
+        return
+    }
     $current = Build-Setup 'current.exe' '1.4.1'
     if ($elevated) {
         Invoke-Setup $current "/S /NS /D=$install" 5

@@ -31,6 +31,7 @@
   "plugins": {
     "updater": {
       "pubkey": "",
+      "requireSignedVersion": true,
       "endpoints": ["https://github.com/Tsuki-hash/Remova/releases/latest/download/latest.json"],
       "windows": { "installMode": "passive" }
     }

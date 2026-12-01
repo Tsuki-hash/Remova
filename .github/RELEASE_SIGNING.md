@@ -27,6 +27,20 @@ directory restricted to the current user and SYSTEM. Back up the key and passwor
 securely. Do not replace the key for each release: installed clients trust the public
 key embedded in their version. Do not paste private keys into issues or chat.
 
+Updater signatures bind the installer to its application version. After the
+Windows installer bytes are final, the workflow signs with `--app-version` and
+checks both the public key and the signed version before writing the update manifest.
+
+After building the Windows candidate, rehearse the upgrade in a standard-user
+PowerShell. The fixture uses an isolated installation, a loopback feed and a
+temporary key. It checks same-version, modified and mislabelled updates before
+installing the valid update into the original directory.
+
+```powershell
+cargo build --locked --manifest-path src-tauri/Cargo.toml --example update_install_fixture
+pwsh -NoProfile -File scripts/test-nsis-maintenance.ps1 -ExpectedToken Standard -UpdaterProbe src-tauri/target/debug/examples/update_install_fixture.exe
+```
+
 Leave `SIGNPATH_ENABLED` unset or set it to `false` while no usable SignPath subscription
 and certificate are available. Leftover SignPath settings do not activate signing.
 Updater-only releases do not require a SignPath account, API token or certificate.

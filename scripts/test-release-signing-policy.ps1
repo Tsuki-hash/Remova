@@ -24,16 +24,16 @@ function Assert-Throws([scriptblock]$Call, [string]$Expected) {
 }
 # Stubs verify orchestration only. Real cryptographic verification has its own regression.
 function npx {
-    if ($args.Count -ne 4 -or ($args[0..2] -join ' ') -cne 'tauri signer sign' -or
-        -not (Test-Path -LiteralPath $args[3] -PathType Leaf)) { throw 'Invalid updater signing arguments.' }
+    if ($args.Count -ne 6 -or ($args[0..4] -join ' ') -cne 'tauri signer sign --app-version 1.3.0' -or
+        -not (Test-Path -LiteralPath $args[-1] -PathType Leaf)) { throw 'Invalid updater signing arguments.' }
     $policyState.SignCalls++
-    $policyState.SignTargets += [IO.Path]::GetFullPath($args[3])
+    $policyState.SignTargets += [IO.Path]::GetFullPath($args[-1])
     Set-Content -LiteralPath "$($args[-1]).sig" -Value 'fixture-signature' -NoNewline
     $global:LASTEXITCODE = 0
 }
 function cargo {
     # PowerShell consumes the standalone -- when dispatching to a function stub.
-    if ($args.Count -ne 8 -or ($args[0..3] -join ' ') -cne 'run --quiet --locked --manifest-path' -or
+    if ($args.Count -ne 9 -or $args[8] -cne '1.3.0' -or ($args[0..3] -join ' ') -cne 'run --quiet --locked --manifest-path' -or
         ($args[5..6] -join ' ') -cne '--bin verify_update' -or
         [IO.Path]::GetFullPath($args[4]) -cne [IO.Path]::GetFullPath((Join-Path $temp 'src-tauri/Cargo.toml')) -or
         -not (Test-Path -LiteralPath "$($args[7]).sig" -PathType Leaf)) { throw 'Invalid updater verification arguments.' }
