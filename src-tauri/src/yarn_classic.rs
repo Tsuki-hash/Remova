@@ -38,13 +38,14 @@ mod windows {
     use crate::migrate::finishing::rename_to_sibling;
     use base64::{engine::general_purpose::STANDARD, Engine};
     use serde::{Deserialize, Serialize};
-    use std::collections::BTreeMap;
-    use std::io::Write;
+    use std::collections::BTreeSet;
+    use std::io::{Read, Seek, SeekFrom, Write};
     use std::os::windows::fs::OpenOptionsExt;
     use std::path::{Path, PathBuf};
 
     const CAP: usize = 10_000;
     const BYTES: u64 = 128 * 1024 * 1024;
+    const RECEIPT_LIMIT: usize = 1_048_576;
 
     #[derive(Deserialize, Serialize)]
     #[serde(deny_unknown_fields)]
@@ -61,7 +62,27 @@ mod windows {
     #[serde(deny_unknown_fields)]
     struct Cleanup {
         archive: bool,
-        objects: BTreeMap<PathBuf, (u32, u64)>,
+        objects: BTreeSet<String>,
+    }
+
+    fn cleanup_objects(tree: &Tree) -> Result<BTreeSet<String>, String> {
+        tree.relative_identities()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|object| {
+                // Bound journal size independently of path length, while binding
+                // every deletion to both the relative path and file identity.
+                let encoded = serde_json::to_vec(&object).map_err(|e| e.to_string())?;
+                crate::path_seal::publication_reader_digest(encoded.as_slice())
+            })
+            .collect()
+    }
+
+    fn decode_receipt(line: &[u8]) -> Option<Receipt> {
+        STANDARD
+            .decode(line.strip_suffix(b"\n").unwrap_or(line))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
     }
 
     impl Receipt {
@@ -256,12 +277,13 @@ mod windows {
         fn save_receipt(&self, receipt: &Receipt, create: bool) -> Result<(), String> {
             let payload = serde_json::to_vec(receipt).map_err(|e| e.to_string())?;
             let bytes = STANDARD.encode(payload).into_bytes();
-            if bytes.len() > 1_048_576 {
+            if bytes.len() > RECEIPT_LIMIT {
                 return Err("Yarn recovery record exceeds the size limit".into());
             }
             if !create {
                 let mut file = std::fs::OpenOptions::new()
-                    .append(true)
+                    .read(true)
+                    .write(true)
                     .share_mode(0)
                     .custom_flags(0x0020_0000) // FILE_FLAG_OPEN_REPARSE_POINT
                     .open(&self.receipt)
@@ -270,11 +292,31 @@ mod windows {
                 let metadata = file.metadata().map_err(|e| e.to_string())?;
                 if !metadata.is_file()
                     || metadata.file_attributes() & 0x400 != 0
-                    || metadata.len() + bytes.len() as u64 + 2 > 1_048_576
+                    || metadata.len() > RECEIPT_LIMIT as u64
                 {
                     return Err("Yarn recovery record is invalid or exceeds the size limit".into());
                 }
-                // A torn append leaves the previous complete record readable.
+                let mut previous = Vec::new();
+                Read::by_ref(&mut file)
+                    .take(RECEIPT_LIMIT as u64 + 1)
+                    .read_to_end(&mut previous)
+                    .map_err(|e| e.to_string())?;
+                let mut end = 0;
+                let mut valid_end = 0;
+                for line in previous.split_inclusive(|&byte| byte == b'\n') {
+                    end += line.len();
+                    if decode_receipt(line).is_some() {
+                        valid_end = end;
+                    }
+                }
+                if valid_end == 0 || valid_end + bytes.len() + 2 > RECEIPT_LIMIT {
+                    return Err("Yarn recovery record is invalid or exceeds the size limit".into());
+                }
+                // Remove only an incomplete tail. The durable prior entry
+                // remains readable if there is another interruption.
+                file.set_len(valid_end as u64)
+                    .and_then(|()| file.seek(SeekFrom::End(0)))
+                    .map_err(|e| e.to_string())?;
                 return file
                     .write_all(b"\n")
                     .and_then(|()| file.write_all(&bytes))
@@ -302,12 +344,7 @@ mod windows {
             let receipt = text
                 .lines()
                 .rev()
-                .find_map(|line| {
-                    STANDARD
-                        .decode(line)
-                        .ok()
-                        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-                })
+                .find_map(|line| decode_receipt(line.as_bytes()))
                 .ok_or("Yarn recovery record contains no complete entry")?;
             Ok((receipt, file))
         }
@@ -333,16 +370,7 @@ mod windows {
                 if exists(&self.stage)? {
                     let staged =
                         Tree::with_entry_limit(&self.stage, CAP).map_err(|e| e.to_string())?;
-                    let owned = match receipt.after_id {
-                        Some(expected) => id(&staged)? == expected,
-                        None => {
-                            staged
-                                .relative_identities()
-                                .map_err(|e| e.to_string())?
-                                .len()
-                                == 1
-                        }
-                    };
+                    let owned = receipt.after_id == Some(id(&staged)?);
                     if !staged.is_dir() || !owned {
                         return Err("Yarn staging directory changed".into());
                     }
@@ -425,7 +453,7 @@ mod windows {
         ) -> Result<(), String> {
             receipt.cleanup = Some(Cleanup {
                 archive,
-                objects: owned.relative_identities().map_err(|e| e.to_string())?,
+                objects: cleanup_objects(&owned)?,
             });
             drop(receipt_file);
             self.save_receipt(&receipt, false)?;
@@ -456,12 +484,7 @@ mod windows {
                 None => None,
             };
             if let Some(tree) = tree {
-                let actual = tree.relative_identities().map_err(|e| e.to_string())?;
-                if !tree.is_dir()
-                    || actual
-                        .iter()
-                        .any(|(name, object)| cleanup.objects.get(name) != Some(object))
-                {
+                if !tree.is_dir() || !cleanup_objects(&tree)?.is_subset(&cleanup.objects) {
                     return Err(
                         "Yarn cleanup contains objects outside the recorded operation".into(),
                     );
@@ -473,6 +496,9 @@ mod windows {
     }
 
     fn directory_allows_default_config(dir: &Path) -> bool {
+        if !fsutil::local_scan_exists(&dir.join(".yarnrc.yml")).is_ok_and(|exists| !exists) {
+            return false;
+        }
         [".yarnrc", ".npmrc", "yarnrc", "npmrc"].iter().all(|name| {
             match fsutil::read_local_scan_text(&dir.join(name)) {
                 Ok(text) => {
@@ -487,6 +513,8 @@ mod windows {
                                     "prefix",
                                     "global-folder",
                                     "yarn-path",
+                                    "yarnpath",
+                                    "--cwd",
                                     "userconfig",
                                     "globalconfig",
                                 ]
@@ -508,6 +536,7 @@ mod windows {
                 "YARN_GLOBAL_FOLDER",
                 "PREFIX",
                 "YARN_RC_FILENAME",
+                "YARN_CONFIG",
                 "NPM_CONFIG_PREFIX",
                 "NPM_CONFIG_GLOBAL_FOLDER",
                 "NPM_CONFIG_USERCONFIG",
@@ -670,6 +699,15 @@ mod windows {
                 "global-folder \"C:\\custom\\global\"\n",
             );
             assert!(!directory_allows_default_config(temp.path()));
+            write(temp.path(), ".yarnrc", "yarnPath C:\\custom\\yarn.js\n");
+            assert!(!directory_allows_default_config(temp.path()));
+            write(temp.path(), ".yarnrc", "ignore-scripts true\n");
+            write(
+                temp.path(),
+                ".yarnrc.yml",
+                "yarnPath: .yarn/releases/yarn.cjs\n",
+            );
+            assert!(!directory_allows_default_config(temp.path()));
         }
 
         #[test]
@@ -756,6 +794,30 @@ mod windows {
         }
 
         #[test]
+        fn refuses_to_change_an_explicit_windows_integrity_label() {
+            let temp = TempDir::new("yarn_profile_integrity_label");
+            let profile = seed(temp.path());
+            let note = profile.live.join("Cache/user-note.txt");
+            let result = std::process::Command::new(crate::regops::sys_tool("icacls.exe"))
+                .arg(&note)
+                .args(["/setintegritylevel", "L"])
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "icacls exit: {:?}",
+                result.status.code()
+            );
+            let before = digest(&profile.live);
+            assert!(profile
+                .remove("other")
+                .unwrap_err()
+                .contains("changed since the backup"));
+            assert_eq!(digest(&profile.live), before);
+            assert!(matches!(profile.status().unwrap(), YarnState::Ready));
+        }
+
+        #[test]
         fn recovers_incomplete_preparation_and_ignores_a_torn_record() {
             let temp = TempDir::new("yarn_preparing");
             let profile = seed(temp.path());
@@ -770,7 +832,6 @@ mod windows {
             };
             drop(live);
             profile.save_receipt(&receipt, true).unwrap();
-            fs::create_dir(&profile.stage).unwrap();
             profile.restore().unwrap();
             assert!(matches!(profile.status().unwrap(), YarnState::Ready));
 
@@ -800,7 +861,7 @@ mod windows {
             let old = tree(&profile.archive).unwrap();
             receipt.cleanup = Some(Cleanup {
                 archive: true,
-                objects: old.relative_identities().unwrap(),
+                objects: cleanup_objects(&old).unwrap(),
             });
             drop(old);
             profile.save_receipt(&receipt, false).unwrap();
@@ -818,12 +879,49 @@ mod windows {
             let foreign = profile.archive.join("Cache/foreign.txt");
             assert_eq!(fs::read_to_string(&foreign).unwrap(), "keep");
             fs::remove_file(foreign).unwrap();
-            Tree::with_entry_limit(&profile.archive, CAP)
-                .unwrap()
-                .remove()
-                .unwrap();
             profile.discard().unwrap();
             assert!(matches!(profile.status().unwrap(), YarnState::Ready));
+        }
+
+        #[test]
+        fn cleanup_records_fit_with_the_full_object_budget() {
+            let temp = TempDir::new("yarn_cleanup_budget");
+            let profile = Profile::new(temp.path());
+            let mut receipt = Receipt {
+                before: "f".repeat(64),
+                before_id: (u32::MAX, u64::MAX),
+                after: None,
+                after_id: None,
+                cleanup: None,
+            };
+            profile.save_receipt(&receipt, true).unwrap();
+            receipt.after_id = Some((u32::MAX, u64::MAX));
+            profile.save_receipt(&receipt, false).unwrap();
+            receipt.after = Some("f".repeat(64));
+            profile.save_receipt(&receipt, false).unwrap();
+            receipt.cleanup = Some(Cleanup {
+                archive: true,
+                objects: (0..CAP).map(|n| format!("{n:064x}")).collect(),
+            });
+            let torn = vec![b'A'; 700_000];
+            fs::OpenOptions::new()
+                .append(true)
+                .open(&profile.receipt)
+                .unwrap()
+                .write_all(&torn)
+                .unwrap();
+            profile.save_receipt(&receipt, false).unwrap();
+            assert_eq!(
+                profile
+                    .load_receipt()
+                    .unwrap()
+                    .0
+                    .cleanup
+                    .unwrap()
+                    .objects
+                    .len(),
+                CAP
+            );
         }
 
         #[test]
