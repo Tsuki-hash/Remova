@@ -6,7 +6,7 @@
 
 **Windows 深度卸载 · 删得干净，也知道删了什么**
 
-[English](./README.en.md) · 简体中文
+[English](./README.en.md) · 简体中文 · [产品与下载](https://tsuki-hash.github.io/Remova/)
 
 [![Release](https://img.shields.io/github/v/release/Tsuki-hash/Remova?style=flat-square&label=release)](https://github.com/Tsuki-hash/Remova/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/Tsuki-hash/Remova/total?style=flat-square)](https://github.com/Tsuki-hash/Remova/releases)
