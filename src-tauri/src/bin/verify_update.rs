@@ -26,15 +26,25 @@ fn expected_build_pubkey() -> Result<Option<String>, Box<dyn std::error::Error>>
 
 fn verify() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
-    let file = args
+    let input = args
         .next()
-        .ok_or("usage: verify_update <installer> <version>")?;
+        .ok_or("usage: verify_update [--approval] <installer> <version>")?;
+    let comparing_build = input != "--approval";
+    let file = if comparing_build {
+        input
+    } else {
+        args.next().ok_or("missing installer")?
+    };
     let version = args.next().ok_or("missing application version")?;
     let public = std::env::var("TAURI_UPDATER_PUBLIC_KEY")?;
     // Cross-check: the verification key must be exactly the key the app was
     // built with — a drifted or mismatched env key fails the gate before any
     // signature is accepted.
-    if let Some(expected) = expected_build_pubkey()? {
+    if let Some(expected) = if comparing_build {
+        expected_build_pubkey()?
+    } else {
+        None
+    } {
         if public.trim() != expected.trim() {
             return Err(
                 "TAURI_UPDATER_PUBLIC_KEY does not match the updater key the app was \

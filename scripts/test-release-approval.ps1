@@ -572,13 +572,38 @@ $reference | ConvertTo-Json -Depth 3
         Copy-Item -Destination $signedBundle.FullName
     $setupSignature = Join-Path $signedBundle.FullName "$($names.nsis).sig"
     $msiSignature = Join-Path $signedBundle.FullName "$($names.msi).sig"
-    Set-Content -LiteralPath $setupSignature -Value 'fixture NSIS update signature'
-    Set-Content -LiteralPath $msiSignature -Value 'fixture MSI update signature'
-    @{ version = '1.4.1'; platforms = @{ 'windows-x86_64' = @{
-        signature = 'fixture NSIS update signature'; url = "https://example.invalid/$($names.nsis)"
-    } } } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $signedBundle.FullName 'latest.json')
-    $signedParams = @{ Tag = $tag; Commit = $commit; BundleDir = $signedBundle.FullName }
-    $signedApproval = & $check @signedParams @prepare -LaunchRecord $evidence -UpdaterEnabled 'true'
+    $probeKey = Join-Path $root 'updater-fixture.key'
+    $probePassword = 'fixture-only'
+    $verifierManifest = "$PSScriptRoot/../src-tauri/Cargo.toml"
+    cargo build --quiet --manifest-path $verifierManifest --locked --bin verify_update
+    if ($LASTEXITCODE) { throw 'Could not build the update signature verifier.' }
+    $target = (cargo metadata --no-deps --format-version 1 --manifest-path $verifierManifest | ConvertFrom-Json).target_directory
+    $verifier = Join-Path $target 'debug/verify_update.exe'
+    npm exec --offline -- tauri signer generate --ci --password $probePassword --write-keys $probeKey *> $null
+    if ($LASTEXITCODE) { throw 'Could not generate the update signature fixture key.' }
+    foreach ($name in @($names.nsis, $names.msi)) {
+        npm exec --offline -- tauri signer sign --private-key-path $probeKey --password $probePassword --app-version '1.4.1' (Join-Path $signedBundle.FullName $name) *> $null
+        if ($LASTEXITCODE) { throw 'Could not sign an approval fixture asset.' }
+    }
+    $signedRepository = 'fixture-org/fixture-remova'
+    $manifestPath = Join-Path $signedBundle.FullName 'latest.json'
+    $manifest = @{ version = '1.4.1'; platforms = @{ 'windows-x86_64-nsis' = @{
+        signature = (Get-Content -LiteralPath $setupSignature -Raw).Trim()
+        url = "https://github.com/$signedRepository/releases/download/$tag/$($names.nsis)"
+    } } }
+    $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $manifestPath
+    $signedParams = @{ Tag = $tag; Commit = $commit; BundleDir = $signedBundle.FullName; Repository = $signedRepository }
+    $verification = @{ UpdaterPublicKey = (Get-Content -LiteralPath "$probeKey.pub" -Raw).Trim(); UpdaterVerifier = $verifier }
+    $signedApproval = & $check @signedParams @prepare @verification -LaunchRecord $evidence -UpdaterEnabled 'true'
+    $manifest.version = '1.4.2'
+    $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $manifestPath
+    Must-Refuse { & $check @signedParams -ApprovalJson $signedApproval -PublicKeyPem $publicKey -UpdaterEnabled 'true' } 'Updater manifest must match'
+    $manifest.version = '1.4.1'
+    $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $manifestPath
+    $msiProof = [IO.File]::ReadAllBytes($msiSignature)
+    [IO.File]::WriteAllText($msiSignature, 'invalid fixture signature')
+    Must-Refuse { & $check @signedParams @prepare @verification -LaunchRecord $evidence -UpdaterEnabled 'true' } 'Could not verify the update signature'
+    [IO.File]::WriteAllBytes($msiSignature, $msiProof)
     $null = & $check @signedParams -ApprovalJson $signedApproval -PublicKeyPem $publicKey -UpdaterEnabled 'true'
     Test-PublishDraft 'success-updater' 'maintain' $commit $signedBundle.FullName $signedApproval $publicKey $root 'true'
     Must-Refuse { & $check @signedParams -ApprovalJson $signedApproval -PublicKeyPem $publicKey -UpdaterEnabled 'false' } 'draft includes updater attachments'

@@ -131,7 +131,10 @@ The draft contains NSIS, MSI and portable packages, `SHA256SUMS.txt` and
    metadata as JSON with `name`, `body`, `prerelease`
    (Boolean) and `make_latest` (`"true"` or `"false"` as a string). Set
    `make_latest` to `"false"` for a prerelease. Prepare the approval with the
-   tag, exact commit, both launch records and draft metadata.
+   tag, exact commit, both launch records and draft metadata. With application
+   updates enabled, provide the trusted `TAURI_UPDATER_PUBLIC_KEY` repository
+   variable to the approval command. It verifies both installer signatures and
+   checks that `latest.json` points at the reviewed NSIS installer and signature.
 
    ```powershell
    $launches = @(

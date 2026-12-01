@@ -8,6 +8,9 @@ param(
     [string]$SevenZip,
     [string]$WixDark = $env:RELEASE_WIX_DARK,
     [ValidateSet('', 'true', 'false')][string]$UpdaterEnabled = $env:UPDATER_ENABLED,
+    [string]$Repository = $env:GITHUB_REPOSITORY,
+    [Parameter(ParameterSetName = 'Prepare')][string]$UpdaterPublicKey = $env:TAURI_UPDATER_PUBLIC_KEY,
+    [Parameter(ParameterSetName = 'Prepare')][string]$UpdaterVerifier,
     [Parameter(Mandatory, ParameterSetName = 'Prepare')][string[]]$LaunchRecord,
     [Parameter(Mandatory, ParameterSetName = 'Prepare')][string]$PackageExeReference,
     [Parameter(Mandatory, ParameterSetName = 'Prepare')][string]$ReleaseMetadataPath,
@@ -59,6 +62,19 @@ if ($UpdaterEnabled -ceq 'false' -and $includesUpdater) { throw 'Application upd
 $expectedAssets = if ($includesUpdater) { $requiredAssets + $updaterAssets } else { $requiredAssets }
 Assert-SameKeys $hashes.Keys $expectedAssets 'Release attachments'
 
+if ($includesUpdater) {
+    if (!$Repository) { $Repository = 'Tsuki-hash/Remova' }
+    if ($Repository -notmatch '^[a-z0-9_.-]+/[a-z0-9_.-]+$') { throw 'Invalid updater release repository.' }
+    $manifest = Get-Content -LiteralPath (Join-Path $BundleDir 'latest.json') -Raw | ConvertFrom-Json -AsHashtable
+    Assert-SameKeys $manifest.platforms.Keys @('windows-x86_64-nsis') 'Updater manifest platforms'
+    $platform = $manifest.platforms.'windows-x86_64-nsis'
+    $signature = (Get-Content -LiteralPath (Join-Path $BundleDir "$($names.nsis).sig") -Raw).Trim()
+    $url = "https://github.com/$Repository/releases/download/$Tag/$($names.nsis)"
+    if ($manifest.version -cne $version -or $platform.url -cne $url -or !$signature -or $platform.signature -cne $signature) {
+        throw 'Updater manifest must match the reviewed version, installer URL, and detached signature.'
+    }
+}
+
 $sums = @{}
 foreach ($line in Get-Content -LiteralPath (Join-Path $BundleDir 'SHA256SUMS.txt')) {
     if ($line -notmatch '^([a-fA-F0-9]{64})\s+\*?([^/\\]+)$' -or $sums.ContainsKey($Matches[2])) {
@@ -97,6 +113,26 @@ $pss = [Security.Cryptography.RSASignaturePadding]::Pss
 
 if ($PSCmdlet.ParameterSetName -eq 'Prepare') {
     if (!$Reviewed) { throw 'Review the recorded observations, SBOM, release mode and recovery instructions first.' }
+    if ($includesUpdater) {
+        if ([string]::IsNullOrWhiteSpace($UpdaterPublicKey)) {
+            throw 'The published updater public key is required when approving signed update attachments.'
+        }
+        $priorUpdaterKey = $env:TAURI_UPDATER_PUBLIC_KEY
+        try {
+            $env:TAURI_UPDATER_PUBLIC_KEY = $UpdaterPublicKey
+            foreach ($name in @($names.nsis, $names.msi)) {
+                $installer = Join-Path $BundleDir $name
+                if ($UpdaterVerifier) {
+                    & $UpdaterVerifier --approval $installer $version | Out-Host
+                } else {
+                    cargo run --quiet --locked --manifest-path "$PSScriptRoot/../src-tauri/Cargo.toml" --bin verify_update -- --approval $installer $version | Out-Host
+                }
+                if ($LASTEXITCODE) { throw "Could not verify the update signature for $name." }
+            }
+        } finally {
+            $env:TAURI_UPDATER_PUBLIC_KEY = $priorUpdaterKey
+        }
+    }
     . "$PSScriptRoot/release-notes-policy.ps1"
     $extracted = Get-ReviewedExecutables
     $packageIdentity = [ordered]@{}
