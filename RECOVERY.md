@@ -113,7 +113,8 @@
 ### 5.6 恢复 Yarn Classic 全局包
 
 - 在普通权限下打开「工具箱 → 全局 CLI 包」，在 Yarn Classic 卸载备份中选择「还原」。最好在运行其他 Yarn 命令前恢复，当前目录有变化时 Remova 会保留现有文件并停止。
-- 一次保留一份备份。原始 Yarn 目录保存在 `%LOCALAPPDATA%\Yarn.Remova-backup`，应用内选择丢弃后才会移除。遇到中断或校验失败，请保留备份、`Yarn.Remova-staging` 和 `Yarn.Remova-receipt.json`，避免覆盖现有目录。
+- 一次保留一份备份。还原会把 `%LOCALAPPDATA%\Yarn.Remova-backup` 中的原始目录移回 `%LOCALAPPDATA%\Yarn`。确认丢弃会删除备份，保留移除包之后的当前目录。
+- 遇到中断或校验失败，保留备份、`Yarn.Remova-receipt.json` 和 `Yarn.Remova-staging-<编号>`。旧版暂存目录名为 `Yarn.Remova-staging`。如果无法核实暂存目录归属，恢复会保留该目录供检查。
 - 备份上限为 10,000 个对象和 128 MiB，含默认 Yarn 目录下的缓存。自定义目录、依赖关系或无法核对的 Windows 属性会保留原目录，并可按全局 CLI 包页的终端指引处理。降级前先处理 Yarn 备份，因为早期版本没有这个恢复入口。
 
 ---
