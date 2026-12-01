@@ -9,6 +9,7 @@ import { InstalledAppIcon } from "./AppIcon";
 import { prettyAppName, prettyPublisher } from "../lib/format";
 import { decisionChips, type DecisionChip } from "../lib/decision";
 import { dialogLayer } from "../lib/useDialogFocus";
+import { RelativeSizeBar } from "./ui/RelativeSizeBar";
 
 function chipStyle(c: DecisionChip) {
   if (c.tone === "accent") return { ...css.chipAccent, fontFamily: "inherit" as const };
@@ -34,6 +35,7 @@ type Props = {
   checked: boolean;
   sizeText: string;
   sizeKb: number;
+  largestRegisteredSize?: number;
   /** M5-3: count of rows sharing this display name (1 = single install). */
   variantCount?: number;
   uninstalling: boolean;
@@ -196,6 +198,7 @@ function AppRowImpl({
   checked,
   sizeText,
   sizeKb,
+  largestRegisteredSize = 0,
   variantCount = 1,
   uninstalling,
   onSelect,
@@ -329,7 +332,8 @@ function AppRowImpl({
           color: sizeText === "—" ? "var(--muted)" : "var(--fg)",
         }}
       >
-        {sizeText}
+        <span title={L.detailRegisteredSize}>{sizeText}</span>
+        <RelativeSizeBar sizeKb={a.estimated_size_kb} maxKb={largestRegisteredSize} />
       </td>
       <td style={{ ...css.td, width: 120, textAlign: "right" as const, paddingTop: 4, paddingBottom: 4 }}>
         <div style={{ display: "inline-flex", gap: 4, alignItems: "center" }}>

@@ -2,7 +2,7 @@
 // Disk-space overview: volume shape, junction ledger with dead links,
 // triage actions, regenerable cleanup, and on-demand DISM analysis.
 import { afterEach, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { DiskOverviewPanel } from "../components/DiskOverviewPanel";
 import { api } from "../lib/api";
 import { requestConfirmEx } from "../lib/confirm";
@@ -335,7 +335,7 @@ it("pins cleanable rows to the top of the action list", async () => {
   render(<DiskOverviewPanel onClose={vi.fn()} />);
   const L = t();
   fireEvent.click(await screen.findByRole("tab", { name: L.diskOverviewTabCleanup }));
-  const items = await screen.findAllByRole("listitem");
+  const items = await within(screen.getByRole("tabpanel", { name: L.diskOverviewTabCleanup })).findAllByRole("listitem");
   const text = items.map((i) => i.textContent ?? "");
   // The one deletable layout leads, even though the server sorted by size.
   expect(text[0]).toContain("C:\\Windows\\Temp");

@@ -11,6 +11,7 @@ import { useAssociationScan, scanCancelled } from "../hooks/useAssociationScan";
 import { useRequestSeq } from "../hooks/useRequestSeq";
 import { ScanProgressBar } from "./ScanProgressBar";
 import { DiskRadarComparison, type RadarScope } from "./DiskRadarComparison";
+import { RelativeSizeBar } from "./ui/RelativeSizeBar";
 
 /** Off-screen text for the aggregate badge's description; never painted. */
 const visuallyHidden = {
@@ -137,6 +138,10 @@ export function DiskRadarPanel({
 
   const current = drives.find((d) => d.letter === drive);
   const listEmpty = (rows ?? []).length === 0;
+  const largest = rows?.reduce<DirSizeRow | null>((best, row) => {
+    if (row.aggregate || row.size_kb <= 0) return best;
+    return best && best.size_kb >= row.size_kb ? best : row;
+  }, null) ?? null;
   // free_gb/total_gb are decimal GB (the backend divides bytes by 1e9); the
   // row sizes are 1024-based, so convert through bytes to speak one unit.
   const capacityKb = (gb: number) => Math.round((gb * 1e9) / 1024);
@@ -212,6 +217,11 @@ export function DiskRadarPanel({
         failedLabel={L.diskRadarFailed}
         foundLabel={L.scanFoundRadar}
       />
+      {largest && <p className="remova-tool-note">
+        {L.radarLargestMeasured(largest.name)}{" · "}
+        {largest.capped ? L.diskRadarFloor(formatSize(largest.size_kb), largest.scanned)
+          : L.diskSizeApprox(formatSize(largest.size_kb))}
+      </p>}
       <DiskRadarComparison scope={scope} rows={rows} measuredAt={measuredAt} busy={busy}
         stale={progress?.status === "cancelled" || progress?.status === "failed"}
         onInspect={onInspect && ((row, opener) => onInspect(row, opener, "growth"))} />
@@ -297,6 +307,7 @@ export function DiskRadarPanel({
                   ? L.diskRadarFloor(r.size_kb > 0 ? formatSize(r.size_kb) : "0 KB", r.scanned)
                   : L.diskSizeApprox(formatSize(Math.max(0, r.size_kb)))} · {r.path}
               </div>
+              {!r.aggregate && <RelativeSizeBar sizeKb={r.size_kb} maxKb={largest?.size_kb ?? 0} incomplete={r.capped} />}
             </div>
             <button
               style={{ ...css.btnGhost, height: 26, padding: "0 8px", flexShrink: 0 }}

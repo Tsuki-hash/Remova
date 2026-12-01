@@ -25,7 +25,7 @@ export const dict: EnDict = {
     dryRunRunning: "Checking cleanup plan…",
     cleanupPreviewStale: "The selection changed. Check the cleanup plan again.",
     confirmCleanupCount: (n: number) => n === 1 ? "Confirm cleanup of 1 item" : `Confirm cleanup of ${n} items`,
-    holdToConfirmCleanupCount: (n: number) => n === 1 ? "Hold to confirm cleanup of 1 item" : `Hold to confirm cleanup of ${n} items`,
+    holdToConfirmCleanupCount: (n: number) => n === 1 ? "Hold to confirm 1 high-risk item" : `Hold to confirm ${n} high-risk items`,
     cancelCleanup: "Cancel cleanup",
     cleanupCancelTooLate: "Deletion has started and this step can no longer be cancelled.",
     cleanupCancelWaiting: "Cancellation accepted. Waiting for the current step to finish.",
@@ -1283,8 +1283,8 @@ export const dict: EnDict = {
     confirmBackupBeforeCleanup:
       "Create a safety backup before cleanup (restore from Toolbox → Restore backup)",
     cleanupBackupStatus: (checked: boolean) => checked
-      ? "A safety backup will be created first. Cleanup stops if backup fails. Restore requires a valid session and preview."
-      : "No safety backup will be created. This cleanup cannot be restored through the Safety Vault.",
+      ? "Cleanup stops if backup fails. The backup covers this cleanup, and is kept for 7 days. Restore requires a valid session and preview."
+      : "No Remova backup will be available for this cleanup. A cleanup backup would be kept for 7 days and covers only the items Remova backs up.",
     cleanupConfirmOptionalBackup: (n: number, official: boolean) =>
       `Will clean ${n} item(s)${official ? " with the official uninstaller" : ""}. No backup by default; check “Create a safety backup before cleanup” below if needed. Continue?`,
     noBackupThisRun: "No backup was created for this cleanup: mistakes cannot be restored via Restore backup (backup is optional)",
@@ -1399,6 +1399,17 @@ export const dict: EnDict = {
     moreSelectedNeedHint: "No app selected · some tools need an app first",
     linkedNotScanned: "Select “View storage and associations” to start scanning.",
     deepUninstallExpect: "After uninstall Remova scans and classifies leftovers; you confirm before delete.",
+    uninstallChoices: "What each uninstall option does",
+    officialUninstallEffect: "Runs the Windows or vendor uninstaller. Any leftovers stay for later review.",
+    deepUninstallEffect: "Recommended when the original uninstaller is available. Scans afterward for leftovers you can review and back up.",
+    forceCleanEffect: "Reviews associated leftovers without running an uninstaller. Check links and user files before selecting anything.",
+    radarLargestMeasured: (name: string) => `Largest measured folder · ${name}`,
+    diskHealthActions: (caches: number, moves: number) => `${caches} cleanable caches and ${moves} migration candidates`,
+    diskHealthBroken: (count: number) => `${count} directory links could not reach their target`,
+    diskHealthNoBroken: "Every directory link checked reached its target.",
+    diskHealthNormal: "Normal",
+    diskHealthReview: "Needs review",
+    diskHealthAction: "Action available",
     historyDayUnknown: "Earlier",
     uninstallFlowDeep: "Deep uninstall",
     checkupTitle: "Software overview",

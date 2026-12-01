@@ -46,8 +46,8 @@ it("a keyboard tap is not a silent no-op — it reports the aborted hold", async
 });
 
 it.each([
-  ["zh", "按住以确认清理 1 项"],
-  ["en", "Hold to confirm cleanup of 1 item"],
+  ["zh", "按住以确认 1 个高风险项"],
+  ["en", "Hold to confirm 1 high-risk item"],
 ] as const)("keeps the cleanup action and count visible during a hold (%s)", async (language, label) => {
   setLang(language);
   render(<ConfirmHost />);

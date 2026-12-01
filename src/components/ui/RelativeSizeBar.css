@@ -1,0 +1,23 @@
+.remova-size-rail {
+  display: block;
+  height: 3px;
+  margin-top: 4px;
+  background: var(--border);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.remova-size-rail > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+.remova-size-rail > span[data-incomplete] {
+  background: repeating-linear-gradient(115deg, var(--accent) 0 3px, var(--accent-soft) 3px 5px);
+}
+
+@media (forced-colors: active) {
+  .remova-size-rail { border: 1px solid CanvasText; }
+  .remova-size-rail > span { forced-color-adjust: none; background: Highlight; }
+}

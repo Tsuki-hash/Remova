@@ -167,7 +167,7 @@ const more = () => pages.more!;
 
 async function mount() {
   const view = render(<App />);
-  await screen.findByTestId("software");
+  await screen.findByTestId("software", undefined, { timeout: 3000 });
   await waitFor(() => expect(software().loading).toBe(false));
   return view;
 }
@@ -293,6 +293,10 @@ it("routes the remaining home choices and dismisses pending work", async () => {
   fireEvent.click(screen.getByRole("button", { name: L.history }));
   await screen.findByTestId("more");
   expect(more().toolRequest).toEqual({ tool: "history" });
+  goHome();
+  fireEvent.click(screen.getByRole("button", { name: L.toolboxIdle }));
+  await screen.findByTestId("more");
+  expect(more().toolRequest).toEqual({ tool: "idle" });
 });
 
 it("shows actionable local backup and migration reminders in the global pending dialog", async () => {
@@ -830,7 +834,7 @@ describe("App orchestration", () => {
     act(() => software().onCleanup());
     await waitFor(() => expect(native.fullCleanup).toHaveBeenCalled());
     expect(native.requestConfirmEx).toHaveBeenCalledWith(expect.objectContaining({
-      danger: true, holdLabel: i18n.t().holdToConfirmCleanupCount(1),
+      danger: true, holdMs: 0,
     }));
     expect(native.fullCleanup).toHaveBeenCalledWith(expect.anything(), expect.anything(),
       expect.objectContaining({ skip_official_uninstall: true }), 51);

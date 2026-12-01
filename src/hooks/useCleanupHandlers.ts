@@ -11,6 +11,7 @@ import {
   buildCleanupRiskBits,
   defaultSelectable,
   formatRiskNote,
+  isKeepItem,
   maxRiskOf,
   riskTierLabel,
 } from "../lib/decision";
@@ -473,11 +474,13 @@ export function useCleanupHandlers({
       }
     }
     if (!stillCurrent()) return;
+    const highRiskCount = picked.filter(isKeepItem).length;
     const { ok, checked } = await requestConfirmEx({
       title: L.cleanup,
       message,
       confirmLabel: runOfficial ? L.uninstallAndCleanup : L.confirmCleanupCount(n),
-      holdLabel: runOfficial ? undefined : L.holdToConfirmCleanupCount(n),
+      holdMs: highRiskCount ? undefined : 0,
+      holdLabel: highRiskCount ? L.holdToConfirmCleanupCount(highRiskCount) : undefined,
       danger: true,
       checkbox: { label: L.confirmBackupBeforeCleanup, defaultChecked: false, status: L.cleanupBackupStatus },
     });

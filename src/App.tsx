@@ -160,7 +160,8 @@ export default function App() {
   const safetyRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (onboardingOpen) {
-      safetyRef.current?.scrollIntoView?.({ block: "start", behavior: "smooth" });
+      const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      safetyRef.current?.scrollIntoView?.({ block: "start", behavior: reducedMotion ? "auto" : "smooth" });
     }
   }, [onboardingOpen, safetyReopenTick]);
 
@@ -981,6 +982,7 @@ export default function App() {
             onOrphans={() => goNav("orphans")}
             onHistory={() => openHomeTool({ tool: "history" })}
             onPending={() => setPendingOpen(true)}
+            onIdle={() => openHomeTool({ tool: "idle" })}
           />}
           {nav === "startup" && (
             <ManageListPage tab="startup" onError={core.setError} />

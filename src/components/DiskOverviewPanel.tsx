@@ -317,6 +317,8 @@ export function DiskOverviewPanel({
   ];
   const migrateCount = rows.filter((r) => r.cls === "migrate_candidate").length;
   const actionableCount = deletableItems.length + migrateCount;
+  const brokenLinks = junction?.entries.filter(entry => !entry.reachable).length ?? 0;
+  const knownLinks = junction && !junction.omitted && !junction.degraded_roots.length;
   // Server order is size-only; the user needs the checkable rows first.
   rows.sort(
     (a, b) => cleanupRank(a) - cleanupRank(b) || cleanupSizeKb(b) - cleanupSizeKb(a),
@@ -411,6 +413,21 @@ export function DiskOverviewPanel({
             {L.retry}
           </button>
         </div>
+      )}
+
+      {!focused && (knownLinks || brokenLinks > 0 || actionableCount > 0) && (
+        <ul className="remova-disk-health" aria-label={L.diskOverviewTitle}>
+          {(knownLinks || brokenLinks > 0) && <li>
+            <strong data-action={brokenLinks > 0 || undefined}>
+              {brokenLinks > 0 ? L.diskHealthReview : L.diskHealthNormal}
+            </strong>
+            <span>{brokenLinks > 0 ? L.diskHealthBroken(brokenLinks) : L.diskHealthNoBroken}</span>
+          </li>}
+          {actionableCount > 0 && <li>
+            <strong data-action>{L.diskHealthAction}</strong>
+            <span>{L.diskHealthActions(deletableItems.length, migrateCount)}</span>
+          </li>}
+        </ul>
       )}
 
       {!focused && <div

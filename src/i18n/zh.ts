@@ -13,7 +13,7 @@ export const dict = {
     dryRunRunning: "正在检查清理计划…",
     cleanupPreviewStale: "勾选项已变化。请重新检查清理计划。",
     confirmCleanupCount: (n: number) => `确认清理 ${n} 项`,
-    holdToConfirmCleanupCount: (n: number) => `按住以确认清理 ${n} 项`,
+    holdToConfirmCleanupCount: (n: number) => `按住以确认 ${n} 个高风险项`,
     cancelCleanup: "取消清理",
     cleanupCancelTooLate: "删除已经开始，当前步骤无法取消。",
     cleanupCancelWaiting: "已受理取消，正在等待当前步骤结束。",
@@ -1264,8 +1264,8 @@ export const dict = {
     safetyVaultBanner: "已创建安全备份；出问题可在「工具箱 → 还原备份」恢复",
     confirmBackupBeforeCleanup: "清理前创建安全备份（可在「工具箱 → 还原备份」恢复）",
     cleanupBackupStatus: (checked: boolean) => checked
-      ? "本次将先创建安全备份；备份失败则中止清理。还原以有效会话及预览为准。"
-      : "本次不创建安全备份；无法通过安全仓还原本次清理。",
+      ? "备份失败会中止清理。备份只覆盖本次清理中成功备份的项目，保留 7 天。还原以有效会话及预览为准。"
+      : "本次清理将无法通过 Remova 的备份恢复。勾选后，备份只覆盖成功备份的项目，保留 7 天。",
     cleanupConfirmOptionalBackup: (n: number, official: boolean) =>
       `将清理 ${n} 项${official ? "并调用官方卸载器" : ""}。默认不创建备份；如需可在下方勾选「清理前创建安全备份」。确认？`,
     noBackupThisRun: "本次清理未创建备份：误删无法通过「还原备份」恢复（备份为可选项）",
@@ -1380,6 +1380,17 @@ export const dict = {
     moreSelectedNeedHint: "当前未选择软件 · 部分工具需要选择软件后使用",
     linkedNotScanned: "请选择「查看占用与关联」开始扫描。",
     deepUninstallExpect: "卸载后将扫描并分类残留，由你确认后再删除。",
+    uninstallChoices: "三种卸载方式会做什么",
+    officialUninstallEffect: "使用 Windows 或软件自带的卸载器，保留卸载后留下的项目供以后核对。",
+    deepUninstallEffect: "有官方卸载器时推荐使用。卸载完成后扫描残留，可核对项目和选择备份。",
+    forceCleanEffect: "直接核对软件的关联残留，不运行卸载器。勾选前先确认共享项和用户文件。",
+    radarLargestMeasured: (name: string) => `已测占用最大的目录 · ${name}`,
+    diskHealthActions: (caches: number, moves: number) => `${caches} 个缓存可清理，${moves} 个目录可核对迁移`,
+    diskHealthBroken: (count: number) => `${count} 个目录链接无法访问目标`,
+    diskHealthNoBroken: "已核对的目录链接均可访问目标。",
+    diskHealthNormal: "正常",
+    diskHealthReview: "注意",
+    diskHealthAction: "建议处理",
     historyDayUnknown: "更早",
     uninstallFlowDeep: "深度卸载",
     checkupTitle: "软件概况",

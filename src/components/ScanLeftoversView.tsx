@@ -246,6 +246,7 @@ export function ScanLeftoversView({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   useListViewportHeight(scrollRef);
   const [onlySelected, setOnlySelected] = useState(false);
+  const [collapsed, setCollapsed] = useState({ safe: false, keep: true });
   const isOrphan = scan.app_name === orphanLabel;
   const baseItems = scan.items;
   const bucketItems = useMemo(
@@ -264,22 +265,31 @@ export function ScanLeftoversView({
           ),
     [riskFilter, bucketItems],
   );
-  const displayItems = useMemo(() => onlySelected ? riskItems.filter(item => selectedPaths.has(cleanupItemKey(item))) : riskItems,
+  const matchingItems = useMemo(() => onlySelected ? riskItems.filter(item => selectedPaths.has(cleanupItemKey(item))) : riskItems,
     [onlySelected, riskItems, selectedPaths]);
+  const collapsedSafe = !onlySelected && collapsed.safe;
+  const collapsedKeep = !onlySelected && riskFilter !== "keep" && collapsed.keep;
+  const displayItems = useMemo(() => matchingItems.filter(item => {
+    const bucket = bucketItem(item);
+    return !(bucket === "safe" && collapsedSafe) && !(bucket === "keep" && collapsedKeep);
+  }), [matchingItems, collapsedSafe, collapsedKeep]);
   const displayGroups = useMemo(
     () => (isOrphan ? groupByOrigin(displayItems) : []),
     [isOrphan, displayItems],
   );
   const rows = useMemo(() => {
     type Bucket = ReturnType<typeof bucketItem>;
-    type Row = { bucket: Bucket; count: number } | { item: CleanupItem };
+    type Row = { bucket: Bucket; count: number; collapsed: boolean } | { item: CleanupItem };
     const buckets: Record<Bucket, CleanupItem[]> = { suggest: [], safe: [], keep: [] };
-    for (const item of displayItems) buckets[bucketItem(item)].push(item);
+    for (const item of matchingItems) buckets[bucketItem(item)].push(item);
     return (["suggest", "safe", "keep"] as const).flatMap((bucket): Row[] => {
       const items = buckets[bucket];
-      return items.length ? [{ bucket, count: items.length }, ...items.map(item => ({ item }))] : [];
+      if (!items.length) return [];
+      const hidden = bucket === "safe" ? collapsedSafe : bucket === "keep" && collapsedKeep;
+      const heading = { bucket, count: items.length, collapsed: hidden };
+      return hidden ? [heading] : [heading, ...items.map(item => ({ item }))];
     });
-  }, [displayItems]);
+  }, [matchingItems, collapsedSafe, collapsedKeep]);
   const { selectedCount, hiddenSelected, visibleSelected, allVisibleSelected } = useMemo(() => {
     const selected = scan.items.filter(item => selectedPaths.has(cleanupItemKey(item))).length;
     const visible = displayItems.filter(item => selectedPaths.has(cleanupItemKey(item))).length;
@@ -439,7 +449,7 @@ export function ScanLeftoversView({
           <span>{L.colConfidence}</span>
           <span style={{ display: "flex", justifyContent: "center" }}><Deco ch="ⓘ" /></span>
         </div>
-        {displayItems.length === 0 ? (
+        {rows.length === 0 ? (
           <div role="status" style={{ padding: 16, color: "var(--muted)", fontSize: 12 }}>
             {onlySelected ? L.selectedFilterEmpty : baseItems.length ? L.leftoverFilterEmpty : L.leftoversNone}
           </div>
@@ -477,11 +487,18 @@ export function ScanLeftoversView({
                     evidenceExpanded={evidence === cleanupItemKey(it)}
                     evidenceId={evidenceId}
                     onEvidence={showEvidence}
-                  /> : "bucket" in row && (
-                    <h3 className="software-leftover-group" data-risk={row.bucket}>
-                      {{ safe: L.bucketSafe, suggest: L.bucketSuggest, keep: L.bucketKeep }[row.bucket]} · {row.count}
-                    </h3>
-                  )}
+                  /> : "bucket" in row && (() => {
+                    const { bucket, collapsed: hidden, count } = row;
+                    const label = `${{ safe: L.bucketSafe, suggest: L.bucketSuggest, keep: L.bucketKeep }[bucket]} · ${count}`;
+                    const icon = <span aria-hidden="true">{bucket === "safe" ? "✓" : bucket === "suggest" ? "!" : "–"}</span>;
+                    const canCollapse = bucket !== "suggest" && !onlySelected && riskFilter !== "keep";
+                    return <h3 className="software-leftover-group" data-risk={bucket}>
+                      {canCollapse ? <button type="button" aria-expanded={!hidden}
+                        onClick={() => setCollapsed(value => ({ ...value, [bucket]: !value[bucket] }))}>
+                        {icon} {label} <span aria-hidden="true">{hidden ? "›" : "⌄"}</span>
+                      </button> : <span>{icon} {label}</span>}
+                    </h3>;
+                  })()}
                 </div>
               );
             })}

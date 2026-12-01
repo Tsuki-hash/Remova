@@ -182,14 +182,9 @@ export type LeftoverSummary = {
   byKind: { kind: string; count: number }[];
 };
 
-/** Safe = confirmed, low risk, not shared, not user data. Keep = high risk or shared.
- *
- * A medium-risk item is never "safe": it is preselected only when it carries no
- * shared/service/user-data marker, and it belongs in the review bucket so the
- * label cannot promise more than the item's own risk tier. */
+/** Only low-risk items with confirmed ownership are eligible for default selection. */
 export function bucketItem(it: CleanupItem): "safe" | "suggest" | "keep" {
-  if (defaultSelectable(it) && it.risk === "low") return "safe";
-  if (defaultSelectable(it)) return "suggest";
+  if (defaultSelectable(it)) return "safe";
   if (isKeepItem(it)) return "keep";
   return "suggest";
 }
@@ -259,7 +254,7 @@ export function isSuggestItem(it: CleanupItem): boolean {
 export function defaultSelectable(it: CleanupItem): boolean {
   return (
     it.confidence === "confirmed" &&
-    it.risk !== "high" &&
+    it.risk === "low" &&
     !it.shared &&
     !it.service_bound &&
     !it.user_data &&

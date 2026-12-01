@@ -232,6 +232,14 @@ export function AppDetailPanel({
         >
           {hasCmd ? L.deepUninstallExpect : L.detailNoUninstall}
         </div>
+        <details className="software-detail-choices">
+          <summary>{L.uninstallChoices}</summary>
+          <dl>
+            <dt>{L.detailUninstall}</dt><dd>{L.deepUninstallEffect}</dd>
+            <dt>{L.drawerOfficial}</dt><dd>{L.officialUninstallEffect}</dd>
+            <dt>{L.rowForceClean}</dt><dd>{L.forceCleanEffect}</dd>
+          </dl>
+        </details>
 
         <details className="software-detail-info">
         <summary className="software-detail-section">{L.basicInfo}</summary>

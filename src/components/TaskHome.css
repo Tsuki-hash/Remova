@@ -68,6 +68,7 @@
 }
 
 .remova-home-link:hover { background: var(--accent-soft); }
+.remova-home-idle { margin-top: 10px; }
 
 @media (max-width: 710px) {
   .remova-home-tasks { grid-template-columns: minmax(0, 1fr); }

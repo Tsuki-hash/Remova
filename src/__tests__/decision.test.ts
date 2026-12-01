@@ -367,6 +367,7 @@ it("a medium-risk item is never labelled safe", () => {
     user_library: false,
   };
   expect(bucketItem(medium)).toBe("suggest");
+  expect(defaultSelectable(medium)).toBe(false);
   const low = { ...medium, risk: "low" as const };
   expect(bucketItem(low)).toBe("safe");
 });

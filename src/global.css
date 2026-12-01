@@ -134,6 +134,10 @@
     border-bottom: 1px solid var(--border);
   }
   .remova-tool-heading h2 { margin: 0 auto 0 0; font-size: 18px; font-weight: 650; }
+  .remova-disk-health { display: grid; gap: 5px; margin: 0 0 10px; padding: 8px 10px; list-style: none; border-radius: 8px; background: var(--surface-2); }
+  .remova-disk-health li { display: flex; gap: 9px; align-items: baseline; }
+  .remova-disk-health strong { flex: 0 0 auto; color: var(--ok-ink); }
+  .remova-disk-health strong[data-action] { color: var(--warn-ink); }
   .remova-tool-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .remova-tool-selection { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 8px; }
   .remova-tool-selection > .remova-tool-actions { margin-inline-start: auto; }

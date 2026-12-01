@@ -122,6 +122,10 @@ export function SoftwareListTable({
     }
     return counts;
   }, [variantSource]);
+  const largestRegisteredSize = useMemo(
+    () => filtered.reduce((largest, app) => Math.max(largest, app.estimated_size_kb), 0),
+    [filtered],
+  );
 
   const renderRow = (a: InstalledApp, index: number) => {
     const key = appKey(a);
@@ -136,6 +140,7 @@ export function SoftwareListTable({
         checked={multi.has(key)}
         sizeText={a.estimated_size_kb > 0 ? formatSize(a.estimated_size_kb) : "—"}
         sizeKb={sizeOf(a)}
+        largestRegisteredSize={largestRegisteredSize}
         variantCount={variantCounts.get(a.name.trim().toLowerCase()) ?? 1}
         uninstalling={uninstallingKey === key}
         onSelect={selectApp}

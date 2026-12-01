@@ -33,7 +33,7 @@ import { useMoreTools } from "../hooks/useMoreTools";
 import { loadNav, saveLaunchPage, type LaunchPage } from "../lib/theme";
 
 export type MorePageHandle = { returnToRoot: () => void };
-export type ToolboxRequest = { tool: "diskoverview" | "history" | "restore" | "monitor" | "migrate"; migration?: { source: string; target: string } };
+export type ToolboxRequest = { tool: "diskoverview" | "history" | "restore" | "monitor" | "idle" | "migrate"; migration?: { source: string; target: string } };
 
 export function MorePage({
   ref,

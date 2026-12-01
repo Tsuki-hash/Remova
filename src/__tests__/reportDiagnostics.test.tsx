@@ -338,6 +338,31 @@ it.each(["zh", "en"] as const)("explains that unverified backup copies preserve 
     "Kept the original because its backup copy could not be verified.").closest("details")?.open).toBe(true);
 });
 
+it("shows review items first and keeps collapsed items out of select-visible", () => {
+  const L = t();
+  const safe = { path: "safe", kind: "dir", score: 80, confidence: "confirmed", risk: "low", reason: "", evidence: [] } as const;
+  const review = { ...safe, path: "review", risk: "medium" } as const;
+  const kept = { ...safe, path: "kept", risk: "high" } as const;
+  const items = [safe, kept, review].map(item => ({ ...item, evidence: [] }));
+  const onSelectVisible = vi.fn();
+  render(<ScanLeftoversView
+    scan={{ app_name: "fixture", items, degraded: [] }}
+    scanning={false} selectedPaths={new Set()} evidence={null} aiNotes={{}} orphanLabel=""
+    onTogglePath={() => {}} onEvidence={() => {}} onClearKindFilter={() => {}}
+    onSelectVisible={onSelectVisible}
+  />);
+  const headings = screen.getAllByRole("heading", { level: 3 });
+  expect(headings.map(heading => heading.getAttribute("data-risk"))).toEqual(["suggest", "safe", "keep"]);
+  const keep = screen.getByRole("button", { name: `${L.bucketKeep} · 1` });
+  expect(keep.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(screen.getByRole("button", { name: L.selectVisible }));
+  expect(onSelectVisible).toHaveBeenLastCalledWith([cleanupItemKey(safe), cleanupItemKey(review)], true);
+  fireEvent.click(keep);
+  expect(keep.getAttribute("aria-expanded")).toBe("true");
+  fireEvent.click(screen.getByRole("button", { name: L.selectVisible }));
+  expect(onSelectVisible).toHaveBeenLastCalledWith(items.map(cleanupItemKey), true);
+});
+
 it("offers a post-cleanup rescan button and honors the busy state", () => {
   const onRescan = vi.fn();
   const report: FullCleanupReport = { app_name: "sample", dry_run: false, backup_dir: "",
