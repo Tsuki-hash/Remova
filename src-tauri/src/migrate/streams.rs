@@ -6,9 +6,14 @@ use std::io;
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
 use std::path::Path;
-use windows::Win32::Foundation::HANDLE;
+use windows::Win32::Foundation::{
+    ERROR_HANDLE_EOF, ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER,
+    ERROR_MORE_DATA, ERROR_NOT_SUPPORTED, HANDLE,
+};
 use windows::Win32::Storage::FileSystem::{
-    BackupRead, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+    BackupRead, BackupWrite, FileBasicInfo, FileStreamInfo, GetFileInformationByHandleEx,
+    GetVolumeInformationByHandleW, SetFileInformationByHandle, FILE_BASIC_INFO,
+    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_STREAM_INFO,
 };
 
 pub(super) fn open(path: &Path) -> io::Result<File> {
@@ -99,4 +104,161 @@ pub(super) fn equal(left: File, right: File) -> io::Result<bool> {
             return Ok(true);
         }
     }
+}
+
+pub(super) fn sizes(file: &File, unit: u64) -> io::Result<(u64, u64)> {
+    let handle = HANDLE(file.as_raw_handle());
+    let allocated = |bytes: u64| bytes.div_ceil(unit).saturating_mul(unit);
+    // FILE_STREAM_INFO needs eight-byte alignment. Most files fit one buffer.
+    let mut buffer = vec![0u64; 128];
+    loop {
+        let result = unsafe {
+            GetFileInformationByHandleEx(
+                handle,
+                FileStreamInfo,
+                buffer.as_mut_ptr().cast(),
+                std::mem::size_of_val(buffer.as_slice()) as u32,
+            )
+        };
+        match result {
+            Ok(()) => break,
+            Err(error) if error.code() == ERROR_HANDLE_EOF.to_hresult() => return Ok((0, 0)),
+            Err(error)
+                if [ERROR_MORE_DATA, ERROR_INSUFFICIENT_BUFFER]
+                    .iter()
+                    .any(|code| error.code() == code.to_hresult())
+                    && buffer.len() < 8192 =>
+            {
+                buffer.resize(buffer.len() * 2, 0);
+            }
+            Err(error)
+                if [
+                    ERROR_INVALID_FUNCTION,
+                    ERROR_INVALID_PARAMETER,
+                    ERROR_NOT_SUPPORTED,
+                ]
+                .iter()
+                .any(|code| error.code() == code.to_hresult()) =>
+            {
+                let mut flags = 0;
+                unsafe {
+                    GetVolumeInformationByHandleW(handle, None, None, None, Some(&mut flags), None)
+                }
+                .map_err(io::Error::other)?;
+                const FILE_NAMED_STREAMS: u32 = 0x0004_0000;
+                if flags & FILE_NAMED_STREAMS != 0 {
+                    return Err(io::Error::other(error));
+                }
+                let size = file.metadata()?.len();
+                return Ok((size, allocated(size)));
+            }
+            Err(error) => return Err(io::Error::other(error)),
+        }
+    }
+
+    let mut logical = 0u64;
+    let mut allocation = 0u64;
+    let mut offset = 0usize;
+    loop {
+        let entry = unsafe { &*buffer.as_ptr().add(offset).cast::<FILE_STREAM_INFO>() };
+        let bytes = u64::try_from(entry.StreamSize).map_err(io::Error::other)?;
+        logical = logical.saturating_add(bytes);
+        allocation = allocation.saturating_add(allocated(bytes));
+        let next = entry.NextEntryOffset as usize;
+        if next == 0 {
+            return Ok((logical, allocation));
+        }
+        let header_words = std::mem::size_of::<FILE_STREAM_INFO>() / 8;
+        if !next.is_multiple_of(8)
+            || next / 8 < header_words
+            || offset + next / 8 + header_words > buffer.len()
+        {
+            return Err(io::Error::other("invalid file stream inventory"));
+        }
+        offset += next / 8;
+    }
+}
+
+struct BackupWriter<'a> {
+    file: &'a File,
+    context: *mut std::ffi::c_void,
+}
+
+impl Drop for BackupWriter<'_> {
+    fn drop(&mut self) {
+        if !self.context.is_null() {
+            let _ = unsafe {
+                BackupWrite(
+                    HANDLE(self.file.as_raw_handle()),
+                    &[],
+                    &mut 0,
+                    true,
+                    false,
+                    &mut self.context,
+                )
+            };
+        }
+    }
+}
+
+pub(super) fn copy(source: File, target: &File, cancelled: impl Fn(i64) -> bool) -> io::Result<()> {
+    let mut metadata = FILE_BASIC_INFO::default();
+    unsafe {
+        GetFileInformationByHandleEx(
+            HANDLE(source.as_raw_handle()),
+            FileBasicInfo,
+            std::ptr::from_mut(&mut metadata).cast(),
+            std::mem::size_of_val(&metadata) as u32,
+        )
+    }
+    .map_err(io::Error::other)?;
+    let mut reader = BackupReader::new(source);
+    let mut writer = BackupWriter {
+        file: target,
+        context: std::ptr::null_mut(),
+    };
+    let mut buffer = [0; 64 * 1024];
+    let mut transferred = 0i64;
+    loop {
+        if cancelled(transferred) {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "migrate:cancelled",
+            ));
+        }
+        let count = reader.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        let mut written = 0;
+        unsafe {
+            BackupWrite(
+                HANDLE(target.as_raw_handle()),
+                &buffer[..count],
+                &mut written,
+                false,
+                false,
+                &mut writer.context,
+            )
+        }
+        .map_err(io::Error::other)?;
+        if written as usize != count {
+            return Err(io::Error::new(
+                io::ErrorKind::WriteZero,
+                "incomplete backup stream write",
+            ));
+        }
+        transferred = transferred.saturating_add(i64::from(written));
+    }
+    drop(writer);
+    unsafe {
+        SetFileInformationByHandle(
+            HANDLE(target.as_raw_handle()),
+            FileBasicInfo,
+            std::ptr::from_ref(&metadata).cast(),
+            std::mem::size_of_val(&metadata) as u32,
+        )
+    }
+    .map_err(io::Error::other)?;
+    Ok(())
 }

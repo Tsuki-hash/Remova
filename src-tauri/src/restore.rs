@@ -8,7 +8,7 @@ use std::process::Command;
 #[cfg(windows)]
 mod payload;
 #[cfg(windows)]
-mod publish;
+pub(crate) mod publish;
 #[cfg(windows)]
 mod retry;
 

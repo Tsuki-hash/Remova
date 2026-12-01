@@ -173,10 +173,18 @@ fn relative_entry(
 }
 
 fn create_file(parent: &impl AsRawHandle, name: &OsStr) -> io::Result<File> {
+    create_temporary_file(parent, name, 0)
+}
+
+pub(crate) fn create_temporary_file(
+    parent: &impl AsRawHandle,
+    name: &OsStr,
+    extra_access: u32,
+) -> io::Result<File> {
     relative_entry(
         parent,
         name,
-        READ_ENTRY | FILE_WRITE_DATA.0 | DELETE.0,
+        READ_ENTRY | FILE_WRITE_DATA.0 | DELETE.0 | extra_access,
         FILE_SHARE_NONE,
         FILE_CREATE,
         NTCREATEFILE_CREATE_OPTIONS(FILE_NON_DIRECTORY_FILE.0 | FILE_DELETE_ON_CLOSE.0),
@@ -194,7 +202,7 @@ fn open_directory(parent: &impl AsRawHandle, name: &OsStr) -> io::Result<File> {
     )
 }
 
-fn commit_file(file: &File, name: &OsStr) -> io::Result<()> {
+pub(crate) fn commit_file(file: &File, name: &OsStr) -> io::Result<()> {
     let name = relative_name(name)?;
     let name_bytes = std::mem::size_of_val(name.as_slice());
     let bytes = std::mem::size_of::<FILE_RENAME_INFORMATION>() + name_bytes;
@@ -268,7 +276,7 @@ fn disposition_result(status: NTSTATUS) -> io::Result<()> {
     nt_result(status)
 }
 
-fn keep_published_entry(file: &File) -> io::Result<()> {
+pub(crate) fn keep_published_entry(file: &File) -> io::Result<()> {
     #[cfg(test)]
     if TEST_FILE_SUPPORT_FAILURE.get() == Some(FileSupportFailure::DispositionUnsupported) {
         return disposition_result(STATUS_INVALID_INFO_CLASS);

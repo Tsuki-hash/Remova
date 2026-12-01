@@ -48,6 +48,10 @@ fn receipt_filename(key: &str) -> String {
     format!("{}.json", crate::path_seal::map_digest(key.as_bytes()))
 }
 
+fn identity_filename((volume, file): (u32, u64)) -> String {
+    receipt_filename(&format!("directory:{volume}:{file}"))
+}
+
 fn comparison_key(path: &str) -> String {
     lower(Path::new(path)).replace('/', "\\")
 }
@@ -87,12 +91,14 @@ fn pending_at(root: &Path) -> io::Result<PendingMigrations> {
         {
             continue;
         }
-        let saved = fsutil::read_local_scan_text(&entry.path())
-            .ok()
-            .and_then(|text| serde_json::from_str::<Receipt>(&text).ok());
-        let Some(saved) =
-            saved.filter(|saved| name == std::ffi::OsStr::new(&receipt_filename(&saved.target)))
-        else {
+        let Ok(saved) = Receipt::read(&entry.path()) else {
+            result.incomplete = true;
+            continue;
+        };
+        if seen.contains(&saved.target_id) {
+            continue;
+        }
+        let Some(saved) = Receipt::authoritative(Path::new(&saved.target), saved.target_id) else {
             result.incomplete = true;
             continue;
         };
@@ -109,9 +115,7 @@ fn pending_at(root: &Path) -> io::Result<PendingMigrations> {
             result.incomplete = true;
             continue;
         }
-        if !seen.insert((saved.source_id, saved.target_id)) {
-            continue;
-        }
+        seen.insert(saved.target_id);
         let state = state_of(Path::new(&source), Path::new(&target));
         if !matches!(
             state,
@@ -157,41 +161,82 @@ fn pending_receipts_include_verified_copy_and_flag_unreadable_entries() {
 }
 
 impl Receipt {
-    fn find(target: &Path, matches: impl Fn(&Self) -> bool) -> Option<Self> {
+    fn read(path: &Path) -> io::Result<Self> {
+        let saved: Self = serde_json::from_str(&fsutil::read_local_scan_text(path)?)?;
+        if path.file_name().is_some_and(|name| {
+            name == std::ffi::OsStr::new(&identity_filename(saved.target_id))
+                || name == std::ffi::OsStr::new(&receipt_filename(&saved.target))
+        }) {
+            Ok(saved)
+        } else {
+            Err(io::Error::other(
+                "migration receipt does not match its name",
+            ))
+        }
+    }
+
+    fn authoritative(target: &Path, target_id: (u32, u64)) -> Option<Self> {
         let root = receipt_root(target).ok()?;
-        let canonical = receipt_filename(&comparison_key(&target.to_string_lossy()));
-        let read = |path: &Path| {
-            let saved: Self =
-                serde_json::from_str(&fsutil::read_local_scan_text(path).ok()?).ok()?;
-            if path.file_name()? != std::ffi::OsStr::new(&receipt_filename(&saved.target)) {
-                return None;
-            }
-            matches(&saved).then_some(saved)
-        };
-        let requested = receipt_filename(&target.to_string_lossy());
-        if let Some(saved) = read(&root.join(&requested)).or_else(|| read(&root.join(&canonical))) {
-            return Some(saved);
+        let key = comparison_key(&target.to_string_lossy());
+        let matches_target =
+            |saved: &Self| saved.target_id == target_id && comparison_key(&saved.target) == key;
+        match Self::read(&root.join(identity_filename(target_id))) {
+            Ok(saved) => return matches_target(&saved).then_some(saved),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(_) => return None,
         }
 
-        // Older versions hashed the spelling supplied by the caller, including
-        // any forward slashes. Discover that key without guessing its spelling.
+        // Legacy receipts were keyed by spelling. Resolve aliases before
+        // applying phase filters so an old copy cannot shadow cleanup.
         let _pins = fsutil::pin_local_scan_path(&root).ok()?;
-        std::fs::read_dir(root)
+        let mut best: Option<Self> = None;
+        let mut ambiguous = false;
+        for entry in std::fs::read_dir(root)
             .ok()?
             .take(4096)
             .filter_map(Result::ok)
-            .find_map(|entry| {
-                let name = entry.file_name();
-                let (digest, extension) = name.to_str()?.rsplit_once('.')?;
-                if name == std::ffi::OsStr::new(&canonical)
-                    || extension != "json"
-                    || digest.len() != 64
-                    || !digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            if entry.path().extension() != Some(std::ffi::OsStr::new("json")) {
+                continue;
+            }
+            let Ok(saved) = Self::read(&entry.path()) else {
+                continue;
+            };
+            if !matches_target(&saved) {
+                continue;
+            }
+            let phase = |receipt: &Self| {
+                (
+                    receipt.cleanup_pending,
+                    receipt.transition.is_some(),
+                    receipt.complete,
+                )
+            };
+            if let Some(previous) = &best {
+                if previous.source_id != saved.source_id
+                    || comparison_key(&previous.source) != comparison_key(&saved.source)
+                    || (phase(previous) == phase(&saved) && previous.transition != saved.transition)
                 {
-                    return None;
+                    ambiguous = true;
                 }
-                read(&entry.path())
-            })
+                if phase(previous) > phase(&saved)
+                    || (phase(previous) == phase(&saved) && previous.target <= saved.target)
+                {
+                    continue;
+                }
+            }
+            best = Some(saved);
+        }
+        if ambiguous {
+            None
+        } else {
+            best
+        }
+    }
+
+    fn find(target: &Path, matches: impl Fn(&Self) -> bool) -> Option<Self> {
+        let saved = Self::authoritative(target, fsutil::local_directory_id(target).ok()?)?;
+        matches(&saved).then_some(saved)
     }
 
     pub(super) fn new(source: &Path, target: &Path) -> io::Result<Self> {
@@ -342,7 +387,7 @@ impl Receipt {
     pub(super) fn save(&self, target: &Path) -> io::Result<()> {
         let root = receipt_root(target)?;
         let _pins = fsutil::create_dirs_pinned(&root)?;
-        let path = root.join(receipt_filename(&self.target));
+        let path = root.join(identity_filename(self.target_id));
         fsutil::write_bytes_atomic(&path, &serde_json::to_vec(self)?)
     }
 }

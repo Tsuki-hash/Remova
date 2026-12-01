@@ -526,6 +526,13 @@ fn check_destructive(source: &Path, target: &Path, backup: &Path) -> Vec<String>
 
 /// Bounded file count of the source tree (reparse children not followed).
 fn count_source_files(root: &Path) -> Result<u64, &'static str> {
+    walk_source(root, |_, _| Ok(()))
+}
+
+fn walk_source(
+    root: &Path,
+    mut visit: impl FnMut(&Path, bool) -> Result<(), &'static str>,
+) -> Result<u64, &'static str> {
     let mut stack = vec![(root.to_path_buf(), 0)];
     let mut count: u64 = 0;
     while let Some((dir, depth)) = stack.pop() {
@@ -542,12 +549,73 @@ fn count_source_files(root: &Path) -> Result<u64, &'static str> {
                 return Err("source_too_many_files");
             }
             let p = e.path();
-            if !is_reparse(&p) && e.file_type().map_err(|_| "source_unreadable")?.is_dir() {
+            let kind = e.file_type().map_err(|_| "source_unreadable")?;
+            if is_reparse(&p) {
+                continue;
+            }
+            visit(&p, kind.is_dir())?;
+            if kind.is_dir() {
                 stack.push((p, child_depth));
             }
         }
     }
     Ok(count)
+}
+
+fn copy_space(source: &Path, target: &Path, resume: bool) -> Result<(u64, u64, u64), &'static str> {
+    #[cfg(windows)]
+    let unit = crate::fsutil::local_allocation_unit(target).ok_or("target_space_unknown")?;
+    #[cfg(not(windows))]
+    let unit = 1024u64;
+    let mut logical = 0u64;
+    let mut required = 0u64;
+    let count = walk_source(source, |path, directory| {
+        if copy_cancelled() {
+            return Err(CANCELLED);
+        }
+        let relative = path.strip_prefix(source).map_err(|_| "source_unreadable")?;
+        let missing = !resume
+            || match std::fs::symlink_metadata(target.join(relative)) {
+                Ok(_) => false, // The existing target is verified independently before any writes.
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+                Err(_) => return Err("target_space_unknown"),
+            };
+        let (size, allocation) = if directory {
+            (0, unit)
+        } else {
+            let _pins =
+                crate::fsutil::pin_local_scan_path(path).map_err(|_| "source_unreadable")?;
+            #[cfg(windows)]
+            {
+                let file = streams::open(path).map_err(|_| "source_unreadable")?;
+                streams::sizes(&file, unit).map_err(|_| "source_unreadable")?
+            }
+            #[cfg(not(windows))]
+            {
+                let size = std::fs::metadata(path)
+                    .map_err(|_| "source_unreadable")?
+                    .len();
+                (size, size.div_ceil(unit).saturating_mul(unit))
+            }
+        };
+        logical = logical.saturating_add(size);
+        if missing {
+            required = required.saturating_add(allocation.max(unit));
+        }
+        Ok(())
+    })?;
+    Ok((logical.div_ceil(1024), required.div_ceil(1024), count))
+}
+
+fn check_copy_space(required_kb: u64, free_kb: Option<i64>) -> Result<(), &'static str> {
+    let free = free_kb
+        .and_then(|value| u64::try_from(value).ok())
+        .ok_or("target_space_unknown")?;
+    if required_kb > free {
+        Err("target_not_enough_space")
+    } else {
+        Ok(())
+    }
 }
 
 /// True when any regular file in the tree reports more than one link.
@@ -624,39 +692,34 @@ fn plan_with_free(
     } else {
         None
     };
-    let (source_kb, source_kb_capped, file_count) = if ok {
-        let (kb, capped) = crate::dirsize::walk_size_kb_capped(source);
-        (kb, capped, count_source_files(source).unwrap_or(0))
+    let (source_kb, file_count) = if ok {
+        match copy_space(source, target, resuming) {
+            Ok((size, required, count)) => {
+                if let Err(reason) = check_copy_space(required, free) {
+                    rejections.push(reason.into());
+                }
+                (i64::try_from(size).unwrap_or(i64::MAX), count)
+            }
+            Err(reason) => {
+                rejections.push(reason.into());
+                (0, 0)
+            }
+        }
     } else {
-        (0, false, 0)
+        (0, 0)
     };
-    let mut plan = MigrationPlan {
+    let plan = MigrationPlan {
         source: source.to_string_lossy().into_owned(),
         target: target.to_string_lossy().into_owned(),
-        ok,
+        ok: rejections.is_empty(),
         rejections,
         source_kb,
-        source_kb_capped,
+        source_kb_capped: false,
         file_count,
         target_free_kb: free.unwrap_or(0),
         free_space_known: free.is_some(),
         root_permissions_pending,
     };
-    if ok {
-        match free {
-            // No capacity answer is not a pass: the plan refuses instead of
-            // letting a copy walk into a full disk.
-            None => {
-                plan.rejections.push("target_space_unknown".into());
-                plan.ok = false;
-            }
-            Some(f) if !resuming && f >= 0 && plan.source_kb > f => {
-                plan.rejections.push("target_not_enough_space".into());
-                plan.ok = false;
-            }
-            _ => {}
-        }
-    }
     ledger(
         &plan.source,
         &plan.target,
@@ -689,95 +752,72 @@ struct CopyState {
     capped: bool,
 }
 
-/// Use Windows' copy routine to preserve file attributes and streams while
-/// accepting cancellation. The temporary file is published without replace.
+/// Publish only complete files, with the same access protection as the source.
 #[cfg(windows)]
-fn copy_new_file(source: &Path, destination: &Path, target_root: &Path) -> Result<(), String> {
+fn copy_new_file(
+    source: &Path,
+    destination: &Path,
+    parent: &crate::fsutil::DirPin,
+) -> Result<(), String> {
     use std::sync::atomic::Ordering;
     let flag = copy_operation::flag();
-    copy_new_file_cancellable(source, destination, target_root, &|_| {
+    copy_new_file_cancellable(source, destination, parent, &|_| {
         flag.as_ref()
             .is_some_and(|flag| flag.load(Ordering::Acquire))
     })
 }
 
 #[cfg(windows)]
-fn copy_new_file_cancellable<C: Fn(i64) -> bool + Sync>(
+fn copy_new_file_cancellable(
     source: &Path,
     destination: &Path,
-    target_root: &Path,
-    cancelled: &C,
+    parent: &crate::fsutil::DirPin,
+    cancelled: &impl Fn(i64) -> bool,
 ) -> Result<(), String> {
-    use windows::core::PCWSTR;
-    use windows::Win32::Foundation::HANDLE;
+    use crate::restore::publish;
+    use std::os::windows::fs::MetadataExt;
     use windows::Win32::Storage::FileSystem::{
-        CopyFileExW, MoveFileExW, LPPROGRESS_ROUTINE_CALLBACK_REASON, MOVE_FILE_FLAGS,
+        FILE_ATTRIBUTE_ENCRYPTED, FILE_WRITE_ATTRIBUTES, FILE_WRITE_EA, READ_CONTROL,
     };
 
-    unsafe extern "system" fn progress<C: Fn(i64) -> bool>(
-        _: i64,
-        transferred: i64,
-        _: i64,
-        _: i64,
-        _: u32,
-        _: LPPROGRESS_ROUTINE_CALLBACK_REASON,
-        _: HANDLE,
-        _: HANDLE,
-        context: *const std::ffi::c_void,
-    ) -> u32 {
-        // CopyFileEx invokes the callback before it returns, while the
-        // borrowed cancellation check is still alive.
-        let cancelled = unsafe { &*context.cast::<C>() };
-        u32::from(cancelled(transferred)) // PROGRESS_CONTINUE or PROGRESS_CANCEL
-    }
-
-    let _source_pins = crate::fsutil::pin_local_scan_path(source).map_err(|err| err.to_string())?;
-    // A process exit before publication must not leave an extra entry inside
-    // the target tree, where it would prevent a verified copy from resuming.
-    let temp = crate::fsutil::atomic_tmp_path(target_root);
-    let wide_source = crate::fsutil::wide_path_for_security(source);
-    let wide_temp = crate::fsutil::wide_path_for_security(&temp);
-    let wide_destination = crate::fsutil::wide_path_for_security(destination);
-    let copy = unsafe {
-        CopyFileExW(
-            PCWSTR(wide_source.as_ptr()),
-            PCWSTR(wide_temp.as_ptr()),
-            Some(progress::<C>),
-            Some(std::ptr::from_ref(cancelled).cast()),
-            None,
-            1, // COPY_FILE_FAIL_IF_EXISTS
-        )
-    };
-    if let Err(err) = copy {
-        if !matches!(err.code().0 as u32, 0x80070050 | 0x800700B7) {
-            let _ = std::fs::remove_file(&temp);
+    let result = (|| -> std::io::Result<()> {
+        let _source_pins = crate::fsutil::pin_local_scan_path(source)?;
+        let source = streams::open(source)?;
+        let temporary = crate::fsutil::atomic_tmp_path(destination);
+        let file = publish::create_temporary_file(
+            parent,
+            temporary.file_name().unwrap(),
+            FILE_WRITE_ATTRIBUTES.0 | FILE_WRITE_EA.0 | READ_CONTROL.0,
+        )?;
+        // The exclusive handle deletes the staged file on cancellation or
+        // process exit. Check inherited security before feeding it any data.
+        if !security::objects_equal(&source, &file)? {
+            return Err(std::io::Error::other("migrate:file_permissions_differ"));
         }
-        return Err(if err.code().0 as u32 == 0x800704D3 || copy_cancelled() {
-            "migrate:cancelled".into()
-        } else {
-            err.to_string()
-        });
-    }
-    let moved = if copy_cancelled() {
-        Err("migrate:cancelled".into())
-    } else {
-        unsafe {
-            MoveFileExW(
-                PCWSTR(wide_temp.as_ptr()),
-                PCWSTR(wide_destination.as_ptr()),
-                MOVE_FILE_FLAGS(0),
-            )
+        let encrypted = |object: &std::fs::File| {
+            object
+                .metadata()
+                .map(|info| info.file_attributes() & FILE_ATTRIBUTE_ENCRYPTED.0)
+        };
+        if encrypted(&source)? != encrypted(&file)? {
+            return Err(std::io::Error::other("migrate:file_encryption_differs"));
         }
-        .map_err(|err| err.to_string())
-    };
-    if moved.is_err() {
-        let _ = std::fs::remove_file(&temp);
-    }
-    moved
+        streams::copy(source, &file, cancelled)?;
+        if copy_cancelled() {
+            return Err(std::io::Error::other(CANCELLED));
+        }
+        publish::commit_file(&file, destination.file_name().unwrap())?;
+        publish::keep_published_entry(&file)
+    })();
+    result.map_err(|error| error.to_string())
 }
 
 #[cfg(not(windows))]
-fn copy_new_file(_source: &Path, _destination: &Path, _target_root: &Path) -> Result<(), String> {
+fn copy_new_file(
+    _source: &Path,
+    _destination: &Path,
+    _parent: &crate::fsutil::DirPin,
+) -> Result<(), String> {
     Err("directory migration requires Windows".into())
 }
 
@@ -788,7 +828,6 @@ fn copy_tree(
     rel: &str,
     depth: usize,
     state: &mut CopyState,
-    target_root: &Path,
 ) -> Result<(), String> {
     if copy_cancelled() {
         return Err("migrate:cancelled".into());
@@ -803,7 +842,8 @@ fn copy_tree(
         ));
     }
     let _source = crate::fsutil::pin_target_readonly(from).map_err(|err| err.to_string())?;
-    let _target = crate::fsutil::create_dirs_pinned(to).map_err(|err| err.to_string())?;
+    let _target_dirs = crate::fsutil::create_dirs_pinned(to).map_err(|err| err.to_string())?;
+    let target_pin = crate::fsutil::pin_target_readonly(to).map_err(|err| err.to_string())?;
     #[cfg(windows)]
     {
         let source = streams::open(from).map_err(|err| err.to_string())?;
@@ -843,14 +883,7 @@ fn copy_tree(
         let child_to = to.join(entry.file_name());
         let is_dir = entry.file_type().map_err(|err| err.to_string())?.is_dir();
         if is_dir {
-            copy_tree(
-                &child_from,
-                &child_to,
-                &child_rel,
-                child_depth,
-                state,
-                target_root,
-            )?;
+            copy_tree(&child_from, &child_to, &child_rel, child_depth, state)?;
         } else {
             state.files += 1;
             match std::fs::symlink_metadata(&child_to) {
@@ -861,7 +894,7 @@ fn copy_tree(
                         && files_equal(&child_from, &child_to)? => {}
                 Ok(_) => return Err(format!("migrate:copy_conflict: {child_rel}")),
                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                    copy_new_file(&child_from, &child_to, target_root).map_err(|err| {
+                    copy_new_file(&child_from, &child_to, &target_pin).map_err(|err| {
                         if err == "migrate:cancelled" {
                             err
                         } else {
@@ -952,13 +985,14 @@ fn tree_diff(a: &Path, b: &Path) -> Result<Vec<String>, String> {
 /// destructive; re-runnable; cancellable; admitted server-side like every
 /// other phase — an IPC caller cannot aim the copier at arbitrary paths.
 fn copy_phase(source: &str, target: &str) -> Result<MigrationCopyReport, String> {
-    copy_phase_before_pin(source, target, || {})
+    copy_phase_before_pin(source, target, || {}, free_kb_for_target)
 }
 
 fn copy_phase_before_pin(
     source: &str,
     target: &str,
     before_pin: impl FnOnce(),
+    free_space: impl FnOnce(&Path) -> Option<i64>,
 ) -> Result<MigrationCopyReport, String> {
     let source = PathBuf::from(source.trim());
     let target = PathBuf::from(target.trim());
@@ -978,8 +1012,11 @@ fn copy_phase_before_pin(
         std::fs::create_dir(&target).map_err(|err| err.to_string())?;
     }
     before_pin();
-    let _source_pin = crate::fsutil::pin_target_readonly(&source).map_err(|err| err.to_string())?;
-    let _target_pin = crate::fsutil::pin_target_readonly(&target).map_err(|err| err.to_string())?;
+    let _source_pins =
+        crate::fsutil::pin_local_scan_path(&source).map_err(|err| err.to_string())?;
+    let _target_pins =
+        crate::fsutil::pin_local_scan_path(&target).map_err(|err| err.to_string())?;
+    let resuming = receipt.is_some();
     let mut receipt = match receipt {
         Some(_) => receipt::Receipt::load(&source, &target).ok_or("migrate:copy_required")?,
         None => {
@@ -990,14 +1027,17 @@ fn copy_phase_before_pin(
             {
                 return Err("admission refused: target_not_empty".into());
             }
-            let receipt = receipt::Receipt::new(&source, &target).map_err(|err| err.to_string())?;
-            receipt.save(&target).map_err(|err| err.to_string())?;
-            receipt
+            receipt::Receipt::new(&source, &target).map_err(|err| err.to_string())?
         }
     };
     verify_existing_target(&source, &target)?;
+    let (source_kb, required, _) = copy_space(&source, &target, resuming)?;
+    check_copy_space(required, free_space(&target))?;
+    if !resuming {
+        receipt.save(&target).map_err(|err| err.to_string())?;
+    }
     let mut state = CopyState::default();
-    copy_tree(&source, &target, "", 0, &mut state, &target)?;
+    copy_tree(&source, &target, "", 0, &mut state)?;
     if state.capped {
         return Err(format!(
             "copy stopped at the file cap ({}); rerun to continue",
@@ -1025,7 +1065,7 @@ fn copy_phase_before_pin(
     );
     Ok(MigrationCopyReport {
         files: state.files,
-        source_kb: crate::dirsize::walk_size_kb_capped(&source).0,
+        source_kb: i64::try_from(source_kb).unwrap_or(i64::MAX),
         files_capped: state.capped,
         reparse_skipped: state.reparse,
     })
@@ -1143,7 +1183,7 @@ pub fn cutover(source: &str, target: &str) -> MigrationCutoverReport {
 
 #[cfg(windows)]
 fn cutover_with(source: &str, target: &str, after_rename: impl FnOnce()) -> MigrationCutoverReport {
-    cutover_with_junction(source, target, after_rename, make_junction)
+    cutover_with_junction(source, target, after_rename, make_junction, || {})
 }
 
 #[cfg(windows)]
@@ -1152,6 +1192,7 @@ fn cutover_with_junction(
     target: &str,
     after_rename: impl FnOnce(),
     create_junction: impl FnOnce(&Path, &Path) -> Result<(), String>,
+    before_top_up_pin: impl FnOnce(),
 ) -> MigrationCutoverReport {
     let _guard = crate::executor::CLEANUP_LOCK
         .lock()
@@ -1188,32 +1229,46 @@ fn cutover_with_junction(
             error: Some(format!("admission refused: {}", rejections.join(","))),
         };
     }
-    // Top up files written between Copy and now (WAL, logs).
-    let mut state = CopyState::default();
-    if let Err(e) = verify_existing_target(&source_path, &target_path)
-        .and_then(|()| copy_tree(&source_path, &target_path, "", 0, &mut state, &target_path))
-    {
-        return MigrationCutoverReport {
-            ok: false,
-            junction: source.into(),
-            backup: String::new(),
-            rolled_back: false,
-            error: Some(e),
-        };
-    }
-    let verified = junction::Target::open(&target_path).and_then(|target| {
+    before_top_up_pin();
+    let verified = (|| -> std::io::Result<_> {
+        let mut source_pins = crate::fsutil::pin_local_scan_path(&source_path)?;
+        let source_id = source_pins
+            .last()
+            .ok_or_else(|| std::io::Error::other("missing source root"))?
+            .file_identity()?;
+        let target = junction::Target::open(&target_path)?;
         if !receipt::Receipt::load(&source_path, target.path())
             .is_some_and(|receipt| receipt.complete)
         {
             return Err(std::io::Error::other("migrate:copy_required"));
         }
+        // Top up new files only after both recorded directory objects are held.
+        verify_existing_target(&source_path, target.path()).map_err(std::io::Error::other)?;
+        let (_, required, _) =
+            copy_space(&source_path, target.path(), true).map_err(std::io::Error::other)?;
+        check_copy_space(required, free_kb_for_target(target.path()))
+            .map_err(std::io::Error::other)?;
+        copy_tree(
+            &source_path,
+            target.path(),
+            "",
+            0,
+            &mut CopyState::default(),
+        )
+        .map_err(std::io::Error::other)?;
+        // Exchange just the source root pin for a rename-capable snapshot.
+        // Keep its parents and the target pinned throughout the exchange.
+        drop(source_pins.pop());
         let snapshot = crate::fsutil::PinnedLocalDeleteTree::with_rename_security(
             &source_path,
             COPY_FILE_CAP + 1,
         )?;
+        if snapshot.root_pin().file_identity()? != source_id {
+            return Err(std::io::Error::other("migrate:copy_required"));
+        }
         let pins = target.verify_copy(&snapshot, true)?;
         Ok((target, pins, snapshot))
-    });
+    })();
     let (held_target, _target_contents, mut snapshot) = match verified {
         Ok(verified) => verified,
         Err(e) => {
@@ -1789,9 +1844,15 @@ mod tests {
         let key = lower(&target);
         let receipts = fixture.join("receipts");
         let filename = |key: &str| format!("{}.json", crate::path_seal::map_digest(key.as_bytes()));
-        let current = receipts.join(filename(to));
+        let current = std::fs::read_dir(&receipts)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
         let mut receipt: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&current).unwrap()).unwrap();
+        std::fs::remove_file(current).unwrap();
         let legacy_key = format!("{}//", key.replace('\\', "/"));
         receipt["target"] = serde_json::Value::String(legacy_key.clone());
         let legacy = receipts.join(filename(&legacy_key));
@@ -1799,7 +1860,11 @@ mod tests {
         let valid = receipt.clone();
         receipt["target"] = serde_json::Value::String(key);
         receipt["target_id"] = serde_json::json!([0, 0]);
-        std::fs::write(&current, serde_json::to_vec(&receipt).unwrap()).unwrap();
+        std::fs::write(
+            receipts.join(filename(to)),
+            serde_json::to_vec(&receipt).unwrap(),
+        )
+        .unwrap();
 
         assert_eq!(state_of(&source, &target), MigrationState::Copied);
         receipt["target"] = serde_json::Value::String(legacy_key);
@@ -1810,8 +1875,11 @@ mod tests {
         assert_eq!(std::fs::read(target.join("data")).unwrap(), b"fixture");
 
         std::fs::write(&legacy, serde_json::to_vec(&valid).unwrap()).unwrap();
-        copy_phase(from, to).unwrap();
-        std::fs::write(&legacy, serde_json::to_vec(&receipt).unwrap()).unwrap();
+        let alias = to.to_lowercase().replace('\\', "/");
+        copy_phase(from, &alias).unwrap();
+        let mut stale = valid;
+        stale["complete"] = serde_json::Value::Bool(false);
+        std::fs::write(&legacy, serde_json::to_vec(&stale).unwrap()).unwrap();
         assert_eq!(state_of(&source, &target), MigrationState::Copied);
         assert!(cutover(from, to).ok);
         assert!(rollback(from, to).ok);
@@ -1904,7 +1972,7 @@ mod tests {
         // A cancel is armed when no run registered a generation; register this
         // fixture's run so the copy proceeds to the target check.
         let mut state = CopyState::default();
-        let err = copy_tree(&source, &target, "", 0, &mut state, &target).unwrap_err();
+        let err = copy_tree(&source, &target, "", 0, &mut state).unwrap_err();
         assert!(
             err.contains("target reparse point refused"),
             "must refuse the linked target subtree: {err}"
@@ -2562,6 +2630,28 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn migration_stages_within_the_protected_destination_directory() {
+        let tmp = crate::test_support::TempDir::new("migration_protected_staging");
+        let src = tmp.subdir("source");
+        let parent = tmp.subdir("parent");
+        let tgt = tmp.subdir("parent/target");
+        for path in [&src, &tgt] {
+            let result = std::process::Command::new(crate::regops::sys_tool("icacls.exe"))
+                .arg(path)
+                .arg("/inheritance:d")
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{result:?}");
+        }
+        grant_guest_read(&parent);
+        std::fs::write(src.join("fixture"), b"fixture").unwrap();
+        copy_phase(src.to_str().unwrap(), tgt.to_str().unwrap()).unwrap();
+        assert!(files_equal(&src.join("fixture"), &tgt.join("fixture")).unwrap());
+        assert_eq!(std::fs::read_dir(&parent).unwrap().count(), 2); // target and synthetic receipt root
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn migration_applies_the_snapshot_depth_limit_before_cutover() {
         let tmp = crate::test_support::TempDir::new("migration_depth_limit");
         let source = tmp.subdir("source");
@@ -2822,6 +2912,7 @@ mod tests {
                     }
                     Err("injected junction failure".into())
                 },
+                || {},
             );
             assert!(!result.ok);
             assert_eq!(result.rolled_back, !obstruct_restore);
@@ -2966,12 +3057,16 @@ mod tests {
             .unwrap()
             .save(&target)
             .unwrap();
-        let error =
-            copy_phase_before_pin(&source.to_string_lossy(), &target.to_string_lossy(), || {
+        let error = copy_phase_before_pin(
+            &source.to_string_lossy(),
+            &target.to_string_lossy(),
+            || {
                 std::fs::rename(&target, temp.path().join("previous")).unwrap();
                 std::fs::create_dir(&target).unwrap();
-            })
-            .unwrap_err();
+            },
+            |_| panic!("capacity lookup requires both verified directories"),
+        )
+        .unwrap_err();
         assert_eq!(error, "migrate:copy_required");
         assert!(std::fs::read_dir(&target).unwrap().next().is_none());
         assert!(source.join("a.txt").is_file());
@@ -3011,6 +3106,42 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn cutover_refuses_directory_identity_changes_before_top_up() {
+        for replace_source in [false, true] {
+            let tmp = crate::test_support::TempDir::new("migr-top-up-identity");
+            let src = seed_source(tmp.path());
+            let tgt = tmp.join("target");
+            let source = src.to_str().unwrap();
+            let target = tgt.to_str().unwrap();
+            copy_phase(source, target).unwrap();
+            std::fs::write(src.join("new.txt"), b"fixture").unwrap();
+            let replaced = if replace_source { &src } else { &tgt };
+            let previous = tmp.join("previous");
+
+            let report = cutover_with_junction(
+                source,
+                target,
+                || unreachable!(),
+                make_junction,
+                || {
+                    std::fs::rename(replaced, &previous).unwrap();
+                    std::fs::create_dir(replaced).unwrap();
+                },
+            );
+            assert!(!report.ok);
+            assert!(report.error.unwrap().contains("migrate:copy_required"));
+            assert!(std::fs::read_dir(replaced).unwrap().next().is_none());
+            assert!(!tgt.join("new.txt").exists());
+            let original_source = if replace_source { &previous } else { &src };
+            assert_eq!(
+                std::fs::read(original_source.join("new.txt")).unwrap(),
+                b"fixture"
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn cutover_tops_up_new_files_but_preserves_conflicting_target_bytes() {
         let tmp = crate::test_support::TempDir::new("migr-top-up");
         let src = seed_source(tmp.path());
@@ -3038,7 +3169,8 @@ mod tests {
         let target = tmp.path().join("target.bin");
         std::fs::write(&source, vec![42; 4 * 1024 * 1024]).unwrap();
         let saw_bytes = std::sync::atomic::AtomicBool::new(false);
-        let result = copy_new_file_cancellable(&source, &target, &target, &|bytes| {
+        let parent = crate::fsutil::pin_target_readonly(tmp.path()).unwrap();
+        let result = copy_new_file_cancellable(&source, &target, &parent, &|bytes| {
             if bytes > 0 {
                 saw_bytes.store(true, Ordering::SeqCst);
                 true
@@ -3050,6 +3182,67 @@ mod tests {
         assert_eq!(result.unwrap_err(), "migrate:cancelled");
         assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
         assert!(!target.exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn migration_copy_preserves_named_streams_and_readonly_metadata() {
+        let tmp = crate::test_support::TempDir::new("migr-copy-streams");
+        let src = seed_source(tmp.path());
+        let tgt = tmp.join("target");
+        let original = src.join("a.txt");
+        let stream = |root: &Path| format!("{}:fixture", root.join("a.txt").display());
+        std::fs::write(stream(&src), b"named content").unwrap();
+        let mut permissions = std::fs::metadata(&original).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&original, permissions).unwrap();
+
+        copy_phase(src.to_str().unwrap(), tgt.to_str().unwrap()).unwrap();
+        assert_eq!(std::fs::read(stream(&tgt)).unwrap(), b"named content");
+        assert!(std::fs::metadata(tgt.join("a.txt"))
+            .unwrap()
+            .permissions()
+            .readonly());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn migration_copy_child_releases_the_temporary_file_on_process_exit() {
+        const ENV: &str = "REMOVA_TEST_MIGRATION_COPY_EXIT";
+        if let Some(path) = std::env::var_os(ENV) {
+            let root = PathBuf::from(path);
+            let parent = crate::fsutil::pin_target_readonly(&root).unwrap();
+            copy_new_file_cancellable(
+                &root.join("source"),
+                &root.join("target"),
+                &parent,
+                &|bytes| {
+                    if bytes > 0 {
+                        std::process::exit(61);
+                    }
+                    false
+                },
+            )
+            .unwrap();
+            unreachable!("the child exits during the copy");
+        }
+        let tmp = crate::test_support::TempDir::new("migr-copy-exit");
+        let source = tmp.join("source");
+        let target = tmp.join("target");
+        std::fs::write(&source, vec![42; 512 * 1024]).unwrap();
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "migrate::tests::migration_copy_child_releases_the_temporary_file_on_process_exit",
+            ])
+            .env(ENV, tmp.path())
+            .output()
+            .unwrap();
+        assert_eq!(child.status.code(), Some(61), "{child:?}");
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
+        let parent = crate::fsutil::pin_target_readonly(tmp.path()).unwrap();
+        copy_new_file_cancellable(&source, &target, &parent, &|_| false).unwrap();
+        assert!(files_equal(&source, &target).unwrap());
     }
 
     #[cfg(windows)]
@@ -3167,6 +3360,39 @@ mod tests {
             );
             assert!(planned.free_space_known);
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn copy_space_covers_deep_streams_and_only_missing_files_on_resume() {
+        let tmp = crate::test_support::TempDir::new("migr-deep-space");
+        let src = seed_source(tmp.path());
+        let tgt = tmp.subdir("target");
+        let deep = (0..9).fold(src.clone(), |path, _| path.join("deep"));
+        std::fs::create_dir_all(&deep).unwrap();
+        let file = deep.join("data.bin");
+        std::fs::write(&file, b"fixture").unwrap();
+        let stream = format!("{}:fixture", file.display());
+        std::fs::write(&stream, vec![0; 32 * 1024]).unwrap();
+        let tight = plan_with_free(&src, &tgt, || Some(1));
+        assert!(tight
+            .rejections
+            .iter()
+            .any(|reason| reason == "target_not_enough_space"));
+        assert!(tight.source_kb >= 32 && !tight.source_kb_capped);
+
+        let source = src.to_str().unwrap();
+        let target = tgt.to_str().unwrap();
+        let refusal = copy_phase_before_pin(source, target, || {}, |_| Some(1)).unwrap_err();
+        assert_eq!(refusal, "target_not_enough_space");
+        assert!(std::fs::read_dir(&tgt).unwrap().next().is_none());
+        copy_phase(source, target).unwrap();
+        std::fs::write(src.join("added"), b"fixture").unwrap();
+        let cluster_kb = crate::fsutil::local_allocation_unit(&tgt)
+            .unwrap()
+            .div_ceil(1024) as i64;
+        copy_phase_before_pin(source, target, || {}, |_| Some(cluster_kb)).unwrap();
+        assert_eq!(std::fs::read(tgt.join("added")).unwrap(), b"fixture");
     }
 
     /// The copy runs the same server-side admission: an IPC caller cannot aim
