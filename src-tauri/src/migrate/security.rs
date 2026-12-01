@@ -4,8 +4,8 @@ use std::os::windows::io::AsRawHandle;
 use windows::Win32::Foundation::{LocalFree, HANDLE, HLOCAL};
 use windows::Win32::Security::Authorization::{GetSecurityInfo, SE_FILE_OBJECT};
 use windows::Win32::Security::{
-    AclSizeInformation, EqualSid, GetAclInformation, GetLengthSid, GetSecurityDescriptorControl,
-    ACL, ACL_SIZE_INFORMATION, DACL_SECURITY_INFORMATION, LABEL_SECURITY_INFORMATION,
+    AclSizeInformation, GetAclInformation, GetLengthSid, GetSecurityDescriptorControl, ACL,
+    ACL_SIZE_INFORMATION, DACL_SECURITY_INFORMATION, LABEL_SECURITY_INFORMATION,
     OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SE_DACL_AUTO_INHERITED,
     SE_DACL_AUTO_INHERIT_REQ, SE_DACL_PRESENT, SE_DACL_PROTECTED,
 };
@@ -26,27 +26,22 @@ impl Drop for DirectorySecurity {
 }
 
 impl DirectorySecurity {
-    fn read(file: &File, include_label: bool) -> io::Result<Self> {
+    fn read(file: &File) -> io::Result<Self> {
         let mut result = Self {
             descriptor: PSECURITY_DESCRIPTOR::default(),
             owner: PSID::default(),
             dacl: std::ptr::null_mut(),
             label: std::ptr::null_mut(),
         };
-        let label = if include_label {
-            LABEL_SECURITY_INFORMATION
-        } else {
-            windows::Win32::Security::OBJECT_SECURITY_INFORMATION(0)
-        };
         unsafe {
             GetSecurityInfo(
                 HANDLE(file.as_raw_handle()),
                 SE_FILE_OBJECT,
-                OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION | label,
+                OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION,
                 Some(&mut result.owner),
                 None,
                 Some(&mut result.dacl),
-                include_label.then_some(&mut result.label),
+                Some(&mut result.label),
                 Some(&mut result.descriptor),
             )
         }
@@ -95,19 +90,15 @@ impl DirectorySecurity {
     }
 }
 
-pub(super) fn directories_equal(source: &File, target: &File) -> io::Result<bool> {
-    let source = DirectorySecurity::read(source, false)?;
-    let target = DirectorySecurity::read(target, false)?;
-    Ok(unsafe { EqualSid(source.owner, target.owner) }.is_ok()
-        && source.inheritance()? == target.inheritance()?
-        && source.aces(source.dacl)? == target.aces(target.dacl)?)
+pub(super) fn objects_equal(source: &File, target: &File) -> io::Result<bool> {
+    Ok(object_security(source)? == object_security(target)?)
 }
 
 type StoredAcl = Option<(u8, Vec<u8>)>;
 pub(crate) type ObjectSecurity = (u16, Vec<u8>, StoredAcl, StoredAcl);
 
 pub(crate) fn object_security(file: &File) -> io::Result<ObjectSecurity> {
-    let security = DirectorySecurity::read(file, true)?;
+    let security = DirectorySecurity::read(file)?;
     if security.owner.0.is_null() {
         return Err(io::Error::other("file owner is unavailable"));
     }

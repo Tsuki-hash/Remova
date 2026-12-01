@@ -257,6 +257,7 @@ export type MigrationRollbackReport = {
 export type MigrationState =
   | "absent"
   | "idle"
+  | "copy_pending"
   | "copied"
   | "cutover"
   | "finished"
@@ -427,6 +428,7 @@ export type FullCleanupReport = {
   /** MSI 1641 / global reboot gate: deletion postponed until restart. */
   reboot_pending?: boolean;
   reboot_gate_persisted?: boolean;
+  review_record_failed?: boolean;
   restore_point_ok: boolean;
   restore_point_msg: string;
   history_save_failed?: boolean;
@@ -443,6 +445,7 @@ export type OfficialUninstallResult = {
   reboot_initiated?: boolean;
   /** False when the 1641 gate could not be persisted across a relaunch. */
   reboot_gate_persisted?: boolean;
+  review_record_failed?: boolean;
 };
 
 export type AiConfigView = {

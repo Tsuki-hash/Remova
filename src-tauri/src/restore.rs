@@ -1172,11 +1172,7 @@ fn list_session_info_at(root: &Path) -> Result<Vec<SessionInfo>, String> {
             let name = p.file_name()?.to_string_lossy().to_string();
             let status = session_status(p);
             let created_at = name.split('_').next().unwrap_or("").to_string();
-            let expires_at_unix = created_at
-                .parse::<u64>()
-                .ok()
-                .filter(|ts| *ts > 0)
-                .and_then(|ts| ts.checked_add(crate::constants::BACKUP_RETENTION_DAYS * 24 * 3600));
+            let expires_at_unix = session_expiry(p, &name, crate::constants::BACKUP_RETENTION_DAYS);
             Some(SessionInfo {
                 name: name.clone(),
                 folder: p.to_string_lossy().into_owned(),
@@ -1190,6 +1186,28 @@ fn list_session_info_at(root: &Path) -> Result<Vec<SessionInfo>, String> {
         .collect())
 }
 
+fn session_expiry(path: &Path, name: &str, days: u64) -> Option<u64> {
+    if !is_session_name(name) {
+        return None;
+    }
+    let created = name
+        .split('_')
+        .next()?
+        .parse::<u64>()
+        .ok()
+        .filter(|ts| *ts > 0);
+    let created = created.or_else(|| {
+        fs::symlink_metadata(path)
+            .ok()?
+            .modified()
+            .ok()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .map(|elapsed| elapsed.as_secs())
+    })?;
+    created.checked_add(days.checked_mul(24 * 3600)?)
+}
+
 /// Delete backup sessions older than `days` (Safety Vault retention). Returns removed count.
 pub fn prune_old_sessions(days: u64) -> usize {
     prune_old_sessions_at(days, None)
@@ -1197,18 +1215,12 @@ pub fn prune_old_sessions(days: u64) -> usize {
 
 /// Same as [`prune_old_sessions`] with optional fixed `now` (unix secs) for tests.
 pub fn prune_old_sessions_at(days: u64, now_override: Option<u64>) -> usize {
-    // A restore holds CLEANUP_LOCK for its whole write phase; pruning must not
-    // delete the session's files underneath it.
-    let _guard = crate::executor::CLEANUP_LOCK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
     let now = now_override.unwrap_or_else(|| {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0)
     });
-    let cutoff = now.saturating_sub(days.saturating_mul(24 * 3600));
     let mut removed = 0usize;
     let Ok(sessions) = list_sessions() else {
         return 0;
@@ -1218,19 +1230,17 @@ pub fn prune_old_sessions_at(days: u64, now_override: Option<u64>) -> usize {
             .file_name()
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_default();
-        let ts: u64 = name.split('_').next().unwrap_or("").parse().unwrap_or(0);
-        let expired = if ts > 0 {
-            ts < cutoff
-        } else {
-            // fallback: directory mtime
-            p.metadata()
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_secs() < cutoff)
-                .unwrap_or(false)
-        };
-        if expired && is_session_name(&name) && remove_confirmed_session(&p, None).is_ok() {
+        if !session_expiry(&p, &name, days).is_some_and(|expiry| expiry < now) {
+            continue;
+        }
+        // Recheck eligibility under the same write lock as restore and backup.
+        // A foreground write can take the lock between expired sessions.
+        let _guard = crate::executor::CLEANUP_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if session_expiry(&p, &name, days).is_some_and(|expiry| expiry < now)
+            && remove_confirmed_session(&p, None).is_ok()
+        {
             removed += 1;
         }
     }
@@ -1536,6 +1546,27 @@ mod tests {
         // `prune_old_sessions_at` reads `list_sessions()` = `list_sessions_at(
         // backup_root())`, i.e. the same unfiltered list.
         assert_eq!(super::list_sessions_at(&root).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn backup_listing_reports_the_same_expiry_used_for_legacy_retention() {
+        let temp = crate::test_support::TempDir::new("legacy_backup_expiry");
+        let legacy = temp.subdir("20250101-120000_legacy");
+        let days = crate::constants::BACKUP_RETENTION_DAYS;
+        let modified = fs::symlink_metadata(&legacy)
+            .unwrap()
+            .modified()
+            .unwrap()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let expiry = modified + days * 24 * 3600;
+        assert_eq!(
+            session_expiry(&legacy, "20250101-120000_legacy", days),
+            Some(expiry)
+        );
+        let records = list_session_info_at(temp.path()).unwrap();
+        assert_eq!(records[0].expires_at_unix, Some(expiry));
     }
 
     #[test]

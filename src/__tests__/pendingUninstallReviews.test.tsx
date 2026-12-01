@@ -4,14 +4,37 @@ import { afterEach, expect, it, vi } from "vitest";
 import { PendingUninstallReviews } from "../components/PendingUninstallReviews";
 import { t } from "../i18n";
 import { api } from "../lib/api";
+import { requestConfirmEx } from "../lib/confirm";
+
+vi.mock("../lib/confirm", () => ({ requestConfirmEx: vi.fn() }));
 
 vi.mock("../lib/api", () => ({ api: {
   pendingUninstallReviews: vi.fn(),
   checkPendingUninstallReview: vi.fn(),
   dismissPendingUninstallReview: vi.fn(),
+  resetCorruptUninstallReviews: vi.fn(),
 } }));
 
 afterEach(() => { cleanup(); vi.resetAllMocks(); });
+
+it("only offers recovery for a damaged store and requires confirmation", async () => {
+  const L = t();
+  vi.mocked(api.pendingUninstallReviews).mockRejectedValue("pending_review:corrupt");
+  vi.mocked(requestConfirmEx)
+    .mockResolvedValueOnce({ ok: false, checked: false })
+    .mockResolvedValueOnce({ ok: true, checked: false });
+  vi.mocked(api.resetCorruptUninstallReviews).mockImplementation(async () => {
+    vi.mocked(api.pendingUninstallReviews).mockResolvedValue([]);
+    return true;
+  });
+  render(<PendingUninstallReviews busy={false} onGoOrphans={vi.fn()} showEmpty />);
+  fireEvent.click(await screen.findByRole("button", { name: L.pendingReviewReset }));
+  await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: L.pendingReviewReset }).disabled).toBe(false));
+  expect(api.resetCorruptUninstallReviews).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: L.pendingReviewReset }));
+  expect(await screen.findByText(L.pendingNoUninstallReview)).toBeTruthy();
+  expect(api.resetCorruptUninstallReviews).toHaveBeenCalledWith(true);
+});
 
 it("rechecks a saved reminder and removes it only when the user dismisses it", async () => {
   const L = t();

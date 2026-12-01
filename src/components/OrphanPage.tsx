@@ -72,10 +72,7 @@ export function OrphanPage({
     return `${L.orphanSelectedMeta(plan.count, kb)}${unknown}`;
   }, [items, selected, L]);
 
-  const scan = async (quiet = false) => {
-    if (busy) return;
-    const round = nextScanRound();
-    setBusy(true);
+  const clearScan = () => {
     setItems(null);
     setSelected(new Set());
     setCleanupAllowed(false);
@@ -83,7 +80,23 @@ export function OrphanPage({
     setLastScanCount(null);
     setOmitted(0);
     setCompleteness({ status: "unknown", roots_scanned: 0, failed_roots: ["not_scanned"] });
- // One channel for the whole run — no sticky pile-up.
+  };
+
+  const changeScope = (enabled: boolean) => {
+    invalidateScanRound();
+    clearScan();
+    setExtended(enabled);
+    roundsRef.current = [];
+    setConvergenceRounds(0);
+    setConverged(null);
+  };
+
+  const scan = async (quiet = false) => {
+    if (busy) return;
+    const round = nextScanRound();
+    setBusy(true);
+    clearScan();
+    // One channel for the whole run — no sticky pile-up.
     if (!quiet) toast.info(L.orphanScanProgress, { channel: ORPHAN_CHANNEL });
     try {
       const raw = await runReadOnly(
@@ -235,7 +248,7 @@ export function OrphanPage({
             )}
           </div>
           <label className="remova-orphan-scope">
-            <input type="checkbox" checked={extended} disabled={busy} onChange={(e) => { setExtended(e.target.checked); roundsRef.current = []; setConvergenceRounds(0); setConverged(null); }} />
+            <input type="checkbox" checked={extended} disabled={busy} onChange={(e) => changeScope(e.target.checked)} />
             {L.orphanExtendedScope}
           </label>
           <button

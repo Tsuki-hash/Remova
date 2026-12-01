@@ -1,23 +1,23 @@
 //! Directory size walk for apps missing registry EstimatedSize.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+#[cfg(test)]
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 
-static CANCELLED: AtomicBool = AtomicBool::new(false);
-/// Monotonic estimate-batch id: begin/cancel bump it so in-flight walks from older batches become stale.
+// Even generations accept estimate requests. Marking a generation odd stops
+// queued and running estimates until the next batch starts.
 static BATCH: AtomicU64 = AtomicU64::new(0);
 
-/// Request cancellation of in-flight / queued size walks (legacy global flag).
 pub fn request_cancel() {
-    CANCELLED.store(true, Ordering::SeqCst);
-    BATCH.fetch_add(1, Ordering::SeqCst);
+    BATCH.fetch_or(1, Ordering::SeqCst);
 }
 
-/// Clear cancel flag before starting a new estimate batch/job.
-pub fn clear_cancel() {
-    CANCELLED.store(false, Ordering::SeqCst);
-    BATCH.fetch_add(1, Ordering::SeqCst);
+pub fn begin_batch() {
+    let _ = BATCH.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |gen| {
+        Some((gen & !1).wrapping_add(2))
+    });
 }
 
 pub fn current_batch() -> u64 {
@@ -25,7 +25,7 @@ pub fn current_batch() -> u64 {
 }
 
 pub fn batch_stale(gen: u64) -> bool {
-    BATCH.load(Ordering::SeqCst) != gen
+    gen & 1 != 0 || current_batch() != gen
 }
 
 /// Limits for scan-time leftover size attachment (never block analyze).
@@ -34,26 +34,36 @@ const MAX_WALK_DEPTH: u32 = 8;
 
 /// Sum file sizes under `root` in KB (ceil). Returns 0 if missing, cancelled, or empty.
 pub fn walk_size_kb(root: &Path) -> i64 {
-    walk_size_kb_with(root, &CANCELLED)
+    walk_size_kb_capped(root).0
 }
 
 /// Like [`walk_size_kb`] but also reports an incomplete walk (budget or IO errors).
-/// Honors the global cancel flag and the calling scan's cancellation.
+/// Honors the calling scan's cancellation.
 pub fn walk_size_kb_capped(root: &Path) -> (i64, bool) {
-    let _slot = acquire_walk_slot();
-    walk_size_kb_with_capped(root, &CANCELLED)
+    walk_size_with_stop(root, || false)
 }
 
-/// Sum file sizes under `root` in KB (ceil). Returns 0 if missing, cancelled, or empty.
-/// Second element is `true` for budget or IO truncation: size is then a lower bound.
-pub fn walk_size_kb_with_capped(root: &Path, cancelled: &AtomicBool) -> (i64, bool) {
-    let _slot = acquire_walk_slot();
+pub fn walk_estimate(root: &Path, generation: u64) -> (i64, bool) {
+    walk_size_with_stop(root, || batch_stale(generation))
+}
+
+/// Second element is `true` for budget, cancellation or IO truncation.
+fn walk_size_with_stop(root: &Path, cancelled: impl Fn() -> bool) -> (i64, bool) {
+    let _slot = acquire_walk_slot_classified(!crate::scan_task::has_task(), &cancelled);
+    if cancelled() || crate::scan_task::cancelled() {
+        return (0, true);
+    }
     match root.try_exists() {
         Ok(false) => return (0, false),
         Err(_) => return (0, true),
         Ok(true) => {}
     }
-    let (bytes, capped) = walk_size_bytes_with(root, cancelled);
+    let (bytes, capped) = walk_size_bytes_with_reader(
+        root,
+        &cancelled,
+        &|path: &Path| std::fs::read_dir(path),
+        &std::fs::DirEntry::metadata,
+    );
     if bytes == 0 {
         (0, capped)
     } else {
@@ -61,7 +71,13 @@ pub fn walk_size_kb_with_capped(root: &Path, cancelled: &AtomicBool) -> (i64, bo
     }
 }
 
-pub fn walk_size_kb_with(root: &Path, cancelled: &AtomicBool) -> i64 {
+#[cfg(test)]
+fn walk_size_kb_with_capped(root: &Path, cancelled: &AtomicBool) -> (i64, bool) {
+    walk_size_with_stop(root, || cancelled.load(Ordering::SeqCst))
+}
+
+#[cfg(test)]
+fn walk_size_kb_with(root: &Path, cancelled: &AtomicBool) -> i64 {
     walk_size_kb_with_capped(root, cancelled).0
 }
 
@@ -609,18 +625,9 @@ fn floor_walk(total: u64) -> WalkSize {
 }
 
 /// Bounded walk returning (bytes, incomplete). Budget or IO errors make bytes a floor.
-fn walk_size_bytes_with(root: &Path, cancelled: &AtomicBool) -> (u64, bool) {
-    walk_size_bytes_with_reader(
-        root,
-        cancelled,
-        &|p: &Path| std::fs::read_dir(p),
-        &std::fs::DirEntry::metadata,
-    )
-}
-
 fn walk_size_bytes_with_reader<F, I>(
     root: &Path,
-    cancelled: &AtomicBool,
+    cancelled: &impl Fn() -> bool,
     read: &F,
     metadata: &impl Fn(&std::fs::DirEntry) -> std::io::Result<std::fs::Metadata>,
 ) -> (u64, bool)
@@ -642,7 +649,7 @@ where
         }
         // The caller's own flag (an estimate batch must not zero idle sizes) plus
         // the scan task: a cancelled scan must not keep walking either.
-        if cancelled.load(Ordering::SeqCst) || crate::scan_task::cancelled() {
+        if cancelled() || crate::scan_task::cancelled() {
             return (0, false);
         }
         let Ok(entries) = read(&dir) else {
@@ -654,7 +661,7 @@ where
                 capped = true;
                 continue;
             };
-            if cancelled.load(Ordering::SeqCst) || crate::scan_task::cancelled() {
+            if cancelled() || crate::scan_task::cancelled() {
                 return (0, false);
             }
             entries_seen += 1;
@@ -680,7 +687,7 @@ where
                 }
             } else if meta.is_file() {
                 total = total.saturating_add(meta.len());
-                if entries_seen.is_multiple_of(512) && cancelled.load(Ordering::SeqCst) {
+                if entries_seen.is_multiple_of(512) && cancelled() {
                     return (0, false);
                 }
             }
@@ -736,7 +743,12 @@ mod tests {
             };
             fs::write(&file, b"payload").unwrap();
             assert_eq!(
-                walk_size_bytes_with_reader(&root, &cancel, &reader, &metadata),
+                walk_size_bytes_with_reader(
+                    &root,
+                    &|| cancel.load(Ordering::SeqCst),
+                    &reader,
+                    &metadata
+                ),
                 (0, true)
             );
             fs::write(&file, b"payload").unwrap();
@@ -877,6 +889,21 @@ mod tests {
             .unwrap();
         assert_eq!(walk_size_kb_limited(&f), Some(3));
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn estimate_cancellation_leaves_other_size_walks_available() {
+        let tmp = crate::test_support::TempDir::new("size_batch");
+        std::fs::write(tmp.path().join("payload"), [1; 2048]).unwrap();
+        begin_batch();
+        let previous = current_batch();
+        request_cancel();
+        assert_eq!(walk_estimate(tmp.path(), previous), (0, true));
+        assert_eq!(walk_estimate(tmp.path(), current_batch()), (0, true));
+        assert_eq!(walk_size_kb_capped(tmp.path()), (2, false));
+        begin_batch();
+        assert_eq!(walk_estimate(tmp.path(), previous), (0, true));
+        assert_eq!(walk_estimate(tmp.path(), current_batch()), (2, false));
     }
 
     #[test]

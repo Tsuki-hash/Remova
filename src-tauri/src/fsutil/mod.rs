@@ -661,13 +661,40 @@ impl Iterator for LocalScanDir {
     fn next(&mut self) -> Option<Self::Item> {
         self.entries.next()
     }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.entries.size_hint()
+    }
 }
 pub fn read_local_scan_dir(path: &Path) -> std::io::Result<LocalScanDir> {
+    read_local_scan_dir_bounded(path, None).map(|(entries, _)| entries)
+}
+
+pub(crate) fn read_local_scan_dir_capped(
+    path: &Path,
+    limit: usize,
+) -> std::io::Result<(LocalScanDir, bool)> {
+    read_local_scan_dir_bounded(path, Some(limit))
+}
+
+fn read_local_scan_dir_bounded(
+    path: &Path,
+    limit: Option<usize>,
+) -> std::io::Result<(LocalScanDir, bool)> {
     let pins = pin_local_scan_path(path)?;
     let parent = pins
         .last()
         .ok_or_else(|| std::io::Error::other("empty handle chain"))?;
-    let entries = relative_names(parent)?
+    let (names, capped) = match limit {
+        Some(limit) => relative_entries_with_limit(
+            parent,
+            limit,
+            true,
+            crate::scan_task::cancelled,
+            |name, _| name,
+        )?,
+        None => (relative_names(parent)?, false),
+    };
+    let entries = names
         .into_iter()
         .map(|name| {
             let pin = open_relative(parent, &name, 0x81, true)?;
@@ -680,10 +707,13 @@ pub fn read_local_scan_dir(path: &Path) -> std::io::Result<LocalScanDir> {
         })
         .collect::<Vec<_>>()
         .into_iter();
-    Ok(LocalScanDir {
-        entries,
-        _pins: pins,
-    })
+    Ok((
+        LocalScanDir {
+            entries,
+            _pins: pins,
+        },
+        capped,
+    ))
 }
 
 /// Missing is only conclusive with held ordinary parents. An inaccessible or
@@ -706,23 +736,35 @@ pub fn local_scan_exists(path: &Path) -> std::io::Result<bool> {
 
 /// Bounded CLI size estimate. Each descendant is pinned before any IO; unlike
 /// a generic size walker this cannot enter a junction swapped in mid-scan.
+#[cfg(test)]
 pub fn local_scan_size(root: &Path) -> (i64, bool) {
-    if crate::scan_task::cancelled() {
+    local_scan_size_with_budget(root, &mut 4999)
+}
+
+pub(crate) fn local_scan_size_with_budget(root: &Path, remaining: &mut usize) -> (i64, bool) {
+    if *remaining == 0 || crate::scan_task::cancelled() {
         return (0, true);
     }
     let Ok(pins) = pin_local_scan_path(root) else {
         return (0, true);
     };
-    pins.last().map_or((0, true), pinned_scan_size)
+    let Some(root) = pins.last() else {
+        return (0, true);
+    };
+    let allowance = (*remaining).min(4999);
+    let mut left = allowance;
+    let result = pinned_scan_size_with_budget(root, &mut left, crate::scan_task::cancelled);
+    *remaining -= allowance - left;
+    result
 }
 
 pub(crate) fn pinned_scan_size(root: &DirPin) -> (i64, bool) {
-    pinned_scan_size_with_budget(root, 4999, crate::scan_task::cancelled)
+    pinned_scan_size_with_budget(root, &mut 4999, crate::scan_task::cancelled)
 }
 
 fn pinned_scan_size_with_budget(
     root: &DirPin,
-    mut remaining: usize,
+    remaining: &mut usize,
     stop: impl Fn() -> bool,
 ) -> (i64, bool) {
     fn walk_pin(
@@ -767,7 +809,7 @@ fn pinned_scan_size_with_budget(
         capped
     }
     let mut bytes = 0;
-    let capped = walk_pin(root, 0, &mut remaining, &mut bytes, &stop);
+    let capped = walk_pin(root, 0, remaining, &mut bytes, &stop);
     let kb = if capped {
         bytes / 1024
     } else {
@@ -786,10 +828,22 @@ fn pinned_size_preserves_prefix_and_shares_budget() {
     }
     let pins = pin_local_scan_path(tmp.path()).unwrap();
     let root = pins.last().unwrap();
-    assert_eq!(pinned_scan_size_with_budget(root, 3, || false), (2, true));
-    assert_eq!(pinned_scan_size_with_budget(root, 4, || false), (3, false));
-    assert_eq!(pinned_scan_size_with_budget(root, 5, || false), (3, false));
-    assert_eq!(pinned_scan_size_with_budget(root, 5, || true), (0, true));
+    assert_eq!(
+        pinned_scan_size_with_budget(root, &mut 3, || false),
+        (2, true)
+    );
+    assert_eq!(
+        pinned_scan_size_with_budget(root, &mut 4, || false),
+        (3, false)
+    );
+    assert_eq!(
+        pinned_scan_size_with_budget(root, &mut 5, || false),
+        (3, false)
+    );
+    assert_eq!(
+        pinned_scan_size_with_budget(root, &mut 5, || true),
+        (0, true)
+    );
 }
 
 #[cfg(all(test, windows))]
@@ -1874,6 +1928,15 @@ impl PinnedLocalDeleteTree {
 
     #[cfg(windows)]
     pub(crate) fn content_fingerprint(&self, byte_limit: u64) -> Result<String, String> {
+        self.content_fingerprint_and_size(byte_limit)
+            .map(|(digest, _)| digest)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn content_fingerprint_and_size(
+        &self,
+        byte_limit: u64,
+    ) -> Result<(String, u64), String> {
         use std::os::windows::fs::MetadataExt;
         use std::os::windows::io::FromRawHandle;
         use windows::Win32::Storage::FileSystem::{
@@ -1938,7 +2001,8 @@ impl PinnedLocalDeleteTree {
             );
         }
         let encoded = serde_json::to_vec(&entries).map_err(|e| e.to_string())?;
-        crate::path_seal::publication_reader_digest(encoded.as_slice())
+        let digest = crate::path_seal::publication_reader_digest(encoded.as_slice())?;
+        Ok((digest, bytes))
     }
 
     #[cfg(windows)]
@@ -1985,6 +2049,24 @@ impl PinnedLocalDeleteTree {
             .find(|(p, dir, _)| p == path && !dir)
             .ok_or_else(|| std::io::Error::other("file not in held snapshot"))?;
         read_pin_text(pin)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn read_file_prefix(&self, path: &Path, limit: usize) -> std::io::Result<Vec<u8>> {
+        use std::io::{Read, Seek};
+        use std::os::windows::io::FromRawHandle;
+
+        if !self.contains_file(path) || path != self.path {
+            return Err(std::io::Error::other("expected a pinned root file"));
+        }
+        let borrowed = std::mem::ManuallyDrop::new(unsafe {
+            std::fs::File::from_raw_handle(self.root_pin().handle.0)
+        });
+        let mut file = borrowed.try_clone()?;
+        file.rewind()?;
+        let mut bytes = Vec::new();
+        file.take(limit as u64).read_to_end(&mut bytes)?;
+        Ok(bytes)
     }
 
     /// Verify the counterpart of each held object. The returned read pins
@@ -2622,6 +2704,19 @@ pub fn path_key(p: &Path) -> Option<String> {
     } else {
         Some(key)
     }
+}
+
+/// Bytes currently available to the calling user on this path's volume.
+#[cfg(windows)]
+pub(crate) fn available_space_bytes(path: &Path) -> Option<u64> {
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+
+    let wide = to_wide(path.to_str()?);
+    let mut free = 0;
+    unsafe { GetDiskFreeSpaceExW(PCWSTR(wide.as_ptr()), Some(&mut free), None, None) }
+        .ok()
+        .map(|_| free)
 }
 
 /// Shared `to_wide` for Windows APIs.

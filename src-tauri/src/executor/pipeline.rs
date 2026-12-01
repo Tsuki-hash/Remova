@@ -69,6 +69,7 @@ fn aborted_report(
         aborted: true,
         reboot_pending,
         reboot_gate_persisted: true,
+        review_record_failed: false,
         uninstall_review: None,
         restore_point_ok,
         restore_point_msg,
@@ -738,6 +739,7 @@ fn ignore_read_abort(
         aborted: true,
         reboot_pending: false,
         reboot_gate_persisted: true,
+        review_record_failed: false,
         uninstall_review: None,
         restore_point_ok: false,
         restore_point_msg: String::new(),
@@ -843,6 +845,7 @@ fn run_full_cleanup_with_preflight(
             aborted: false,
             reboot_pending: false,
             reboot_gate_persisted: true,
+            review_record_failed: false,
             uninstall_review: None,
             restore_point_ok: false,
             restore_point_msg: String::new(),
@@ -938,6 +941,7 @@ fn run_full_cleanup_with_preflight(
     let mut uninstall_message = "skipped".into();
     let mut uninstall_had_command = false;
     let mut reboot_gate_persisted = true;
+    let mut review_record_failed = false;
     let mut uninstall_review = opts.uninstall_review;
     if !opts.skip_official_uninstall {
         let official = run_official_uninstall_locked(app, crate::sysops::is_elevated_for_gate());
@@ -945,6 +949,7 @@ fn run_full_cleanup_with_preflight(
         uninstall_message = official.message.clone();
         uninstall_had_command = official.had_command;
         reboot_gate_persisted = official.reboot_gate_persisted;
+        review_record_failed = official.review_record_failed;
         uninstall_review = official.uninstall_review;
         // MSI 1641 means the uninstaller initiated a reboot. Postpone further
         // cleanup until restart so a shutdown cannot interrupt deletion.
@@ -967,6 +972,7 @@ fn run_full_cleanup_with_preflight(
                 errors,
             );
             report.reboot_gate_persisted = official.reboot_gate_persisted;
+            report.review_record_failed = review_record_failed;
             return report;
         }
     }
@@ -1172,6 +1178,7 @@ fn run_full_cleanup_with_preflight(
         aborted: false,
         reboot_pending: false,
         reboot_gate_persisted,
+        review_record_failed,
         uninstall_review,
         restore_point_ok,
         restore_point_msg,

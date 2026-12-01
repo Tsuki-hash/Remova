@@ -12,10 +12,10 @@ import type { MigrationState } from "../types";
 import migrationWire from "./fixtures/migration-state-wire.json";
 
 // The Rust serde test checks these same bytes against every enum variant.
-const cutoverWire = migrationWire.states[3] as MigrationState;
+const cutoverWire = migrationWire.states[4] as MigrationState;
 
 it("shares the canonical Rust state wire contract", () => {
-  const states: MigrationState[] = ["absent", "idle", "copied", "cutover", "finished", "inconsistent", "cleanup_pending", "recovery_pending"];
+  const states: MigrationState[] = ["absent", "idle", "copy_pending", "copied", "cutover", "finished", "inconsistent", "cleanup_pending", "recovery_pending"];
   expect(migrationWire.states).toEqual(states);
   expect(cutoverWire).toBe("cutover");
 });

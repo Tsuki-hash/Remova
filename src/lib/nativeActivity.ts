@@ -34,6 +34,7 @@ const READ_ONLY_COMMANDS = new Set([
   "rank_idle_apps",
   "app_icon_data",
   "estimate_dir_size_kb",
+  "estimate_cli_global_size",
   "list_startup_items",
   "list_services",
   "list_scheduled_tasks",
@@ -51,12 +52,11 @@ export function hasPendingNativeWrites(): boolean {
 export async function trackNativeCall<T>(
   call: () => Promise<T>,
   command?: string,
+  readOnly = false,
 ): Promise<T> {
-  if (updating && !(command && READ_ONLY_COMMANDS.has(command))) {
-    throw new Error(UPDATE_BUSY);
-  }
+  const writing = !readOnly && (!command || !READ_ONLY_COMMANDS.has(command));
+  if (updating && writing) throw new Error(UPDATE_BUSY);
   active++;
-  const writing = !command || !READ_ONLY_COMMANDS.has(command);
   if (writing) writes++;
   try {
     return await call();

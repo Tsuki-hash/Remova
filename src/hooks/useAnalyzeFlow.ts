@@ -44,6 +44,7 @@ export type AnalyzeFlowSetters = {
 };
 
 function notifyUninstall(result: OfficialUninstallResult, L: ReturnType<typeof t>) {
+  if (result.review_record_failed) toast.error(L.pendingReviewSaveFailed);
   if (!result.had_command) {
     toast.info(L.uninstallNoCmd);
   } else if (result.reboot_initiated) {

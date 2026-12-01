@@ -92,11 +92,32 @@ fn pick_setup_asset(assets: &[serde_json::Value], version: &str) -> Option<Strin
     None
 }
 
+fn update_assets_available(assets: &[serde_json::Value], tag: &str, setup: &str) -> bool {
+    let prefix = format!("{}/download/{tag}/", crate::constants::GITHUB_RELEASES_PAGE);
+    let Some(name) = setup.strip_prefix(&prefix).filter(|name| {
+        !name.is_empty()
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    }) else {
+        return false;
+    };
+    let has_asset = |name: &str| {
+        let url = format!("{prefix}{name}");
+        assets.iter().any(|asset| {
+            asset["name"].as_str() == Some(name)
+                && asset["browser_download_url"].as_str() == Some(url.as_str())
+        })
+    };
+    has_asset(name) && has_asset("latest.json") && has_asset(&format!("{name}.sig"))
+}
+
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct LatestReleaseInfo {
     pub version: String,
     pub url: String,
     pub download_url: Option<String>,
+    pub update_assets_available: bool,
 }
 
 /// Extract the release tag from a `…/releases/tag/<tag>` redirect target.
@@ -125,6 +146,7 @@ fn release_info_from_tag(raw_tag: &str) -> Option<LatestReleaseInfo> {
         version: tag.to_string(),
         url: crate::constants::GITHUB_RELEASES_PAGE.to_string(),
         download_url: None,
+        update_assets_available: false,
     })
 }
 
@@ -193,6 +215,7 @@ pub async fn check_github_latest() -> Result<Option<LatestReleaseInfo>, String> 
             .unwrap_or(crate::constants::GITHUB_RELEASES_PAGE)
             .to_string();
         let mut download_url = None;
+        let mut has_signed_assets = false;
         // MSI and portable users choose the matching package on the release page.
         let nsis = std::env::current_exe()
             .ok()
@@ -200,11 +223,15 @@ pub async fn check_github_latest() -> Result<Option<LatestReleaseInfo>, String> 
             .unwrap_or(false);
         if let Some(assets) = v.get("assets").and_then(|a| a.as_array()).filter(|_| nsis) {
             download_url = pick_setup_asset(assets, &tag);
+            has_signed_assets = download_url
+                .as_deref()
+                .is_some_and(|setup| update_assets_available(assets, raw_tag, setup));
         }
         Ok(Some(LatestReleaseInfo {
             version: tag,
             url,
             download_url,
+            update_assets_available: has_signed_assets,
         }))
     })
     .await
@@ -217,6 +244,20 @@ mod tests {
 
     fn asset(name: &str, link: &str) -> serde_json::Value {
         serde_json::json!({ "name": name, "browser_download_url": link })
+    }
+
+    #[test]
+    fn in_app_update_requires_the_same_releases_manifest_and_setup_signature() {
+        let base = format!("{}/download/v1.5.3", crate::constants::GITHUB_RELEASES_PAGE);
+        let setup = format!("{base}/Remova_1.5.3_x64-setup.exe");
+        let assets = [
+            asset("Remova_1.5.3_x64-setup.exe", &setup),
+            asset("latest.json", &format!("{base}/latest.json")),
+            asset("Remova_1.5.3_x64-setup.exe.sig", &format!("{setup}.sig")),
+        ];
+        assert!(!update_assets_available(&assets[..2], "v1.5.3", &setup));
+        assert!(!update_assets_available(&assets, "v1.5.4", &setup));
+        assert!(update_assets_available(&assets, "v1.5.3", &setup));
     }
 
     #[test]

@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { t } from "../i18n";
 import { api, type PendingUninstallReview, type PendingUninstallReviewStatus } from "../lib/api";
 import { cssStyles as css } from "../styles";
+import { requestConfirmEx } from "../lib/confirm";
+import { toast } from "../lib/toast";
 
 export function PendingUninstallReviews({ busy, onGoOrphans, showEmpty = false }: {
   busy: boolean;
@@ -12,27 +14,52 @@ export function PendingUninstallReviews({ busy, onGoOrphans, showEmpty = false }
   const [rows, setRows] = useState<PendingUninstallReview[]>([]);
   const [statuses, setStatuses] = useState<Record<number, PendingUninstallReviewStatus>>({});
   const [active, setActive] = useState<number | null>(null);
-  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadError, setLoadError] = useState<"unavailable" | "corrupt" | null>(null);
+  const [resetting, setResetting] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [retry, setRetry] = useState(0);
   const operation = useRef(false);
   useEffect(() => {
-    if (busy || active !== null) return;
+    if (busy || active !== null || resetting) return;
     let live = true;
     void (async () => {
       try {
         const data = await api.pendingUninstallReviews();
         if (!live) return;
         setRows(data ?? []);
-        setLoadFailed(false);
-      } catch {
-        if (live) setLoadFailed(true);
+        setLoadError(null);
+      } catch (error) {
+        if (!live) return;
+        setRows([]);
+        setStatuses({});
+        const code = error instanceof Error ? error.message : error;
+        setLoadError(code === "pending_review:corrupt" ? "corrupt" : "unavailable");
       } finally {
         if (live) setLoaded(true);
       }
     })();
     return () => { live = false; };
-  }, [busy, active, retry]);
+  }, [busy, active, resetting, retry]);
+
+  async function resetReviews() {
+    if (busy || operation.current || loadError !== "corrupt") return;
+    operation.current = true;
+    setResetting(true);
+    try {
+      const { ok } = await requestConfirmEx({
+        title: L.pendingReviewReset,
+        message: L.pendingReviewResetConfirm,
+        confirmLabel: L.pendingReviewReset,
+        danger: true,
+      });
+      if (ok) await api.resetCorruptUninstallReviews(ok);
+    } catch {
+      toast.error(L.pendingReviewResetFailed);
+    } finally {
+      operation.current = false;
+      setResetting(false);
+    }
+  }
 
   async function review(id: number, dismiss: boolean) {
     if (busy || operation.current) return;
@@ -59,7 +86,7 @@ export function PendingUninstallReviews({ busy, onGoOrphans, showEmpty = false }
     }
   }
 
-  if (!rows.length && !loadFailed && !showEmpty) return null;
+  if (!rows.length && !loadError && !showEmpty) return null;
   const labels: Record<PendingUninstallReviewStatus, string> = {
     awaiting_restart: L.pendingReviewAwaitRestart,
     installed: L.pendingReviewInstalled,
@@ -69,12 +96,14 @@ export function PendingUninstallReviews({ busy, onGoOrphans, showEmpty = false }
   return (
     <section aria-label={L.pendingReviewTitle} style={{ ...css.card, marginBottom: 10, padding: 12 }}>
       <strong>{L.pendingReviewTitle}</strong>
-      {showEmpty && !loadFailed && !rows.length && <p role="status">
+      {showEmpty && !loadError && !rows.length && <p role="status">
         {loaded ? L.pendingNoUninstallReview : busy ? L.taskBusy : L.loadingGeneric}
       </p>}
-      {loadFailed && <p role="status">
+      {loadError && <p role="status">
         {L.pendingReviewLoadFailed}{" "}
-        <button type="button" style={css.btnGhost} disabled={busy} onClick={() => setRetry(value => value + 1)}>{L.retry}</button>
+        <button type="button" style={css.btnGhost} disabled={busy || resetting} onClick={() => setRetry(value => value + 1)}>{L.retry}</button>
+        {loadError === "corrupt" && <button type="button" style={css.btnGhost} disabled={busy || resetting}
+          onClick={() => void resetReviews()}>{L.pendingReviewReset}</button>}
       </p>}
       {rows.map(row => {
         const status = statuses[row.id];

@@ -125,6 +125,7 @@ export async function runBatchCleanup(
         });
         receipt = report.uninstall_review ?? receipt;
         const historyWarning = hasHistorySaveWarning(report) ? L.cleanupHistorySaveFailed : undefined;
+        if (report.review_record_failed) toast.error(L.pendingReviewSaveFailed);
         const record = (result: BatchItemResult) => results.push({ ...result,
           ...(historyWarning && { historyWarning }),
           ...(receipt !== undefined && { uninstallReview: receipt }),

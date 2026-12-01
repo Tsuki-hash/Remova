@@ -106,6 +106,8 @@ pub enum MigrationState {
     Absent,
     /// Source is a plain directory (nothing started, or rolled back).
     Idle,
+    /// Both directory identities are recorded; copying can be resumed.
+    CopyPending,
     /// Target populated by Copy; source untouched.
     Copied,
     /// Source is a junction to the target and the backup exists.
@@ -309,14 +311,7 @@ fn program_data_root() -> PathBuf {
 fn free_kb_of(path: &Path) -> Option<i64> {
     #[cfg(windows)]
     {
-        use windows::core::PCWSTR;
-        use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
-        let probe = path.to_string_lossy().to_string();
-        let root_nul = format!("{probe}\0");
-        let wide: Vec<u16> = root_nul.encode_utf16().collect();
-        let mut free = 0u64;
-        let ok = unsafe { GetDiskFreeSpaceExW(PCWSTR(wide.as_ptr()), Some(&mut free), None, None) };
-        ok.ok().map(|_| (free / 1024) as i64)
+        crate::fsutil::available_space_bytes(path).map(|free| (free / 1024) as i64)
     }
     #[cfg(not(windows))]
     {
@@ -650,7 +645,7 @@ fn existing_root_permissions_match(source: &Path, target: &Path) -> Option<bool>
     let _target_path = crate::fsutil::pin_local_scan_path(target).ok()?;
     let source = streams::open(source).ok()?;
     let target = streams::open(target).ok()?;
-    security::directories_equal(&source, &target).ok()
+    security::objects_equal(&source, &target).ok()
 }
 
 #[cfg(not(windows))]
@@ -782,7 +777,7 @@ fn copy_tree(
     {
         let source = streams::open(from).map_err(|err| err.to_string())?;
         let target = streams::open(to).map_err(|err| err.to_string())?;
-        if !security::directories_equal(&source, &target).map_err(|err| err.to_string())? {
+        if !security::objects_equal(&source, &target).map_err(|err| err.to_string())? {
             return Err(format!(
                 "migrate:directory_permissions_differ: {}",
                 to.display()
@@ -1612,13 +1607,11 @@ pub fn state_of(source: &Path, target: &Path) -> MigrationState {
         (false, false, false, false) => MigrationState::Absent,
         // Plain source, no target yet (or rolled back with the target gone).
         (true, _, false, false) => MigrationState::Idle,
-        (true, _, false, true) => {
-            if receipt::Receipt::load(source, target).is_some_and(|receipt| receipt.complete) {
-                MigrationState::Copied
-            } else {
-                MigrationState::Idle
-            }
-        }
+        (true, _, false, true) => match receipt::Receipt::load(source, target) {
+            Some(receipt) if receipt.complete => MigrationState::Copied,
+            Some(_) => MigrationState::CopyPending,
+            None => MigrationState::Idle,
+        },
         (false, true, true, true) => MigrationState::CutOver,
         (false, true, false, true) => MigrationState::Finished,
         _ => MigrationState::Inconsistent,
@@ -1794,6 +1787,7 @@ mod tests {
         let states = [
             MigrationState::Absent,
             MigrationState::Idle,
+            MigrationState::CopyPending,
             MigrationState::Copied,
             MigrationState::CutOver,
             MigrationState::Finished,
@@ -1880,7 +1874,7 @@ mod tests {
             "../../src/__tests__/fixtures/migration-state-wire.json"
         ))
         .unwrap();
-        assert_eq!(serde_json::to_value(state).unwrap(), fixture["states"][3]);
+        assert_eq!(serde_json::to_value(state).unwrap(), fixture["states"][4]);
     }
 
     #[cfg(windows)]
@@ -2442,6 +2436,34 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn file_comparison_requires_security_metadata_to_match() {
+        let tmp = crate::test_support::TempDir::new("migration_file_security");
+        let source = tmp.path().join("source.txt");
+        let target = tmp.path().join("target.txt");
+        std::fs::write(&source, b"same payload").unwrap();
+        std::fs::write(&target, b"same payload").unwrap();
+        assert!(files_equal(&source, &target).unwrap());
+        let result = std::process::Command::new(crate::regops::sys_tool("icacls.exe"))
+            .arg(&target)
+            .args(["/grant", "*S-1-5-32-546:(RX)"])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        assert!(!files_equal(&source, &target).unwrap());
+
+        let low_integrity = tmp.path().join("low.txt");
+        std::fs::write(&low_integrity, b"same payload").unwrap();
+        let result = std::process::Command::new(crate::regops::sys_tool("icacls.exe"))
+            .arg(&low_integrity)
+            .args(["/setintegritylevel", "Low"])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        assert!(!files_equal(&source, &low_integrity).unwrap());
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn copy_refuses_a_different_inherited_directory_acl_before_writing_payload() {
         let tmp = crate::test_support::TempDir::new("migration_parent_acl");
         let source = seed_source(tmp.path());
@@ -2852,7 +2874,7 @@ mod tests {
             .save(&tgt)
             .unwrap();
         std::fs::copy(src.join("a.txt"), tgt.join("a.txt")).unwrap();
-        assert_eq!(state_of(&src, &tgt), MigrationState::Idle);
+        assert_eq!(state_of(&src, &tgt), MigrationState::CopyPending);
         copy_phase(&src.to_string_lossy(), &tgt.to_string_lossy()).unwrap();
         assert_eq!(state_of(&src, &tgt), MigrationState::Copied);
         std::fs::rename(&tgt, tmp.path().join("previous")).unwrap();

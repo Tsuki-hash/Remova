@@ -10,6 +10,9 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 const ITEM_CAP: usize = 500;
+const SIZE_ENTRY_BUDGET: usize = 30_000;
+const ROOT_ENTRY_LIMIT: usize = 2500;
+const SCOPE_ENTRY_LIMIT: usize = 1000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CliGlobalItem {
@@ -199,6 +202,7 @@ fn package_version(pkg_dir: &Path) -> Option<String> {
 fn push_pkg(
     out: &mut Vec<CliGlobalItem>,
     omitted: &mut u32,
+    size_entries: &mut usize,
     manager: &str,
     name: String,
     dir: &Path,
@@ -209,7 +213,7 @@ fn push_pkg(
     }
     let _pins =
         crate::fsutil::pin_local_scan_path(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let (size_kb, size_capped) = crate::fsutil::local_scan_size(dir);
+    let (size_kb, size_capped) = crate::fsutil::local_scan_size_with_budget(dir, size_entries);
     out.push(CliGlobalItem {
         manager: manager.into(),
         name,
@@ -229,6 +233,7 @@ fn scan_node_modules_tree(
     manager: &str,
     out: &mut Vec<CliGlobalItem>,
     omitted: &mut u32,
+    size_entries: &mut usize,
 ) -> Result<bool, ()> {
     let node_modules = root.join("node_modules");
     // Root is held by scan_manager. A missing child is empty, not a failed
@@ -239,10 +244,15 @@ fn scan_node_modules_tree(
         Ok(true) => {}
     }
     let _pins = crate::fsutil::pin_local_scan_path(&node_modules).map_err(|_| ())?;
-    let read = crate::fsutil::read_local_scan_dir(&node_modules).map_err(|_| ())?;
+    let (read, mut incomplete) =
+        crate::fsutil::read_local_scan_dir_capped(&node_modules, ROOT_ENTRY_LIMIT)
+            .map_err(|_| ())?;
     let mut found = false;
-    let mut incomplete = false;
+    let mut scope_entries = ROOT_ENTRY_LIMIT;
     for entry in read {
+        if crate::scan_task::cancelled() {
+            return Err(());
+        }
         let entry = match entry {
             Ok(entry) => entry,
             Err(_) => {
@@ -265,11 +275,19 @@ fn scan_node_modules_tree(
         }
         found = true;
         if name.starts_with('@') {
-            let Ok(scope_read) = crate::fsutil::read_local_scan_dir(&path) else {
+            let Ok((scope_read, scope_capped)) = crate::fsutil::read_local_scan_dir_capped(
+                &path,
+                scope_entries.min(SCOPE_ENTRY_LIMIT),
+            ) else {
                 incomplete = true;
                 continue;
             };
+            incomplete |= scope_capped;
+            scope_entries -= scope_read.size_hint().0;
             for scoped in scope_read {
+                if crate::scan_task::cancelled() {
+                    return Err(());
+                }
                 let scoped = match scoped {
                     Ok(scoped) => scoped,
                     Err(_) => {
@@ -289,11 +307,20 @@ fn scan_node_modules_tree(
                 if scoped_name.starts_with('.') {
                     continue;
                 }
-                if push_pkg(out, omitted, manager, format!("{name}/{scoped_name}"), &sp).is_err() {
+                if push_pkg(
+                    out,
+                    omitted,
+                    size_entries,
+                    manager,
+                    format!("{name}/{scoped_name}"),
+                    &sp,
+                )
+                .is_err()
+                {
                     incomplete = true;
                 }
             }
-        } else if push_pkg(out, omitted, manager, name, &path).is_err() {
+        } else if push_pkg(out, omitted, size_entries, manager, name, &path).is_err() {
             incomplete = true;
         }
     }
@@ -312,10 +339,13 @@ fn scan_pnpm_shims(
     omitted: &mut u32,
 ) -> Result<bool, ()> {
     let _pins = crate::fsutil::pin_local_scan_path(home).map_err(|_| ())?;
-    let read = crate::fsutil::read_local_scan_dir(home).map_err(|_| ())?;
+    let (read, mut incomplete) =
+        crate::fsutil::read_local_scan_dir_capped(home, ROOT_ENTRY_LIMIT).map_err(|_| ())?;
     let mut found = false;
-    let mut incomplete = false;
     for entry in read {
+        if crate::scan_task::cancelled() {
+            return Err(());
+        }
         let entry = match entry {
             Ok(entry) => entry,
             Err(_) => {
@@ -368,6 +398,7 @@ pub fn scan_with(roots: &CliRoots) -> CliGlobalScanResult {
     let mut roots_scanned = 0u32;
     let mut failed_roots = Vec::new();
     let mut cancelled = false;
+    let mut size_entries = SIZE_ENTRY_BUDGET;
     // A manager is reported once when its root is missing, unreadable, or the
     // scan fails — all three are "not scanned" with the same user-facing note.
     let mut scan_manager = |name: &str, root: Option<&Path>, scan: ManagerScan| {
@@ -401,7 +432,9 @@ pub fn scan_with(roots: &CliRoots) -> CliGlobalScanResult {
     scan_manager(
         "npm",
         roots.npm_prefix.as_deref(),
-        &mut |root, items, omitted| scan_node_modules_tree(root, "npm", items, omitted),
+        &mut |root, items, omitted| {
+            scan_node_modules_tree(root, "npm", items, omitted, &mut size_entries)
+        },
     );
     scan_manager(
         "pnpm",
@@ -413,7 +446,7 @@ pub fn scan_with(roots: &CliRoots) -> CliGlobalScanResult {
         roots.yarn_global.as_deref(),
         &mut |root, items, omitted| {
             let start = items.len();
-            let result = scan_node_modules_tree(root, "yarn", items, omitted);
+            let result = scan_node_modules_tree(root, "yarn", items, omitted, &mut size_entries);
             let direct = yarn_classic_dependencies(root);
             for item in &mut items[start..] {
                 item.yarn_direct = direct.contains(&item.name);
@@ -585,6 +618,32 @@ mod tests {
             .items
             .iter()
             .any(|i| i.manager == "npm" && i.name == "blocked"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn exhausted_size_budget_keeps_the_remaining_packages_in_the_inventory() {
+        let tmp = crate::test_support::TempDir::new("cli_size_budget");
+        pkg(tmp.path(), "first", "1.0");
+        pkg(tmp.path(), "second", "2.0");
+        let mut entries = 1;
+        let mut items = Vec::new();
+        let mut omitted = 0;
+        assert!(
+            scan_node_modules_tree(tmp.path(), "npm", &mut items, &mut omitted, &mut entries)
+                .unwrap()
+        );
+        assert_eq!(items.len(), 2);
+        assert_eq!(omitted, 0);
+        assert_eq!(entries, 0);
+        assert_eq!(
+            items
+                .iter()
+                .filter(|item| item.size_capped && item.size_kb == 0)
+                .count(),
+            1
+        );
+        assert!(items.iter().all(|item| item.version.is_some()));
     }
 
     #[cfg(windows)]

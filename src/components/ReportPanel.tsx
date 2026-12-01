@@ -177,6 +177,7 @@ export function ReportPanel({
           ))}
         </div>
       )}
+      {result?.review_record_failed && <p role="alert">{L.pendingReviewSaveFailed}</p>}
       {result?.aborted && (result.uninstall_message || result.errors.length > 0) && (
         <div role="status" style={{ marginTop: 8, color: "var(--warn-ink)" }}>
           {cleanupAbortText(result, L)}

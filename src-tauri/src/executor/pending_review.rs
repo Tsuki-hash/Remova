@@ -13,6 +13,7 @@ use std::sync::Mutex;
 const MAX_RECORDS: usize = 32;
 const MAX_BYTES: usize = 512 * 1024;
 const UNAVAILABLE: &str = "pending_review:unavailable";
+const CORRUPT: &str = "pending_review:corrupt";
 static FILE: Mutex<()> = Mutex::new(());
 
 #[derive(Deserialize, Serialize)]
@@ -97,14 +98,56 @@ fn load(path: &Path) -> Result<Reminders, String> {
     file.take((MAX_BYTES + 1) as u64)
         .read_to_end(&mut bytes)
         .map_err(|_| UNAVAILABLE)?;
+    decode(&bytes)
+}
+
+fn decode(bytes: &[u8]) -> Result<Reminders, String> {
     if bytes.len() > MAX_BYTES {
-        return Err(UNAVAILABLE.into());
+        return Err(CORRUPT.into());
     }
-    let saved: Reminders = serde_json::from_slice(&bytes).map_err(|_| UNAVAILABLE)?;
+    let saved: Reminders = serde_json::from_slice(bytes).map_err(|_| CORRUPT)?;
     if saved.rows.len() > MAX_RECORDS {
-        return Err(UNAVAILABLE.into());
+        return Err(CORRUPT.into());
     }
     Ok(saved)
+}
+
+#[cfg(windows)]
+fn quarantine_corrupt(path: &Path) -> Result<bool, String> {
+    let _lock = FILE.lock().map_err(|_| UNAVAILABLE)?;
+    let mut snapshot = match fsutil::PinnedLocalDeleteTree::with_rename_security(path, 1) {
+        Ok(snapshot) => snapshot,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(_) => return Err(UNAVAILABLE.into()),
+    };
+    let bytes = snapshot
+        .read_file_prefix(path, MAX_BYTES + 1)
+        .map_err(|_| UNAVAILABLE)?;
+    if decode(&bytes).is_ok() {
+        return Ok(false);
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| UNAVAILABLE)?
+        .as_nanos();
+    let archive = path.with_file_name(format!("pending-uninstall-reviews.corrupt-{now}.json"));
+    crate::migrate::finishing::rename_to_sibling(
+        snapshot.release_children_for_rename(),
+        path,
+        &archive,
+    )
+    .map_err(|_| UNAVAILABLE)?;
+    Ok(true)
+}
+
+pub(crate) fn reset_corrupt(approved: bool) -> Result<bool, String> {
+    if !approved {
+        return Ok(false);
+    }
+    #[cfg(windows)]
+    return quarantine_corrupt(&profile_file()?);
+    #[cfg(not(windows))]
+    return Err(UNAVAILABLE.into());
 }
 
 fn transact(
@@ -265,6 +308,32 @@ pub(crate) fn check(id: u32) -> Result<ReviewStatus, String> {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quarantine_preserves_invalid_bytes_and_the_next_reminder_can_be_saved() {
+        let temp = crate::test_support::TempDir::new("pending_review_quarantine");
+        let path = temp.path().join("reviews.json");
+        let valid = br#"{"sequence":0,"rows":[]}"#;
+        std::fs::write(&path, valid).unwrap();
+        assert!(!quarantine_corrupt(&path).unwrap());
+        assert_eq!(std::fs::read(&path).unwrap(), valid);
+
+        for data in [b"broken JSON".to_vec(), vec![b'X'; MAX_BYTES + 10]] {
+            std::fs::write(&path, &data).unwrap();
+            assert_eq!(load(&path).err().as_deref(), Some(CORRUPT));
+            assert!(quarantine_corrupt(&path).unwrap());
+            assert!(!path.exists());
+            assert!(std::fs::read_dir(temp.path()).unwrap().any(|entry| {
+                std::fs::read(entry.unwrap().path()).is_ok_and(|bytes| bytes == data)
+            }));
+            transact(&path, |state| {
+                state.sequence = 1;
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(load(&path).unwrap().sequence, 1);
+        }
+    }
 
     #[test]
     fn after_restart_reviews_live_registration_and_never_treats_unknown_as_absent() {

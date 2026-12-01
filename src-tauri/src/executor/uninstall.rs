@@ -359,6 +359,7 @@ fn uninstall_result_after_exit(
         had_command: true,
         reboot_initiated,
         reboot_gate_persisted,
+        review_record_failed: false,
         uninstall_review: None,
     }
 }
@@ -370,6 +371,7 @@ fn pending_result() -> OfficialUninstallResult {
         had_command: true,
         reboot_initiated: false,
         reboot_gate_persisted: true,
+        review_record_failed: false,
         uninstall_review: None,
     }
 }
@@ -421,6 +423,7 @@ fn run_official_uninstall_unchecked(
             had_command: false,
             reboot_initiated: false,
             reboot_gate_persisted: true,
+            review_record_failed: false,
             uninstall_review: None,
         };
     }
@@ -440,6 +443,7 @@ fn run_official_uninstall_unchecked(
             had_command: true,
             reboot_initiated: false,
             reboot_gate_persisted: true,
+            review_record_failed: false,
             uninstall_review: None,
         };
     };
@@ -454,6 +458,7 @@ fn run_official_uninstall_unchecked(
             had_command: true,
             reboot_initiated: false,
             reboot_gate_persisted: true,
+            review_record_failed: false,
             uninstall_review: None,
         };
     }
@@ -477,6 +482,7 @@ fn run_official_uninstall_unchecked(
                     had_command: true,
                     reboot_initiated: false,
                     reboot_gate_persisted: true,
+                    review_record_failed: false,
                     uninstall_review: None,
                 };
             }
@@ -501,6 +507,7 @@ fn run_official_uninstall_unchecked(
                                     && super::pending_review::remember(&scanned).is_err()
                                 {
                                     eprintln!("could not save the pending uninstall review");
+                                    result.review_record_failed = true;
                                 }
                                 if result.ok && !result.reboot_initiated {
                                     result.uninstall_review =
@@ -528,6 +535,7 @@ fn run_official_uninstall_unchecked(
                                         had_command: true,
                                         reboot_initiated: false,
                                         reboot_gate_persisted: true,
+                                        review_record_failed: false,
                                         uninstall_review: None,
                                     };
                                 }
@@ -540,6 +548,7 @@ fn run_official_uninstall_unchecked(
                                     had_command: true,
                                     reboot_initiated: false,
                                     reboot_gate_persisted: true,
+                                    review_record_failed: false,
                                     uninstall_review: None,
                                 };
                             }
@@ -552,6 +561,7 @@ fn run_official_uninstall_unchecked(
                     had_command: true,
                     reboot_initiated: false,
                     reboot_gate_persisted: true,
+                    review_record_failed: false,
                     uninstall_review: None,
                 },
             }
@@ -571,6 +581,7 @@ fn run_official_uninstall_unchecked(
                 had_command: true,
                 reboot_initiated: false,
                 reboot_gate_persisted: true,
+                review_record_failed: false,
                 uninstall_review: None,
             }
         }

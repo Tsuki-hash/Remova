@@ -592,7 +592,11 @@ pub fn is_safe_fs_for_delete(p: &std::path::Path) -> bool {
     let Some(s) = p.to_str() else {
         return false;
     };
-    is_safe_fs(p) && !is_user_data_path(s) && !looks_like_sync_conflict(s)
+    is_safe_fs(p)
+        && !is_user_data_path(s)
+        && !looks_like_sync_conflict(s)
+        && !crate::yarn_classic::state_parent()
+            .is_some_and(|parent| crate::yarn_classic::is_state_path(p, parent, true))
 }
 
 /// Restore target gate: write-back must not hit library roots, sync-conflict trees, or

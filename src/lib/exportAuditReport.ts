@@ -83,6 +83,7 @@ function summarizeReport(report: FullCleanupReport) {
     aborted: report.aborted,
     reboot_pending: report.reboot_pending,
     reboot_gate_persisted: report.reboot_gate_persisted,
+    review_record_failed: report.review_record_failed,
     restore_point_ok: report.restore_point_ok,
     history_save_failed: hasHistorySaveWarning(report),
     error_count: report.errors.length,

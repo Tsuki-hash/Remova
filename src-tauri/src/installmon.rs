@@ -76,18 +76,16 @@ fn roots() -> Vec<PathBuf> {
     #[cfg(windows)]
     {
         use windows::Win32::UI::Shell::{
-            FOLDERID_LocalAppData, FOLDERID_ProgramData, FOLDERID_ProgramFiles,
-            FOLDERID_ProgramFilesX86, FOLDERID_RoamingAppData,
+            FOLDERID_LocalAppData, FOLDERID_ProgramFiles, FOLDERID_ProgramFilesX86,
         };
         [
             &FOLDERID_ProgramFiles,
             &FOLDERID_ProgramFilesX86,
             &FOLDERID_LocalAppData,
-            &FOLDERID_RoamingAppData,
-            &FOLDERID_ProgramData,
         ]
         .into_iter()
         .filter_map(crate::sysops::known_folder)
+        .chain(weak_evidence_roots())
         .collect()
     }
     #[cfg(not(windows))]
@@ -262,6 +260,15 @@ fn capture_file_roots(
     budget: &mut SnapshotBudget,
     exclude: &[PathBuf],
 ) -> FsSnapshot {
+    capture_file_roots_with_yarn_parent(roots, budget, exclude, crate::yarn_classic::state_parent())
+}
+
+fn capture_file_roots_with_yarn_parent(
+    roots: &[PathBuf],
+    budget: &mut SnapshotBudget,
+    exclude: &[PathBuf],
+    yarn_state_parent: Option<&Path>,
+) -> FsSnapshot {
     let mut files = BTreeSet::new();
     let mut truncated = false;
     let mut walks = VecDeque::new();
@@ -295,7 +302,10 @@ fn capture_file_roots(
         };
         let path = entry.path();
         // Exclude Remova state case-insensitively, including backup and seal data.
-        if is_under_any(&path, exclude) {
+        if is_under_any(&path, exclude)
+            || yarn_state_parent
+                .is_some_and(|parent| crate::yarn_classic::is_state_path(&path, parent, false))
+        {
             continue;
         }
         let Some(name) = crate::fsutil::path_utf8(&path) else {
@@ -673,10 +683,18 @@ fn diff_and_arm(
 /// deleted an unrelated application's live configuration under a risk label that
 /// actively said "low". They are still reported — the user asked what changed —
 /// but as `Suspected`/`Medium`, which `defaultSelectable` never preselects.
-const WEAK_EVIDENCE_ROOTS: &[&str] = &["APPDATA", "ProgramData"];
-
+#[cfg(windows)]
 fn weak_evidence_roots() -> Vec<PathBuf> {
-    WEAK_EVIDENCE_ROOTS
+    use windows::Win32::UI::Shell::{FOLDERID_ProgramData, FOLDERID_RoamingAppData};
+    [&FOLDERID_RoamingAppData, &FOLDERID_ProgramData]
+        .into_iter()
+        .filter_map(crate::sysops::known_folder)
+        .collect()
+}
+
+#[cfg(not(windows))]
+fn weak_evidence_roots() -> Vec<PathBuf> {
+    ["APPDATA", "ProgramData"]
         .iter()
         .filter_map(|key| std::env::var(key).ok())
         .filter(|v| !v.trim().is_empty())
@@ -712,6 +730,11 @@ pub fn diff_to_cleanup_items(diff: &MonitorDiff) -> Vec<crate::scanner::CleanupI
     let weak_keys = weak_root_keys();
     for f in &diff.added_files {
         let p = std::path::Path::new(f);
+        if crate::yarn_classic::state_parent()
+            .is_some_and(|parent| crate::yarn_classic::is_state_path(p, parent, false))
+        {
+            continue;
+        }
         let kind = if p.is_dir() {
             ItemKind::Dir
         } else {
@@ -1354,16 +1377,18 @@ mod tests {
     /// click on Cleanup deletes an unrelated application's live configuration.
     #[test]
     fn shared_root_additions_are_never_preselected() {
+        #[cfg(not(windows))]
         let _guard = crate::test_support::EnvLock::new();
-        let root = crate::test_support::TempDir::new("mon-weak");
-        // Point the two weak-evidence roots at the fixture so the test does not
-        // depend on the machine's real `%APPDATA%`/`%ProgramData%`.
-        let roaming = root.subdir("Roaming");
-        let machine = root.subdir("Machine");
-        let _roaming_var = crate::test_support::EnvVar::set("APPDATA", &roaming);
-        let _machine_var = crate::test_support::EnvVar::set("ProgramData", &machine);
+        #[cfg(not(windows))]
+        let _roaming_var = crate::test_support::EnvVar::set("APPDATA", r"C:\Profiles\Roaming");
+        #[cfg(not(windows))]
+        let _machine_var = crate::test_support::EnvVar::set("ProgramData", r"C:\ProgramData");
+        let roots = super::weak_evidence_roots();
+        let [roaming, machine] = roots.as_slice() else {
+            panic!("expected both shared known folders");
+        };
+        assert!(roots.iter().all(|root| super::roots().contains(root)));
         let weak_keys = super::weak_root_keys();
-        assert_eq!(weak_keys.len(), 2);
         for probe in [
             roaming.join("Teams\\cache").to_string_lossy().into_owned(),
             // Same path spelled with forward slashes, a trailing separator and
@@ -1382,7 +1407,10 @@ mod tests {
         }
         // A sibling of the fixture root is outside both weak roots.
         assert!(!super::is_weak_evidence_path(
-            &root.subdir("Elsewhere\\app.exe").to_string_lossy(),
+            &roaming
+                .with_file_name("Elsewhere")
+                .join("app.exe")
+                .to_string_lossy(),
             &weak_keys
         ));
         assert!(!super::is_weak_evidence_path("", &weak_keys));
@@ -1436,6 +1464,30 @@ mod tests {
         let vendor = items.iter().find(|i| i.path.ends_with("app.exe")).unwrap();
         assert_eq!(vendor.confidence, crate::scanner::Confidence::Confirmed);
         assert_eq!(vendor.risk, crate::scanner::RiskLevel::Low);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn snapshot_excludes_yarn_recovery_but_lists_live_packages() {
+        let root = crate::test_support::TempDir::new("monitor_yarn_state");
+        let archive = root.subdir("Yarn.Remova-backup");
+        std::fs::write(archive.join("original.txt"), "recovery").unwrap();
+        let live = root.subdir("Yarn");
+        std::fs::write(live.join("package.txt"), "live").unwrap();
+        let snapshot = capture_file_roots_with_yarn_parent(
+            &[root.path().to_owned()],
+            &mut SnapshotBudget::new(30),
+            &[],
+            Some(root.path()),
+        );
+        assert!(snapshot
+            .files
+            .iter()
+            .any(|entry| entry.ends_with("package.txt")));
+        assert!(snapshot
+            .files
+            .iter()
+            .all(|entry| !entry.contains("Yarn.Remova-backup")));
     }
 
     /// Convert path only; allow-list is armed by `end()` on the server diff.

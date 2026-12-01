@@ -82,10 +82,10 @@ async fn list_installed_apps() -> Result<apps::InstalledAppsSnapshot, String> {
         .map_err(|e| e.to_string())
 }
 
-/// Clear cancel flag before a new estimate batch.
+/// Advance to a new estimate batch.
 #[tauri::command]
 fn begin_size_estimate() {
-    dirsize::clear_cancel();
+    dirsize::begin_batch();
 }
 
 /// Estimate on-disk size of an install location (KB).
@@ -109,14 +109,13 @@ async fn estimate_dir_size_kb(path: String) -> Result<SizeEstimate, String> {
     }
     let gen = dirsize::current_batch();
     tauri::async_runtime::spawn_blocking(move || {
-        // Honors the global cancel flag (batch cancel must zero in-flight walks).
-        if !crate::fsutil::is_local_drive_path(&path) {
+        if dirsize::batch_stale(gen) || !crate::fsutil::is_local_drive_path(&path) {
             return SizeEstimate {
                 kb: 0,
                 capped: false,
             };
         }
-        let (kb, capped) = dirsize::walk_size_kb_capped(std::path::Path::new(&path));
+        let (kb, capped) = dirsize::walk_estimate(std::path::Path::new(&path), gen);
         if dirsize::batch_stale(gen) {
             SizeEstimate {
                 kb: 0,
@@ -1691,6 +1690,18 @@ fn inspect_disk_overview_scans() {
     });
 }
 
+/// Measure one package after the inventory's shared size allowance is spent.
+#[tauri::command]
+async fn estimate_cli_global_size(path: String) -> Result<SizeEstimate, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (kb, capped) =
+            fsutil::local_scan_size_with_budget(std::path::Path::new(&path), &mut 4999);
+        SizeEstimate { kb, capped }
+    })
+    .await
+    .map_err(|error| error.to_string())
+}
+
 /// Global CLI package inventory, npm/pnpm/yarn (read-only).
 #[tauri::command]
 async fn scan_cli_globals() -> Result<cliglobals::CliGlobalScanResult, String> {
@@ -2123,6 +2134,13 @@ async fn dismiss_pending_uninstall_review(id: u32) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn reset_corrupt_uninstall_reviews(approved: bool) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || executor::pending_review::reset_corrupt(approved))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 fn clear_corrupt_reboot_gate() -> Result<bool, String> {
     match executor::reboot::clear_corrupt_gate() {
         executor::reboot::ClearCorruptGate::Cleared => Ok(true),
@@ -2315,6 +2333,7 @@ pub fn run() {
         // `scan_space_triage`
         // `scan_regenerable_layouts`
         // `delete_regenerable_layouts`
+        // `estimate_cli_global_size`
         // `scan_cli_globals`
         // `remove_npm_globals`
         // `manage_yarn_classic`
@@ -2359,6 +2378,7 @@ pub fn run() {
         // `list_pending_uninstall_reviews`
         // `check_pending_uninstall_review`
         // `dismiss_pending_uninstall_review`
+        // `reset_corrupt_uninstall_reviews`
         // `clear_corrupt_reboot_gate`
         // `set_tray_language`
         // `get_ai_config`
@@ -2425,6 +2445,7 @@ pub fn run() {
             scan_space_triage,
             scan_regenerable_layouts,
             delete_regenerable_layouts,
+            estimate_cli_global_size,
             scan_cli_globals,
             remove_npm_globals,
             manage_yarn_classic,
@@ -2469,6 +2490,7 @@ pub fn run() {
             list_pending_uninstall_reviews,
             check_pending_uninstall_review,
             dismiss_pending_uninstall_review,
+            reset_corrupt_uninstall_reviews,
             clear_corrupt_reboot_gate,
             set_tray_language,
             commands::ai_cmd::get_ai_config,

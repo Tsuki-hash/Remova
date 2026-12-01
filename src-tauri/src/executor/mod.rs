@@ -205,6 +205,8 @@ pub struct OfficialUninstallResult {
     /// in-process gate is still active, but a relaunch would lose it.
     #[serde(default = "default_true")]
     pub reboot_gate_persisted: bool,
+    #[serde(default)]
+    pub review_record_failed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -246,6 +248,8 @@ pub struct FullCleanupReport {
     /// would lose it. The batch summary must not hide this warning.
     #[serde(default = "default_true")]
     pub reboot_gate_persisted: bool,
+    #[serde(default)]
+    pub review_record_failed: bool,
     pub restore_point_ok: bool,
     pub restore_point_msg: String,
     #[serde(default)]
@@ -282,6 +286,7 @@ mod tests {
             aborted: true,
             reboot_pending: true,
             reboot_gate_persisted: true,
+            review_record_failed: false,
             uninstall_review: None,
             restore_point_ok: false,
             restore_point_msg: "msg".into(),
@@ -325,6 +330,7 @@ mod tests {
             had_command: true,
             reboot_initiated: true,
             reboot_gate_persisted: true,
+            review_record_failed: false,
             uninstall_review: None,
         };
         let ujson = serde_json::to_value(&uninstall).unwrap();

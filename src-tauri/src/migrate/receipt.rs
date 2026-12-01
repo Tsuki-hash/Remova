@@ -143,12 +143,15 @@ fn pending_receipts_include_verified_copy_and_flag_unreadable_entries() {
 
     let pending = pending_at(&root).unwrap();
     assert!(pending.incomplete);
-    assert_eq!(pending.entries.len(), 1);
-    assert_eq!(pending.entries[0].state, MigrationState::Copied);
-    assert_eq!(
-        pending.entries[0].target,
-        comparison_key(&target.to_string_lossy())
-    );
+    assert_eq!(pending.entries.len(), 2);
+    assert!(pending.entries.iter().any(|entry| {
+        entry.state == MigrationState::Copied
+            && entry.target == comparison_key(&target.to_string_lossy())
+    }));
+    assert!(pending.entries.iter().any(|entry| {
+        entry.state == MigrationState::CopyPending
+            && entry.target == comparison_key(&idle_target.to_string_lossy())
+    }));
 }
 
 impl Receipt {

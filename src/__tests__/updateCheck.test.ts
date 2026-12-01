@@ -59,6 +59,7 @@ describe("updateCheck", () => {
     (api.checkGithubLatest as ReturnType<typeof vi.fn>).mockResolvedValue({
       version: "1.3.0",
       url: "https://example/r",
+      update_assets_available: true,
     });
     supported.mockResolvedValue(true);
     const r = await checkLatestRelease();
@@ -72,6 +73,13 @@ describe("updateCheck", () => {
     const r3 = await checkLatestRelease();
     expect(r3.ok).toBe(true);
     if (r3.ok) expect(r3.info?.installInApp).toBe(false);
+  });
+
+  it("keeps manual downloads when the release has no verified asset listing", async () => {
+    (api.checkGithubLatest as ReturnType<typeof vi.fn>).mockResolvedValue({ version: "1.5.3" });
+    const r = await checkLatestRelease();
+    expect(r.ok && r.info?.installInApp).toBe(false);
+    expect(api.onlineUpdateSupported).not.toHaveBeenCalled();
   });
 
   it("falls back to the release page when the asset URL cannot be opened", async () => {

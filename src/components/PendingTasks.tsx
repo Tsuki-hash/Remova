@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../lib/api";
-import { canPreviewBackup, type BackupSession } from "../lib/backupSession";
+import type { BackupSession } from "../lib/backupSession";
 import { useDialogFocus, dialogLayer } from "../lib/useDialogFocus";
 import { t } from "../i18n";
 import { cssStyles as css } from "../styles";
@@ -37,7 +37,7 @@ export function PendingTasks({ busy, monitoring, monitorRecovery, onClose, onOpe
     void Promise.allSettled([api.backupSessions(), api.pendingMigrations()]).then(([backups, moves]) => {
       if (!current) return;
       const latest = Date.now() / 1000 + ONE_DAY;
-      const expiring = (session: BackupSession) => canPreviewBackup(session) &&
+      const expiring = (session: BackupSession) =>
         typeof session.expires_at_unix === "number" && session.expires_at_unix <= latest;
       const backupCount = backups.status === "fulfilled" ? (backups.value ?? []).filter(expiring).length : 0;
       const migrationResult = moves.status === "fulfilled" ? moves.value : null;
@@ -52,6 +52,7 @@ export function PendingTasks({ busy, monitoring, monitorRecovery, onClose, onOpe
   }, [generation]);
 
   const moveState: Partial<Record<MigrationState, string>> = {
+    copy_pending: L.pendingMoveCopyPending,
     copied: L.pendingMoveCopied,
     cutover: L.pendingMoveCutover,
     cleanup_pending: L.pendingMoveCleanup,

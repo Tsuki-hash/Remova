@@ -21,7 +21,8 @@ export async function checkLatestRelease(): Promise<UpdateCheckResult> {
     if (!raw?.version) {
       return { ok: true, info: null };
     }
-    const installInApp = await api.onlineUpdateSupported().catch(() => false);
+    const installInApp = raw.update_assets_available === true
+      && await api.onlineUpdateSupported().catch(() => false);
     return {
       ok: true,
       info: {

@@ -76,7 +76,7 @@ impl Drop for BackupReader {
 }
 
 pub(super) fn equal(left: File, right: File) -> io::Result<bool> {
-    if left.metadata()?.is_dir() && !super::security::directories_equal(&left, &right)? {
+    if !super::security::objects_equal(&left, &right)? {
         return Ok(false);
     }
     let mut left = BackupReader::new(left);

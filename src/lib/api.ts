@@ -129,8 +129,8 @@ export type RestorePreview = {
   entries: { target: string; status: "available" | "existing" | "resumable" | "missing" | "blocked" | "unverified"; backup_entry?: string }[];
 };
 
-function invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
-  return trackNativeCall(() => tauriInvoke<T>(command, args), command);
+function invoke<T>(command: string, args?: Record<string, unknown>, readOnly = false): Promise<T> {
+  return trackNativeCall(() => tauriInvoke<T>(command, args), command, readOnly);
 }
 
 export type PendingUninstallReview = { id: number; name: string; version: string };
@@ -144,6 +144,8 @@ export const api = {
   rebootGateStatus: () => invoke<string>("reboot_gate_status"),
   pendingUninstallReviews: () => invoke<PendingUninstallReview[]>("list_pending_uninstall_reviews"),
   checkPendingUninstallReview: (id: number) => invoke<PendingUninstallReviewStatus>("check_pending_uninstall_review", { id }),
+  resetCorruptUninstallReviews: (approved: boolean) =>
+    invoke<boolean>("reset_corrupt_uninstall_reviews", { approved }),
   dismissPendingUninstallReview: (id: number) => invoke<void>("dismiss_pending_uninstall_review", { id }),
   clearCorruptRebootGate: () => invoke<boolean>("clear_corrupt_reboot_gate"),
   listApps: () => invoke<InstalledAppsSnapshot>("list_installed_apps"),
@@ -188,11 +190,13 @@ export const api = {
     invoke<RegenerableCleanupReport>("delete_regenerable_layouts", { paths }),
   /** Global CLI package inventory, npm/pnpm/yarn (read-only). */
   cliGlobals: () => invoke<CliGlobalScanResult>("scan_cli_globals"),
+  estimateCliGlobalSize: (path: string) =>
+    invoke<{ kb: number; capped: boolean }>("estimate_cli_global_size", { path }),
   /** Remove npm global packages (server re-admits; Safety Vault backup first). */
   removeNpmGlobals: (packages: { name: string }[]) =>
     invoke<NpmCleanupReport>("remove_npm_globals", { packages }),
   manageYarnClassic: (action: { kind: "status" | "restore" | "discard" } | { kind: "remove"; name: string }) =>
-    invoke<"unavailable" | "ready" | "backup" | "recovery" | "discard_pending">("manage_yarn_classic", { action }),
+    invoke<"unavailable" | "ready" | "backup" | "recovery" | "discard_pending">("manage_yarn_classic", { action }, action.kind === "status"),
   /** Junction migration: plan / copy / cutover / finish / rollback. */
   migratePlan: (source: string, target: string) =>
     invoke<MigrationPlan>("migrate_plan", { source, target }),
@@ -251,7 +255,7 @@ export const api = {
   elevateRestart: (approved = false) => invoke("elevate_restart", { approved }),
   openPath: (path: string) => invoke("open_path_in_explorer", { path }),
   checkGithubLatest: () =>
-    invoke<{ version: string; url: string; download_url?: string | null } | null>(
+    invoke<{ version: string; url: string; download_url?: string | null; update_assets_available?: boolean } | null>(
       "check_github_latest",
     ),
   getAiConfig: () => invoke<AiConfigView>("get_ai_config"),

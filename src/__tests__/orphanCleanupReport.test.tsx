@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { OrphanPage } from "../components/OrphanPage";
 import { api } from "../lib/api";
+import { requestConfirmEx } from "../lib/confirm";
 import { getToasts, toast } from "../lib/toast";
 import { setLang, t } from "../i18n";
 import type { CleanupItem, FullCleanupReport } from "../types";
@@ -31,6 +32,21 @@ function Harness() {
 
 beforeEach(() => { vi.resetAllMocks(); vi.useFakeTimers(); });
 afterEach(() => { cleanup(); toast.clear(); vi.useRealTimers(); setLang("zh"); });
+
+it("clears old results and retires a confirmation after scope changes", async () => {
+  vi.mocked(api.orphanScan).mockResolvedValueOnce({
+    items: [item(keptPath)], omitted: 0, completeness: complete, cleanup_allowed: true, scope_revision: 73,
+  });
+  let confirm!: (response: { ok: boolean; checked: boolean }) => void;
+  vi.mocked(requestConfirmEx).mockImplementationOnce(() => new Promise(resolve => { confirm = resolve; }));
+  render(<Harness />);
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: `${t().cleanup} (1)` }));
+  fireEvent.click(screen.getByRole("checkbox", { name: t().orphanExtendedScope }));
+  await act(async () => { confirm({ ok: true, checked: false }); });
+  expect(api.fullCleanup).not.toHaveBeenCalled();
+  expect(screen.queryByRole("checkbox", { name: keptPath })).toBeNull();
+});
 
 const cases = (["zh", "en"] as const).flatMap(lang =>
   (["owner", "unverified", "mixed"] as const).flatMap(outcome =>

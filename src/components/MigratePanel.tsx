@@ -200,6 +200,7 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "" }
   };
 
   const confirmPaths = (message: string) => `${message}\n${L.migrateSource}: ${source}\n${L.migrateTarget}: ${target}`;
+  const copyPending = state === "copy_pending";
   const cleanupPending = state === "cleanup_pending";
   const recoveryPending = state === "recovery_pending";
 
@@ -314,7 +315,7 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "" }
         const steps = [L.stepPlan, L.stepCopy, L.stepCutover, L.stepFinish];
         // The current step is the action the user takes NEXT: after a copy
         // the cutover is next; after a cutover the finish is next.
-        const idx = operation?.copying ? 1 : state === "cutover" || cleanupPending ? 3 : state === "copied" ? 2 : state === "finished" ? 4 : 0;
+        const idx = operation?.copying || copyPending ? 1 : state === "cutover" || cleanupPending ? 3 : state === "copied" ? 2 : state === "finished" ? 4 : 0;
         return (
           <ol aria-label={L.migrateTitle} style={{ display: "flex", gap: 6, flexWrap: "wrap", listStyle: "none", margin: "8px 0", padding: 0 }}>
             {steps.map((label, i) => {
@@ -366,7 +367,7 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "" }
                 ? L.migrateCutover
                 : cleanupPending
                   ? L.migrateRetryCleanup
-                  : state === "cutover" ? L.migrateFinish : L.migrateStart}
+                  : state === "cutover" ? L.migrateFinish : copyPending ? L.migrateResumeCopy : L.migrateStart}
         </button>
         {state === "cutover" && (
           <button type="button" style={{ ...css.btnGhost, height: 34 }} disabled={busy} onClick={({ currentTarget }) => void withBusy(currentTarget, runRollback)}>

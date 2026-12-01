@@ -38,21 +38,29 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
   });
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
+  const [measuring, setMeasuring] = useState<string | null>(null);
+  const { next: nextMeasure, isCurrent: isCurrentMeasure, invalidate: invalidateMeasure } = useRequestSeq();
   const [residue, setResidue] = useState<CliResidueReport | null>(null);
   const [residueFailed, setResidueFailed] = useState(false);
   const [yarnPackage, setYarnPackage] = useState<CliGlobalItem | null>(null);
-  const [yarnState, setYarnState] = useState<Awaited<ReturnType<typeof api.manageYarnClassic>>>("unavailable");
+  const [yarnState, setYarnState] = useState<Awaited<ReturnType<typeof api.manageYarnClassic>> | null>(null);
+  const [yarnChecking, setYarnChecking] = useState(true);
+  const [yarnAction, setYarnAction] = useState<string | null>(null);
+  const hasYarnBackup = yarnState === "backup" || yarnState === "recovery" || yarnState === "discard_pending";
   const yarnReview = useRef<HTMLElement>(null);
   const { next, isCurrent, invalidate } = useRequestSeq();
   useEffect(() => {
     if (!yarnPackage) return;
     yarnReview.current?.focus({ preventScroll: true });
     yarnReview.current?.scrollIntoView?.({ block: "nearest" });
-  }, [yarnPackage]);
+  }, [yarnPackage, yarnState, yarnChecking, yarnError]);
 
   const reload = useCallback(async (checkYarn = true) => {
     const request = next();
+    invalidateMeasure();
+    setMeasuring(null);
     setSel(new Set());
+    if (checkYarn) setYarnChecking(true);
     await Promise.all([
       api.cliGlobals().then(data => {
         if (!isCurrent(request)) return;
@@ -70,14 +78,37 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
         if (!isCurrent(request)) return;
         setYarnState(state);
         setYarnError(null);
-      }, error => { if (isCurrent(request)) setYarnError(formatError(error)); }),
+      }, error => { if (isCurrent(request)) setYarnError(formatError(error)); }).finally(() => {
+        if (isCurrent(request)) setYarnChecking(false);
+      }),
     ]);
-  }, [isCurrent, next]);
+  }, [invalidateMeasure, isCurrent, next]);
 
   useEffect(() => {
     void reload();
-    return invalidate;
-  }, [reload, invalidate]);
+    return () => { invalidate(); invalidateMeasure(); };
+  }, [reload, invalidate, invalidateMeasure]);
+
+  const measure = async (path: string) => {
+    if (measuring) return;
+    const request = nextMeasure();
+    setMeasuring(path);
+    try {
+      const { kb, capped } = await api.estimateCliGlobalSize(path);
+      if (isCurrentMeasure(request)) {
+        setResult(current => current && ({
+          ...current,
+          items: current.items.map(item => item.path === path
+            ? { ...item, size_kb: kb, size_capped: capped }
+            : item),
+        }));
+      }
+    } catch (error) {
+      if (isCurrentMeasure(request)) toast.error(formatError(error));
+    } finally {
+      if (isCurrentMeasure(request)) setMeasuring(null);
+    }
+  };
 
   const openRoot = async (item: CliGlobalItem) => {
     try {
@@ -108,15 +139,19 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
       const { ok } = await requestConfirmEx({ title, message, confirmLabel: title, danger: true });
       if (!ok) return;
       invalidate();
+      setYarnAction(title);
       const state = await api.manageYarnClassic(action);
       setYarnState(state);
+      setYarnChecking(false);
       setYarnError(null);
       toast.success(L.cliYarnActionDone);
       await reload(false);
     } catch (error) {
-      toast.error(L.cliYarnActionFailed, { detail: formatError(error) });
+      const raw = typeof error === "string" ? error : error instanceof Error ? error.message : null;
+      toast.error(L.cliYarnActionFailed, { detail: raw ? backendErrorText(raw) : formatError(error) });
       await reload();
     } finally {
+      setYarnAction(null);
       setBusy(false);
     }
   };
@@ -171,6 +206,8 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
           {loadError}
         </div>
       )}
+      {yarnChecking && <p role="status" style={css.muted}>{L.cliYarnChecking}</p>}
+      {yarnAction && <p role="status" style={css.muted}>{L.cliYarnInProgress(yarnAction)}</p>}
       {yarnError && <p role="alert" style={css.muted}>{L.cliYarnStatusFailed} {yarnError}</p>}
       {(loadError || yarnError) && (
         <button type="button" style={css.btnGhost} disabled={busy} onClick={() => void reload()}>{L.manageReload}</button>
@@ -234,7 +271,13 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
                   </span>
                   {r.version && <span style={css.mono}>{r.version}</span>}
                   {r.manager !== "pnpm" && (
-                    <span style={{ ...css.mono, color: "var(--muted)" }}>{formatSize(r.size_kb)}</span>
+                    <span style={{ ...css.mono, color: "var(--muted)" }}>{r.size_kb === 0 && r.size_capped ? L.cliSizeNotMeasured : `${r.size_capped ? "≥ " : ""}${formatSize(r.size_kb)}`}</span>
+                  )}
+                  {r.manager !== "pnpm" && r.size_capped && r.size_kb === 0 && (
+                    <button type="button" style={css.btnGhost} disabled={busy || measuring !== null}
+                      aria-label={L.cliMeasurePackage(r.name)} onClick={() => void measure(r.path)}>
+                      {measuring === r.path ? L.loadingGeneric : L.cliMeasure}
+                    </button>
                   )}
                   {m === "yarn" && r.yarn_direct && /^(?:@[a-z0-9][a-z0-9_.-]*\/)?[a-z0-9][a-z0-9_.-]*$/i.test(r.name) && (
                     <button type="button" style={css.btnGhost} onClick={() => setYarnPackage(r)}>
@@ -248,7 +291,7 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
         );
       })}
 
-      {yarnPackage && yarnCommand && (yarnState === "ready" || yarnState === "unavailable") && (
+      {yarnPackage && yarnCommand && !yarnChecking && !yarnError && (yarnState === "ready" || yarnState === "unavailable") && (
         <section ref={yarnReview} aria-label={L.cliYarnReview(yarnPackage.name)} tabIndex={-1} style={{ marginTop: 12 }}>
           <p style={css.muted}>{L.cliYarnInstructions}</p>
           <p className="ell" title={rootOf(yarnPackage)}><code>{rootOf(yarnPackage)}</code></p>
@@ -261,8 +304,8 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
         </section>
       )}
 
-      {(yarnState === "backup" || yarnState === "recovery" || yarnState === "discard_pending") && (
-        <section aria-label={L.cliYarnBackup} style={{ marginTop: 12 }}>
+      {hasYarnBackup && (
+        <section ref={yarnReview} tabIndex={-1} aria-label={L.cliYarnBackup} aria-busy={Boolean(yarnAction)} style={{ marginTop: 12 }}>
           <strong>{L.cliYarnBackup}</strong>
           <p style={css.muted}>{yarnState === "discard_pending" ? L.cliYarnDiscardPending :
             yarnState === "recovery" ? L.cliYarnRecoveryHint : L.cliYarnBackupHint}</p>

@@ -3,6 +3,85 @@
 //! under a verified sibling name until the user restores or discards it.
 
 use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+const STAGING: &str = "Yarn.Remova-staging";
+const BACKUP: &str = "Yarn.Remova-backup";
+const RECEIPT: &str = "Yarn.Remova-receipt.json";
+const OPERATION_LOCK: &str = "Yarn.Remova-operation.lock";
+
+pub(crate) fn state_parent() -> Option<&'static Path> {
+    static PARENT: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    PARENT
+        .get_or_init(|| {
+            #[cfg(windows)]
+            return crate::sysops::known_folder(
+                &::windows::Win32::UI::Shell::FOLDERID_LocalAppData,
+            );
+            #[cfg(not(windows))]
+            return None;
+        })
+        .as_deref()
+}
+
+pub(crate) fn is_state_path(path: &Path, parent: &Path, include_ancestors: bool) -> bool {
+    if state_path_key(path, parent, include_ancestors) {
+        return true;
+    }
+    #[cfg(windows)]
+    if include_ancestors
+        && path.to_str().is_some_and(|name| name.contains('~'))
+        && crate::fsutil::is_local_drive_path(&path.to_string_lossy())
+    {
+        for ancestor in path.ancestors() {
+            if let Some(expanded) = crate::fsutil::long_path_form(ancestor) {
+                // Test the expanded leaf. An expanded ordinary ancestor only
+                // protects its descendants when it is itself Yarn state.
+                return state_path_key(Path::new(&expanded), parent, ancestor == path);
+            }
+        }
+    }
+    false
+}
+
+fn state_path_key(path: &Path, parent: &Path, include_ancestors: bool) -> bool {
+    let (Some(path), Some(parent)) = (
+        crate::fsutil::path_key(path),
+        crate::fsutil::path_key(parent),
+    ) else {
+        return false;
+    };
+    if include_ancestors
+        && (path == parent
+            || parent
+                .strip_prefix(&path)
+                .is_some_and(|rest| rest.starts_with('\\')))
+    {
+        return true;
+    }
+    let Some(child) = path
+        .strip_prefix(&parent)
+        .and_then(|rest| rest.strip_prefix('\\'))
+    else {
+        return false;
+    };
+    let name = child.split('\\').next().unwrap_or_default();
+    [STAGING, BACKUP, RECEIPT, OPERATION_LOCK]
+        .iter()
+        .any(|fixed| name.eq_ignore_ascii_case(fixed))
+        || [STAGING, RECEIPT].iter().any(|prefix| {
+            name.strip_prefix(&prefix.to_ascii_lowercase())
+                .and_then(|rest| rest.strip_prefix('-'))
+                .is_some_and(valid_transaction_id)
+        })
+}
+
+fn valid_transaction_id(id: &str) -> bool {
+    id.len() == 32
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -33,7 +112,10 @@ mod layout;
 
 #[cfg(windows)]
 mod windows {
-    use super::{layout, YarnAction, YarnState};
+    use super::{
+        layout, valid_transaction_id, YarnAction, YarnState, BACKUP, OPERATION_LOCK, RECEIPT,
+        STAGING,
+    };
     use crate::fsutil::{self, PinnedLocalDeleteTree as Tree};
     use crate::migrate::finishing::rename_to_sibling;
     use base64::{engine::general_purpose::STANDARD, Engine};
@@ -56,6 +138,8 @@ mod windows {
         after_id: Option<(u32, u64)>,
         #[serde(default)]
         cleanup: Option<Cleanup>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        transaction: Option<String>,
     }
 
     #[derive(Deserialize, Serialize)]
@@ -86,6 +170,15 @@ mod windows {
     }
 
     impl Receipt {
+        fn staging_path(&self, legacy: &Path) -> Result<PathBuf, String> {
+            match self.transaction.as_deref() {
+                None => Ok(legacy.to_owned()),
+                Some(transaction) if valid_transaction_id(transaction) => {
+                    Ok(legacy.with_file_name(format!("{STAGING}-{transaction}")))
+                }
+                Some(_) => Err("Invalid Yarn recovery transaction".into()),
+            }
+        }
         fn after_id(&self) -> Result<(u32, u64), String> {
             self.after_id
                 .ok_or_else(|| "Yarn staging identity is unavailable".into())
@@ -105,6 +198,17 @@ mod windows {
         stage: PathBuf,
         archive: PathBuf,
         receipt: PathBuf,
+    }
+
+    fn transaction_id() -> Result<String, String> {
+        use ::windows::Win32::Security::Cryptography::{
+            BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+        };
+        let mut bytes = [0_u8; 16];
+        unsafe { BCryptGenRandom(None, &mut bytes, BCRYPT_USE_SYSTEM_PREFERRED_RNG) }
+            .ok()
+            .map_err(|e| e.to_string())?;
+        Ok(format!("{:032x}", u128::from_le_bytes(bytes)))
     }
 
     fn exists(path: &Path) -> Result<bool, String> {
@@ -154,35 +258,41 @@ mod windows {
         fn new(parent: &Path) -> Self {
             Self {
                 live: parent.join("Yarn"),
-                stage: parent.join("Yarn.Remova-staging"),
-                archive: parent.join("Yarn.Remova-backup"),
-                receipt: parent.join("Yarn.Remova-receipt.json"),
+                stage: parent.join(STAGING),
+                archive: parent.join(BACKUP),
+                receipt: parent.join(RECEIPT),
             }
         }
 
         fn status(&self) -> Result<YarnState, String> {
             let live = exists(&self.live)?;
-            let stage = exists(&self.stage)?;
             let archive = exists(&self.archive)?;
-            let receipt = exists(&self.receipt)?;
-            if receipt
-                && live
-                && !stage
-                && self
-                    .load_receipt()
-                    .is_ok_and(|(r, _)| r.cleanup.is_some_and(|c| c.archive))
-            {
-                return Ok(YarnState::DiscardPending);
+            if !exists(&self.receipt)? {
+                return Ok(if archive {
+                    YarnState::Recovery
+                } else if live {
+                    YarnState::Ready
+                } else {
+                    YarnState::Unavailable
+                });
             }
-            Ok(match (live, stage, archive, receipt) {
-                (true, false, false, false) => YarnState::Ready,
-                (false, false, false, false) => YarnState::Unavailable,
-                (true, false, true, true) => YarnState::Backup,
-                _ => YarnState::Recovery,
-            })
+            let Ok((receipt, _)) = self.load_receipt() else {
+                return Ok(YarnState::Recovery);
+            };
+            let stage = exists(&receipt.staging_path(&self.stage)?)?;
+            Ok(
+                if live && !stage && receipt.cleanup.is_some_and(|cleanup| cleanup.archive) {
+                    YarnState::DiscardPending
+                } else if live && !stage && archive {
+                    YarnState::Backup
+                } else {
+                    YarnState::Recovery
+                },
+            )
         }
 
         fn remove(&self, name: &str) -> Result<(), String> {
+            let mut phase_start = std::time::Instant::now();
             if !matches!(self.status()?, YarnState::Ready) {
                 return Err(
                     "Resolve the existing Yarn backup before removing another package".into(),
@@ -191,43 +301,50 @@ mod windows {
             let mut live = tree(&self.live)?;
             let before_id = id(&live)?;
             let plan = layout::plan(&live, name)?;
-            let before = live.content_fingerprint(BYTES)?;
+            let (before, copy_bytes) = live.content_fingerprint_and_size(BYTES)?;
+            ensure_copy_space(copy_bytes, fsutil::available_space_bytes(&self.live))?;
+            log_timing("profile preflight", phase_start);
+            phase_start = std::time::Instant::now();
             let mut receipt = Receipt {
                 before,
                 before_id,
                 after: None,
                 after_id: None,
                 cleanup: None,
+                transaction: Some(transaction_id()?),
             };
+            let stage_path = receipt.staging_path(&self.stage)?;
             self.save_receipt(&receipt, true)
                 .map_err(|e| format!("create Yarn recovery record: {e}"))?;
-            std::fs::create_dir(&self.stage)
+            std::fs::create_dir(&stage_path)
                 .map_err(|e| format!("create Yarn staging directory: {e}"))?;
-            let stage_id = fsutil::local_directory_id(&self.stage).map_err(|e| e.to_string())?;
+            let stage_id = fsutil::local_directory_id(&stage_path).map_err(|e| e.to_string())?;
             receipt.after_id = Some(stage_id);
             self.save_receipt(&receipt, false)
                 .map_err(|e| format!("record Yarn staging identity: {e}"))?;
             let staged = (|| {
                 {
-                    let _stage_root = pin_stage(&self.stage, stage_id)?;
-                    live.copy_to(&self.stage)
+                    let _stage_root = pin_stage(&stage_path, stage_id)?;
+                    live.copy_to(&stage_path)
                         .map_err(|e| format!("copy Yarn profile: {e}"))?;
-                    live.preserve_plain_profile_metadata(&self.stage)
+                    live.preserve_plain_profile_metadata(&stage_path)
                         .map_err(|e| format!("preserve Yarn profile metadata: {e}"))?;
                 }
-                same(&tree(&self.stage)?, stage_id, &receipt.before)?;
-                let stage_root = pin_stage(&self.stage, stage_id)?;
+                same(&tree(&stage_path)?, stage_id, &receipt.before)?;
+                log_timing("backup copy and verification", phase_start);
+                phase_start = std::time::Instant::now();
+                let stage_root = pin_stage(&stage_path, stage_id)?;
                 for path in plan.files {
-                    Tree::with_entry_limit(&self.stage.join(path), CAP)
+                    Tree::with_entry_limit(&stage_path.join(path), CAP)
                         .and_then(Tree::remove)
                         .map_err(|e| e.to_string())?;
                 }
                 for (path, text) in plan.metadata {
-                    fsutil::write_bytes_atomic(&self.stage.join(path), text.as_bytes())
+                    fsutil::write_bytes_atomic(&stage_path.join(path), text.as_bytes())
                         .map_err(|e| e.to_string())?;
                 }
                 drop(stage_root);
-                let stage = tree(&self.stage)?;
+                let stage = tree(&stage_path)?;
                 if id(&stage)? != stage_id {
                     return Err("Yarn staging directory changed".into());
                 }
@@ -237,7 +354,7 @@ mod windows {
             let (mut stage, after) = match staged {
                 Ok(result) => result,
                 Err(error) => {
-                    return match remove_own_stage(&self.stage, stage_id) {
+                    return match remove_own_stage(&stage_path, stage_id) {
                         Ok(()) => match self
                             .load_receipt()
                             .and_then(|(_, file)| file.remove().map_err(|e| e.to_string()))
@@ -249,6 +366,8 @@ mod windows {
                     };
                 }
             };
+            log_timing("staging package changes", phase_start);
+            phase_start = std::time::Instant::now();
             receipt.after = Some(after);
             self.save_receipt(&receipt, false)
                 .map_err(|e| format!("record prepared Yarn backup: {e}"))?;
@@ -260,7 +379,7 @@ mod windows {
                     .resnapshot_renamed(&self.archive, CAP)
                     .map_err(|e| e.to_string())?;
                 same(&backup, receipt.before_id, &receipt.before)?;
-                rename(&mut stage, &self.stage, &self.live)
+                rename(&mut stage, &stage_path, &self.live)
             })();
             if let Err(error) = verify_and_publish {
                 if let Err(rollback) = rename(&mut live, &self.archive, &self.live) {
@@ -271,7 +390,9 @@ mod windows {
             let active = stage
                 .resnapshot_renamed(&self.live, CAP)
                 .map_err(|e| e.to_string())?;
-            receipt.check_after(&active)
+            let outcome = receipt.check_after(&active);
+            log_timing("profile switch and verification", phase_start);
+            outcome
         }
 
         fn save_receipt(&self, receipt: &Receipt, create: bool) -> Result<(), String> {
@@ -324,7 +445,9 @@ mod windows {
                     .and_then(|()| file.sync_all())
                     .map_err(|e| e.to_string());
             }
-            let temp = fsutil::atomic_tmp_path(&self.receipt);
+            let temp = self
+                .receipt
+                .with_file_name(format!("{RECEIPT}-{}", transaction_id()?));
             let mut file = std::fs::OpenOptions::new()
                 .create_new(true)
                 .write(true)
@@ -351,6 +474,7 @@ mod windows {
 
         fn restore(&self) -> Result<(), String> {
             let (receipt, receipt_file) = self.load_receipt()?;
+            let stage_path = receipt.staging_path(&self.stage)?;
             if receipt
                 .cleanup
                 .as_ref()
@@ -367,9 +491,12 @@ mod windows {
                 if exists(&self.archive)? {
                     return Err("Unexpected Yarn backup before the cutover".into());
                 }
-                if exists(&self.stage)? {
+                // The original tree is intact. An unbound directory is never
+                // ours to delete. Retire only the receipt and use another name
+                // for the next operation.
+                if receipt.after_id.is_some() && exists(&stage_path)? {
                     let staged =
-                        Tree::with_entry_limit(&self.stage, CAP).map_err(|e| e.to_string())?;
+                        Tree::with_entry_limit(&stage_path, CAP).map_err(|e| e.to_string())?;
                     let owned = receipt.after_id == Some(id(&staged)?);
                     if !staged.is_dir() || !owned {
                         return Err("Yarn staging directory changed".into());
@@ -378,8 +505,8 @@ mod windows {
                 }
                 return receipt_file.remove().map_err(|e| e.to_string());
             }
-            if exists(&self.stage)? {
-                let staged = tree(&self.stage)?;
+            if exists(&stage_path)? {
+                let staged = tree(&stage_path)?;
                 receipt.check_after(&staged)?;
             }
             if exists(&self.archive)? {
@@ -388,15 +515,15 @@ mod windows {
                 if exists(&self.live)? {
                     let mut live = tree(&self.live)?;
                     receipt.check_after(&live)?;
-                    rename(&mut live, &self.live, &self.stage)?;
+                    rename(&mut live, &self.live, &stage_path)?;
                     let check = live
-                        .resnapshot_renamed(&self.stage, CAP)
+                        .resnapshot_renamed(&stage_path, CAP)
                         .map_err(|e| e.to_string())
                         .and_then(|moved| receipt.check_after(&moved));
                     if let Err(error) =
                         check.and_then(|()| rename(&mut backup, &self.archive, &self.live))
                     {
-                        return match rename(&mut live, &self.stage, &self.live) {
+                        return match rename(&mut live, &stage_path, &self.live) {
                             Ok(()) => Err(error),
                             Err(rollback) => {
                                 Err(format!("{error}; Yarn backup awaits recovery: {rollback}"))
@@ -409,8 +536,8 @@ mod windows {
             }
             let live = tree(&self.live)?;
             same(&live, receipt.before_id, &receipt.before)?;
-            if exists(&self.stage)? {
-                let staged = Tree::with_security(&self.stage, CAP).map_err(|e| e.to_string())?;
+            if exists(&stage_path)? {
+                let staged = Tree::with_security(&stage_path, CAP).map_err(|e| e.to_string())?;
                 receipt.check_after(&staged)?;
                 return self.start_cleanup(receipt, receipt_file, staged, false);
             }
@@ -472,14 +599,14 @@ mod windows {
                 .as_ref()
                 .ok_or("Yarn cleanup was not confirmed")?;
             let path = if cleanup.archive {
-                &self.archive
+                self.archive.clone()
             } else {
-                &self.stage
+                receipt.staging_path(&self.stage)?
             };
             let tree = match owned {
                 Some(tree) => Some(tree),
-                None if exists(path)? => {
-                    Some(Tree::with_entry_limit(path, CAP).map_err(|e| e.to_string())?)
+                None if exists(&path)? => {
+                    Some(Tree::with_entry_limit(&path, CAP).map_err(|e| e.to_string())?)
                 }
                 None => None,
             };
@@ -573,30 +700,62 @@ mod windows {
             .all(directory_allows_default_config)
     }
 
+    fn log_timing(phase: &str, start: std::time::Instant) {
+        let elapsed = start.elapsed();
+        if elapsed >= std::time::Duration::from_secs(1) {
+            eprintln!("Yarn Classic {phase} took {} ms", elapsed.as_millis());
+        }
+    }
+
+    fn ensure_copy_space(copy_bytes: u64, available: Option<u64>) -> Result<(), String> {
+        match available {
+            Some(bytes) if bytes >= copy_bytes => Ok(()),
+            Some(_) => Err("yarn:insufficient_space".into()),
+            None => Err("yarn:space_unavailable".into()),
+        }
+    }
+
     pub(super) fn manage(action: YarnAction) -> Result<YarnState, String> {
-        if crate::is_elevated()? {
+        manage_at(
+            action,
+            super::state_parent(),
+            crate::is_elevated()?,
+            uses_default_configuration,
+            crate::executor::reboot::any_pending,
+        )
+    }
+
+    fn manage_at(
+        action: YarnAction,
+        home: Option<&Path>,
+        elevated: bool,
+        default_configuration: impl Fn(&Path) -> bool,
+        reboot_pending: impl FnOnce() -> bool,
+    ) -> Result<YarnState, String> {
+        if elevated {
             return if matches!(action, YarnAction::Status) {
                 Ok(YarnState::Unavailable)
             } else {
                 Err("Run Remova without administrator rights to manage Yarn".into())
             };
         }
-        let home = crate::sysops::known_folder(&::windows::Win32::UI::Shell::FOLDERID_LocalAppData)
-            .ok_or("Local app data is unavailable")?;
-        let profile = Profile::new(&home);
+        let home = home.ok_or("Local app data is unavailable")?;
+        let profile = Profile::new(home);
         let status = profile.status()?;
         let global = profile.live.join("Data/global");
         if matches!(action, YarnAction::Status) {
-            return if matches!(status, YarnState::Ready) && !uses_default_configuration(&global) {
+            return if matches!(status, YarnState::Ready) && !default_configuration(&global) {
                 Ok(YarnState::Unavailable)
             } else {
                 Ok(status)
             };
         }
+        let waiting_since = std::time::Instant::now();
         let _guard = crate::executor::CLEANUP_LOCK
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        let _parents = fsutil::pin_local_scan_path(&home).map_err(|e| e.to_string())?;
+        log_timing("cleanup lock wait", waiting_since);
+        let _parents = fsutil::pin_local_scan_path(home).map_err(|e| e.to_string())?;
         let operation = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
@@ -604,7 +763,7 @@ mod windows {
             .truncate(false)
             .share_mode(0)
             .custom_flags(0x0020_0000) // FILE_FLAG_OPEN_REPARSE_POINT
-            .open(home.join("Yarn.Remova-operation.lock"))
+            .open(home.join(OPERATION_LOCK))
             .map_err(|e| e.to_string())?;
         use std::os::windows::fs::MetadataExt;
         if operation
@@ -616,13 +775,13 @@ mod windows {
         {
             return Err("Yarn operation lock must be an ordinary local file".into());
         }
-        if crate::executor::reboot::any_pending() {
+        if reboot_pending() {
             return Err(crate::executor::reboot::PENDING_MESSAGE.into());
         }
         match action {
             YarnAction::Status => unreachable!(),
             YarnAction::Remove { name } => {
-                if !uses_default_configuration(&global) {
+                if !default_configuration(&global) {
                     return Err(
                         "Yarn removal requires the default per-user global and bin directories"
                             .into(),
@@ -641,6 +800,19 @@ mod windows {
         use super::*;
         use crate::test_support::TempDir;
         use std::fs;
+
+        #[test]
+        fn copy_space_requires_a_known_capacity_covering_the_fingerprint_size() {
+            assert!(ensure_copy_space(4096, Some(4096)).is_ok());
+            assert_eq!(
+                ensure_copy_space(4096, Some(4095)).unwrap_err(),
+                "yarn:insufficient_space"
+            );
+            assert_eq!(
+                ensure_copy_space(4096, None).unwrap_err(),
+                "yarn:space_unavailable"
+            );
+        }
 
         fn write(root: &Path, relative: &str, bytes: &str) {
             let path = root.join(relative);
@@ -760,11 +932,14 @@ mod windows {
                 .unwrap()
                 .set_times(fs::FileTimes::new().set_modified(modified))
                 .unwrap();
-            fs::rename(&profile.live, &profile.stage).unwrap();
+            let (receipt, file) = profile.load_receipt().unwrap();
+            drop(file);
+            let stage = receipt.staging_path(&profile.stage).unwrap();
+            fs::rename(&profile.live, &stage).unwrap();
             assert!(matches!(profile.status().unwrap(), YarnState::Recovery));
             profile.restore().unwrap();
             assert_eq!(digest(&profile.live), before);
-            assert!(!profile.stage.exists());
+            assert!(!stage.exists());
         }
 
         #[test]
@@ -829,17 +1004,34 @@ mod windows {
                 after: None,
                 after_id: None,
                 cleanup: None,
+                transaction: None,
             };
             drop(live);
             profile.save_receipt(&receipt, true).unwrap();
             profile.restore().unwrap();
             assert!(matches!(profile.status().unwrap(), YarnState::Ready));
 
+            // Simulate the interruption between directory creation and identity
+            // persistence. Both journal formats must preserve unknown objects.
+            for transaction in [None, Some(transaction_id().unwrap())] {
+                receipt.transaction = transaction;
+                let stage = receipt.staging_path(&profile.stage).unwrap();
+                profile.save_receipt(&receipt, true).unwrap();
+                write(&stage, "foreign.txt", "preserve");
+                profile.restore().unwrap();
+                assert_eq!(
+                    fs::read_to_string(stage.join("foreign.txt")).unwrap(),
+                    "preserve"
+                );
+                assert!(matches!(profile.status().unwrap(), YarnState::Ready));
+            }
+            receipt.transaction = Some(transaction_id().unwrap());
+            let stage = receipt.staging_path(&profile.stage).unwrap();
             profile.save_receipt(&receipt, true).unwrap();
-            fs::create_dir(&profile.stage).unwrap();
-            receipt.after_id = Some(fsutil::local_directory_id(&profile.stage).unwrap());
+            fs::create_dir(&stage).unwrap();
+            receipt.after_id = Some(fsutil::local_directory_id(&stage).unwrap());
             profile.save_receipt(&receipt, false).unwrap();
-            write(&profile.stage, "partial.txt", "partially copied data");
+            write(&stage, "partial.txt", "partially copied data");
             fs::OpenOptions::new()
                 .append(true)
                 .open(&profile.receipt)
@@ -849,6 +1041,10 @@ mod windows {
             profile.restore().unwrap();
             assert_eq!(digest(&profile.live), before);
             assert!(matches!(profile.status().unwrap(), YarnState::Ready));
+            profile.remove("other").unwrap();
+            profile.restore().unwrap();
+            assert_eq!(digest(&profile.live), before);
+            assert!(profile.stage.join("foreign.txt").is_file());
         }
 
         #[test]
@@ -893,6 +1089,7 @@ mod windows {
                 after: None,
                 after_id: None,
                 cleanup: None,
+                transaction: None,
             };
             profile.save_receipt(&receipt, true).unwrap();
             receipt.after_id = Some((u32::MAX, u64::MAX));
@@ -965,14 +1162,42 @@ mod windows {
         }
 
         #[test]
-        #[ignore = "requires a local Yarn Classic installation fixture"]
-        fn round_trip_actual_yarn_layout() {
-            let source = PathBuf::from(std::env::var_os("REMOVA_YARN_FIXTURE_ROOT").unwrap());
+        fn command_round_trips_yarn_classic_1_22_22_layout() {
             let temp = TempDir::new("yarn_real_layout");
             let profile = Profile::new(temp.path());
-            tree(&source).unwrap().copy_to(&profile.live).unwrap();
+            let fixture: std::collections::BTreeMap<String, String> = serde_json::from_str(
+                include_str!("../../tests/fixtures/yarn-classic-1.22.22.json"),
+            )
+            .unwrap();
+            for (path, data) in fixture {
+                write(&profile.live, &path, &data);
+            }
+            let home = Some(temp.path());
+            let action = || YarnAction::Remove {
+                name: "remova-fixture-a".into(),
+            };
             let before = digest(&profile.live);
-            profile.remove("remova-fixture-a").unwrap();
+            assert!(matches!(
+                manage_at(YarnAction::Status, home, true, |_| true, || false).unwrap(),
+                YarnState::Unavailable
+            ));
+            assert!(manage_at(action(), home, true, |_| true, || false).is_err());
+            assert!(manage_at(action(), home, false, |_| false, || false).is_err());
+            assert!(manage_at(action(), home, false, |_| true, || true).is_err());
+
+            let other_operation = fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .share_mode(0)
+                .open(temp.path().join(OPERATION_LOCK))
+                .unwrap();
+            assert!(manage_at(action(), home, false, |_| true, || false).is_err());
+            drop(other_operation);
+            assert_eq!(digest(&profile.live), before);
+            assert!(matches!(
+                manage_at(action(), home, false, |_| true, || false).unwrap(),
+                YarnState::Backup
+            ));
             for dir in ["bin", "Data/global/node_modules/.bin"] {
                 for suffix in ["", ".cmd"] {
                     assert!(!profile
@@ -993,10 +1218,49 @@ mod windows {
                 assert!(!contents.contains("remova-fixture-a"));
                 assert!(contents.contains("remova-fixture-b"));
             }
-            profile.restore().unwrap();
+            assert!(matches!(
+                manage_at(YarnAction::Status, home, false, |_| true, || false).unwrap(),
+                YarnState::Backup
+            ));
+            assert!(matches!(
+                manage_at(YarnAction::Restore, home, false, |_| false, || false).unwrap(),
+                YarnState::Ready
+            ));
             assert_eq!(digest(&profile.live), before);
         }
     }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn recovery_paths_and_ancestors_are_protected_without_matching_live_packages() {
+    let parent = Path::new(r"C:\Users\Example\AppData\Local");
+    let stage = parent.join(format!("{STAGING}-{}", "a".repeat(32)));
+    let receipt = parent.join(format!("{RECEIPT}-{}", "0".repeat(32)));
+    for path in [
+        parent.join(BACKUP).join("node_modules"),
+        parent.join(STAGING),
+        parent.join(RECEIPT),
+        parent.join(OPERATION_LOCK),
+        stage,
+        receipt,
+    ] {
+        assert!(is_state_path(&path, parent, false), "{path:?}");
+        assert!(is_state_path(&path, parent, true), "{path:?}");
+    }
+    assert!(is_state_path(parent, parent, true));
+    assert!(!is_state_path(parent, parent, false));
+    assert!(!is_state_path(&parent.join("Yarn"), parent, true));
+    assert!(!is_state_path(
+        &parent.join(format!("{BACKUP}Extra")),
+        parent,
+        true
+    ));
+    assert!(!is_state_path(
+        &parent.join("Vendor").join(BACKUP),
+        parent,
+        true
+    ));
 }
 
 #[cfg(windows)]
