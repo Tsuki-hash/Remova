@@ -26,27 +26,54 @@ export function markOnboarded() {
  * principles only; the full story lives in the features themselves. Reopenable
  * from Settings & help without clearing the persisted flag.
  */
-export function OnboardingCard({ onClose }: { onClose: () => void }) {
+export function OnboardingCard({ onClose, onStart, onReturn, guide }: {
+  onClose: () => void;
+  onStart?: () => void;
+  onReturn?: () => void;
+  guide?: {
+    active: boolean;
+    onSoftware: boolean;
+    busy: boolean;
+    selected: boolean;
+    scanned: boolean;
+    report: { dry_run: boolean } | null;
+  };
+}) {
   const L = t();
+  const step = guide?.active
+    ? guide.report && !guide.report.dry_run ? "result"
+      : guide.scanned || guide.report?.dry_run ? "confirm"
+      : guide.selected ? "inspect" : "choose"
+    : undefined;
+  const steps = {
+    choose: L.guideChoose,
+    inspect: L.guideInspect,
+    confirm: L.guideConfirm,
+    result: L.guideResult,
+  };
   return (
     <section
       aria-label={L.onboardingTitle}
       style={{ ...css.card, padding: 16, marginBottom: 10 }}
     >
-      <strong style={{ fontSize: 13 }}>{L.onboardingTitle}</strong>
-      <p style={{ ...css.muted, margin: "6px 0 6px" }}>{L.onboardingIntro}</p>
-      <ul style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 4 }}>
+      <strong style={{ fontSize: 13 }}>{step ? L.guideTitle : L.onboardingTitle}</strong>
+      <p style={{ ...css.muted, margin: "6px 0 6px" }} role={step ? "status" : undefined}>
+        {step ? steps[step] : L.onboardingIntro}
+      </p>
+      {!step && <ul style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 4 }}>
         <li>{L.onboardingPoint1}</li>
         <li>{L.onboardingPoint2}</li>
         <li>{L.onboardingPoint3}</li>
-      </ul>
-      <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 10 }}>
+      </ul>}
+      <div style={{ display: "flex", justifyContent: "flex-end", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
+        {!step && onStart && <button type="button" style={css.btn} onClick={onStart} disabled={guide?.busy}>{L.guideStart}</button>}
+        {step && !guide?.onSoftware && onReturn && <button type="button" style={css.btn} onClick={onReturn}>{L.guideReturn}</button>}
         <button
           type="button"
           style={{ ...css.btn, height: 32, fontSize: 13 }}
           onClick={onClose}
         >
-          {L.onboardingDismiss}
+          {step === "result" ? L.guideFinish : step ? L.guideStop : L.onboardingDismiss}
         </button>
       </div>
     </section>

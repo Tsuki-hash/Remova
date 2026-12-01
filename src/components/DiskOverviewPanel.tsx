@@ -730,7 +730,12 @@ export function DiskOverviewPanel({
               )}
             </div>
           )}
-          <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 6 }}>
+          <p className="remova-tool-note">{L.diskOverviewWindowsCleanupGuide}</p>
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, flexWrap: "wrap", marginTop: 6 }}>
+            <button type="button" style={css.btnGhost} onClick={() => {
+              void api.openPath("https://learn.microsoft.com/windows-hardware/manufacture/desktop/clean-up-the-winsxs-folder?view=windows-11")
+                .catch(error => toast.error(formatError(error)));
+            }}>{L.diskOverviewOpenWindowsGuide}</button>
             <button
               type="button"
               style={{ ...css.btn, height: 32, opacity: dismChecking || dismBusy ? 0.5 : 1 }}

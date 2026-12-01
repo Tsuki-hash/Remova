@@ -208,6 +208,7 @@ export const api = {
     invoke<MigrationRollbackReport>("migrate_rollback", { source, target, recoverInterrupted: true }),
   migrateStatus: (source: string, target: string) =>
     invoke<MigrationState>("migrate_status", { source, target }),
+  pendingMigrations: () => invoke<{ entries: { source: string; target: string; state: MigrationState }[]; incomplete: boolean }>("list_pending_migrations"),
   /** orphaned ConsentStore entries (read-only, evaluation-gated). */
   consentOrphans: () => invoke<TraceScanResult>("scan_consent_orphans"),
   installVectors: () => invoke<ProductFamily[]>("scan_install_vectors"),

@@ -121,6 +121,23 @@ pub enum MigrationState {
     RecoveryPending,
 }
 
+#[derive(Debug, Serialize)]
+pub struct PendingMigration {
+    pub source: String,
+    pub target: String,
+    pub state: MigrationState,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct PendingMigrations {
+    pub entries: Vec<PendingMigration>,
+    pub incomplete: bool,
+}
+
+pub fn pending_migrations() -> Result<PendingMigrations, String> {
+    receipt::pending().map_err(|error| error.to_string())
+}
+
 use copy_operation::{cancelled as copy_cancelled, CANCELLED};
 
 fn lower(p: &Path) -> String {

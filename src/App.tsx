@@ -9,12 +9,14 @@ import { OnboardingCard } from "./components/OnboardingCard";
 import { useOnboarding } from "./hooks/useOnboarding";
 import { navSubtitle, navTitle } from "./lib/appNav";
 import { Shell } from "./components/Shell";
+import { TaskHome } from "./components/TaskHome";
+import { PendingTasks } from "./components/PendingTasks";
 import { ConfirmHost } from "./components/ui/ConfirmHost";
 import { CloseChoiceHost } from "./components/ui/CloseChoiceHost";
 import { ToastHost } from "./components/ui/ToastHost";
 import { AppDetailPanel } from "./components/AppDetailPanel";
 import type { FolderInspection } from "./components/DirectoryWorkspace";
-import type { MorePageHandle } from "./components/MorePage";
+import type { MorePageHandle, ToolboxRequest } from "./components/MorePage";
 import type { LinkedBucketId } from "./lib/linkedItems";
 import { appKey, scanMatchesApp } from "./lib/appKey";
 import { getConfirm, requestConfirm } from "./lib/confirm";
@@ -116,6 +118,7 @@ export default function App() {
     dismiss: dismissOnboarding,
     reopen: reopenOnboarding,
   } = useOnboarding();
+  const [firstUninstallGuide, setFirstUninstallGuide] = useState(false);
   const shell = useShellState();
   const {
     theme,
@@ -247,6 +250,11 @@ export default function App() {
   );
   const busyRef = useRef(false);
   const morePage = useRef<MorePageHandle>(null);
+  const [toolRequest, setToolRequest] = useState<ToolboxRequest | null>(null);
+  const [pendingOpen, setPendingOpen] = useState(false);
+  const handleToolRequest = useCallback((request: ToolboxRequest) => {
+    setToolRequest(current => current === request ? null : current);
+  }, []);
   const directoryCacheBusy = useRef(false);
   const [radarOpen, setRadarOpen] = useState(false);
   const [inspection, setInspection] = useState<FolderInspection | null>(null);
@@ -682,6 +690,18 @@ export default function App() {
     }
   };
 
+  const workspaceBusy = scanning || batching || cleaning || dryRunning || uninstallingKey !== null;
+  const taskNavigationBlocked = () => workspaceBusy || busyRef.current || Boolean(getConfirm());
+  const openHomeTool = (request: ToolboxRequest) => {
+    if (taskNavigationBlocked()) return;
+    setPendingOpen(false);
+    setToolRequest(request);
+    goNav("more");
+  };
+  const openRadar = () => {
+    if (!taskNavigationBlocked()) setRadarOpen(true);
+  };
+
   const detailPanel = useMemo(
     () =>
       selected ? (
@@ -814,6 +834,14 @@ export default function App() {
       <ConfirmHost />
       <CloseChoiceHost />
       <ToastHost />
+      {pendingOpen && <PendingTasks
+        busy={workspaceBusy}
+        monitoring={monitoring}
+        monitorRecovery={monitorRecovery}
+        onClose={() => setPendingOpen(false)}
+        onOpenTool={openHomeTool}
+        onGoOrphans={() => { setPendingOpen(false); goNav("orphans"); }}
+      />}
       <Shell
         nav={nav}
         onNav={selectNavigation}
@@ -855,10 +883,13 @@ export default function App() {
         }
         actions={
           <>
+            <button type="button" style={css.btnGhost} onClick={() => setPendingOpen(true)} aria-haspopup="dialog">
+              {L.homePending}
+            </button>
             {nav === "software" && (
               <button type="button" style={css.btnGhost}
-                disabled={scanning || batching || cleaning || dryRunning || uninstallingKey !== null}
-                onClick={() => { if (!busyRef.current) setRadarOpen(true); }}>
+                disabled={workspaceBusy}
+                onClick={openRadar}>
                 {L.diskRadarShortcut}
               </button>
             )}
@@ -914,7 +945,21 @@ export default function App() {
         )}
         {onboardingOpen && (
           <div ref={safetyRef}>
-            <OnboardingCard onClose={dismissOnboarding} />
+            <OnboardingCard
+              onClose={() => { setFirstUninstallGuide(false); dismissOnboarding(); }}
+              onStart={() => {
+                if (taskNavigationBlocked()) return;
+                if (scan || report) closePreview();
+                if (selected) detailOnClose();
+                setFirstUninstallGuide(true);
+                goNav("software");
+              }}
+              onReturn={() => goNav("software")}
+              guide={{
+                active: firstUninstallGuide, onSoftware: nav === "software", busy: workspaceBusy,
+                selected: Boolean(selected), scanned: Boolean(scan), report,
+              }}
+            />
           </div>
         )}
         {checkupOrphanBusy && (nav !== "software" || !checkupOpen) &&
@@ -929,6 +974,14 @@ export default function App() {
             </div>
           }
         >
+          {nav === "home" && <TaskHome
+            onSoftware={() => goNav("software")}
+            onSpace={() => openHomeTool({ tool: "diskoverview" })}
+            onRadar={openRadar}
+            onOrphans={() => goNav("orphans")}
+            onHistory={() => openHomeTool({ tool: "history" })}
+            onPending={() => setPendingOpen(true)}
+          />}
           {nav === "startup" && (
             <ManageListPage tab="startup" onError={core.setError} />
           )}
@@ -954,6 +1007,8 @@ export default function App() {
               ref={morePage}
               key={nav}
               settingsOnly={nav === "settings"}
+              toolRequest={toolRequest}
+              onToolRequestHandled={handleToolRequest}
               restore={restore}
               selected={selected}
               monitoring={monitoring}

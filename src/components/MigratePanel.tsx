@@ -69,11 +69,15 @@ function rejectionText(L: ReturnType<typeof t>, code: string): string {
  * offered whenever the cutover is in place. Only-move: the source tree
  * survives as `<source>.bak` until Finish verifies it away.
  */
-export function MigratePanel({ onClose, initialSource = "" }: { onClose: () => void; initialSource?: string }) {
+export function MigratePanel({ onClose, initialSource = "", initialTarget = "" }: {
+  onClose: () => void;
+  initialSource?: string;
+  initialTarget?: string;
+}) {
   const L = t();
   const operation = useSyncExternalStore(subscribeMigration, getActiveMigration);
   const [sourceInput, setSource] = useState(() => operation?.source ?? initialSource);
-  const [targetInput, setTarget] = useState(() => operation?.target ?? "");
+  const [targetInput, setTarget] = useState(() => operation?.target ?? initialTarget);
   const source = operation?.source ?? sourceInput;
   const target = operation?.target ?? targetInput;
   const [plan, setPlan] = useState<MigrationPlan | null>(null);

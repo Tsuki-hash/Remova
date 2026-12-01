@@ -12,9 +12,15 @@ import type { CleanupItem, CleanupReport, FullCleanupReport } from "../types";
 import { CleanupResultDetails } from "../components/CleanupResultDetails";
 import { api } from "../lib/api";
 import { useBackupSessionRequest, clearBackupSessionRequest } from "../lib/backupSessionNavigation";
-vi.mock("@tanstack/react-virtual", () => ({ useVirtualizer: () => ({
-  getVirtualItems: () => [{ index: 0, start: 0 }], getTotalSize: () => 72, measureElement: vi.fn(),
-}) }));
+vi.mock("@tanstack/react-virtual", () => ({
+  useVirtualizer: ({ count, getItemKey }: { count: number; getItemKey?: (index: number) => string }) => ({
+    getVirtualItems: () => Array.from({ length: count }, (_, index) => ({
+      index, start: index * 72, key: getItemKey?.(index) ?? index,
+    })),
+    getTotalSize: () => count * 72,
+    measureElement: vi.fn(),
+  }),
+}));
 afterEach(() => { cleanup(); setLang("zh"); });
 it.each(["required", "before_verification"] as const)("keeps %s restart guidance after residual cleanup", restart => {
   const report: FullCleanupReport = { app_name: "sample", dry_run: false, backup_dir: "", uninstall_ok: false,

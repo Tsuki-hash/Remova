@@ -1,0 +1,103 @@
+import { useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { api } from "../lib/api";
+import { canPreviewBackup, type BackupSession } from "../lib/backupSession";
+import { useDialogFocus, dialogLayer } from "../lib/useDialogFocus";
+import { t } from "../i18n";
+import { cssStyles as css } from "../styles";
+import type { MigrationState } from "../types";
+import type { ToolboxRequest } from "./MorePage";
+import { PendingUninstallReviews } from "./PendingUninstallReviews";
+import "./TaskHome.css";
+
+const ONE_DAY = 24 * 60 * 60;
+type TaskSnapshot = {
+  backupCount: number;
+  migrations: Awaited<ReturnType<typeof api.pendingMigrations>>["entries"];
+  incomplete: boolean;
+};
+
+export function PendingTasks({ busy, monitoring, monitorRecovery, onClose, onOpenTool, onGoOrphans }: {
+  busy: boolean;
+  monitoring: boolean;
+  monitorRecovery: "recovered" | "unavailable" | null;
+  onClose: () => void;
+  onOpenTool: (request: ToolboxRequest) => void;
+  onGoOrphans: () => void;
+}) {
+  const L = t();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  const [snapshot, setSnapshot] = useState<TaskSnapshot | null>(null);
+  const [generation, setGeneration] = useState(0);
+  const [loading, setLoading] = useState(true);
+  useDialogFocus(true, dialogRef, dialogLayer.overview, onClose);
+  useEffect(() => {
+    let current = true;
+    void Promise.allSettled([api.backupSessions(), api.pendingMigrations()]).then(([backups, moves]) => {
+      if (!current) return;
+      const latest = Date.now() / 1000 + ONE_DAY;
+      const expiring = (session: BackupSession) => canPreviewBackup(session) &&
+        typeof session.expires_at_unix === "number" && session.expires_at_unix <= latest;
+      const backupCount = backups.status === "fulfilled" ? (backups.value ?? []).filter(expiring).length : 0;
+      const migrationResult = moves.status === "fulfilled" ? moves.value : null;
+      setSnapshot({
+        backupCount,
+        migrations: migrationResult?.entries ?? [],
+        incomplete: backups.status === "rejected" || moves.status === "rejected" || Boolean(migrationResult?.incomplete),
+      });
+      setLoading(false);
+    });
+    return () => { current = false; };
+  }, [generation]);
+
+  const moveState: Partial<Record<MigrationState, string>> = {
+    copied: L.pendingMoveCopied,
+    cutover: L.pendingMoveCutover,
+    cleanup_pending: L.pendingMoveCleanup,
+    recovery_pending: L.pendingMoveRecover,
+    inconsistent: L.pendingMoveCheck,
+  };
+  const backupCount = snapshot?.backupCount ?? 0;
+  const trackPending = monitoring || monitorRecovery !== null;
+  return createPortal(
+    <div className="remova-inbox-backdrop" style={{ zIndex: dialogLayer.overview }}>
+      <div ref={dialogRef} className="remova-inbox" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
+        <header className="remova-inbox-heading">
+          <h2 id={titleId}>{L.homePending}</h2>
+          <button type="button" style={css.btnGhost} onClick={onClose}>{L.pendingClose}</button>
+        </header>
+        <PendingUninstallReviews key={generation} busy={busy} onGoOrphans={onGoOrphans} showEmpty />
+        {trackPending && (
+          <div className="remova-inbox-item">
+            <div><strong>{L.monitorInstall}</strong><p>{monitoring ? L.pendingTrackingActive
+              : monitorRecovery === "unavailable" ? L.monitorRecoveryUnavailable : L.pendingTrackingSaved}</p></div>
+            <button type="button" style={css.btnGhost} disabled={busy} onClick={() => onOpenTool({ tool: "monitor" })}>{L.pendingOpenTracking}</button>
+          </div>
+        )}
+        {backupCount > 0 && (
+          <div className="remova-inbox-item">
+            <div><strong>{L.restore}</strong><p>{L.pendingExpiringBackup(backupCount)}</p></div>
+            <button type="button" style={css.btnGhost} disabled={busy} onClick={() => onOpenTool({ tool: "restore" })}>{L.pendingOpenBackups}</button>
+          </div>
+        )}
+        {snapshot?.migrations.map(({ source, target, state }) => (
+          <div className="remova-inbox-item" key={`${source}\n${target}`}>
+            <div><strong>{L.toolboxMigrate}</strong><p>{source} → {target}</p>
+              <p>{moveState[state] ?? L.pendingMoveCheck}</p></div>
+            <button type="button" style={css.btnGhost} disabled={busy}
+              aria-label={`${L.pendingOpenMove} ${source}`}
+              onClick={() => onOpenTool({ tool: "migrate", migration: { source, target } })}>{L.pendingOpenMove}</button>
+          </div>
+        ))}
+        {loading ? <p role="status">{L.loadingGeneric}</p> : snapshot?.incomplete ? <p role="status">{L.pendingSourcesIncomplete}</p>
+          : !trackPending && !snapshot?.backupCount && !snapshot?.migrations.length && <p>{L.pendingNoneOther}</p>}
+        <button type="button" style={css.btnGhost} disabled={loading || busy} onClick={() => {
+          setLoading(true);
+          setGeneration(value => value + 1);
+        }}>{L.pendingRefresh}</button>
+      </div>
+    </div>,
+    document.body,
+  );
+}

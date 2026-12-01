@@ -3,15 +3,17 @@ import { t } from "../i18n";
 import { api, type PendingUninstallReview, type PendingUninstallReviewStatus } from "../lib/api";
 import { cssStyles as css } from "../styles";
 
-export function PendingUninstallReviews({ busy, onGoOrphans }: {
+export function PendingUninstallReviews({ busy, onGoOrphans, showEmpty = false }: {
   busy: boolean;
   onGoOrphans: () => void;
+  showEmpty?: boolean;
 }) {
   const L = t();
   const [rows, setRows] = useState<PendingUninstallReview[]>([]);
   const [statuses, setStatuses] = useState<Record<number, PendingUninstallReviewStatus>>({});
   const [active, setActive] = useState<number | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const [retry, setRetry] = useState(0);
   const operation = useRef(false);
   useEffect(() => {
@@ -25,6 +27,8 @@ export function PendingUninstallReviews({ busy, onGoOrphans }: {
         setLoadFailed(false);
       } catch {
         if (live) setLoadFailed(true);
+      } finally {
+        if (live) setLoaded(true);
       }
     })();
     return () => { live = false; };
@@ -55,7 +59,7 @@ export function PendingUninstallReviews({ busy, onGoOrphans }: {
     }
   }
 
-  if (!rows.length && !loadFailed) return null;
+  if (!rows.length && !loadFailed && !showEmpty) return null;
   const labels: Record<PendingUninstallReviewStatus, string> = {
     awaiting_restart: L.pendingReviewAwaitRestart,
     installed: L.pendingReviewInstalled,
@@ -65,6 +69,9 @@ export function PendingUninstallReviews({ busy, onGoOrphans }: {
   return (
     <section aria-label={L.pendingReviewTitle} style={{ ...css.card, marginBottom: 10, padding: 12 }}>
       <strong>{L.pendingReviewTitle}</strong>
+      {showEmpty && !loadFailed && !rows.length && <p role="status">
+        {loaded ? L.pendingNoUninstallReview : busy ? L.taskBusy : L.loadingGeneric}
+      </p>}
       {loadFailed && <p role="status">
         {L.pendingReviewLoadFailed}{" "}
         <button type="button" style={css.btnGhost} disabled={busy} onClick={() => setRetry(value => value + 1)}>{L.retry}</button>

@@ -127,7 +127,11 @@ describe("theme preference", () => {
     vi.restoreAllMocks();
   });
 
-  it("always boots on the software nav", () => {
+  it("boots to the task home unless the software page is explicitly chosen", () => {
+    expect(loadNav()).toBe("home");
+    localStorage.setItem("remova_launch_page", "software");
     expect(loadNav()).toBe("software");
+    localStorage.setItem("remova_launch_page", "more");
+    expect(loadNav()).toBe("home");
   });
 });

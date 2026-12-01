@@ -41,11 +41,20 @@ export function resolveTheme(pref: ThemePreference): Theme {
   return pref === "system" ? systemTheme() : pref;
 }
 
-export type NavId = "software" | "startup" | "services" | "tasks" | "orphans" | "more" | "settings";
+export type NavId = "home" | "software" | "startup" | "services" | "tasks" | "orphans" | "more" | "settings";
+export type LaunchPage = Extract<NavId, "home" | "software">;
+const LAUNCH_PAGE_KEY = "remova_launch_page";
 
-/** Always open on the software list (main uninstall path); do not restore last tab. */
-export function loadNav(): NavId {
-  return "software";
+export function loadNav(): LaunchPage {
+  try { return localStorage.getItem(LAUNCH_PAGE_KEY) === "software" ? "software" : "home"; }
+  catch { return "home"; }
+}
+
+export function saveLaunchPage(page: LaunchPage): boolean {
+  try {
+    localStorage.setItem(LAUNCH_PAGE_KEY, page);
+    return true;
+  } catch { return false; }
 }
 
 export function applyTheme(pref: ThemePreference) {

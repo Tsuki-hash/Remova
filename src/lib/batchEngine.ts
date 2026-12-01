@@ -36,6 +36,7 @@ export async function runBatchCleanup(
   /** Opt-in backup from the batch confirm checkbox; default off. */
   backupEnabled = false,
   reviewReceipts: ReadonlyMap<string, number> = new Map(),
+  stopOnFailure = false,
 ) {
   const L = t();
   if (!queue.length) {
@@ -51,8 +52,13 @@ export async function runBatchCleanup(
   const okKeys = new Set<string>();
   let nextIndex = 0;
   let rebootPending = false;
+  let failed = false;
   try {
     while (nextIndex < queue.length && !cb.cancelRef.current) {
+      if (stopOnFailure && results.at(-1)?.status === "failed") {
+        failed = true;
+        break;
+      }
       const i = nextIndex++;
       const app = queue[i];
       if (!app) continue;
@@ -252,12 +258,14 @@ export async function runBatchCleanup(
         key,
         name: app.name,
         status: "not_run",
-        detail: rebootPending ? L.batchReboot : L.batchCancelled,
+        detail: rebootPending ? L.batchReboot : failed ? L.batchStoppedAfterFailure : L.batchCancelled,
         officialDone: reviewReceipts.has(key),
       });
     }
     cb.onResults([...results]);
-    if (!rebootPending) toast.info(cb.cancelRef.current ? L.batchCancelled : L.batchDone);
+    if (!rebootPending) {
+      toast.info(cb.cancelRef.current ? L.batchCancelled : failed ? L.batchStoppedAfterFailure : L.batchDone);
+    }
     cb.onDoneKeys([...okKeys]);
     cb.onShowSummary(true);
   } finally {

@@ -52,6 +52,7 @@ const COMMAND_KEYS = [
   "migrateRecover",
   "migrateRollback",
   "migrateStatus",
+  "pendingMigrations",
   "cancelMigrateCopy",
   "consentOrphans",
   "installVectors",

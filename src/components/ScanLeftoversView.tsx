@@ -8,7 +8,7 @@ import { LeftoverSummaryBar } from "./LeftoverSummaryBar";
 import { LocalItemIcon } from "./AppIcon";
 import { OrphanOriginGroups } from "./OrphanOriginGroups";
 import {
-  flattenOriginGroups,
+  bucketItem,
   groupByOrigin,
   isKeepItem,
   isSuggestItem,
@@ -247,22 +247,7 @@ export function ScanLeftoversView({
   useListViewportHeight(scrollRef);
   const [onlySelected, setOnlySelected] = useState(false);
   const isOrphan = scan.app_name === orphanLabel;
-  const originGroups = useMemo(
-    () => (isOrphan ? groupByOrigin(scan.items) : []),
-    [isOrphan, scan.items],
-  );
-  const baseItems = useMemo(
-    () => {
-      if (isOrphan) return flattenOriginGroups(originGroups);
-      const review: CleanupItem[] = [];
-      const rest: CleanupItem[] = [];
-      for (const item of scan.items) {
-        (item.user_data || item.user_library || item.shared ? review : rest).push(item);
-      }
-      return review.concat(rest);
-    },
-    [isOrphan, originGroups, scan.items],
-  );
+  const baseItems = scan.items;
   const bucketItems = useMemo(
     () =>
       !isOrphan && kindFilter && filterApp
@@ -285,6 +270,16 @@ export function ScanLeftoversView({
     () => (isOrphan ? groupByOrigin(displayItems) : []),
     [isOrphan, displayItems],
   );
+  const rows = useMemo(() => {
+    type Bucket = ReturnType<typeof bucketItem>;
+    type Row = { bucket: Bucket; count: number } | { item: CleanupItem };
+    const buckets: Record<Bucket, CleanupItem[]> = { suggest: [], safe: [], keep: [] };
+    for (const item of displayItems) buckets[bucketItem(item)].push(item);
+    return (["suggest", "safe", "keep"] as const).flatMap((bucket): Row[] => {
+      const items = buckets[bucket];
+      return items.length ? [{ bucket, count: items.length }, ...items.map(item => ({ item }))] : [];
+    });
+  }, [displayItems]);
   const { selectedCount, hiddenSelected, visibleSelected, allVisibleSelected } = useMemo(() => {
     const selected = scan.items.filter(item => selectedPaths.has(cleanupItemKey(item))).length;
     const visible = displayItems.filter(item => selectedPaths.has(cleanupItemKey(item))).length;
@@ -352,12 +347,19 @@ export function ScanLeftoversView({
     setListMargin((m) => (Math.abs(m - next) > 0.5 ? next : m));
   }, [displayItems.length, kindFilter]);
   const rowVirtualizer = useVirtualizer({
-    count: displayItems.length,
+    count: rows.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => 72,
+    estimateSize: (index) => {
+      const row = rows[index];
+      return row && "bucket" in row ? 34 : 72;
+    },
     overscan: 8,
     scrollMargin: listMargin,
-    getItemKey: (index) => displayItems[index] ? cleanupItemKey(displayItems[index]) : index,
+    getItemKey: (index) => {
+      const row = rows[index];
+      if (!row) return index;
+      return "item" in row ? cleanupItemKey(row.item) : `bucket-${row.bucket}`;
+    },
   });
   const virtualRows = rowVirtualizer.getVirtualItems();
   const totalSize = rowVirtualizer.getTotalSize();
@@ -449,11 +451,12 @@ export function ScanLeftoversView({
             style={{ height: totalSize, position: "relative" }}
           >
             {virtualRows.map((vr) => {
-              const it = displayItems[vr.index];
-              if (!it) return null;
+              const row = rows[vr.index];
+              if (!row) return null;
+              const it = "item" in row ? row.item : null;
               return (
                 <div
-                  key={cleanupItemKey(it)}
+                  key={vr.key}
                   ref={rowVirtualizer.measureElement}
                   data-index={vr.index}
                   style={{
@@ -464,7 +467,7 @@ export function ScanLeftoversView({
                     transform: `translateY(${vr.start - listMargin}px)`,
                   }}
                 >
-                  <LeftoverRow
+                  {it ? <LeftoverRow
                     language={currentLang()}
                     it={it}
                     checked={selectedPaths.has(cleanupItemKey(it))}
@@ -474,7 +477,11 @@ export function ScanLeftoversView({
                     evidenceExpanded={evidence === cleanupItemKey(it)}
                     evidenceId={evidenceId}
                     onEvidence={showEvidence}
-                  />
+                  /> : "bucket" in row && (
+                    <h3 className="software-leftover-group" data-risk={row.bucket}>
+                      {{ safe: L.bucketSafe, suggest: L.bucketSuggest, keep: L.bucketKeep }[row.bucket]} · {row.count}
+                    </h3>
+                  )}
                 </div>
               );
             })}

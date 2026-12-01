@@ -563,6 +563,7 @@ export function useCleanupHandlers({
           },
           checked,
           reviewReceipts,
+          true,
         );
  // List must reflect uninstalled apps immediately.
         await refreshApps();

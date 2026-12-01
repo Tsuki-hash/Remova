@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Discussions / 使用交流
+    url: https://github.com/Tsuki-hash/Remova/discussions
+    about: Ask a question or share your experience. / 提问或交流使用经验。
+  - name: Releases / 下载
+    url: https://github.com/Tsuki-hash/Remova/releases
+    about: 安装包与版本说明（简体中文）

@@ -1,5 +1,5 @@
 import { BackButton } from "./ui/BackButton";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { t, formatSize } from "../i18n";
 import { cssStyles as css } from "../styles";
@@ -25,10 +25,6 @@ function rootOf(item: CliGlobalItem): string {
   return parts.join("\\");
 }
 
-/**
- * Read-only inventory of global CLI packages. Nothing here deletes — the
- * per-manager deletion gates land one at a time, npm first.
- */
 export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
   const L = t();
   const [result, setResult] = useState<CliGlobalScanResult | null>(null);
@@ -42,6 +38,13 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [residue, setResidue] = useState<CliResidueReport | null>(null);
   const [residueFailed, setResidueFailed] = useState(false);
+  const [yarnPackage, setYarnPackage] = useState<CliGlobalItem | null>(null);
+  const yarnReview = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!yarnPackage) return;
+    yarnReview.current?.focus({ preventScroll: true });
+    yarnReview.current?.scrollIntoView?.({ block: "nearest" });
+  }, [yarnPackage]);
 
   const reload = async () => {
     setSel(new Set());
@@ -55,6 +58,7 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
     setResidue(res);
     setResidueFailed(res === null);
     setResult(next);
+    setYarnPackage(null);
   };
 
   useEffect(() => {
@@ -92,6 +96,7 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
   };
 
   const npmRows = result?.items.filter((i) => i.manager === "npm") ?? [];
+  const yarnCommand = yarnPackage ? `yarn global remove ${yarnPackage.name} --ignore-scripts` : null;
 
   const removeSelected = async () => {
     const names = [...sel];
@@ -165,7 +170,7 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <strong style={{ fontSize: 12 }}>{m}</strong>
               <span style={{ ...css.muted, fontSize: 12 }}>
-                {rows.length}{m !== "npm" && ` · ${L.toolReadOnly}`}
+                {rows.length}{m === "pnpm" && ` · ${L.toolReadOnly}`}
               </span>
               <button
                 type="button"
@@ -204,12 +209,28 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
                   {r.manager !== "pnpm" && (
                     <span style={{ ...css.mono, color: "var(--muted)" }}>{formatSize(r.size_kb)}</span>
                   )}
+                  {m === "yarn" && r.yarn_direct && /^(?:@[a-z0-9][a-z0-9_.-]*\/)?[a-z0-9][a-z0-9_.-]*$/i.test(r.name) && (
+                    <button type="button" style={css.btnGhost} onClick={() => setYarnPackage(r)}>
+                      {L.cliYarnReview(r.name)}
+                    </button>
+                  )}
                 </div>
               ))}
             </div>
           </div>
         );
       })}
+
+      {yarnPackage && yarnCommand && (
+        <section ref={yarnReview} aria-label={L.cliYarnReview(yarnPackage.name)} tabIndex={-1} style={{ marginTop: 12 }}>
+          <p style={css.muted}>{L.cliYarnInstructions}</p>
+          <p className="ell" title={rootOf(yarnPackage)}><code>{rootOf(yarnPackage)}</code></p>
+          <p><code>{yarnCommand}</code></p>
+          <button type="button" style={css.btnGhost} onClick={() => {
+            void reload().catch(error => toast.error(formatError(error)));
+          }}>{L.cliRefreshPackages}</button>
+        </section>
+      )}
 
       {npmRows.length > 0 && (
         <div style={{ display: "flex", gap: 8, marginTop: 8, alignItems: "center" }}>
@@ -262,7 +283,10 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
         <details className="remova-tool-disclosure">
           <summary>{L.backendTechnicalDetails}</summary>
           <div className="remova-tool-note">
-            {result.items.some((item) => item.manager === "pnpm") && <div>{L.cliShimNote}</div>}
+            {result.items.some((item) => item.manager === "pnpm") && <div>
+              <p>{L.cliShimNote}</p>
+              <p>{L.cliPnpmRemoveHint}</p>
+            </div>}
             {result.notes.map((m) => <div key={m}>{L.cliNoRoot(m)}</div>)}
           </div>
         </details>

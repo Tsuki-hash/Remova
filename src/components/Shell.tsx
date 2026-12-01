@@ -5,6 +5,7 @@ import { WindowControls } from "./WindowControls";
 import { ToolGlyph, type ToolIconName } from "./ToolIcons";
 
 const NAV_ICONS: Record<NavId, ToolIconName> = {
+  home: "home",
   software: "apps",
   startup: "startup",
   services: "services",
@@ -46,6 +47,7 @@ export function Sidebar({
         <img src="/logo.png" alt="" width={32} height={32} />
         {!collapsed && <strong>Remova</strong>}
       </div>
+      {button("home", L.navHome)}
       {button("software", L.navSoftware)}
       <div className="remova-navigation-group" role="group" aria-label={L.navSystemGroup}>
         {!collapsed && <span className="remova-navigation-caption" aria-hidden>{L.navSystemGroup}</span>}

@@ -5,6 +5,7 @@ export type BackupSession = {
   folder?: string;
   size_kb: number | null;
   created_at: string;
+  expires_at_unix?: number | null;
   /** Compatibility with backends that only report seal verification. */
   sealed: boolean;
   status?: BackupSessionStatus;

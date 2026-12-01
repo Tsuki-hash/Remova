@@ -61,6 +61,27 @@ it("shows the empty state and offers the missing locations on demand", async () 
   expect(screen.queryByText(t().scanCompletenessPartial)).toBeNull();
 });
 
+it("shows a Yarn Classic uninstall command only for a verified direct package", async () => {
+  const L = t();
+  const rows = ["@team/app", "dependency"].map((name, index) => ({
+    manager: "yarn", name, yarn_direct: index === 0, version: "1.2.3",
+    path: `C:\\yarn\\node_modules\\${name.replace("/", "\\")}`, size_kb: 1, size_capped: false,
+  }));
+  const payload = { items: rows, omitted: 0, notes: [],
+    completeness: { status: "complete", roots_scanned: 1, failed_roots: [] } } as const;
+  vi.mocked(api.cliGlobals).mockResolvedValue({
+    ...payload, notes: [], completeness: { ...payload.completeness, failed_roots: [] },
+  });
+  render(<CliGlobalsPanel onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: L.cliYarnReview("@team/app") }));
+  expect(screen.queryByRole("button", { name: L.cliYarnReview("dependency") })).toBeNull();
+  expect(screen.getByText("yarn global remove @team/app --ignore-scripts")).toBeTruthy();
+  expect(screen.getByText("C:\\yarn")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: L.cliRefreshPackages }));
+  await waitFor(() => expect(screen.queryByText("yarn global remove @team/app --ignore-scripts")).toBeNull());
+  expect(api.removeNpmGlobals).not.toHaveBeenCalled();
+});
+
 it("a partial CLI scan shows the incomplete notice instead of a clean empty state", async () => {
   vi.mocked(api.cliGlobals).mockResolvedValue({ items: [], omitted: 0, notes: ["npm", "pnpm", "yarn"], completeness: { status: "partial", roots_scanned: 0, failed_roots: ["npm", "pnpm", "yarn"] } });
   render(<CliGlobalsPanel onClose={vi.fn()} />);

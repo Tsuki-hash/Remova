@@ -10,6 +10,7 @@ export type ToolId =
   | "shell"
   | "releases"
   | "open-releases"
+  | "feedback"
   | "csv"
   | "report"
   | "ai"

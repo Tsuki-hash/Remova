@@ -46,6 +46,12 @@ Deep uninstall runs the app's uninstaller first and scans for leftovers after ve
 
 ## Features
 
+### Start on the home page
+
+- Choose **Uninstall an app** to open the app list. The first-run guide walks through selecting an app, reviewing leftovers and checking the report.
+- Open the system drive checkup when space runs low, use Disk Radar to find large folders, or review orphan leftovers.
+- Home shows the most recent cleanup. The pending-work button opens reboot checks, expiring backups, directory migrations and install tracking. Settings & help can open Remova directly on the app list.
+
 ### Installed apps
 - Sources: HKLM64 / HKLM32 / HKCU / Microsoft Store (MSIX), deduplicated
 - Icons come from Windows app packages, uninstall records, MSI products, or matching local shortcuts and executables.
@@ -88,7 +94,9 @@ Restore Backup and Cleanup History are at the top. Browse the remaining tools by
 
 Get the latest build from **[Releases](https://github.com/Tsuki-hash/Remova/releases)**:
 
-Current packages are unsigned and updates are downloaded manually. Download the package and `SHA256SUMS.txt` from the same release page. Run the following in PowerShell and compare the hash with the entry for that file. When they match, run the installer or extract the portable ZIP.
+Windows installers are distributed unsigned. Download and install 1.5.3 manually when upgrading from 1.5.2 or earlier. Starting with 1.5.3, a current-user NSIS EXE installation launched normally can install subsequent releases after verifying the update signature. Download updates manually for MSI, portable and elevated launches.
+
+For manual downloads, get the package and `SHA256SUMS.txt` from the same release page. Run the following in PowerShell and compare the hash with the entry for that file. When they match, run the installer or extract the portable ZIP.
 
 ```powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath (Read-Host 'Enter the full path to the downloaded file (without quotes)')
@@ -97,6 +105,8 @@ Get-FileHash -Algorithm SHA256 -LiteralPath (Read-Host 'Enter the full path to t
 Enter the path to the EXE, MSI, or ZIP you downloaded. The release also includes `SBOM.cdx.json` for the Windows x64 Rust dependency graph and npm production dependencies.
 >
 > Authenticode identifies the Windows publisher and is configured separately through SignPath. In-app updates require explicit enablement and all three updater signing settings before the workflow produces `latest.json` and `.sig`. MSI and portable builds use manual downloads. See the [release signing guide](.github/RELEASE_SIGNING.md).
+
+Use the GitHub forms to report a problem and Discussions to ask questions. Review logs for personal information before posting. Cleanup reports offer a redacted summary you can share. [Report a problem](https://github.com/Tsuki-hash/Remova/issues/new/choose) · [Discussions](https://github.com/Tsuki-hash/Remova/discussions)
 
 | Artifact | Notes |
 |---|---|

@@ -49,6 +49,12 @@
 
 ## 功能一览
 
+### 从首页开始
+
+- **卸载软件**可打开软件列表。首次使用时可以跟随引导，依次选择软件、核对残留和查看报告。
+- **系统盘空间不足**可查看系统盘体检。**查找大目录**可打开磁盘雷达。**孤儿残留**列出需要核对来源的项目。
+- 首页显示最近一次清理。右上角的「待处理」可打开重启复查、即将到期的备份、目录迁移及安装追踪。可在「设置与帮助」将启动页改为软件列表。
+
 ### 已安装软件列表
 - 来源：HKLM64 / HKLM32 / HKCU / Microsoft Store（MSIX），同产品自动去重
 - 从 Windows 应用包、卸载记录、MSI 产品或可匹配的本机快捷方式和主程序取图标。
@@ -91,7 +97,9 @@
 
 前往 **[Releases](https://github.com/Tsuki-hash/Remova/releases)** 下载最新版本：
 
-当前发行包未签名，更新通过手动下载。请从同一发布页下载安装包和 `SHA256SUMS.txt`，在 PowerShell 中运行以下命令，把结果与校验文件中同名文件的 SHA-256 比对。匹配后再运行安装程序或解压便携版。
+Windows 安装包使用未签名发行方式。从 1.5.2 或更早版本升级到 1.5.3，请手动下载安装包。自 1.5.3 起，使用 NSIS EXE 为当前用户安装并以普通权限启动，可在 Remova 中安装后续通过更新签名验证的版本。MSI、便携版及管理员启动时请手动更新。
+
+手动下载时，请从同一发布页获取发行包和 `SHA256SUMS.txt`，在 PowerShell 中运行以下命令并核对同名文件的 SHA-256。匹配后再运行安装程序或解压便携版。
 
 ```powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath (Read-Host '输入下载文件的完整路径（不要加引号）')
@@ -100,6 +108,8 @@ Get-FileHash -Algorithm SHA256 -LiteralPath (Read-Host '输入下载文件的完
 可输入实际下载的 EXE、MSI 或 ZIP 路径。发布页还提供 `SBOM.cdx.json`，列出 Windows x64 的 Rust 运行依赖和 npm 生产依赖。
 >
 > Authenticode 标识 Windows 发布者，由 SignPath 单独配置。应用内更新须显式启用并提供三项更新器签名配置，才生成 `latest.json` 与 `.sig`。MSI 和便携版使用手动下载。发布配置见 [签名与发布说明](.github/RELEASE_SIGNING.md)。
+
+遇到问题可以填写 GitHub 反馈表，使用交流可前往 Discussions。上传日志前请核对隐私信息，清理报告可复制脱敏摘要。 [提交反馈](https://github.com/Tsuki-hash/Remova/issues/new/choose) · [使用交流](https://github.com/Tsuki-hash/Remova/discussions)
 
 | 安装包 | 说明 |
 |---|---|

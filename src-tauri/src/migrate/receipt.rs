@@ -1,4 +1,4 @@
-use super::lower;
+use super::{lower, state_of, MigrationState, PendingMigration, PendingMigrations};
 use crate::fsutil;
 use serde::{Deserialize, Serialize};
 use std::io;
@@ -50,6 +50,105 @@ fn receipt_filename(key: &str) -> String {
 
 fn comparison_key(path: &str) -> String {
     lower(Path::new(path)).replace('/', "\\")
+}
+
+pub(super) fn pending() -> io::Result<PendingMigrations> {
+    pending_at(&receipt_root(Path::new("unused/receipt"))?)
+}
+
+fn pending_at(root: &Path) -> io::Result<PendingMigrations> {
+    const ENTRY_LIMIT: usize = 256;
+    const RESULT_LIMIT: usize = 24;
+    let _pins = match fsutil::pin_local_scan_path(root) {
+        Ok(pins) => pins,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(PendingMigrations::default())
+        }
+        Err(error) => return Err(error),
+    };
+    let mut result = PendingMigrations::default();
+    let mut seen = std::collections::HashSet::new();
+    for (index, entry) in std::fs::read_dir(root)?.enumerate() {
+        if index >= ENTRY_LIMIT || result.entries.len() >= RESULT_LIMIT {
+            result.incomplete = true;
+            break;
+        }
+        let Ok(entry) = entry else {
+            result.incomplete = true;
+            continue;
+        };
+        let name = entry.file_name();
+        if !name
+            .to_str()
+            .and_then(|value| value.strip_suffix(".json"))
+            .is_some_and(|digest| {
+                digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+            })
+        {
+            continue;
+        }
+        let saved = fsutil::read_local_scan_text(&entry.path())
+            .ok()
+            .and_then(|text| serde_json::from_str::<Receipt>(&text).ok());
+        let Some(saved) =
+            saved.filter(|saved| name == std::ffi::OsStr::new(&receipt_filename(&saved.target)))
+        else {
+            result.incomplete = true;
+            continue;
+        };
+        let source = comparison_key(&saved.source);
+        let target = comparison_key(&saved.target);
+        if !fsutil::is_local_drive_path(&source)
+            || !fsutil::is_local_drive_path(&target)
+            || source == target
+        {
+            result.incomplete = true;
+            continue;
+        }
+        if !seen.insert((source.clone(), target.clone())) {
+            continue;
+        }
+        let state = state_of(Path::new(&source), Path::new(&target));
+        if !matches!(
+            state,
+            MigrationState::Absent | MigrationState::Idle | MigrationState::Finished
+        ) {
+            result.entries.push(PendingMigration {
+                source,
+                target,
+                state,
+            });
+        }
+    }
+    Ok(result)
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn pending_receipts_include_verified_copy_and_flag_unreadable_entries() {
+    let tmp = crate::test_support::TempDir::new("pending-moves");
+    let source = tmp.subdir("source");
+    let target = tmp.subdir("target");
+    let idle_source = tmp.subdir("idle-source");
+    let idle_target = tmp.subdir("idle-target");
+    let mut copy = Receipt::new(&source, &target).unwrap();
+    copy.complete = true;
+    copy.save(&target).unwrap();
+    Receipt::new(&idle_source, &idle_target)
+        .unwrap()
+        .save(&idle_target)
+        .unwrap();
+    let root = receipt_root(&target).unwrap();
+    std::fs::write(root.join(format!("{}.json", "0".repeat(64))), "bad").unwrap();
+
+    let pending = pending_at(&root).unwrap();
+    assert!(pending.incomplete);
+    assert_eq!(pending.entries.len(), 1);
+    assert_eq!(pending.entries[0].state, MigrationState::Copied);
+    assert_eq!(
+        pending.entries[0].target,
+        comparison_key(&target.to_string_lossy())
+    );
 }
 
 impl Receipt {

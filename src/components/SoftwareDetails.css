@@ -34,6 +34,19 @@
 .software-detail-linked-row + .software-detail-linked-row { border-top: 1px solid var(--border) !important; }
 .software-detail-linked-row:hover { background: var(--row-hover) !important; }
 .software-leftover-row:hover { background: var(--row-hover); }
+
+.software-leftover-group {
+  margin: 0;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--th-bg);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 17px;
+}
+
+.software-leftover-group[data-risk="suggest"] { color: var(--warn-ink); }
+.software-leftover-group[data-risk="safe"] { color: var(--ok-ink); }
 .software-leftover-types { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .software-leftover-types > span { margin-left: 0 !important; }
 .software-leftover-status { display: flex; align-items: center; gap: 6px; line-height: 1.6; }

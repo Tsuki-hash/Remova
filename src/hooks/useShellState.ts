@@ -16,7 +16,7 @@ export function useShellState() {
     dispatch({ type: "lang/bump" });
   }, []);
   const goNav = useCallback((n: NavId) => {
- // nav is not restored on boot (always software) — no dead persist.
+    // Startup follows the explicit launch preference, independently of navigation.
     dispatch({ type: "nav/set", nav: n });
   }, []);
   const persistCloseMode = useCallback((m: CloseMode) => {

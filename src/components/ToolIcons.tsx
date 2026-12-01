@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 
 /** Shared stroke glyphs for navigation and maintenance tools. */
 export type ToolIconName =
+  | "home"
   | "history"
   | "restore"
   | "whitelist"
@@ -34,6 +35,7 @@ export type ToolIconName =
   | "tasks";
 
 const PATHS: Record<ToolIconName, ReactNode> = {
+  home: <path d="m3 10 9-7 9 7v10H3zm6 10v-7h6v7" strokeLinejoin="round" />,
   apps: <path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z" strokeLinejoin="round" />,
   settings: <path d="M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-5 2v4" />,
   drive: <path d="M5 6h14l2 9v3H3v-3l2-9ZM3 15h18m-4 0v.1" />,

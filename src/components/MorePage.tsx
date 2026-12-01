@@ -30,14 +30,18 @@ import { Section } from "./MoreSection";
 import { useMoreHistory } from "../hooks/useMoreHistory";
 import type { useMoreRestore } from "../hooks/useMoreRestore";
 import { useMoreTools } from "../hooks/useMoreTools";
+import { loadNav, saveLaunchPage, type LaunchPage } from "../lib/theme";
 
 export type MorePageHandle = { returnToRoot: () => void };
+export type ToolboxRequest = { tool: "diskoverview" | "history" | "restore" | "monitor" | "migrate"; migration?: { source: string; target: string } };
 
 export function MorePage({
   ref,
   settingsOnly = false,
   restore: rest,
   selected,
+  toolRequest,
+  onToolRequestHandled,
   monitoring,
   monitorRecovery,
   onDiscardMonitorRecovery,
@@ -64,6 +68,8 @@ export function MorePage({
   settingsOnly?: boolean;
   restore: ReturnType<typeof useMoreRestore>;
   selected: InstalledApp | null;
+  toolRequest?: ToolboxRequest | null;
+  onToolRequestHandled?: (request: ToolboxRequest) => void;
   monitoring: boolean;
   monitorRecovery?: "recovered" | "unavailable" | null;
   onDiscardMonitorRecovery?: () => void;
@@ -91,9 +97,11 @@ export function MorePage({
   const hist = useMoreHistory(onError);
   const [rebootGate, setRebootGate] = useState<string>("clear");
   const [filter, setFilter] = useState("");
+  const [launchPage, setLaunchPage] = useState(loadNav);
   // A triage row can hand its path straight to the migration tool; opening
   // the card directly starts from a clean form instead.
   const [migrateSeed, setMigrateSeed] = useState("");
+  const [migrateTarget, setMigrateTarget] = useState("");
   const [migrateFromOverview, setMigrateFromOverview] = useState(false);
   useEffect(() => {
     if (settingsOnly) return;
@@ -132,6 +140,27 @@ export function MorePage({
     void loadRestore(requestedBackup.name).finally(() => clearBackupSessionRequest(requestedBackup.id));
   }, [settingsOnly, requestedBackup, loadRestore, openFromTrigger, restoreBusy, restoreLoading]);
   const openTool = tools.openTool;
+  const handledTool = useRef<ToolboxRequest | null>(null);
+  const { loadHistory, closeHistory, historyMutating } = hist;
+  const closeRestore = rest.closeRestore;
+  useEffect(() => {
+    if (settingsOnly || !toolRequest || handledTool.current === toolRequest ||
+        restoreBusy || historyMutating || getConfirm()) return;
+    handledTool.current = toolRequest;
+    const { tool, migration } = toolRequest;
+    if (openTool === "restore" && tool !== "restore") closeRestore();
+    if (openTool === "history" && tool !== "history") closeHistory();
+    setMigrateFromOverview(false);
+    if (tool === "migrate") {
+      setMigrateSeed(migration?.source ?? "");
+      setMigrateTarget(migration?.target ?? "");
+    }
+    openFromTrigger(tool, { opener: null });
+    if (tool === "history") void loadHistory();
+    if (tool === "restore") void loadRestore();
+    onToolRequestHandled?.(toolRequest);
+  }, [settingsOnly, toolRequest, openTool, restoreBusy, historyMutating, closeRestore,
+    closeHistory, openFromTrigger, loadHistory, loadRestore, onToolRequestHandled]);
   const setPreviewVisible = rest.setPreviewVisible;
   useEffect(() => {
     if (openTool !== "restore") return;
@@ -267,6 +296,7 @@ export function MorePage({
       icon: "migrate",
       action: () => {
         setMigrateSeed("");
+        setMigrateTarget("");
         setMigrateFromOverview(false);
         tools.toggleTool("migrate");
       },
@@ -360,6 +390,16 @@ export function MorePage({
       desc: L.onboardingReopenHint,
       icon: "report",
       action: () => onReopenOnboarding?.(),
+    },
+    {
+      id: "feedback",
+      title: L.openFeedback,
+      desc: L.openFeedbackHint,
+      icon: "report",
+      action: () => {
+        void api.openPath("https://github.com/Tsuki-hash/Remova/issues/new/choose")
+          .catch(error => toast.error(formatError(error)));
+      },
     },
     {
       id: "ai",
@@ -489,6 +529,7 @@ export function MorePage({
             onClose={returnToRoot}
             onMigrate={(path) => {
               setMigrateSeed(path);
+              setMigrateTarget("");
               setMigrateFromOverview(true);
               tools.setOpenTool("migrate");
             }}
@@ -499,11 +540,11 @@ export function MorePage({
         <CliGlobalsPanel onClose={returnToRoot} />
       )}
       {openTool === "migrate" && (
-        <MigratePanel onClose={migrateFromOverview ? () => {
+        <MigratePanel key={`${migrateSeed}|${migrateTarget}`} onClose={migrateFromOverview ? () => {
           if (getConfirm()) return;
           setMigrateFromOverview(false);
           tools.setOpenTool("diskoverview");
-        } : returnToRoot} initialSource={migrateSeed} />
+        } : returnToRoot} initialSource={migrateSeed} initialTarget={migrateTarget} />
       )}
       {openTool === "traces" && <TracesPanel onClose={returnToRoot} />}
       {openTool === "vectors" && <VectorsPanel onClose={returnToRoot} />}
@@ -686,6 +727,18 @@ export function MorePage({
                   />
                 </label>
               ))}
+            </Section>
+          </div>
+          <div className="remova-settings-card">
+            <Section title={L.launchPage}>
+              <div className="remova-segmented" role="group" aria-label={L.launchPage}>
+                {([["home", L.navHome], ["software", L.navSoftware]] as [LaunchPage, string][]).map(([page, label]) => (
+                  <button key={page} type="button" aria-pressed={launchPage === page} onClick={() => {
+                    if (saveLaunchPage(page)) setLaunchPage(page);
+                    else toast.error(L.launchPageSaveFailed);
+                  }}>{label}</button>
+                ))}
+              </div>
             </Section>
           </div>
           <div className="remova-settings-card">

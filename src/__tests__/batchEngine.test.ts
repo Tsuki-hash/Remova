@@ -277,6 +277,19 @@ describe("runBatchCleanup", () => {
     });
   });
 
+  it("leaves the rest untouched when the user-facing batch stops on failure", async () => {
+    analyze.mockResolvedValue(scan("A", [item("C:\\Program Files\\A")]));
+    fullCleanup.mockResolvedValueOnce(report({ failed: 1 }));
+    const cb = makeCb();
+    await runBatchCleanup([app("A"), app("B")], true, keyOf, cb, false, new Map(), true);
+    expect(analyze).toHaveBeenCalledTimes(1);
+    expect(fullCleanup).toHaveBeenCalledTimes(1);
+    expect(cb.onResults.mock.calls.at(-1)?.[0]).toMatchObject([
+      { name: "A", status: "failed" },
+      { name: "B", status: "not_run" },
+    ]);
+  });
+
   it("reports a requested restart for the affected app and continues the batch", async () => {
     analyze.mockResolvedValue(scan("X", []));
     fullCleanup.mockResolvedValueOnce(report({

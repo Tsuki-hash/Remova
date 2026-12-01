@@ -1774,6 +1774,14 @@ async fn migrate_status(source: String, target: String) -> Result<migrate::Migra
     .map_err(|e| e.to_string())?
 }
 
+/// List unfinished migrations from local receipts and current filesystem state.
+#[tauri::command]
+async fn list_pending_migrations() -> Result<migrate::PendingMigrations, String> {
+    tauri::async_runtime::spawn_blocking(migrate::pending_migrations)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Orphaned ConsentStore NonPackaged entries (read-only, evaluation-gated).
 #[tauri::command]
 async fn scan_consent_orphans() -> Result<traces::TraceScanResult, String> {
@@ -2306,6 +2314,7 @@ pub fn run() {
         // `migrate_finish`
         // `migrate_rollback`
         // `migrate_status`
+        // `list_pending_migrations`
         // `cancel_migrate_copy`
         // `scan_consent_orphans`
         // `scan_install_vectors`
@@ -2414,6 +2423,7 @@ pub fn run() {
             migrate_finish,
             migrate_rollback,
             migrate_status,
+            list_pending_migrations,
             cancel_migrate_copy,
             scan_consent_orphans,
             scan_install_vectors,

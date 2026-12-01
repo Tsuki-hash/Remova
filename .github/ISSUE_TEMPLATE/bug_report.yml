@@ -1,0 +1,100 @@
+name: 缺陷反馈
+description: 卸载/扫描/清理/还原等问题。请尽量填全，便于复现。
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请说明你当时要完成的任务、结果和期望行为。涉及误删时请暂停清理，并说明「工具箱 → 还原备份」中是否还有会话。
+        反馈会公开。请先移除真实用户名、私人路径、API 密钥和其他敏感信息。可以贴清理报告的脱敏摘要。
+  - type: input
+    id: app
+    attributes:
+      label: 涉及软件或工具
+      description: 软件名称或问题所在的 Remova 工具
+      placeholder: 例如：7-Zip 23.01
+    validations:
+      required: true
+  - type: input
+    id: path
+    attributes:
+      label: 残留 / 目标路径
+      description: 相关目录、注册表项或 PATH 条目（可打码用户名）
+      placeholder: 例如：C:\Program Files\7-Zip\ 或 HKLM\...\Uninstall\...
+    validations:
+      required: false
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望行为
+      description: 你认为正确的行为是什么
+      placeholder: 例如：应识别为可清理残留并允许删除 / 不应出现在残留列表
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际行为
+      description: 发生了什么？报错原文（若有）请附上
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 从选择软件开始的最短路径
+      placeholder: |
+        1. 选中 …
+        2. 深度卸载 / 强制清理 / 孤儿扫描 …
+        3. …
+    validations:
+      required: true
+  - type: dropdown
+    id: flow
+    attributes:
+      label: 出现在哪个流程
+      options:
+        - 深度卸载
+        - 强制清理
+        - 孤儿残留
+        - 安装监控
+        - 启动项 / 服务 / 计划任务
+        - 备份还原
+        - 应用更新
+        - 磁盘空间 / 目录迁移
+        - 列表 / 估算 / 其它
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Remova 版本
+      placeholder: 例如：1.5.3
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: 系统
+      placeholder: 例如：Windows 11 23H2 x64
+    validations:
+      required: false
+  - type: dropdown
+    id: data_loss
+    attributes:
+      label: 是否涉及误删或备份失败
+      options:
+        - 否
+        - 是 — 误删了本应保留的文件
+        - 是 — 备份/还原失败
+        - 不确定
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我已检查反馈中的路径、日志和附件，已移除其中的个人或敏感信息。
+          required: true

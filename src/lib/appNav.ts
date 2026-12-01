@@ -4,6 +4,8 @@ import type { Strings } from "../i18n";
 /** Shell title for the active nav (-03: keep chrome labels out of App.tsx). */
 export function navTitle(nav: NavId, L: Strings): string {
   switch (nav) {
+    case "home":
+      return L.navHome;
     case "software":
       return L.navSoftware;
     case "startup":

@@ -203,6 +203,7 @@ export type CliGlobalItem = {
   path: string;
   size_kb: number;
   size_capped: boolean;
+  yarn_direct?: boolean;
 };
 export type CliGlobalScanResult = {
   items: CliGlobalItem[];

@@ -1091,6 +1091,7 @@ pub struct SessionInfo {
     /// until the selected session's preview.
     pub size_kb: Option<u64>,
     pub created_at: String,
+    pub expires_at_unix: Option<u64>,
     /// Kept for callers that used the original restorable flag.
     pub sealed: bool,
     pub status: SessionStatus,
@@ -1170,11 +1171,18 @@ fn list_session_info_at(root: &Path) -> Result<Vec<SessionInfo>, String> {
         .filter_map(|p| {
             let name = p.file_name()?.to_string_lossy().to_string();
             let status = session_status(p);
+            let created_at = name.split('_').next().unwrap_or("").to_string();
+            let expires_at_unix = created_at
+                .parse::<u64>()
+                .ok()
+                .filter(|ts| *ts > 0)
+                .and_then(|ts| ts.checked_add(crate::constants::BACKUP_RETENTION_DAYS * 24 * 3600));
             Some(SessionInfo {
                 name: name.clone(),
                 folder: p.to_string_lossy().into_owned(),
                 size_kb: None,
-                created_at: name.split('_').next().unwrap_or("").to_string(),
+                created_at,
+                expires_at_unix,
                 sealed: status == SessionStatus::PendingVerification,
                 status,
             })

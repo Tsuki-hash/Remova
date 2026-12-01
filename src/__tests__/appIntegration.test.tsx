@@ -30,6 +30,7 @@ const native = vi.hoisted(() => ({
   checkLatestRelease: vi.fn(), requestConfirmEx: vi.fn(), requestConfirm: vi.fn(),
   listLocalDrives: vi.fn(), listTopDirSizes: vi.fn(), diskRadarVolumeId: vi.fn(),
   regenerableLayouts: vi.fn(), deleteRegenerableLayouts: vi.fn(),
+  history: vi.fn(), backupSessions: vi.fn(), pendingMigrations: vi.fn(),
   showRealSoftwarePage: false,
   showRealOrphanPage: false,
   returnToToolRoot: vi.fn(),
@@ -134,6 +135,7 @@ import { getConfirm, settleConfirm } from "../lib/confirm";
 import { appForPath } from "../hooks/useAppNavAssist";
 import { toast } from "../lib/toast";
 import { saveRescanAfterUninstall } from "../lib/rescanPref";
+import { saveLaunchPage } from "../lib/theme";
 import { reviewSessionFor, reviewVerdictFor } from "../lib/rescanRounds";
 
 const demo: InstalledApp = {
@@ -187,6 +189,11 @@ beforeEach(() => {
   // The first-run safety card has its own tests; keep the integration suite
   // focused on the features it asserts.
   localStorage.setItem("remova_onboarded_v1", "seen");
+  saveLaunchPage("software");
+  native.history.mockResolvedValue([]);
+  native.backupSessions.mockResolvedValue([]);
+  native.pendingMigrations.mockResolvedValue({ entries: [], incomplete: false });
+  native.listLocalDrives.mockResolvedValue([]);
   i18n.setLang("zh");
   for (const key of Object.keys(pages) as (keyof typeof pages)[]) pages[key] = undefined;
   native.drag = undefined;
@@ -217,6 +224,96 @@ beforeEach(() => {
   native.aiSummarizeReport.mockResolvedValue(null);
 });
 afterEach(() => { cleanup(); toast.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+it("opens the task home by default and routes directly to disk overview", async () => {
+  localStorage.removeItem("remova_launch_page");
+  const L = i18n.t();
+  const latest = { id: "last", app_name: "Latest cleanup", dry_run: false, aborted: false,
+    deleted: 2, failed: 0, skipped: 1, delayed: 1, backup_dir: "", created_at: "2026-11-30T00:00:00Z" };
+  native.history.mockResolvedValue({ entries: [{ ...latest, app_name: "Preview only", dry_run: true }, latest], corrupt_rows: 0 });
+  render(<App />);
+
+  expect(await screen.findByRole("heading", { name: L.homeChooseTask })).toBeTruthy();
+  expect(await screen.findByText("Latest cleanup")).toBeTruthy();
+  expect(screen.queryByText("Preview only")).toBeNull();
+  expect(screen.queryByTestId("software")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: L.homeLowSpace }));
+  await screen.findByTestId("more");
+  expect(pages.more?.toolRequest).toEqual({ tool: "diskoverview" });
+  const request = more().toolRequest!;
+  act(() => more().onToolRequestHandled?.({ tool: "history" }));
+  expect(more().toolRequest).toBe(request);
+  act(() => more().onToolRequestHandled?.(request));
+  expect(more().toolRequest).toBeNull();
+  expect(native.officialUninstall).not.toHaveBeenCalled();
+  expect(native.fullCleanup).not.toHaveBeenCalled();
+});
+
+it("guides the first uninstall without starting a write", async () => {
+  const L = i18n.t();
+  await mount();
+  await analyzeDemo();
+  await nav("more");
+  act(() => more().onReopenOnboarding?.());
+  fireEvent.click(screen.getByRole("button", { name: L.guideStart }));
+  await screen.findByText(L.guideChoose);
+  expect(software().scan).toBeNull();
+  await analyzeDemo();
+  await screen.findByText(L.guideConfirm);
+  await nav("more");
+  fireEvent.click(screen.getByRole("button", { name: L.guideReturn }));
+  await screen.findByTestId("software");
+  act(() => software().setReport(report));
+  await screen.findByText(L.guideResult);
+  fireEvent.click(screen.getByRole("button", { name: L.guideFinish }));
+  expect(screen.queryByText(L.guideTitle)).toBeNull();
+  expect(native.officialUninstall).not.toHaveBeenCalled();
+  expect(native.fullCleanup).not.toHaveBeenCalled();
+});
+
+it("routes the remaining home choices and dismisses pending work", async () => {
+  const L = i18n.t();
+  localStorage.removeItem("remova_launch_page");
+  render(<App />);
+  const goHome = () => fireEvent.click(screen.getByRole("button", { name: L.navHome }));
+  fireEvent.click(await screen.findByRole("button", { name: L.homeUninstall }));
+  await screen.findByTestId("software");
+  goHome();
+  fireEvent.click(screen.getByRole("button", { name: L.homeLargeFolders }));
+  const radar = await screen.findByRole("dialog", { name: L.diskRadarShortcut });
+  fireEvent.keyDown(radar, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: L.diskRadarShortcut })).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: L.homeLooseEnds }));
+  await screen.findByTestId("orphans");
+  goHome();
+  fireEvent.click(screen.getByRole("button", { name: L.homeOpenPending }));
+  const pending = await screen.findByRole("dialog", { name: L.homePending });
+  await within(pending).findByText(L.pendingNoneOther);
+  fireEvent.click(within(pending).getByRole("button", { name: L.pendingClose }));
+  fireEvent.click(screen.getByRole("button", { name: L.history }));
+  await screen.findByTestId("more");
+  expect(more().toolRequest).toEqual({ tool: "history" });
+});
+
+it("shows actionable local backup and migration reminders in the global pending dialog", async () => {
+  const L = i18n.t();
+  native.backupSessions.mockResolvedValue([
+    { name: "Soon", sealed: true, status: "pending_verification", expires_at_unix: Date.now() / 1000 + 3600 },
+    { name: "Later", sealed: true, status: "pending_verification", expires_at_unix: Date.now() / 1000 + 172800 },
+  ]);
+  const move = { source: "C:\\fixture", target: "D:\\fixture", state: "cutover" };
+  native.pendingMigrations.mockResolvedValue({ entries: [move], incomplete: true });
+  render(<App />);
+  await screen.findByTestId("software");
+  fireEvent.click(screen.getByRole("button", { name: L.homePending }));
+  const dialog = await screen.findByRole("dialog", { name: L.homePending });
+  expect(await within(dialog).findByText(L.pendingExpiringBackup(1))).toBeTruthy();
+  expect(within(dialog).getByText(L.pendingSourcesIncomplete)).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole("button", { name: `${L.pendingOpenMove} ${move.source}` }));
+  await screen.findByTestId("more");
+  expect(pages.more?.toolRequest).toMatchObject({ tool: "migrate", migration: { source: move.source, target: move.target } });
+  expect(screen.queryByRole("dialog", { name: L.homePending })).toBeNull();
+});
 
 describe("App orchestration", () => {
   it.each([
