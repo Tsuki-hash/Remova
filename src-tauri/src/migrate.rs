@@ -220,21 +220,10 @@ fn ancestors_have_reparse(p: &Path) -> bool {
     p.ancestors().skip(1).any(is_reparse)
 }
 
-/// Free kilobytes on the volume that would hold `target`. The target usually
-/// does not exist yet at planning time, and the free-space query fails on a
-/// missing directory — walk up to the nearest existing ancestor (worst case
-/// the drive root) so a not-yet-created target still gets a real answer.
+/// Admitted paths have no mount or junction in their parent chain. Query the
+/// local drive itself so capacity probing never opens the supplied leaf.
 fn free_kb_for_target(target: &Path) -> Option<i64> {
-    let mut probe = target.to_path_buf();
-    loop {
-        if probe.exists() {
-            return free_kb_of(&probe);
-        }
-        match probe.parent() {
-            Some(parent) if parent != probe => probe = parent.to_path_buf(),
-            _ => return None,
-        }
-    }
+    free_kb_of(target.ancestors().last()?)
 }
 
 /// Byte-for-byte comparison of two files, streaming in 64 KiB chunks. This is
@@ -334,13 +323,37 @@ fn path_has_cmd_metachars(path_lower: &str) -> bool {
         .any(|c| matches!(c, '<' | '>' | '&' | '|' | '^' | '%' | '\u{0}'))
 }
 
+fn migration_location_rejections(paths: &[(&str, &Path)]) -> Vec<String> {
+    let protected = crate::yarn_classic::state_parent();
+    let mut rejections = Vec::new();
+    for &(label, path) in paths {
+        let raw = path.to_string_lossy();
+        if path_has_cmd_metachars(&raw) {
+            rejections.push(format!("{label}_cmd_metachar"));
+        } else if !path
+            .parent()
+            .is_some_and(|parent| crate::fsutil::is_local_drive_path(&parent.to_string_lossy()))
+        {
+            rejections.push(format!("{label}_not_local_fixed"));
+        } else if protected
+            .is_some_and(|parent| crate::yarn_classic::is_state_path(path, parent, true))
+        {
+            rejections.push(format!("{label}_protected_tree"));
+        }
+    }
+    rejections
+}
+
 fn check_admission(
     source: &Path,
     target: &Path,
     roots: &crate::triage::TriageRoots,
     allow_populated_target: bool,
 ) -> Vec<String> {
-    let mut rej = Vec::new();
+    let mut rej = migration_location_rejections(&[("source", source), ("target", target)]);
+    if !rej.is_empty() {
+        return rej;
+    }
     let src_l = lower(source);
     let tgt_l = lower(target);
     let program_data = program_data_root();
@@ -350,21 +363,10 @@ fn check_admission(
         program_data.join("Remova"),
         program_data.join("RemovaSealKeys"),
     ];
-    if !crate::fsutil::is_local_drive_path(&src_l) {
-        rej.push("source_not_local_fixed".into());
-    }
-    // cmd.exe /c mklink /J re-interprets & | < > ^ % even inside quoted args
-    // when the arg has no spaces; reject at admission so the metacharacter
-    // never reaches the subprocess.
-    for (label, p) in [("source", source), ("target", target)] {
-        if path_has_cmd_metachars(&p.to_string_lossy()) {
-            rej.push(format!("{label}_cmd_metachar"));
-        }
-    }
-    let source_md = std::fs::symlink_metadata(source);
+    let source_md = metadata_or_absent(source);
     match source_md {
-        Err(_) => rej.push("source_missing".into()),
-        Ok(md) => {
+        Ok(None) | Err(_) => rej.push("source_missing".into()),
+        Ok(Some(md)) => {
             #[cfg(windows)]
             {
                 use std::os::windows::fs::MetadataExt;
@@ -390,7 +392,9 @@ fn check_admission(
     if src_l.contains("\\windowsapps\\") {
         rej.push("source_msix".into());
     }
-    if source.join("Squirrel.exe").is_file() || source.join("SquirrelSetup.exe").is_file() {
+    if rej.is_empty()
+        && (source.join("Squirrel.exe").is_file() || source.join("SquirrelSetup.exe").is_file())
+    {
         rej.push("source_squirrel_updater".into());
     }
     // A pre-existing backup blocks a clean rename target choice.
@@ -407,7 +411,10 @@ fn check_admission(
     } else {
         match std::fs::symlink_metadata(target) {
             Err(_) => {
-                if target.parent().map(|p| !p.exists()).unwrap_or(true) {
+                if !target
+                    .parent()
+                    .is_some_and(crate::fsutil::local_scan_is_dir)
+                {
                     rej.push("target_parent_missing".into());
                 }
             }
@@ -458,7 +465,14 @@ fn check_admission(
 /// path these phases may touch is verified here instead, inside the exclusive
 /// lock, right before any delete or rename.
 fn check_destructive(source: &Path, target: &Path, backup: &Path) -> Vec<String> {
-    let mut rej = Vec::new();
+    let mut rej = migration_location_rejections(&[
+        ("source", source),
+        ("target", target),
+        ("backup", backup),
+    ]);
+    if !rej.is_empty() {
+        return rej;
+    }
     let src_l = lower(source);
     let tgt_l = lower(target);
     if src_l == tgt_l {
@@ -575,12 +589,16 @@ fn tree_has_hardlinks(root: &Path) -> Option<bool> {
 pub fn plan(source: &str, target: &str) -> MigrationPlan {
     let source = PathBuf::from(source.trim());
     let target = PathBuf::from(target.trim());
-    plan_with_free(&source, &target, free_kb_for_target(&target))
+    plan_with_free(&source, &target, || free_kb_for_target(&target))
 }
 
 /// plan() with the free-space answer injected: the capacity rule is testable
 /// without stubbing the Win32 query.
-fn plan_with_free(source: &Path, target: &Path, free: Option<i64>) -> MigrationPlan {
+fn plan_with_free(
+    source: &Path,
+    target: &Path,
+    free_space: impl FnOnce() -> Option<i64>,
+) -> MigrationPlan {
     let roots = crate::triage::roots_from_env();
     let resuming = receipt::Receipt::load(source, target).is_some();
     let mut rejections = check_admission(source, target, &roots, resuming);
@@ -597,6 +615,15 @@ fn plan_with_free(source: &Path, target: &Path, free: Option<i64>) -> MigrationP
         false
     };
     let ok = rejections.is_empty();
+    let free = if ok
+        || rejections
+            .iter()
+            .all(|reason| reason == "target_parent_missing")
+    {
+        free_space()
+    } else {
+        None
+    };
     let (source_kb, source_kb_capped, file_count) = if ok {
         let (kb, capped) = crate::dirsize::walk_size_kb_capped(source);
         (kb, capped, count_source_files(source).unwrap_or(0))
@@ -665,10 +692,10 @@ struct CopyState {
 /// Use Windows' copy routine to preserve file attributes and streams while
 /// accepting cancellation. The temporary file is published without replace.
 #[cfg(windows)]
-fn copy_new_file(source: &Path, destination: &Path) -> Result<(), String> {
+fn copy_new_file(source: &Path, destination: &Path, target_root: &Path) -> Result<(), String> {
     use std::sync::atomic::Ordering;
     let flag = copy_operation::flag();
-    copy_new_file_cancellable(source, destination, &|_| {
+    copy_new_file_cancellable(source, destination, target_root, &|_| {
         flag.as_ref()
             .is_some_and(|flag| flag.load(Ordering::Acquire))
     })
@@ -678,6 +705,7 @@ fn copy_new_file(source: &Path, destination: &Path) -> Result<(), String> {
 fn copy_new_file_cancellable<C: Fn(i64) -> bool + Sync>(
     source: &Path,
     destination: &Path,
+    target_root: &Path,
     cancelled: &C,
 ) -> Result<(), String> {
     use windows::core::PCWSTR;
@@ -704,7 +732,9 @@ fn copy_new_file_cancellable<C: Fn(i64) -> bool + Sync>(
     }
 
     let _source_pins = crate::fsutil::pin_local_scan_path(source).map_err(|err| err.to_string())?;
-    let temp = crate::fsutil::atomic_tmp_path(destination);
+    // A process exit before publication must not leave an extra entry inside
+    // the target tree, where it would prevent a verified copy from resuming.
+    let temp = crate::fsutil::atomic_tmp_path(target_root);
     let wide_source = crate::fsutil::wide_path_for_security(source);
     let wide_temp = crate::fsutil::wide_path_for_security(&temp);
     let wide_destination = crate::fsutil::wide_path_for_security(destination);
@@ -747,7 +777,7 @@ fn copy_new_file_cancellable<C: Fn(i64) -> bool + Sync>(
 }
 
 #[cfg(not(windows))]
-fn copy_new_file(_source: &Path, _destination: &Path) -> Result<(), String> {
+fn copy_new_file(_source: &Path, _destination: &Path, _target_root: &Path) -> Result<(), String> {
     Err("directory migration requires Windows".into())
 }
 
@@ -758,6 +788,7 @@ fn copy_tree(
     rel: &str,
     depth: usize,
     state: &mut CopyState,
+    target_root: &Path,
 ) -> Result<(), String> {
     if copy_cancelled() {
         return Err("migrate:cancelled".into());
@@ -812,7 +843,14 @@ fn copy_tree(
         let child_to = to.join(entry.file_name());
         let is_dir = entry.file_type().map_err(|err| err.to_string())?.is_dir();
         if is_dir {
-            copy_tree(&child_from, &child_to, &child_rel, child_depth, state)?;
+            copy_tree(
+                &child_from,
+                &child_to,
+                &child_rel,
+                child_depth,
+                state,
+                target_root,
+            )?;
         } else {
             state.files += 1;
             match std::fs::symlink_metadata(&child_to) {
@@ -823,7 +861,7 @@ fn copy_tree(
                         && files_equal(&child_from, &child_to)? => {}
                 Ok(_) => return Err(format!("migrate:copy_conflict: {child_rel}")),
                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                    copy_new_file(&child_from, &child_to).map_err(|err| {
+                    copy_new_file(&child_from, &child_to, target_root).map_err(|err| {
                         if err == "migrate:cancelled" {
                             err
                         } else {
@@ -914,6 +952,14 @@ fn tree_diff(a: &Path, b: &Path) -> Result<Vec<String>, String> {
 /// destructive; re-runnable; cancellable; admitted server-side like every
 /// other phase — an IPC caller cannot aim the copier at arbitrary paths.
 fn copy_phase(source: &str, target: &str) -> Result<MigrationCopyReport, String> {
+    copy_phase_before_pin(source, target, || {})
+}
+
+fn copy_phase_before_pin(
+    source: &str,
+    target: &str,
+    before_pin: impl FnOnce(),
+) -> Result<MigrationCopyReport, String> {
     let source = PathBuf::from(source.trim());
     let target = PathBuf::from(target.trim());
     // Serialized with the destructive phases: a cutover must not interleave
@@ -931,9 +977,11 @@ fn copy_phase(source: &str, target: &str) -> Result<MigrationCopyReport, String>
     if !target.exists() {
         std::fs::create_dir(&target).map_err(|err| err.to_string())?;
     }
+    before_pin();
+    let _source_pin = crate::fsutil::pin_target_readonly(&source).map_err(|err| err.to_string())?;
     let _target_pin = crate::fsutil::pin_target_readonly(&target).map_err(|err| err.to_string())?;
     let mut receipt = match receipt {
-        Some(receipt) => receipt,
+        Some(_) => receipt::Receipt::load(&source, &target).ok_or("migrate:copy_required")?,
         None => {
             if std::fs::read_dir(&target)
                 .map_err(|err| err.to_string())?
@@ -949,7 +997,7 @@ fn copy_phase(source: &str, target: &str) -> Result<MigrationCopyReport, String>
     };
     verify_existing_target(&source, &target)?;
     let mut state = CopyState::default();
-    copy_tree(&source, &target, "", 0, &mut state)?;
+    copy_tree(&source, &target, "", 0, &mut state, &target)?;
     if state.capped {
         return Err(format!(
             "copy stopped at the file cap ({}); rerun to continue",
@@ -1143,7 +1191,7 @@ fn cutover_with_junction(
     // Top up files written between Copy and now (WAL, logs).
     let mut state = CopyState::default();
     if let Err(e) = verify_existing_target(&source_path, &target_path)
-        .and_then(|()| copy_tree(&source_path, &target_path, "", 0, &mut state))
+        .and_then(|()| copy_tree(&source_path, &target_path, "", 0, &mut state, &target_path))
     {
         return MigrationCutoverReport {
             ok: false,
@@ -1326,6 +1374,14 @@ pub fn finish(
     let target_path = PathBuf::from(target.trim());
     let backup = backup_path(&source_path);
     let pending = pending_path(&source_path);
+    let locations = migration_location_rejections(&[
+        ("source", &source_path),
+        ("target", &target_path),
+        ("backup", &backup),
+    ]);
+    if !locations.is_empty() {
+        return Err(format!("admission refused: {}", locations.join(",")));
+    }
     // The junction must be in place AND point at the stated target before the
     // backup may be dropped — the shape check rollback applies, because finish
     // is strictly more destructive.
@@ -1432,6 +1488,17 @@ fn rollback_transaction(
     let source_path = PathBuf::from(source.trim());
     let target_path = PathBuf::from(target.trim());
     let backup = backup_path(&source_path);
+    let locations = migration_location_rejections(&[
+        ("source", &source_path),
+        ("target", &target_path),
+        ("backup", &backup),
+    ]);
+    if !locations.is_empty() {
+        return MigrationRollbackReport {
+            ok: false,
+            message: Some(format!("admission refused: {}", locations.join(","))),
+        };
+    }
     if recovery {
         #[cfg(windows)]
         if state_of(&source_path, &target_path) == MigrationState::RecoveryPending
@@ -1722,7 +1789,7 @@ mod tests {
         let key = lower(&target);
         let receipts = fixture.join("receipts");
         let filename = |key: &str| format!("{}.json", crate::path_seal::map_digest(key.as_bytes()));
-        let current = receipts.join(filename(&key));
+        let current = receipts.join(filename(to));
         let mut receipt: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&current).unwrap()).unwrap();
         let legacy_key = format!("{}//", key.replace('\\', "/"));
@@ -1837,7 +1904,7 @@ mod tests {
         // A cancel is armed when no run registered a generation; register this
         // fixture's run so the copy proceeds to the target check.
         let mut state = CopyState::default();
-        let err = copy_tree(&source, &target, "", 0, &mut state).unwrap_err();
+        let err = copy_tree(&source, &target, "", 0, &mut state, &target).unwrap_err();
         assert!(
             err.contains("target reparse point refused"),
             "must refuse the linked target subtree: {err}"
@@ -2864,6 +2931,54 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn plan_checks_local_admission_before_querying_capacity() {
+        let tmp = crate::test_support::TempDir::new("migration_local_admission");
+        let source = seed_source(tmp.path());
+        // A relative input is enough to exercise the pre-IO path refusal.
+        let target = Path::new("relative-target");
+        let plan = plan_with_free(&source, target, || {
+            panic!("must not query capacity for a refused path")
+        });
+        assert!(!plan.ok && !plan.free_space_known);
+        assert!(plan
+            .rejections
+            .iter()
+            .any(|value| value == "target_not_local_fixed"));
+        if let Some(parent) = crate::yarn_classic::state_parent() {
+            let protected = parent.join("Yarn.Remova-backup");
+            let plan = plan_with_free(&source, &protected, || {
+                panic!("must not inspect recovery storage")
+            });
+            assert!(plan
+                .rejections
+                .iter()
+                .any(|value| value == "target_protected_tree"));
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn resumed_copy_refuses_a_replacement_before_writing_payload() {
+        let temp = crate::test_support::TempDir::new("migration_recheck_identity");
+        let source = seed_source(temp.path());
+        let target = temp.subdir("target");
+        receipt::Receipt::new(&source, &target)
+            .unwrap()
+            .save(&target)
+            .unwrap();
+        let error =
+            copy_phase_before_pin(&source.to_string_lossy(), &target.to_string_lossy(), || {
+                std::fs::rename(&target, temp.path().join("previous")).unwrap();
+                std::fs::create_dir(&target).unwrap();
+            })
+            .unwrap_err();
+        assert_eq!(error, "migrate:copy_required");
+        assert!(std::fs::read_dir(&target).unwrap().next().is_none());
+        assert!(source.join("a.txt").is_file());
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn interrupted_copy_resumes_only_for_the_recorded_directories() {
         let tmp = crate::test_support::TempDir::new("migr-resume");
         let src = seed_source(tmp.path());
@@ -2874,9 +2989,15 @@ mod tests {
             .save(&tgt)
             .unwrap();
         std::fs::copy(src.join("a.txt"), tgt.join("a.txt")).unwrap();
+        let abandoned = crate::fsutil::atomic_tmp_path(&tgt);
+        std::fs::write(&abandoned, b"unfinished file outside target").unwrap();
         assert_eq!(state_of(&src, &tgt), MigrationState::CopyPending);
         copy_phase(&src.to_string_lossy(), &tgt.to_string_lossy()).unwrap();
         assert_eq!(state_of(&src, &tgt), MigrationState::Copied);
+        assert_eq!(
+            std::fs::read(&abandoned).unwrap(),
+            b"unfinished file outside target"
+        );
         std::fs::rename(&tgt, tmp.path().join("previous")).unwrap();
         std::fs::create_dir(&tgt).unwrap();
         std::fs::write(tgt.join("a.txt"), b"replaced directory").unwrap();
@@ -2917,7 +3038,7 @@ mod tests {
         let target = tmp.path().join("target.bin");
         std::fs::write(&source, vec![42; 4 * 1024 * 1024]).unwrap();
         let saw_bytes = std::sync::atomic::AtomicBool::new(false);
-        let result = copy_new_file_cancellable(&source, &target, &|bytes| {
+        let result = copy_new_file_cancellable(&source, &target, &target, &|bytes| {
             if bytes > 0 {
                 saw_bytes.store(true, Ordering::SeqCst);
                 true
@@ -3009,7 +3130,7 @@ mod tests {
         // A source of at least 2 KB so a 1 KB free target is genuinely tight.
         std::fs::write(src.join("big.bin"), vec![0u8; 4096]).unwrap();
         let tgt = tmp.path().join("tgt");
-        let unknown = plan_with_free(&src, &tgt, None);
+        let unknown = plan_with_free(&src, &tgt, || None);
         assert!(
             unknown
                 .rejections
@@ -3019,10 +3140,10 @@ mod tests {
         );
         assert!(!unknown.ok);
         assert!(!unknown.free_space_known);
-        let ok = plan_with_free(&src, &tgt, Some(1 << 20));
+        let ok = plan_with_free(&src, &tgt, || Some(1 << 20));
         assert!(ok.ok, "{:?}", ok.rejections);
         assert!(ok.free_space_known);
-        let tight = plan_with_free(&src, &tgt, Some(1));
+        let tight = plan_with_free(&src, &tgt, || Some(1));
         assert!(
             tight
                 .rejections
@@ -3074,7 +3195,8 @@ mod tests {
         let roots = triage_roots_away(tmp.path());
         let rej = check_admission(&through, &tmp.path().join("tgt"), &roots, false);
         assert!(
-            rej.contains(&"source_ancestor_reparse".to_string()),
+            rej.contains(&"source_ancestor_reparse".to_string())
+                || rej.contains(&"source_not_local_fixed".to_string()),
             "{rej:?}"
         );
     }

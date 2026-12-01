@@ -96,16 +96,20 @@ fn pending_at(root: &Path) -> io::Result<PendingMigrations> {
             result.incomplete = true;
             continue;
         };
-        let source = comparison_key(&saved.source);
-        let target = comparison_key(&saved.target);
-        if !fsutil::is_local_drive_path(&source)
-            || !fsutil::is_local_drive_path(&target)
-            || source == target
+        let source = saved.source;
+        let target = saved.target;
+        if !super::migration_location_rejections(&[
+            ("source", Path::new(&source)),
+            ("target", Path::new(&target)),
+        ])
+        .is_empty()
+            || saved.source_id == saved.target_id
+            || fsutil::local_directory_id(Path::new(&target)).ok() != Some(saved.target_id)
         {
             result.incomplete = true;
             continue;
         }
-        if !seen.insert((source.clone(), target.clone())) {
+        if !seen.insert((saved.source_id, saved.target_id)) {
             continue;
         }
         let state = state_of(Path::new(&source), Path::new(&target));
@@ -127,8 +131,8 @@ fn pending_at(root: &Path) -> io::Result<PendingMigrations> {
 #[test]
 fn pending_receipts_include_verified_copy_and_flag_unreadable_entries() {
     let tmp = crate::test_support::TempDir::new("pending-moves");
-    let source = tmp.subdir("source");
-    let target = tmp.subdir("target");
+    let source = tmp.subdir("Source-MixedCase");
+    let target = tmp.subdir("Target-MixedCase");
     let idle_source = tmp.subdir("idle-source");
     let idle_target = tmp.subdir("idle-target");
     let mut copy = Receipt::new(&source, &target).unwrap();
@@ -145,12 +149,10 @@ fn pending_receipts_include_verified_copy_and_flag_unreadable_entries() {
     assert!(pending.incomplete);
     assert_eq!(pending.entries.len(), 2);
     assert!(pending.entries.iter().any(|entry| {
-        entry.state == MigrationState::Copied
-            && entry.target == comparison_key(&target.to_string_lossy())
+        entry.state == MigrationState::Copied && entry.target == target.to_string_lossy()
     }));
     assert!(pending.entries.iter().any(|entry| {
-        entry.state == MigrationState::CopyPending
-            && entry.target == comparison_key(&idle_target.to_string_lossy())
+        entry.state == MigrationState::CopyPending && entry.target == idle_target.to_string_lossy()
     }));
 }
 
@@ -159,16 +161,15 @@ impl Receipt {
         let root = receipt_root(target).ok()?;
         let canonical = receipt_filename(&comparison_key(&target.to_string_lossy()));
         let read = |path: &Path| {
-            let mut saved: Self =
+            let saved: Self =
                 serde_json::from_str(&fsutil::read_local_scan_text(path).ok()?).ok()?;
             if path.file_name()? != std::ffi::OsStr::new(&receipt_filename(&saved.target)) {
                 return None;
             }
-            saved.source = comparison_key(&saved.source);
-            saved.target = comparison_key(&saved.target);
             matches(&saved).then_some(saved)
         };
-        if let Some(saved) = read(&root.join(&canonical)) {
+        let requested = receipt_filename(&target.to_string_lossy());
+        if let Some(saved) = read(&root.join(&requested)).or_else(|| read(&root.join(&canonical))) {
             return Some(saved);
         }
 
@@ -195,8 +196,8 @@ impl Receipt {
 
     pub(super) fn new(source: &Path, target: &Path) -> io::Result<Self> {
         Ok(Self {
-            source: comparison_key(&source.to_string_lossy()),
-            target: comparison_key(&target.to_string_lossy()),
+            source: source.to_string_lossy().into_owned(),
+            target: target.to_string_lossy().into_owned(),
             source_id: fsutil::local_directory_id(source)?,
             target_id: fsutil::local_directory_id(target)?,
             complete: false,
@@ -214,15 +215,19 @@ impl Receipt {
         source_location: &Path,
         target: &Path,
     ) -> Option<Self> {
-        let mut current = Self::new(source_location, target).ok()?;
-        current.source = comparison_key(&source.to_string_lossy());
-        Self::find(target, |saved| {
+        let current = Self::new(source_location, target).ok()?;
+        let source_key = comparison_key(&source.to_string_lossy());
+        let target_key = comparison_key(&current.target);
+        let mut saved = Self::find(target, |saved| {
             !saved.cleanup_pending
-                && saved.source == current.source
-                && saved.target == current.target
+                && comparison_key(&saved.source) == source_key
+                && comparison_key(&saved.target) == target_key
                 && saved.source_id == current.source_id
                 && saved.target_id == current.target_id
-        })
+        })?;
+        saved.source = source.to_string_lossy().into_owned();
+        saved.target = current.target;
+        Some(saved)
     }
 
     pub(super) fn prepare_cleanup(
@@ -232,8 +237,8 @@ impl Receipt {
         target_id: (u32, u64),
     ) -> io::Result<()> {
         Self {
-            source: comparison_key(&source.to_string_lossy()),
-            target: comparison_key(&target.to_string_lossy()),
+            source: source.to_string_lossy().into_owned(),
+            target: target.to_string_lossy().into_owned(),
             source_id,
             target_id,
             complete: true,
@@ -252,8 +257,8 @@ impl Receipt {
         transition: Transition,
     ) -> io::Result<Self> {
         let receipt = Self {
-            source: comparison_key(&source.to_string_lossy()),
-            target: comparison_key(&target.to_string_lossy()),
+            source: source.to_string_lossy().into_owned(),
+            target: target.to_string_lossy().into_owned(),
             source_id,
             target_id,
             complete: true,
@@ -277,8 +282,8 @@ impl Receipt {
             receipt.complete
                 && receipt.transition.is_some()
                 && !receipt.cleanup_pending
-                && receipt.source == source
-                && receipt.target == target_key
+                && comparison_key(&receipt.source) == source
+                && comparison_key(&receipt.target) == target_key
                 && receipt.source_id == source_id
                 && receipt.target_id == target_id
         })
@@ -304,8 +309,8 @@ impl Receipt {
             Self::find(target, |receipt| {
                 receipt.cleanup_pending
                     && receipt.complete
-                    && receipt.source == source
-                    && receipt.target == target_key
+                    && comparison_key(&receipt.source) == source
+                    && comparison_key(&receipt.target) == target_key
                     && receipt.source_id == source_id
                     && receipt.target_id == target_id
             })
@@ -325,8 +330,8 @@ impl Receipt {
             Self::find(target, |receipt| {
                 receipt.cleanup_pending
                     && receipt.complete
-                    && receipt.source == source
-                    && receipt.target == target_key
+                    && comparison_key(&receipt.source) == source
+                    && comparison_key(&receipt.target) == target_key
                     && receipt.target_id == target_id
                     && receipt.source_id != misplaced_id
             })
