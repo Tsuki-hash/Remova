@@ -72,8 +72,8 @@
           <h3><img src="assets/logo.png" width="32" height="32" alt="">运行前核对 SHA-256</h3>
           <ol>
             <li>从同一发布页保存发行包和 <code>SHA256SUMS.txt</code>。</li>
-            <li>在下载目录运行 PowerShell 命令，把示例文件名换成你下载的文件名。
-              <pre><code>Get-FileHash -LiteralPath '.\Remova_1.5.3_x64-setup.exe' -Algorithm SHA256</code></pre>
+            <li>在 PowerShell 运行以下命令，并输入下载文件的完整路径。
+              <pre><code>Get-FileHash -Algorithm SHA256 -LiteralPath (Read-Host '下载文件的完整路径')</code></pre>
             </li>
             <li>把输出的摘要与校验文件中同名条目比对。一致后再运行或解压。</li>
           </ol>
