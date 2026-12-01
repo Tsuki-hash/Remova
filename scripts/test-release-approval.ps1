@@ -161,7 +161,8 @@ function Test-PublishDraft(
     [string]$FixtureBundle,
     [string]$FixtureApproval,
     [string]$FixturePublicKey,
-    [string]$FixtureRoot
+    [string]$FixtureRoot,
+    [ValidateSet('true', 'false')][string]$UpdaterMode = 'false'
 ) {
     $fixtureTag = 'v1.4.1'
     $fixtureRepository = 'fixture-org/fixture-remova'
@@ -326,6 +327,7 @@ function Test-PublishDraft(
         DISPATCH_ACTOR = $fixtureActor
         RUNNER_TEMP = $fixtureTemp
         APPROVAL_JSON = $FixtureApproval
+        UPDATER_ENABLED = $UpdaterMode
         RELEASE_APPROVAL_PUBLIC_KEY = if ($Scenario -ceq 'no-key') { $null } else { $FixturePublicKey }
     }
     $original = @{}
@@ -564,6 +566,24 @@ $reference | ConvertTo-Json -Depth 3
     Must-Refuse { & $check @params -ApprovalJson ($envelope | ConvertTo-Json -Compress) -PublicKeyPem $publicKey } 'Invalid local launch record digest'
 
     Test-PublishDraft 'success' 'maintain' $commit $bundle.FullName $approval $publicKey $root
+
+    $signedBundle = New-Item -ItemType Directory -Path (Join-Path $root 'updater-bundle')
+    Get-ChildItem -LiteralPath $bundle.FullName -File |
+        Copy-Item -Destination $signedBundle.FullName
+    $setupSignature = Join-Path $signedBundle.FullName "$($names.nsis).sig"
+    $msiSignature = Join-Path $signedBundle.FullName "$($names.msi).sig"
+    Set-Content -LiteralPath $setupSignature -Value 'fixture NSIS update signature'
+    Set-Content -LiteralPath $msiSignature -Value 'fixture MSI update signature'
+    @{ version = '1.4.1'; platforms = @{ 'windows-x86_64' = @{
+        signature = 'fixture NSIS update signature'; url = "https://example.invalid/$($names.nsis)"
+    } } } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $signedBundle.FullName 'latest.json')
+    $signedParams = @{ Tag = $tag; Commit = $commit; BundleDir = $signedBundle.FullName }
+    $signedApproval = & $check @signedParams @prepare -LaunchRecord $evidence -UpdaterEnabled 'true'
+    $null = & $check @signedParams -ApprovalJson $signedApproval -PublicKeyPem $publicKey -UpdaterEnabled 'true'
+    Test-PublishDraft 'success-updater' 'maintain' $commit $signedBundle.FullName $signedApproval $publicKey $root 'true'
+    Must-Refuse { & $check @signedParams -ApprovalJson $signedApproval -PublicKeyPem $publicKey -UpdaterEnabled 'false' } 'draft includes updater attachments'
+    Move-Item -LiteralPath $msiSignature -Destination (Join-Path $root 'fixture-detached-msi.sig')
+    Must-Refuse { & $check @signedParams -ApprovalJson $signedApproval -PublicKeyPem $publicKey -UpdaterEnabled 'true' } 'Release attachments'
     Test-PublishDraft 'tag-api-error' 'maintain' $commit $bundle.FullName $approval $publicKey $root
     Test-PublishDraft 'tag-invalid-sha' 'maintain' $commit $bundle.FullName $approval $publicKey $root
     Test-PublishDraft 'success-latest-delay' 'maintain' $commit $bundle.FullName $approval $publicKey $root
