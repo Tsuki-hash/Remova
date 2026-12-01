@@ -511,6 +511,21 @@ it.each(["zh", "en"] as const)("names older npm backups and opens the exact fold
   expect(onRun).not.toHaveBeenCalled();
 });
 
+it("focuses the next displayed backup after deleting a row", async () => {
+  const L = t();
+  const a = { name: "backup-a", status: "verified" as const, size_kb: 1, created_at: "1700000000", expires_at_unix: 1700300000, sealed: true };
+  const b = { ...a, name: "backup-b", expires_at_unix: 1700400000 };
+  const c = { ...a, name: "backup-c", expires_at_unix: 1700500000 };
+  const panel = (sessions: typeof a[]) => <RestorePanel sessions={sessions} pick="" setPick={vi.fn()}
+    busy={false} msgs={[]} onRun={vi.fn()} onDelete={remove} onClose={vi.fn()} />;
+  const remove = vi.fn(() => { view.rerender(panel([b, c])); });
+  const view = render(panel([b, a, c]));
+  const opener = screen.getByRole("button", { name: `${L.deleteSession}: ${a.name}` });
+  opener.focus();
+  fireEvent.click(opener);
+  await waitFor(() => expect(document.activeElement?.closest("[data-backup-session]")?.getAttribute("data-backup-session")).toBe(b.name));
+});
+
 it("only exposes removal and size for a pending session after its own preview validates", () => {
   const L = t();
   const name = "pending-backup";

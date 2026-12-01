@@ -94,6 +94,7 @@ export function RestorePanel({
     { title: L.restoreSelect, sessions: orderedSessions.filter(canPreviewBackup) },
     { title: L.restoreOtherBackups, sessions: orderedSessions.filter(session => !canPreviewBackup(session)) },
   ];
+  const displayedSessions = groups.flatMap(group => group.sessions);
   const locale = currentLang() === "zh" ? "zh-CN" : "en-US";
   const selected = sessions.some(session => session.name === pick && canPreviewBackup(session));
   const selectedPreview = selected && preview?.name === pick ? preview : null;
@@ -191,8 +192,8 @@ export function RestorePanel({
                   disabled={busy}
                   aria-label={`${L.deleteSession}: ${label}`}
                   onClick={(event) => {
-                    const index = sessions.indexOf(s);
-                    const nearby = [...sessions.slice(index + 1), ...sessions.slice(0, index).reverse()].map(({ name }) => name);
+                    const index = displayedSessions.indexOf(s);
+                    const nearby = [...displayedSessions.slice(index + 1), ...displayedSessions.slice(0, index).reverse()].map(({ name }) => name);
                     void actFrom(event.currentTarget, () => onDelete(s.name), nearby);
                   }}
                 >

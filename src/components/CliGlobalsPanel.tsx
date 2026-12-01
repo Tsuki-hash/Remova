@@ -12,13 +12,26 @@ import { ScanCompletenessNotice } from "./ScanCompletenessNotice";
 import { useRequestSeq } from "../hooks/useRequestSeq";
 
 const MANAGERS = ["npm", "pnpm", "yarn"] as const;
-const packageMeasurements = new Map<string, ReturnType<typeof api.estimateCliGlobalSize>>();
+const packageMeasurements = new Map<string, {
+  identity: string;
+  request: ReturnType<typeof api.estimateCliGlobalSize>;
+}>();
 
-function measurePackage(path: string) {
+function packageIdentity({ manager, name, version, path }: CliGlobalItem) {
+  return JSON.stringify([manager, name, version, path]);
+}
+
+function measurePackage(item: CliGlobalItem): ReturnType<typeof api.estimateCliGlobalSize> {
+  const { path } = item;
+  const identity = packageIdentity(item);
   const active = packageMeasurements.get(path);
-  if (active) return active;
+  if (active) {
+    if (active.identity === identity) return active.request;
+    const retry = () => measurePackage(item);
+    return active.request.then(retry, retry);
+  }
   const request = api.estimateCliGlobalSize(path).finally(() => { packageMeasurements.delete(path); });
-  packageMeasurements.set(path, request);
+  packageMeasurements.set(path, { identity, request });
   return request;
 }
 
@@ -65,14 +78,17 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
   const [yarnAction, setYarnAction] = useState<string | null>(null);
   const hasYarnBackup = yarnState === "backup" || yarnState === "recovery" || yarnState === "discard_pending";
   const yarnReview = useRef<HTMLElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const focusYarnReview = useRef(false);
   const { next, isCurrent, invalidate } = useRequestSeq();
   useEffect(() => {
-    if (!yarnPackage) return;
+    if (!yarnPackage || !focusYarnReview.current) return;
+    focusYarnReview.current = false;
     yarnReview.current?.focus({ preventScroll: true });
     yarnReview.current?.scrollIntoView?.({ block: "nearest" });
-  }, [yarnPackage, yarnState, yarnChecking, yarnError]);
+  }, [yarnPackage]);
 
-  const reload = useCallback(async (checkYarn = true) => {
+  const reload = useCallback(async (checkYarn = true, review?: { item: CliGlobalItem; opener: HTMLButtonElement }) => {
     const request = next();
     invalidateMeasure();
     setInventoryLoading(true);
@@ -85,7 +101,11 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
         setLoadError(null);
         setCompleteness(data.completeness ?? { status: "unknown", roots_scanned: 0, failed_roots: ["legacy_payload"] });
         setResult(data);
-        setYarnPackage(null);
+        const refreshed = review && data.items.find(item => item.yarn_direct && packageIdentity(item) === packageIdentity(review.item));
+        if (!refreshed && review && review.opener.ownerDocument.activeElement === review.opener) {
+          heading.current?.focus({ preventScroll: true });
+        }
+        setYarnPackage(refreshed ?? null);
       }, error => { if (isCurrent(request)) setLoadError(formatError(error)); }).finally(() => {
         if (isCurrent(request)) setInventoryLoading(false);
       }),
@@ -109,14 +129,16 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
     return () => { invalidate(); invalidateMeasure(); };
   }, [reload, invalidate, invalidateMeasure]);
 
-  const measure = async ({ path, name }: CliGlobalItem, opener: HTMLButtonElement) => {
+  const measure = async (item: CliGlobalItem, opener: HTMLButtonElement) => {
     if (inventoryLoading || busy || activeMeasurement.current) return;
+    const { path, name } = item;
+    const identity = packageIdentity(item);
     activeMeasurement.current = true;
     const request = nextMeasure();
     setMeasuring(path);
     setMeasurementNotice(L.cliMeasuringPackage(name));
     try {
-      const { kb, capped } = await measurePackage(path);
+      const { kb, capped } = await measurePackage(item);
       if (isCurrentMeasure(request)) {
         if ((kb > 0 || !capped) && opener.ownerDocument.activeElement === opener) {
           opener.parentElement?.querySelector<HTMLElement>("[data-cli-size]")?.focus({ preventScroll: true });
@@ -124,7 +146,7 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
         setMeasurementNotice(L.cliMeasurementDone(name, sizeLabel(kb, capped, L.cliSizeNotMeasured)));
         setResult(current => current && ({
           ...current,
-          items: current.items.map(item => item.path === path
+          items: current.items.map(item => packageIdentity(item) === identity
             ? { ...item, size_kb: kb, size_capped: capped }
             : item),
         }));
@@ -162,6 +184,8 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
 
   const npmRows = result?.items.filter((i) => i.manager === "npm") ?? [];
   const yarnCommand = yarnPackage ? `yarn global remove ${yarnPackage.name} --ignore-scripts` : null;
+  const showYarnInstructions = !inventoryLoading && !yarnChecking && !yarnError && !loadError
+    && (yarnState === "ready" || yarnState === "unavailable");
   const changeYarn = async (action: Parameters<typeof api.manageYarnClassic>[0], title: string, message: string) => {
     if (busy) return;
     setBusy(true);
@@ -227,7 +251,7 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
   return (
     <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }} aria-label={L.cliTitle}>
       <div className="remova-tool-heading">
-        <h2>{L.cliTitle}</h2>
+        <h2 ref={heading} tabIndex={-1}>{L.cliTitle}</h2>
         <BackButton onClick={onClose} style={{ marginLeft: "auto" }} />
       </div>
 
@@ -315,7 +339,14 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
                     </button>
                   )}
                   {m === "yarn" && r.yarn_direct && /^(?:@[a-z0-9][a-z0-9_.-]*\/)?[a-z0-9][a-z0-9_.-]*$/i.test(r.name) && (
-                    <button type="button" style={css.btnGhost} onClick={() => setYarnPackage(r)}>
+                    <button type="button" style={css.btnGhost} onClick={() => {
+                      if (yarnPackage === r) {
+                        yarnReview.current?.focus({ preventScroll: true });
+                      } else {
+                        focusYarnReview.current = true;
+                        setYarnPackage(r);
+                      }
+                    }}>
                       {L.cliYarnReview(r.name)}
                     </button>
                   )}
@@ -326,21 +357,26 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
         );
       })}
 
-      {yarnPackage && yarnCommand && !yarnChecking && !yarnError && (yarnState === "ready" || yarnState === "unavailable") && (
+      {yarnPackage && yarnCommand && (
         <section ref={yarnReview} aria-label={L.cliYarnReview(yarnPackage.name)} tabIndex={-1} style={{ marginTop: 12 }}>
-          <p style={css.muted}>{L.cliYarnInstructions}</p>
-          <p className="ell" title={rootOf(yarnPackage)}><code>{rootOf(yarnPackage)}</code></p>
-          <p><code>{yarnCommand}</code></p>
-          {yarnState === "ready" && <button type="button" style={css.btn} disabled={busy}
-            onClick={() => void changeYarn({ kind: "remove", name: yarnPackage.name }, L.cliYarnBackupRemove, L.cliYarnBackupConfirm(yarnPackage.name))}>
-            {L.cliYarnBackupRemove}
-          </button>}
-          <button type="button" style={css.btnGhost} disabled={busy} onClick={() => void reload()}>{L.cliRefreshPackages}</button>
+          {showYarnInstructions && <>
+            <p style={css.muted}>{L.cliYarnInstructions}</p>
+            <p className="ell" title={rootOf(yarnPackage)}><code>{rootOf(yarnPackage)}</code></p>
+            <p><code>{yarnCommand}</code></p>
+            {yarnState === "ready" && <button type="button" style={css.btn} disabled={busy}
+              onClick={() => void changeYarn({ kind: "remove", name: yarnPackage.name }, L.cliYarnBackupRemove, L.cliYarnBackupConfirm(yarnPackage.name))}>
+              {L.cliYarnBackupRemove}
+            </button>}
+          </>}
+          <button type="button" style={css.btnGhost} aria-disabled={busy || yarnChecking || inventoryLoading}
+            onClick={({ currentTarget }) => {
+              if (!busy && !yarnChecking && !inventoryLoading) void reload(true, { item: yarnPackage, opener: currentTarget });
+            }}>{L.cliRefreshPackages}</button>
         </section>
       )}
 
       {hasYarnBackup && (
-        <section ref={yarnReview} tabIndex={-1} aria-label={L.cliYarnBackup} aria-busy={Boolean(yarnAction)} style={{ marginTop: 12 }}>
+        <section tabIndex={-1} aria-label={L.cliYarnBackup} aria-busy={Boolean(yarnAction)} style={{ marginTop: 12 }}>
           <strong>{L.cliYarnBackup}</strong>
           <p style={css.muted}>{yarnState === "discard_pending" ? L.cliYarnDiscardPending :
             yarnState === "recovery" ? L.cliYarnRecoveryHint : L.cliYarnBackupHint}</p>
@@ -376,6 +412,9 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
         <div role="note" style={{ ...css.muted, fontSize: 12, marginTop: 8 }}>
           {L.cliResidueFailed}
         </div>
+      )}
+      {residue?.completeness && !residueFailed && residue.completeness.status !== "complete" && (
+        <ScanCompletenessNotice completeness={residue.completeness} />
       )}
       {residue && residue.entries.length > 0 && (
   <details style={{ marginTop: 10, borderTop: "1px solid var(--border)", paddingTop: 8 }}>

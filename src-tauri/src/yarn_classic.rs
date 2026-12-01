@@ -708,7 +708,7 @@ mod windows {
 
     fn log_timing(phase: &str, start: std::time::Instant) {
         let elapsed = start.elapsed();
-        if elapsed >= std::time::Duration::from_secs(1) {
+        if cfg!(test) || elapsed >= std::time::Duration::from_secs(1) {
             eprintln!("Yarn Classic {phase} took {} ms", elapsed.as_millis());
         }
     }
@@ -1183,6 +1183,16 @@ mod windows {
 
         #[test]
         fn command_round_trips_yarn_classic_1_22_22_layout() {
+            round_trip_yarn_classic_profile(0);
+        }
+
+        #[test]
+        #[ignore = "writes a near-limit synthetic Yarn profile for manual timing"]
+        fn near_limit_yarn_classic_profile_round_trip() {
+            round_trip_yarn_classic_profile(BYTES - 1024 * 1024);
+        }
+
+        fn round_trip_yarn_classic_profile(payload_bytes: u64) {
             let temp = TempDir::new("yarn_real_layout");
             let profile = Profile::new(temp.path());
             let fixture: std::collections::BTreeMap<String, String> = serde_json::from_str(
@@ -1191,6 +1201,16 @@ mod windows {
             .unwrap();
             for (path, data) in fixture {
                 write(&profile.live, &path, &data);
+            }
+            if payload_bytes > 0 {
+                use std::io::Write;
+                let payload = vec![42; 1024 * 1024];
+                let mut file =
+                    fs::File::create(profile.live.join("Data/global/timing-fixture.bin")).unwrap();
+                for _ in 0..payload_bytes / payload.len() as u64 {
+                    file.write_all(&payload).unwrap();
+                }
+                file.sync_all().unwrap();
             }
             let home = Some(temp.path());
             let action = || YarnAction::Remove {

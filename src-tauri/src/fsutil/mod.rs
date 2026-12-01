@@ -456,11 +456,21 @@ pub fn is_safe_local_scan_root(path: &Path) -> bool {
     pin_local_scan_path(path).is_ok()
 }
 
+const SCAN_TEXT_LIMIT: usize = 1_048_576;
+
 pub fn read_local_scan_text(path: &Path) -> std::io::Result<String> {
+    read_local_scan_text_with_limit(path, SCAN_TEXT_LIMIT)
+}
+
+pub(crate) fn read_local_scan_text_with_limit(
+    path: &Path,
+    limit: usize,
+) -> std::io::Result<String> {
     let pins = pin_local_scan_path(path)?;
     read_pin_text(
         pins.last()
             .ok_or_else(|| std::io::Error::other("empty handle chain"))?,
+        limit,
     )
 }
 
@@ -479,7 +489,7 @@ pub(crate) fn open_local_regular_file(path: &Path) -> std::io::Result<std::fs::F
     file.try_clone()
 }
 
-fn read_pin_text(pin: &DirPin) -> std::io::Result<String> {
+fn read_pin_text(pin: &DirPin, limit: usize) -> std::io::Result<String> {
     #[cfg(windows)]
     {
         use std::io::{Read, Seek, SeekFrom};
@@ -489,15 +499,17 @@ fn read_pin_text(pin: &DirPin) -> std::io::Result<String> {
         let mut source = borrowed.try_clone()?;
         source.seek(SeekFrom::Start(0))?;
         let mut text = String::new();
-        source.take(1_048_577).read_to_string(&mut text)?;
-        if text.len() > 1_048_576 {
+        source
+            .take((limit as u64).saturating_add(1))
+            .read_to_string(&mut text)?;
+        if text.len() > limit {
             return Err(std::io::Error::other("text exceeds scan budget"));
         }
         Ok(text)
     }
     #[cfg(not(windows))]
     {
-        let _ = pin;
+        let _ = (pin, limit);
         Err(std::io::Error::other("Windows handle required"))
     }
 }
@@ -2055,7 +2067,7 @@ impl PinnedLocalDeleteTree {
             .iter()
             .find(|(p, dir, _)| p == path && !dir)
             .ok_or_else(|| std::io::Error::other("file not in held snapshot"))?;
-        read_pin_text(pin)
+        read_pin_text(pin, SCAN_TEXT_LIMIT)
     }
 
     #[cfg(windows)]

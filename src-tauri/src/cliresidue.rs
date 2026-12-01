@@ -109,9 +109,15 @@ pub fn command_exe_path(command: &str) -> Option<String> {
 const RESIDUE_DIRECTORY_BUDGET: usize = 12_000;
 const RESIDUE_DIRECTORY_LIMIT: usize = 2_500;
 const RESIDUE_RESULT_LIMIT: usize = 500;
+const RESIDUE_MANIFEST_BYTES: usize = 8 * 1024 * 1024;
+const RESIDUE_COMMAND_LIMIT: usize = 16_384;
+const RESIDUE_COMMAND_BYTES: usize = 1024 * 1024;
 
 struct ResidueBudget {
     remaining: usize,
+    manifest_bytes: usize,
+    command_limit: usize,
+    command_bytes: usize,
     incomplete: bool,
 }
 
@@ -119,6 +125,9 @@ impl ResidueBudget {
     fn new(remaining: usize) -> Self {
         Self {
             remaining,
+            manifest_bytes: RESIDUE_MANIFEST_BYTES,
+            command_limit: RESIDUE_COMMAND_LIMIT,
+            command_bytes: RESIDUE_COMMAND_BYTES,
             incomplete: false,
         }
     }
@@ -132,6 +141,59 @@ impl ResidueBudget {
         self.incomplete |= capped;
         Ok((entries, capped))
     }
+
+    fn add_command(&mut self, out: &mut HashSet<String>, command: &str) -> Option<()> {
+        let command = command.to_lowercase();
+        if out.contains(&command) {
+            return Some(());
+        }
+        if self.command_limit == 0 || self.command_bytes < command.len() {
+            self.incomplete = true;
+            return None;
+        }
+        self.command_limit -= 1;
+        self.command_bytes -= command.len();
+        out.insert(command);
+        Some(())
+    }
+
+    fn read_manifest(&mut self, path: &Path) -> Option<String> {
+        if self.manifest_bytes == 0 {
+            self.incomplete = true;
+            return None;
+        }
+        let limit = self.manifest_bytes.min(1024 * 1024);
+        let raw = crate::fsutil::read_local_scan_text_with_limit(path, limit).ok();
+        self.incomplete |= raw.is_none() && limit == self.manifest_bytes;
+        self.manifest_bytes -= raw.as_ref().map_or(limit, String::len);
+        raw
+    }
+}
+
+fn add_package_bins(
+    dir: &Path,
+    out: &mut HashSet<String>,
+    budget: &mut ResidueBudget,
+) -> Option<()> {
+    let raw = budget.read_manifest(&dir.join("package.json"))?;
+    let manifest: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    match manifest.as_object()?.get("bin") {
+        Some(serde_json::Value::String(_)) => {
+            let name = manifest.get("name")?.as_str()?.rsplit('/').next()?;
+            budget.add_command(out, name)?;
+        }
+        Some(serde_json::Value::Object(map)) if map.values().all(|value| value.is_string()) => {
+            for command in map.keys() {
+                if crate::scan_task::cancelled() {
+                    return None;
+                }
+                budget.add_command(out, command)?;
+            }
+        }
+        None => {}
+        _ => return None,
+    }
+    Some(())
 }
 
 fn package_bin_names(prefix: &Path, budget: &mut ResidueBudget) -> Option<HashSet<String>> {
@@ -141,24 +203,6 @@ fn package_bin_names(prefix: &Path, budget: &mut ResidueBudget) -> Option<HashSe
         return None;
     }
     let mut out = HashSet::new();
-    let bin_of = |dir: &Path| -> Option<Vec<String>> {
-        let raw = crate::fsutil::read_local_scan_text(&dir.join("package.json")).ok()?;
-        let v: serde_json::Value = serde_json::from_str(&raw).ok()?;
-        if !v.is_object() {
-            return None;
-        }
-        match v.get("bin") {
-            Some(serde_json::Value::String(_)) => {
-                let name = v.get("name")?.as_str()?;
-                Some(vec![name.rsplit('/').next()?.to_string()])
-            }
-            Some(serde_json::Value::Object(map)) if map.values().all(|v| v.is_string()) => {
-                Some(map.keys().cloned().collect())
-            }
-            None => Some(vec![]),
-            _ => None,
-        }
-    };
     for entry in read {
         if crate::scan_task::cancelled() {
             return None;
@@ -184,20 +228,12 @@ fn package_bin_names(prefix: &Path, budget: &mut ResidueBudget) -> Option<HashSe
                 let scoped = scoped.ok()?;
                 let _pins = crate::fsutil::pin_local_scan_path(&scoped.path()).ok()?;
                 if scoped.file_type().ok()?.is_dir() {
-                    out.extend(
-                        bin_of(&scoped.path())?
-                            .into_iter()
-                            .map(|bin| bin.to_lowercase()),
-                    );
+                    add_package_bins(&scoped.path(), &mut out, budget)?;
                 }
             }
         } else {
-            out.extend(
-                bin_of(&entry.path())?
-                    .into_iter()
-                    .map(|bin| bin.to_lowercase()),
-            );
-            out.insert(name.to_lowercase());
+            add_package_bins(&entry.path(), &mut out, budget)?;
+            budget.add_command(&mut out, &name)?;
         }
     }
     Some(out)
@@ -526,7 +562,7 @@ pub fn scan_residue_with(roots: &crate::cliglobals::CliRoots) -> CliResidueRepor
     }
 
     if budget.incomplete {
-        failed_roots.push("npm: directory scan limit reached".into());
+        failed_roots.push("CLI residue: evidence scan limit reached".into());
     }
     if entries.len() > RESIDUE_RESULT_LIMIT {
         entries.truncate(RESIDUE_RESULT_LIMIT);
@@ -571,6 +607,35 @@ mod tests {
         let mut budget = ResidueBudget::new(1);
         assert!(package_bin_names(temp.path(), &mut budget).is_none());
         assert!(budget.incomplete);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cumulative_cli_manifest_and_command_limits_fail_closed() {
+        let tmp = crate::test_support::TempDir::new("cli-command-budgets");
+        let manifest = br#"{"bin":{"cmd":"index.js"}}"#;
+        for name in ["alpha", "beta"] {
+            let package = tmp.subdir(&format!("node_modules/{name}"));
+            std::fs::write(package.join("package.json"), manifest).unwrap();
+        }
+        let mut bytes = ResidueBudget::new(16);
+        bytes.manifest_bytes = 2 * manifest.len() - 1;
+        assert!(package_bin_names(tmp.path(), &mut bytes).is_none());
+        assert!(bytes.incomplete);
+        let mut names = ResidueBudget::new(16);
+        names.command_limit = 2;
+        assert!(package_bin_names(tmp.path(), &mut names).is_none());
+        assert!(names.incomplete);
+        let mut retained = ResidueBudget::new(16);
+        retained.command_bytes = 3;
+        assert!(package_bin_names(tmp.path(), &mut retained).is_none());
+        assert!(retained.incomplete);
+        assert_eq!(
+            package_bin_names(tmp.path(), &mut ResidueBudget::new(16))
+                .unwrap()
+                .len(),
+            3
+        );
     }
 
     #[cfg(windows)]

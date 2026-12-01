@@ -72,6 +72,29 @@ it("can measure a package marked unmeasured without rerunning the inventory", as
   expect(api.cliGlobals).toHaveBeenCalledOnce();
 });
 
+it("measures the new version after an older request on the same path finishes", async () => {
+  const L = t();
+  const payload = {
+    items: [{ manager: "npm", name: "tool", version: "1", path: "C:\\npm\\node_modules\\tool", size_kb: 0, size_capped: true }],
+    omitted: 0, notes: [], completeness: { status: "complete" as const, roots_scanned: 1, failed_roots: [] },
+  };
+  vi.mocked(api.cliGlobals).mockResolvedValueOnce(payload)
+    .mockResolvedValueOnce({ ...payload, items: [{ ...payload.items[0]!, version: "2" }] });
+  let finishOld!: (size: { kb: number; capped: boolean }) => void;
+  vi.mocked(api.estimateCliGlobalSize).mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve; }))
+    .mockResolvedValueOnce({ kb: 24, capped: false });
+  const first = render(<CliGlobalsPanel onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: L.cliMeasurePackage("tool") }));
+  first.unmount();
+  render(<CliGlobalsPanel onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: L.cliMeasurePackage("tool") }));
+  expect(api.estimateCliGlobalSize).toHaveBeenCalledTimes(1);
+  await act(async () => { finishOld({ kb: 12, capped: false }); });
+  expect(api.estimateCliGlobalSize).toHaveBeenCalledTimes(2);
+  expect(screen.getByText("24 KB")).toBeTruthy();
+  expect(screen.queryByText("12 KB")).toBeNull();
+});
+
 it("holds a single measurement while a newer inventory request is pending", async () => {
   const L = t();
   const payload: Awaited<ReturnType<typeof api.cliGlobals>> = {
@@ -126,6 +149,28 @@ it("shows a Yarn Classic uninstall command only for a verified direct package", 
   fireEvent.click(screen.getByRole("button", { name: L.cliRefreshPackages }));
   await waitFor(() => expect(screen.queryByText("yarn global remove @team/app --ignore-scripts")).toBeNull());
   expect(api.removeNpmGlobals).not.toHaveBeenCalled();
+});
+
+it.each([false, true])("keeps focus during Yarn refresh and handles a missing package (moved: %s)", async moved => {
+  const L = t();
+  const installed = {
+    items: [{ manager: "yarn", name: "tool", yarn_direct: true, version: "1", path: "C:\\Yarn\\node_modules\\tool", size_kb: 1, size_capped: false }],
+    omitted: 0, notes: [], completeness: { status: "complete" as const, roots_scanned: 1, failed_roots: [] },
+  };
+  let finish!: (payload: typeof installed) => void;
+  vi.mocked(api.cliGlobals).mockResolvedValueOnce(installed)
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  render(<CliGlobalsPanel onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: L.cliYarnReview("tool") }));
+  const refresh = screen.getByRole("button", { name: L.cliRefreshPackages });
+  refresh.focus();
+  fireEvent.click(refresh);
+  expect(document.activeElement).toBe(refresh);
+  expect(refresh.getAttribute("aria-disabled")).toBe("true");
+  const target = moved ? screen.getByRole("button", { name: L.navBack }) : screen.getByRole("heading", { name: L.cliTitle });
+  if (moved) target.focus();
+  await act(async () => { finish({ ...installed, items: [] }); });
+  expect(document.activeElement).toBe(target);
 });
 
 it("a partial CLI scan shows the incomplete notice instead of a clean empty state", async () => {
@@ -185,12 +230,14 @@ it("hides manual commands while a fresh status is pending and preserves a succes
   render(<CliGlobalsPanel onClose={vi.fn()} />);
   fireEvent.click(await screen.findByRole("button", { name: L.cliYarnReview("tool") }));
   let finishStatus!: (state: "ready") => void;
-  vi.mocked(api.cliGlobals).mockImplementationOnce(() => new Promise(() => {}));
+  let finishInventory!: (payload: typeof installed) => void;
+  vi.mocked(api.cliGlobals).mockImplementationOnce(() => new Promise(resolve => { finishInventory = resolve; }));
   vi.mocked(api.manageYarnClassic).mockImplementationOnce(() => new Promise(resolve => { finishStatus = resolve; }));
   fireEvent.click(screen.getByRole("button", { name: L.cliRefreshPackages }));
   expect(screen.queryByText("yarn global remove tool --ignore-scripts")).toBeNull();
   expect(screen.queryByRole("button", { name: L.cliYarnBackupRemove })).toBeNull();
   finishStatus("ready");
+  finishInventory(installed);
   const remove = await screen.findByRole("button", { name: L.cliYarnBackupRemove });
   vi.mocked(api.cliGlobals).mockRejectedValueOnce(new Error("inventory failed after removal"));
   vi.mocked(api.manageYarnClassic).mockResolvedValueOnce("backup");
