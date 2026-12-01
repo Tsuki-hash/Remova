@@ -301,8 +301,14 @@ mod windows {
             let mut live = tree(&self.live)?;
             let before_id = id(&live)?;
             let plan = layout::plan(&live, name)?;
-            let (before, copy_bytes) = live.content_fingerprint_and_size(BYTES)?;
-            ensure_copy_space(copy_bytes, fsutil::available_space_bytes(&self.live))?;
+            let allocation_unit =
+                fsutil::local_allocation_unit(&self.live).ok_or("yarn:space_unavailable")?;
+            let (before, copy_bytes) = live.content_fingerprint_and_size(BYTES, allocation_unit)?;
+            // Reserve a cluster each for the recovery record and its temporary sibling.
+            ensure_copy_space(
+                copy_bytes.saturating_add(2 * allocation_unit),
+                fsutil::available_space_bytes(&self.live),
+            )?;
             log_timing("profile preflight", phase_start);
             phase_start = std::time::Instant::now();
             let mut receipt = Receipt {
@@ -812,6 +818,20 @@ mod windows {
                 ensure_copy_space(4096, None).unwrap_err(),
                 "yarn:space_unavailable"
             );
+        }
+
+        #[test]
+        fn staging_estimate_rounds_each_file_to_its_own_allocation_unit() {
+            let temp = TempDir::new("yarn_cluster_allocation");
+            let profile = temp.subdir("Yarn");
+            fs::write(profile.join("first"), [0; 4097]).unwrap();
+            fs::write(profile.join("second"), [0; 1]).unwrap();
+            let (_, required) = tree(&profile)
+                .unwrap()
+                .content_fingerprint_and_size(BYTES, 4096)
+                .unwrap();
+            assert_eq!(required, 16_384); // root directory and independently rounded files
+            assert!(ensure_copy_space(required, Some(12_288)).is_err());
         }
 
         fn write(root: &Path, relative: &str, bytes: &str) {

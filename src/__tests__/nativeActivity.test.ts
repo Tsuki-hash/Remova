@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { api } from "../lib/api";
+import { invoke } from "@tauri-apps/api/core";
 import { acquireUpdateSlot, hasPendingNativeWrites, trackNativeCall, UPDATE_BUSY } from "../lib/nativeActivity";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => "ready") }));
 
 afterEach(() => {
   // release the slot even if an assertion fired
@@ -38,6 +42,26 @@ describe("update slot vs read-only commands", () => {
     await expect(trackNativeCall(async () => 1)).rejects.toThrow(UPDATE_BUSY);
     release?.();
     await expect(trackNativeCall(async () => 1, "delete_cleanup_history")).resolves.toBe(1);
+  });
+
+  it("keeps Yarn status and CLI sizing available through the IPC wrapper during an update", async () => {
+    const release = acquireUpdateSlot();
+    expect(release).not.toBeNull();
+    try {
+      vi.mocked(invoke).mockClear();
+      await api.manageYarnClassic({ kind: "status" });
+      await api.estimateCliGlobalSize("C:\\npm\\node_modules\\tool");
+      await expect(api.manageYarnClassic({ kind: "remove", name: "tool" })).rejects.toThrow(UPDATE_BUSY);
+      await expect(api.manageYarnClassic({ kind: "restore" })).rejects.toThrow(UPDATE_BUSY);
+      await expect(api.manageYarnClassic({ kind: "discard" })).rejects.toThrow(UPDATE_BUSY);
+      await expect(api.resetCorruptUninstallReviews(true)).rejects.toThrow(UPDATE_BUSY);
+      expect(vi.mocked(invoke).mock.calls.map(([command]) => command)).toEqual([
+        "manage_yarn_classic", "estimate_cli_global_size",
+      ]);
+    } finally {
+      release?.();
+    }
+    await expect(api.manageYarnClassic({ kind: "restore" })).resolves.toBe("ready");
   });
 
   it("refuses a second slot while one is held or calls are active", async () => {

@@ -765,7 +765,14 @@ fn run_full_cleanup_before_delete(
     opts: &FullCleanupOptions,
     before_delete: impl FnOnce(),
 ) -> FullCleanupReport {
-    run_full_cleanup_with_preflight(app, items, opts, None, before_delete)
+    run_full_cleanup_with_preflight(
+        app,
+        items,
+        opts,
+        None,
+        before_delete,
+        run_official_uninstall_locked,
+    )
 }
 
 pub(crate) fn run_full_cleanup_for_scan(
@@ -780,7 +787,7 @@ pub(crate) fn run_full_cleanup_for_scan(
     {
         return ignore_read_abort(app, opts.dry_run, "analysis must run before cleanup".into());
     }
-    run_full_cleanup_with_preflight(app, items, opts, scan, || {})
+    run_full_cleanup_with_preflight(app, items, opts, scan, || {}, run_official_uninstall_locked)
 }
 
 fn run_full_cleanup_with_preflight(
@@ -789,6 +796,7 @@ fn run_full_cleanup_with_preflight(
     opts: &FullCleanupOptions,
     scan: Option<&crate::scan_allow::AppFileSnapshot>,
     before_delete: impl FnOnce(),
+    run_uninstaller: impl FnOnce(&crate::apps::InstalledApp, bool) -> super::OfficialUninstallResult,
 ) -> FullCleanupReport {
     let cancelled = || super::scoped_cleanup_cancelled() == Some(true);
     let Some(_guard) = super::wait_for_cleanup_lock(cancelled).filter(|_| !cancelled()) else {
@@ -944,7 +952,7 @@ fn run_full_cleanup_with_preflight(
     let mut review_record_failed = false;
     let mut uninstall_review = opts.uninstall_review;
     if !opts.skip_official_uninstall {
-        let official = run_official_uninstall_locked(app, crate::sysops::is_elevated_for_gate());
+        let official = run_uninstaller(app, crate::sysops::is_elevated_for_gate());
         uninstall_ok = official.ok;
         uninstall_message = official.message.clone();
         uninstall_had_command = official.had_command;
@@ -976,10 +984,14 @@ fn run_full_cleanup_with_preflight(
             return report;
         }
     }
+    let with_review_status = |mut report: FullCleanupReport| {
+        report.review_record_failed = review_record_failed;
+        report
+    };
     // The requested official uninstall must be confirmed before deleting
     // selected leftovers. Explicit residual-only cleanup remains available.
     if uninstall_had_command && !uninstall_ok {
-        return aborted_report(
+        return with_review_status(aborted_report(
             app,
             backup_dir,
             backup_verified,
@@ -989,7 +1001,7 @@ fn run_full_cleanup_with_preflight(
             restore_point_ok,
             restore_point_msg,
             vec!["official uninstaller failed; leftover cleanup skipped".into()],
-        );
+        ));
     }
     if super::cleanup_cancelled() {
         let mut report = aborted_report(
@@ -1004,7 +1016,7 @@ fn run_full_cleanup_with_preflight(
             vec!["cleanup cancelled before deleting leftovers".into()],
         );
         report.uninstall_review = uninstall_review;
-        return report;
+        return with_review_status(report);
     }
 
     before_delete();
@@ -1025,14 +1037,14 @@ fn run_full_cleanup_with_preflight(
             if retryable {
                 report.uninstall_review = Some(id);
             }
-            return report;
+            return with_review_status(report);
         }
     }
     if let Some(scope) = source.specialty_scope() {
         if let Err(error) =
             crate::scan_allow::resolve_scoped_items(scope, opts.scope_revision, &plan.allowed)
         {
-            return aborted_report(
+            return with_review_status(aborted_report(
                 app,
                 backup_dir,
                 backup_verified,
@@ -1042,7 +1054,7 @@ fn run_full_cleanup_with_preflight(
                 restore_point_ok,
                 restore_point_msg,
                 vec![],
-            );
+            ));
         }
     }
     if !super::enter_cleanup_deletion() {
@@ -1058,7 +1070,7 @@ fn run_full_cleanup_with_preflight(
             vec!["cleanup cancelled before deleting leftovers".into()],
         );
         report.uninstall_review = uninstall_review;
-        return report;
+        return with_review_status(report);
     }
     let mut del = delete_planned_items_with_native(
         &plan.allowed,
@@ -1431,6 +1443,53 @@ mod tests {
                     .map(std::ffi::OsString::from)
                     .collect::<Vec<_>>()
             );
+        }
+    }
+
+    #[test]
+    fn aborted_official_uninstall_keeps_the_failed_reminder_warning() {
+        let app = crate::apps::InstalledApp {
+            name: "Reminder Fixture".into(),
+            version: "1.0".into(),
+            publisher: String::new(),
+            install_location: String::new(),
+            uninstall_string: String::new(),
+            quiet_uninstall_string: String::new(),
+            source: "HKLM64".into(),
+            registry_key: String::new(),
+            estimated_size_kb: 0,
+            install_date: String::new(),
+            display_icon: String::new(),
+        };
+        let opts = FullCleanupOptions {
+            dry_run: false,
+            skip_official_uninstall: false,
+            backup_enabled: false,
+            restore_point: false,
+            cleanup_source: None,
+            scope_revision: None,
+            uninstall_review: None,
+        };
+        for reboot_initiated in [false, true] {
+            let result = run_full_cleanup_with_preflight(
+                &app,
+                &[],
+                &opts,
+                None,
+                || {},
+                |_, _| super::super::OfficialUninstallResult {
+                    ok: reboot_initiated,
+                    message: "uninstall registration could not be verified".into(),
+                    had_command: true,
+                    uninstall_review: None,
+                    reboot_initiated,
+                    reboot_gate_persisted: true,
+                    review_record_failed: true,
+                },
+            );
+            assert!(result.aborted && result.review_record_failed);
+            assert_eq!(result.reboot_pending, reboot_initiated);
+            assert_eq!(result.deleted, 0);
         }
     }
 
@@ -2365,6 +2424,7 @@ mod tests {
                             std::fs::write(&path, b"replacement").unwrap();
                         }
                     },
+                    run_official_uninstall_locked,
                 );
                 assert_eq!(
                     (report.deleted, report.skipped, report.delayed),

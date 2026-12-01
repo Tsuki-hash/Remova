@@ -3,7 +3,7 @@ import { BackButton } from "./ui/BackButton";
 import { currentLang, formatSize, t } from "../i18n";
 import { cssStyles as css } from "../styles";
 import type { RestorePreview } from "../lib/api";
-import { backupDeleteExpectation, backupSessionLabel, backupSessionStatus, canPreviewBackup, type BackupSession } from "../lib/backupSession";
+import { backupDeleteExpectation, backupRetentionExpiry, backupSessionLabel, backupSessionStatus, canPreviewBackup, type BackupSession } from "../lib/backupSession";
 import { ToolGlyph } from "./ToolIcons";
 import "./RestorePanel.css";
 
@@ -88,10 +88,13 @@ export function RestorePanel({
     }
   };
 
+  const orderedSessions = [...sessions].sort((a, b) =>
+    (backupRetentionExpiry(a) ?? Number.MAX_SAFE_INTEGER) - (backupRetentionExpiry(b) ?? Number.MAX_SAFE_INTEGER));
   const groups = [
-    { title: L.restoreSelect, sessions: sessions.filter(canPreviewBackup) },
-    { title: L.restoreOtherBackups, sessions: sessions.filter(session => !canPreviewBackup(session)) },
+    { title: L.restoreSelect, sessions: orderedSessions.filter(canPreviewBackup) },
+    { title: L.restoreOtherBackups, sessions: orderedSessions.filter(session => !canPreviewBackup(session)) },
   ];
+  const locale = currentLang() === "zh" ? "zh-CN" : "en-US";
   const selected = sessions.some(session => session.name === pick && canPreviewBackup(session));
   const selectedPreview = selected && preview?.name === pick ? preview : null;
   const canRestore = !busy && !loading && !loadError && !previewLoading && !previewError && !!selectedPreview
@@ -147,9 +150,14 @@ export function RestorePanel({
                 : s.created_at || "—";
               const label = labelFor(s.name);
               const folder = s.folder;
+              const expiry = backupRetentionExpiry(s);
+              const expiryDate = expiry === null ? null : new Date(expiry * 1000).toLocaleString(locale);
               const details = <span className="remova-restore-row-text">
                 <strong title={s.name}>{label}</strong>
                 <span className="remova-restore-meta">{L.restoreCreated} {date}{size != null && ` · ${formatSize(size)}`}</span>
+                {expiryDate && expiry !== null && <span className="remova-restore-meta">
+                  {expiry * 1000 <= Date.now() ? L.restoreRetentionPassed(expiryDate) : L.restoreRetentionEnds(expiryDate)}
+                </span>}
                 {availability[status] && !verified && <span className="remova-restore-reason" data-pending={status === "pending_verification"}>{availability[status]}</span>}
               </span>;
               return (

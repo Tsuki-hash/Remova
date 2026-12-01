@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Read-only global CLI package inventory panel.
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { CliGlobalsPanel } from "../components/CliGlobalsPanel";
 import { api } from "../lib/api";
 import { requestConfirmEx } from "../lib/confirm";
@@ -60,12 +60,41 @@ it("can measure a package marked unmeasured without rerunning the inventory", as
     items: [{ manager: "npm", name: "tool", version: null, path, size_kb: 0, size_capped: true }],
     omitted: 0, notes: [], completeness: { status: "complete", roots_scanned: 1, failed_roots: [] },
   });
-  vi.mocked(api.estimateCliGlobalSize).mockResolvedValue({ kb: 42, capped: false });
+  vi.mocked(api.estimateCliGlobalSize).mockResolvedValue({ kb: 0, capped: false });
   render(<CliGlobalsPanel onClose={vi.fn()} />);
-  fireEvent.click(await screen.findByRole("button", { name: t().cliMeasurePackage("tool") }));
+  const measure = await screen.findByRole("button", { name: t().cliMeasurePackage("tool") });
+  measure.focus();
+  fireEvent.click(measure);
   await waitFor(() => expect(screen.queryByText(t().cliSizeNotMeasured)).toBeNull());
+  expect(document.activeElement).toBe(screen.getByText("0 B"));
+  expect(screen.getByText(t().cliMeasurementDone("tool", "0 B"))).toBeTruthy();
   expect(api.estimateCliGlobalSize).toHaveBeenCalledWith(path);
   expect(api.cliGlobals).toHaveBeenCalledOnce();
+});
+
+it("holds a single measurement while a newer inventory request is pending", async () => {
+  const L = t();
+  const payload: Awaited<ReturnType<typeof api.cliGlobals>> = {
+    items: [{ manager: "yarn", name: "tool", version: null, path: "C:\\Yarn\\node_modules\\tool",
+      yarn_direct: true, size_kb: 0, size_capped: true }],
+    omitted: 0, notes: [], completeness: { status: "complete", roots_scanned: 1, failed_roots: [] },
+  };
+  let inventory!: (value: typeof payload) => void;
+  vi.mocked(api.cliGlobals).mockResolvedValueOnce(payload)
+    .mockImplementationOnce(() => new Promise(resolve => { inventory = resolve; }));
+  let measurement!: (value: { kb: number; capped: boolean }) => void;
+  vi.mocked(api.estimateCliGlobalSize).mockImplementationOnce(() => new Promise(resolve => { measurement = resolve; }));
+  render(<CliGlobalsPanel onClose={vi.fn()} />);
+  const button = await screen.findByRole("button", { name: L.cliMeasurePackage("tool") });
+  fireEvent.click(button);
+  fireEvent.click(screen.getByRole("button", { name: L.cliYarnReview("tool") }));
+  fireEvent.click(await screen.findByRole("button", { name: L.cliRefreshPackages }));
+  fireEvent.click(button);
+  expect(api.estimateCliGlobalSize).toHaveBeenCalledOnce();
+  await act(async () => { measurement({ kb: 12, capped: false }); });
+  expect(screen.getByText(L.cliSizeNotMeasured)).toBeTruthy();
+  await act(async () => { inventory(payload); });
+  expect(button.getAttribute("aria-disabled")).toBe("false");
 });
 
 it("shows the empty state and offers the missing locations on demand", async () => {

@@ -12,6 +12,20 @@ import { ScanCompletenessNotice } from "./ScanCompletenessNotice";
 import { useRequestSeq } from "../hooks/useRequestSeq";
 
 const MANAGERS = ["npm", "pnpm", "yarn"] as const;
+const packageMeasurements = new Map<string, ReturnType<typeof api.estimateCliGlobalSize>>();
+
+function measurePackage(path: string) {
+  const active = packageMeasurements.get(path);
+  if (active) return active;
+  const request = api.estimateCliGlobalSize(path).finally(() => { packageMeasurements.delete(path); });
+  packageMeasurements.set(path, request);
+  return request;
+}
+
+function sizeLabel(kb: number, capped: boolean, unmeasured: string) {
+  if (kb === 0) return capped ? unmeasured : "0 B";
+  return `${capped ? "≥ " : ""}${formatSize(kb)}`;
+}
 
 /** The directory a manager's globals live in, derived from a listed row. */
 function rootOf(item: CliGlobalItem): string {
@@ -39,6 +53,9 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [measuring, setMeasuring] = useState<string | null>(null);
+  const [inventoryLoading, setInventoryLoading] = useState(true);
+  const [measurementNotice, setMeasurementNotice] = useState("");
+  const activeMeasurement = useRef(false);
   const { next: nextMeasure, isCurrent: isCurrentMeasure, invalidate: invalidateMeasure } = useRequestSeq();
   const [residue, setResidue] = useState<CliResidueReport | null>(null);
   const [residueFailed, setResidueFailed] = useState(false);
@@ -58,7 +75,8 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
   const reload = useCallback(async (checkYarn = true) => {
     const request = next();
     invalidateMeasure();
-    setMeasuring(null);
+    setInventoryLoading(true);
+    setMeasurementNotice("");
     setSel(new Set());
     if (checkYarn) setYarnChecking(true);
     await Promise.all([
@@ -68,7 +86,9 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
         setCompleteness(data.completeness ?? { status: "unknown", roots_scanned: 0, failed_roots: ["legacy_payload"] });
         setResult(data);
         setYarnPackage(null);
-      }, error => { if (isCurrent(request)) setLoadError(formatError(error)); }),
+      }, error => { if (isCurrent(request)) setLoadError(formatError(error)); }).finally(() => {
+        if (isCurrent(request)) setInventoryLoading(false);
+      }),
       api.cliResidue().then(data => {
         if (!isCurrent(request)) return;
         setResidue(data);
@@ -89,13 +109,19 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
     return () => { invalidate(); invalidateMeasure(); };
   }, [reload, invalidate, invalidateMeasure]);
 
-  const measure = async (path: string) => {
-    if (measuring) return;
+  const measure = async ({ path, name }: CliGlobalItem, opener: HTMLButtonElement) => {
+    if (inventoryLoading || busy || activeMeasurement.current) return;
+    activeMeasurement.current = true;
     const request = nextMeasure();
     setMeasuring(path);
+    setMeasurementNotice(L.cliMeasuringPackage(name));
     try {
-      const { kb, capped } = await api.estimateCliGlobalSize(path);
+      const { kb, capped } = await measurePackage(path);
       if (isCurrentMeasure(request)) {
+        if ((kb > 0 || !capped) && opener.ownerDocument.activeElement === opener) {
+          opener.parentElement?.querySelector<HTMLElement>("[data-cli-size]")?.focus({ preventScroll: true });
+        }
+        setMeasurementNotice(L.cliMeasurementDone(name, sizeLabel(kb, capped, L.cliSizeNotMeasured)));
         setResult(current => current && ({
           ...current,
           items: current.items.map(item => item.path === path
@@ -104,9 +130,13 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
         }));
       }
     } catch (error) {
-      if (isCurrentMeasure(request)) toast.error(formatError(error));
+      if (isCurrentMeasure(request)) {
+        setMeasurementNotice(L.cliMeasurementFailed(name));
+        toast.error(formatError(error));
+      }
     } finally {
-      if (isCurrentMeasure(request)) setMeasuring(null);
+      activeMeasurement.current = false;
+      setMeasuring(null);
     }
   };
 
@@ -206,6 +236,9 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
           {loadError}
         </div>
       )}
+      <span role="status" style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clipPath: "inset(50%)" }}>
+        {measurementNotice}
+      </span>
       {yarnChecking && <p role="status" style={css.muted}>{L.cliYarnChecking}</p>}
       {yarnAction && <p role="status" style={css.muted}>{L.cliYarnInProgress(yarnAction)}</p>}
       {yarnError && <p role="alert" style={css.muted}>{L.cliYarnStatusFailed} {yarnError}</p>}
@@ -271,11 +304,13 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
                   </span>
                   {r.version && <span style={css.mono}>{r.version}</span>}
                   {r.manager !== "pnpm" && (
-                    <span style={{ ...css.mono, color: "var(--muted)" }}>{r.size_kb === 0 && r.size_capped ? L.cliSizeNotMeasured : `${r.size_capped ? "≥ " : ""}${formatSize(r.size_kb)}`}</span>
+                    <span data-cli-size tabIndex={-1} style={{ ...css.mono, color: "var(--muted)" }}>
+                      {sizeLabel(r.size_kb, r.size_capped, L.cliSizeNotMeasured)}
+                    </span>
                   )}
                   {r.manager !== "pnpm" && r.size_capped && r.size_kb === 0 && (
-                    <button type="button" style={css.btnGhost} disabled={busy || measuring !== null}
-                      aria-label={L.cliMeasurePackage(r.name)} onClick={() => void measure(r.path)}>
+                    <button type="button" style={css.btnGhost} aria-disabled={busy || inventoryLoading || measuring !== null}
+                      aria-label={L.cliMeasurePackage(r.name)} onClick={({ currentTarget }) => void measure(r, currentTarget)}>
                       {measuring === r.path ? L.loadingGeneric : L.cliMeasure}
                     </button>
                   )}

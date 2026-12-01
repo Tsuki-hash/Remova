@@ -362,7 +362,7 @@ it("reopens the same copy with its own cancel action until it settles", async ()
   expect(onClose).toHaveBeenCalledOnce();
   original.unmount();
 
-  render(<MigratePanel onClose={vi.fn()} initialSource="C:\\different-source" />);
+  render(<MigratePanel onClose={vi.fn()} initialSource={"C:\\different-source"} initialTarget={"D:\\different-target"} />);
   const source = screen.getByLabelText(t().migrateSource);
   const target = screen.getByLabelText(t().migrateTarget);
   expect(source).toHaveProperty("value", "C:\\src");
@@ -378,8 +378,9 @@ it("reopens the same copy with its own cancel action until it settles", async ()
   release();
   await waitFor(() => expect(toast.info).toHaveBeenCalledWith(t().migrateCancelled));
   await waitFor(() => expect(source).toHaveProperty("disabled", false));
-
-  type("C:\\different-source", "D:\\different-target");
+  expect(source).toHaveProperty("value", "C:\\different-source");
+  expect(target).toHaveProperty("value", "D:\\different-target");
+  expect(api.beginMigrateCopy).toHaveBeenCalledOnce();
   vi.mocked(api.beginMigrateCopy).mockResolvedValueOnce(42);
   vi.mocked(api.migrateCopy).mockResolvedValueOnce({
     files: 1, source_kb: 1, files_capped: false, reparse_skipped: [],

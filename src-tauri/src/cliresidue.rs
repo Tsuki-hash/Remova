@@ -106,9 +106,40 @@ pub fn command_exe_path(command: &str) -> Option<String> {
 /// Command names the global tree's package.json `bin` fields can prove:
 /// package dir names plus explicit bin map keys. A shim whose stem appears
 /// here is alive even when its package is scoped or renamed.
-fn package_bin_names(prefix: &Path) -> Option<HashSet<String>> {
+const RESIDUE_DIRECTORY_BUDGET: usize = 12_000;
+const RESIDUE_DIRECTORY_LIMIT: usize = 2_500;
+const RESIDUE_RESULT_LIMIT: usize = 500;
+
+struct ResidueBudget {
+    remaining: usize,
+    incomplete: bool,
+}
+
+impl ResidueBudget {
+    fn new(remaining: usize) -> Self {
+        Self {
+            remaining,
+            incomplete: false,
+        }
+    }
+
+    fn read_dir(&mut self, path: &Path) -> std::io::Result<(crate::fsutil::LocalScanDir, bool)> {
+        let (entries, capped) = crate::fsutil::read_local_scan_dir_capped(
+            path,
+            self.remaining.min(RESIDUE_DIRECTORY_LIMIT),
+        )?;
+        self.remaining -= entries.size_hint().0;
+        self.incomplete |= capped;
+        Ok((entries, capped))
+    }
+}
+
+fn package_bin_names(prefix: &Path, budget: &mut ResidueBudget) -> Option<HashSet<String>> {
     let nm = prefix.join("node_modules");
-    let read = crate::fsutil::read_local_scan_dir(&nm).ok()?;
+    let (read, capped) = budget.read_dir(&nm).ok()?;
+    if capped {
+        return None;
+    }
     let mut out = HashSet::new();
     let bin_of = |dir: &Path| -> Option<Vec<String>> {
         let raw = crate::fsutil::read_local_scan_text(&dir.join("package.json")).ok()?;
@@ -129,6 +160,9 @@ fn package_bin_names(prefix: &Path) -> Option<HashSet<String>> {
         }
     };
     for entry in read {
+        if crate::scan_task::cancelled() {
+            return None;
+        }
         let entry = entry.ok()?;
         let name = entry.file_name().to_string_lossy().into_owned();
         if name.starts_with('.') {
@@ -139,7 +173,14 @@ fn package_bin_names(prefix: &Path) -> Option<HashSet<String>> {
             continue;
         }
         if name.starts_with('@') {
-            for scoped in crate::fsutil::read_local_scan_dir(&entry.path()).ok()? {
+            let (scope, capped) = budget.read_dir(&entry.path()).ok()?;
+            if capped {
+                return None;
+            }
+            for scoped in scope {
+                if crate::scan_task::cancelled() {
+                    return None;
+                }
                 let scoped = scoped.ok()?;
                 let _pins = crate::fsutil::pin_local_scan_path(&scoped.path()).ok()?;
                 if scoped.file_type().ok()?.is_dir() {
@@ -171,13 +212,15 @@ fn npm_shim_stem(name: &str) -> Option<&str> {
 /// unreadable tree never claims orphan (fail closed).
 #[cfg(test)]
 fn shim_target_missing(prefix: &Path, stem: &str) -> bool {
-    package_bin_names(prefix)
+    package_bin_names(prefix, &mut ResidueBudget::new(RESIDUE_DIRECTORY_BUDGET))
         .map(|bins| !bins.contains(&stem.to_lowercase()))
         .unwrap_or(false)
 }
 
 fn push(out: &mut Vec<CliResidueEntry>, entry: CliResidueEntry) {
-    out.push(entry);
+    if out.len() <= RESIDUE_RESULT_LIMIT {
+        out.push(entry);
+    }
 }
 
 /// Read the persisted Machine/User PATH and report entries that match a
@@ -222,6 +265,7 @@ fn path_entries_for(out: &mut Vec<CliResidueEntry>, manager: &str, root_lower: &
 /// Collect residue entries over the same injected roots the inventory uses.
 pub fn scan_residue_with(roots: &crate::cliglobals::CliRoots) -> CliResidueReport {
     let mut entries = Vec::new();
+    let mut budget = ResidueBudget::new(RESIDUE_DIRECTORY_BUDGET);
     let mut roots_scanned = 0u32;
     let mut failed_roots = Vec::new();
     if crate::scan_task::cancelled() {
@@ -251,11 +295,11 @@ pub fn scan_residue_with(roots: &crate::cliglobals::CliRoots) -> CliResidueRepor
                 let nm = npm.join("node_modules");
                 // One evidence snapshot per prefix, not a full tree walk per shim.
                 // An unreadable descendant is unknown and cannot prove an orphan.
-                let bins = package_bin_names(npm);
+                let bins = package_bin_names(npm, &mut budget);
                 if bins.is_none() {
                     failed_roots.push("npm: package evidence incomplete".into());
                 }
-                if let Ok(read) = crate::fsutil::read_local_scan_dir(npm) {
+                if let Ok((read, _)) = budget.read_dir(npm) {
                     for entry in read {
                         let entry = match entry {
                             Ok(entry) => entry,
@@ -306,8 +350,11 @@ pub fn scan_residue_with(roots: &crate::cliglobals::CliRoots) -> CliResidueRepor
                 } else {
                     failed_roots.push("npm: prefix unreadable".into());
                 }
-                if let Ok(read) = crate::fsutil::read_local_scan_dir(&nm) {
+                if let Ok((read, _)) = budget.read_dir(&nm) {
                     for entry in read {
+                        if crate::scan_task::cancelled() {
+                            break;
+                        }
                         let entry = match entry {
                             Ok(entry) => entry,
                             Err(_) => {
@@ -341,12 +388,15 @@ pub fn scan_residue_with(roots: &crate::cliglobals::CliRoots) -> CliResidueRepor
                             }
                             continue;
                         }
-                        let Ok(scope_read) = crate::fsutil::read_local_scan_dir(&entry.path())
-                        else {
+                        let Ok((scope_read, scope_capped)) = budget.read_dir(&entry.path()) else {
                             failed_roots.push("npm: scope unreadable".into());
                             continue;
                         };
+                        let empty = !scope_capped && scope_read.size_hint().0 == 0;
                         for scoped in scope_read {
+                            if crate::scan_task::cancelled() {
+                                break;
+                            }
                             let scoped = match scoped {
                                 Ok(scoped) => scoped,
                                 Err(_) => {
@@ -375,9 +425,6 @@ pub fn scan_residue_with(roots: &crate::cliglobals::CliRoots) -> CliResidueRepor
                                 );
                             }
                         }
-                        let empty = crate::fsutil::read_local_scan_dir(&entry.path())
-                            .map(|mut d| d.next().is_none())
-                            .unwrap_or(false);
                         if empty {
                             push(
                                 &mut entries,
@@ -478,7 +525,16 @@ pub fn scan_residue_with(roots: &crate::cliglobals::CliRoots) -> CliResidueRepor
         }
     }
 
-    let completeness = if failed_roots.is_empty() {
+    if budget.incomplete {
+        failed_roots.push("npm: directory scan limit reached".into());
+    }
+    if entries.len() > RESIDUE_RESULT_LIMIT {
+        entries.truncate(RESIDUE_RESULT_LIMIT);
+        failed_roots.push("CLI residue: result limit reached".into());
+    }
+    let completeness = if crate::scan_task::cancelled() {
+        crate::scan_contract::ScanCompleteness::cancelled(roots_scanned)
+    } else if failed_roots.is_empty() {
         crate::scan_contract::ScanCompleteness {
             status: crate::scan_contract::ScanStatus::Complete,
             roots_scanned,
@@ -500,6 +556,22 @@ pub fn scan_cli_residue() -> CliResidueReport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn exhausted_residue_budget_cannot_prove_a_missing_command() {
+        let temp = crate::test_support::TempDir::new("cli_residue_budget");
+        let scope = temp.subdir("node_modules/@team");
+        std::fs::create_dir(scope.join("tool")).unwrap();
+        std::fs::write(
+            scope.join("tool/package.json"),
+            br#"{"name":"tool","bin":{"run":"index.js"}}"#,
+        )
+        .unwrap();
+        let mut budget = ResidueBudget::new(1);
+        assert!(package_bin_names(temp.path(), &mut budget).is_none());
+        assert!(budget.incomplete);
+    }
 
     #[cfg(windows)]
     #[test]
@@ -527,7 +599,10 @@ mod tests {
         std::fs::create_dir(&nm).unwrap();
         junction(&nm.join("@scope"), &foreign);
         std::fs::write(prefix.join("unproven.cmd"), b"fixture").unwrap();
-        assert_eq!(package_bin_names(&prefix), None);
+        assert_eq!(
+            package_bin_names(&prefix, &mut ResidueBudget::new(RESIDUE_DIRECTORY_BUDGET)),
+            None
+        );
         assert!(!shim_target_missing(&prefix, "unproven"));
         let report = scan_residue_with(&crate::cliglobals::CliRoots {
             npm_prefix: Some(prefix),
@@ -599,7 +674,11 @@ mod tests {
             r#"{"bin":{"tool":null}}"#,
         ] {
             std::fs::write(package.join("package.json"), raw).unwrap();
-            assert_eq!(package_bin_names(&prefix), None, "{raw}");
+            assert_eq!(
+                package_bin_names(&prefix, &mut ResidueBudget::new(RESIDUE_DIRECTORY_BUDGET)),
+                None,
+                "{raw}"
+            );
             let report = scan_residue_with(&crate::cliglobals::CliRoots {
                 npm_prefix: Some(prefix.clone()),
                 ..Default::default()
@@ -673,7 +752,8 @@ mod tests {
                 std::fs::write(prefix.join(format!("cmd{i}{ext}")), b"shim").unwrap();
             }
         }
-        let bins = package_bin_names(&prefix).expect("the tree is readable");
+        let bins = package_bin_names(&prefix, &mut ResidueBudget::new(RESIDUE_DIRECTORY_BUDGET))
+            .expect("the tree is readable");
         // The index holds each package directory name AND each explicit bin
         // key: five packages contribute ten distinct command names.
         assert_eq!(bins.len(), 10);

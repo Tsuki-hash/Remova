@@ -1928,7 +1928,7 @@ impl PinnedLocalDeleteTree {
 
     #[cfg(windows)]
     pub(crate) fn content_fingerprint(&self, byte_limit: u64) -> Result<String, String> {
-        self.content_fingerprint_and_size(byte_limit)
+        self.content_fingerprint_and_size(byte_limit, 1)
             .map(|(digest, _)| digest)
     }
 
@@ -1936,6 +1936,7 @@ impl PinnedLocalDeleteTree {
     pub(crate) fn content_fingerprint_and_size(
         &self,
         byte_limit: u64,
+        allocation_unit: u64,
     ) -> Result<(String, u64), String> {
         use std::os::windows::fs::MetadataExt;
         use std::os::windows::io::FromRawHandle;
@@ -1944,6 +1945,7 @@ impl PinnedLocalDeleteTree {
         };
         let mut entries = std::collections::BTreeMap::new();
         let mut bytes = 0_u64;
+        let mut allocated = 0_u64;
         let mut path_bytes = 0_usize;
         for (path, is_dir, pin) in &self.objects {
             let relative = path.strip_prefix(&self.path).map_err(|e| e.to_string())?;
@@ -1971,6 +1973,7 @@ impl PinnedLocalDeleteTree {
             let security = serde_json::to_vec(&security).map_err(|e| e.to_string())?;
             let security = crate::path_seal::publication_reader_digest(security.as_slice())?;
             let digest = if *is_dir {
+                allocated = allocated.saturating_add(allocation_unit);
                 None
             } else {
                 let mut info = BY_HANDLE_FILE_INFORMATION::default();
@@ -1980,6 +1983,10 @@ impl PinnedLocalDeleteTree {
                     return Err("tree contains a hard-linked file".into());
                 }
                 let size = (u64::from(info.nFileSizeHigh) << 32) | u64::from(info.nFileSizeLow);
+                allocated = allocated.saturating_add(
+                    size.div_ceil(allocation_unit)
+                        .saturating_mul(allocation_unit),
+                );
                 bytes = bytes
                     .checked_add(size)
                     .ok_or("tree exceeds backup size limit")?;
@@ -2002,7 +2009,7 @@ impl PinnedLocalDeleteTree {
         }
         let encoded = serde_json::to_vec(&entries).map_err(|e| e.to_string())?;
         let digest = crate::path_seal::publication_reader_digest(encoded.as_slice())?;
-        Ok((digest, bytes))
+        Ok((digest, allocated))
     }
 
     #[cfg(windows)]
@@ -2704,6 +2711,29 @@ pub fn path_key(p: &Path) -> Option<String> {
     } else {
         Some(key)
     }
+}
+
+/// Cluster size on the local drive containing a pinned ordinary path.
+#[cfg(windows)]
+pub(crate) fn local_allocation_unit(path: &Path) -> Option<u64> {
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceW;
+
+    let root = to_wide(path.ancestors().last()?.to_str()?);
+    let mut sectors = 0;
+    let mut bytes = 0;
+    unsafe {
+        GetDiskFreeSpaceW(
+            PCWSTR(root.as_ptr()),
+            Some(&mut sectors),
+            Some(&mut bytes),
+            None,
+            None,
+        )
+    }
+    .ok()?;
+    let unit = u64::from(sectors) * u64::from(bytes);
+    (unit > 0).then_some(unit)
 }
 
 /// Bytes currently available to the calling user on this path's volume.

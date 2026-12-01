@@ -407,6 +407,7 @@ describe("runBatchCleanup", () => {
         uninstall_ok: true,
         reboot_pending: true,
         reboot_gate_persisted: false,
+        review_record_failed: true,
         uninstall_message: "uninstaller finished (reboot required): msiexec.exe",
       }),
     );
@@ -415,6 +416,7 @@ describe("runBatchCleanup", () => {
     const last = cb.onResults.mock.calls.at(-1)?.[0]?.[0];
     expect(last?.status).toBe("reboot");
     expect(last?.detail).toContain("gate not persisted");
+    expect(last?.reviewRecordFailed).toBe(true);
   });
 
   it("releases the reserved scan slot when analyze is refused before it starts", async () => {

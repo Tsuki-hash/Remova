@@ -8,6 +8,7 @@ export type BatchItemResult = {
   name: string;
   detail: string;
   historyWarning?: string;
+  reviewRecordFailed?: boolean;
   /** Preserved across residual retries, including later analyze failures. */
   officialDone?: boolean;
   uninstallReview?: number;
@@ -124,6 +125,7 @@ export function BatchSummaryPanel({
             {r.name}
             {r.detail ? <span style={css.muted}> · {r.detail}</span> : null}
             {r.historyWarning ? <span style={css.muted}> · {r.historyWarning}</span> : null}
+            {r.reviewRecordFailed && <span style={css.muted}> · {L.pendingReviewSaveFailed}</span>}
           </div>
         ))}
       </div>

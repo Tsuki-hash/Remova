@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../lib/api";
-import type { BackupSession } from "../lib/backupSession";
+import { backupRetentionExpiry } from "../lib/backupSession";
 import { useDialogFocus, dialogLayer } from "../lib/useDialogFocus";
 import { t } from "../i18n";
 import { cssStyles as css } from "../styles";
@@ -37,9 +37,8 @@ export function PendingTasks({ busy, monitoring, monitorRecovery, onClose, onOpe
     void Promise.allSettled([api.backupSessions(), api.pendingMigrations()]).then(([backups, moves]) => {
       if (!current) return;
       const latest = Date.now() / 1000 + ONE_DAY;
-      const expiring = (session: BackupSession) =>
-        typeof session.expires_at_unix === "number" && session.expires_at_unix <= latest;
-      const backupCount = backups.status === "fulfilled" ? (backups.value ?? []).filter(expiring).length : 0;
+      const backupCount = backups.status === "fulfilled" ? (backups.value ?? [])
+        .filter(session => (backupRetentionExpiry(session) ?? Infinity) <= latest).length : 0;
       const migrationResult = moves.status === "fulfilled" ? moves.value : null;
       setSnapshot({
         backupCount,

@@ -128,6 +128,7 @@ export async function runBatchCleanup(
         if (report.review_record_failed) toast.error(L.pendingReviewSaveFailed);
         const record = (result: BatchItemResult) => results.push({ ...result,
           ...(historyWarning && { historyWarning }),
+          ...(report.review_record_failed && { reviewRecordFailed: true }),
           ...(receipt !== undefined && { uninstallReview: receipt }),
         });
         officialDone ||= runOfficial && report.uninstall_ok;

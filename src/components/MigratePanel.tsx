@@ -76,8 +76,9 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "" }
 }) {
   const L = t();
   const operation = useSyncExternalStore(subscribeMigration, getActiveMigration);
-  const [sourceInput, setSource] = useState(() => operation?.source ?? initialSource);
-  const [targetInput, setTarget] = useState(() => operation?.target ?? initialTarget);
+  const handoff = initialSource !== "" || initialTarget !== "";
+  const [sourceInput, setSource] = useState(() => handoff ? initialSource : operation?.source ?? "");
+  const [targetInput, setTarget] = useState(() => handoff ? initialTarget : operation?.target ?? "");
   const source = operation?.source ?? sourceInput;
   const target = operation?.target ?? targetInput;
   const [plan, setPlan] = useState<MigrationPlan | null>(null);
@@ -114,9 +115,10 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "" }
   useEffect(() => {
     // Debounce: every keystroke used to fire a status IPC (each one a
     // spawn_blocking + filesystem probe).
+    if (busy || reopenedDuringOperation.current) return;
     const timer = setTimeout(() => void refreshState(source, target), 300);
     return () => clearTimeout(timer);
-  }, [source, target, refreshState]);
+  }, [busy, source, target, refreshState]);
 
   useEffect(() => {
     if (!busy && reopenedDuringOperation.current) {

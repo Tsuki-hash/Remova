@@ -29,6 +29,13 @@ export function canPreviewBackup(session: BackupSession): boolean {
   return status === "verified" || status === "pending_verification";
 }
 
+export function backupRetentionExpiry(session: BackupSession): number | null {
+  const expiry = session.expires_at_unix;
+  if (typeof expiry !== "number" || !Number.isFinite(expiry) || expiry <= 0) return null;
+  return canPreviewBackup(session) || backupSessionStatus(session) === "requires_admin"
+    ? expiry : null;
+}
+
 export function backupDeleteExpectation(session: BackupSession, previewVerified: boolean): "verified" | "unsealed" | null {
   const status = backupSessionStatus(session);
   if (status === "unsealed") return status;
