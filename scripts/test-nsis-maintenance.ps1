@@ -20,6 +20,14 @@ if ($UpdaterProbe -and ($elevated -or $VerifyElevation)) {
 }
 $source = (Resolve-Path -LiteralPath $TemplateDirectory).Path
 $template = Get-Content -Raw -LiteralPath (Join-Path $source 'installer.nsi')
+$uninstall = $template.IndexOf('Section Uninstall', [StringComparison]::Ordinal)
+if ($uninstall -lt 0) { throw 'Missing rendered uninstaller section.' }
+$uninstallSection = $template.Substring($uninstall)
+$runningCheck = $uninstallSection.IndexOf('!insertmacro CheckIfAppIsRunning ', [StringComparison]::Ordinal)
+$removeMarker = $uninstallSection.IndexOf('!insertmacro NSIS_HOOK_PREUNINSTALL', [StringComparison]::Ordinal)
+if ($runningCheck -lt 0 -or $removeMarker -lt 0 -or $removeMarker -le $runningCheck) {
+    throw 'The uninstaller must finish the running-app confirmation before removing the channel marker.'
+}
 $MakeNsis = (Resolve-Path -LiteralPath $MakeNsis).Path
 
 function Invoke-Setup([string]$Exe, [string]$Arguments, [int]$Expected = 0) {
