@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN" data-type="software">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="page-type" content="software">
+  <meta name="site-kind" content="software">
+  <meta name="theme-color" content="#141b20">
+  <meta name="description" content="Remova 是 Windows 开源卸载工具。先看残留的判断依据，再确认清理。支持清理备份与删后复查。">
+  <meta property="og:title" content="Remova · Windows 卸载与残留核对">
+  <meta property="og:description" content="先看判断依据，再确认清理。">
+  <meta property="og:image" content="assets/leftover-evidence.png">
+  <title>Remova · Windows 卸载与残留核对</title>
+  <link rel="icon" href="assets/logo.png">
+  <link rel="stylesheet" href="styles.css">
+  <script>document.documentElement.classList.add("m-enter");</script>
+</head>
+<body>
+  <a class="skip" href="#main">跳到正文</a>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="./index.html"><img src="assets/logo.png" width="32" height="32" alt="">Remova</a>
+      <nav aria-label="站点导航">
+        <a href="#report">清理报告</a>
+        <a href="#download">下载与校验</a>
+        <a href="https://github.com/Tsuki-hash/Remova/blob/main/README.en.md" lang="en">English</a>
+      </nav>
+    </div>
+  </header>
+  <main id="main">
+    <section class="hero" data-enter>
+      <div class="wrap hero-inner">
+        <div>
+          <p class="platform">Windows 10 / 11 · x64 · MIT 开源</p>
+          <h1>Windows 卸载工具<br>看清残留再清理</h1>
+          <p class="intro">卸载完成后，缓存和配置可能还在。Remova 把残留按风险分组，说明判断依据。选好要清理的项目后，也可以先备份。</p>
+          <a class="button" href="#download">下载安装包 <span aria-hidden="true">↓</span></a>
+        </div>
+        <a class="product-frame" href="assets/leftover-evidence.png" aria-label="放大残留核对界面示例">
+          <img src="assets/leftover-evidence.png" width="1184" height="611" alt="Remova 用示例数据在 WebView2 渲染的残留核对界面，列出建议确认、可安全清理及默认跳过。">
+        </a>
+      </div>
+    </section>
+    <section class="report" id="report">
+      <div class="wrap report-inner">
+        <div>
+          <h2>清理后，核对实际发生的事</h2>
+          <p>报告分别列出已删除、保留、失败和待重启的项目。查看每一类的原因，打开已有备份，或重启后回来复查。</p>
+        </div>
+        <a class="product-frame" href="assets/cleanup-report.png" aria-label="放大清理报告界面示例">
+          <img src="assets/cleanup-report.png" width="1184" height="611" loading="lazy" alt="Remova 用示例数据渲染的清理报告，显示已删除、失败、跳过和待重启。">
+        </a>
+      </div>
+    </section>
+    <section class="download" id="download">
+      <div class="wrap download-inner">
+        <div>
+          <h2>下载 Remova</h2>
+          <p>选择 EXE、MSI 或便携 ZIP。Windows 安装包的发布者签名尚未提供，Windows 可能显示安全提示。</p>
+          <a class="button" href="https://github.com/Tsuki-hash/Remova/releases/latest">前往 GitHub 下载 <span aria-hidden="true">↗</span></a>
+          <table>
+            <caption>和 Windows 自带卸载有什么区别</caption>
+            <thead><tr><th scope="col">操作</th><th scope="col">Windows 设置</th><th scope="col">Remova 深度卸载</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">运行卸载</th><td>程序自带流程</td><td>优先用程序自带流程</td></tr>
+              <tr><th scope="row">查看残留</th><td>需另行检查</td><td>列出项目和判断依据</td></tr>
+              <tr><th scope="row">复查清理</th><td>需另行核对</td><td>报告结果和已有备份</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="verification">
+          <h3><img src="assets/logo.png" width="32" height="32" alt="">运行前核对 SHA-256</h3>
+          <ol>
+            <li>从同一发布页保存发行包和 <code>SHA256SUMS.txt</code>。</li>
+            <li>在下载目录运行 PowerShell 命令，把示例文件名换成你下载的文件名。
+              <pre><code>Get-FileHash -LiteralPath '.\Remova_1.5.3_x64-setup.exe' -Algorithm SHA256</code></pre>
+            </li>
+            <li>把输出的摘要与校验文件中同名条目比对。一致后再运行或解压。</li>
+          </ol>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <div class="wrap footer-inner">
+      <strong>Remova</strong>
+      <a href="https://github.com/Tsuki-hash/Remova">查看源代码</a>
+      <a href="https://github.com/Tsuki-hash/Remova/issues/new/choose">报告问题</a>
+      <a href="https://github.com/Tsuki-hash/Remova/discussions">使用交流</a>
+    </div>
+  </footer>
+</body>
+</html>

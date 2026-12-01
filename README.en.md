@@ -23,6 +23,10 @@
 
 ## Why Remova
 
+After uninstalling an app, its cache and settings can still be on disk. Remova shows why each leftover was flagged and puts the ones that need a decision first. The screenshot uses example data in the real interface.
+
+![Remova leftover review with example data](website/assets/leftover-evidence.png)
+
 Stock uninstallers leave registry keys, services, PATH entries, CLSIDs, and cross-drive caches. Generic “cleaners” often delete *your* files by mistake.
 
 Deep uninstall runs the app's uninstaller first and scans for leftovers after verifying that Windows no longer lists the app. Review the results and choose whether to make a backup before confirming cleanup.
