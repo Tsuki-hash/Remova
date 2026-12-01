@@ -25,7 +25,7 @@ mod receipt;
 #[cfg(windows)]
 mod rollback;
 #[cfg(windows)]
-mod security;
+pub(crate) mod security;
 #[cfg(windows)]
 mod streams;
 

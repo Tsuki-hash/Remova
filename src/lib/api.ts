@@ -192,7 +192,7 @@ export const api = {
   removeNpmGlobals: (packages: { name: string }[]) =>
     invoke<NpmCleanupReport>("remove_npm_globals", { packages }),
   manageYarnClassic: (action: { kind: "status" | "restore" | "discard" } | { kind: "remove"; name: string }) =>
-    invoke<"unavailable" | "ready" | "backup" | "recovery">("manage_yarn_classic", { action }),
+    invoke<"unavailable" | "ready" | "backup" | "recovery" | "discard_pending">("manage_yarn_classic", { action }),
   /** Junction migration: plan / copy / cutover / finish / rollback. */
   migratePlan: (source: string, target: string) =>
     invoke<MigrationPlan>("migrate_plan", { source, target }),

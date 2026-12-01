@@ -34,6 +34,7 @@ type Props = {
   deepCheckApp?: { name: string } | null;
   /** install directory bounding the "end process and retry" action. */
   appInstallLocation?: string;
+  allowElevatedRestart?: boolean;
   onDismiss: () => void;
   onRegenerate: () => void;
 };
@@ -50,6 +51,7 @@ export function ReportPanel({
   rescanBusy,
   deepCheckApp,
   appInstallLocation,
+  allowElevatedRestart,
   onDismiss,
   onRegenerate,
 }: Props) {
@@ -382,6 +384,7 @@ export function ReportPanel({
           key={JSON.stringify(report.item_details)}
           items={report.item_details}
           lockRoot={appInstallLocation}
+          allowElevatedRestart={allowElevatedRestart}
           onRescan={onRescan}
           expandSkipped={Boolean(result?.skipped)}
         />

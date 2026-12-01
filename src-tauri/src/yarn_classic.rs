@@ -11,6 +11,7 @@ pub enum YarnState {
     Ready,
     Backup,
     Recovery,
+    DiscardPending,
 }
 
 #[derive(Deserialize)]
@@ -35,8 +36,11 @@ mod windows {
     use super::{layout, YarnAction, YarnState};
     use crate::fsutil::{self, PinnedLocalDeleteTree as Tree};
     use crate::migrate::finishing::rename_to_sibling;
+    use base64::{engine::general_purpose::STANDARD, Engine};
     use serde::{Deserialize, Serialize};
+    use std::collections::BTreeMap;
     use std::io::Write;
+    use std::os::windows::fs::OpenOptionsExt;
     use std::path::{Path, PathBuf};
 
     const CAP: usize = 10_000;
@@ -46,9 +50,33 @@ mod windows {
     #[serde(deny_unknown_fields)]
     struct Receipt {
         before: String,
-        after: String,
+        after: Option<String>,
         before_id: (u32, u64),
-        after_id: (u32, u64),
+        after_id: Option<(u32, u64)>,
+        #[serde(default)]
+        cleanup: Option<Cleanup>,
+    }
+
+    #[derive(Deserialize, Serialize)]
+    #[serde(deny_unknown_fields)]
+    struct Cleanup {
+        archive: bool,
+        objects: BTreeMap<PathBuf, (u32, u64)>,
+    }
+
+    impl Receipt {
+        fn after_id(&self) -> Result<(u32, u64), String> {
+            self.after_id
+                .ok_or_else(|| "Yarn staging identity is unavailable".into())
+        }
+
+        fn check_after(&self, tree: &Tree) -> Result<(), String> {
+            same(
+                tree,
+                self.after_id()?,
+                self.after.as_deref().ok_or("Yarn stage was not prepared")?,
+            )
+        }
     }
 
     struct Profile {
@@ -116,6 +144,15 @@ mod windows {
             let stage = exists(&self.stage)?;
             let archive = exists(&self.archive)?;
             let receipt = exists(&self.receipt)?;
+            if receipt
+                && live
+                && !stage
+                && self
+                    .load_receipt()
+                    .is_ok_and(|(r, _)| r.cleanup.is_some_and(|c| c.archive))
+            {
+                return Ok(YarnState::DiscardPending);
+            }
             Ok(match (live, stage, archive, receipt) {
                 (true, false, false, false) => YarnState::Ready,
                 (false, false, false, false) => YarnState::Unavailable,
@@ -132,16 +169,32 @@ mod windows {
             }
             let mut live = tree(&self.live)?;
             let before_id = id(&live)?;
-            let before = live.content_fingerprint(BYTES)?;
             let plan = layout::plan(&live, name)?;
-            crate::backup::create_private_session_dir(&self.stage).map_err(|e| e.to_string())?;
+            let before = live.content_fingerprint(BYTES)?;
+            let mut receipt = Receipt {
+                before,
+                before_id,
+                after: None,
+                after_id: None,
+                cleanup: None,
+            };
+            self.save_receipt(&receipt, true)
+                .map_err(|e| format!("create Yarn recovery record: {e}"))?;
+            std::fs::create_dir(&self.stage)
+                .map_err(|e| format!("create Yarn staging directory: {e}"))?;
             let stage_id = fsutil::local_directory_id(&self.stage).map_err(|e| e.to_string())?;
+            receipt.after_id = Some(stage_id);
+            self.save_receipt(&receipt, false)
+                .map_err(|e| format!("record Yarn staging identity: {e}"))?;
             let staged = (|| {
                 {
                     let _stage_root = pin_stage(&self.stage, stage_id)?;
-                    live.copy_to(&self.stage).map_err(|e| e.to_string())?;
+                    live.copy_to(&self.stage)
+                        .map_err(|e| format!("copy Yarn profile: {e}"))?;
+                    live.preserve_plain_profile_metadata(&self.stage)
+                        .map_err(|e| format!("preserve Yarn profile metadata: {e}"))?;
                 }
-                same(&tree(&self.stage)?, stage_id, &before)?;
+                same(&tree(&self.stage)?, stage_id, &receipt.before)?;
                 let stage_root = pin_stage(&self.stage, stage_id)?;
                 for path in plan.files {
                     Tree::with_entry_limit(&self.stage.join(path), CAP)
@@ -164,29 +217,23 @@ mod windows {
                 Ok(result) => result,
                 Err(error) => {
                     return match remove_own_stage(&self.stage, stage_id) {
-                        Ok(()) => Err(error),
+                        Ok(()) => match self
+                            .load_receipt()
+                            .and_then(|(_, file)| file.remove().map_err(|e| e.to_string()))
+                        {
+                            Ok(()) => Err(error),
+                            Err(cleanup) => Err(format!("{error}; Yarn receipt kept: {cleanup}")),
+                        },
                         Err(cleanup) => Err(format!("{error}; Yarn staging kept: {cleanup}")),
                     };
                 }
             };
-            let receipt = Receipt {
-                before,
-                after,
-                before_id,
-                after_id: stage_id,
-            };
-            let bytes = serde_json::to_vec(&receipt).map_err(|e| e.to_string())?;
-            let mut file = std::fs::OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .open(&self.receipt)
-                .map_err(|e| e.to_string())?;
-            file.write_all(&bytes)
-                .and_then(|()| file.sync_all())
-                .map_err(|e| e.to_string())?;
-            drop(file);
+            receipt.after = Some(after);
+            self.save_receipt(&receipt, false)
+                .map_err(|e| format!("record prepared Yarn backup: {e}"))?;
 
-            rename(&mut live, &self.live, &self.archive)?;
+            rename(&mut live, &self.live, &self.archive)
+                .map_err(|e| format!("keep original Yarn profile: {e}"))?;
             let verify_and_publish = (|| {
                 let backup = live
                     .resnapshot_renamed(&self.archive, CAP)
@@ -203,33 +250,121 @@ mod windows {
             let active = stage
                 .resnapshot_renamed(&self.live, CAP)
                 .map_err(|e| e.to_string())?;
-            same(&active, receipt.after_id, &receipt.after)
+            receipt.check_after(&active)
+        }
+
+        fn save_receipt(&self, receipt: &Receipt, create: bool) -> Result<(), String> {
+            let payload = serde_json::to_vec(receipt).map_err(|e| e.to_string())?;
+            let bytes = STANDARD.encode(payload).into_bytes();
+            if bytes.len() > 1_048_576 {
+                return Err("Yarn recovery record exceeds the size limit".into());
+            }
+            if !create {
+                let mut file = std::fs::OpenOptions::new()
+                    .append(true)
+                    .share_mode(0)
+                    .custom_flags(0x0020_0000) // FILE_FLAG_OPEN_REPARSE_POINT
+                    .open(&self.receipt)
+                    .map_err(|e| e.to_string())?;
+                use std::os::windows::fs::MetadataExt;
+                let metadata = file.metadata().map_err(|e| e.to_string())?;
+                if !metadata.is_file()
+                    || metadata.file_attributes() & 0x400 != 0
+                    || metadata.len() + bytes.len() as u64 + 2 > 1_048_576
+                {
+                    return Err("Yarn recovery record is invalid or exceeds the size limit".into());
+                }
+                // A torn append leaves the previous complete record readable.
+                return file
+                    .write_all(b"\n")
+                    .and_then(|()| file.write_all(&bytes))
+                    .and_then(|()| file.write_all(b"\n"))
+                    .and_then(|()| file.sync_all())
+                    .map_err(|e| e.to_string());
+            }
+            let temp = fsutil::atomic_tmp_path(&self.receipt);
+            let mut file = std::fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(&temp)
+                .map_err(|e| e.to_string())?;
+            file.write_all(&bytes)
+                .and_then(|()| file.sync_all())
+                .map_err(|e| e.to_string())?;
+            drop(file);
+            let mut tree = Tree::new(&temp).map_err(|e| e.to_string())?;
+            rename(&mut tree, &temp, &self.receipt)
         }
 
         fn load_receipt(&self) -> Result<(Receipt, Tree), String> {
             let file = Tree::new(&self.receipt).map_err(|e| e.to_string())?;
             let text = file.read_text(&self.receipt).map_err(|e| e.to_string())?;
-            let receipt = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+            let receipt = text
+                .lines()
+                .rev()
+                .find_map(|line| {
+                    STANDARD
+                        .decode(line)
+                        .ok()
+                        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+                })
+                .ok_or("Yarn recovery record contains no complete entry")?;
             Ok((receipt, file))
         }
 
         fn restore(&self) -> Result<(), String> {
             let (receipt, receipt_file) = self.load_receipt()?;
+            if receipt
+                .cleanup
+                .as_ref()
+                .is_some_and(|cleanup| cleanup.archive)
+            {
+                return Err("Resume the confirmed Yarn backup discard".into());
+            }
+            if receipt.cleanup.is_some() {
+                same(&tree(&self.live)?, receipt.before_id, &receipt.before)?;
+                return self.finish_cleanup(&receipt, receipt_file, None);
+            }
+            if receipt.after.is_none() {
+                same(&tree(&self.live)?, receipt.before_id, &receipt.before)?;
+                if exists(&self.archive)? {
+                    return Err("Unexpected Yarn backup before the cutover".into());
+                }
+                if exists(&self.stage)? {
+                    let staged =
+                        Tree::with_entry_limit(&self.stage, CAP).map_err(|e| e.to_string())?;
+                    let owned = match receipt.after_id {
+                        Some(expected) => id(&staged)? == expected,
+                        None => {
+                            staged
+                                .relative_identities()
+                                .map_err(|e| e.to_string())?
+                                .len()
+                                == 1
+                        }
+                    };
+                    if !staged.is_dir() || !owned {
+                        return Err("Yarn staging directory changed".into());
+                    }
+                    return self.start_cleanup(receipt, receipt_file, staged, false);
+                }
+                return receipt_file.remove().map_err(|e| e.to_string());
+            }
             if exists(&self.stage)? {
                 let staged = tree(&self.stage)?;
-                same(&staged, receipt.after_id, &receipt.after)?;
+                receipt.check_after(&staged)?;
             }
             if exists(&self.archive)? {
                 let mut backup = tree(&self.archive)?;
                 same(&backup, receipt.before_id, &receipt.before)?;
                 if exists(&self.live)? {
                     let mut live = tree(&self.live)?;
-                    same(&live, receipt.after_id, &receipt.after)?;
+                    receipt.check_after(&live)?;
                     rename(&mut live, &self.live, &self.stage)?;
                     let check = live
                         .resnapshot_renamed(&self.stage, CAP)
                         .map_err(|e| e.to_string())
-                        .and_then(|moved| same(&moved, receipt.after_id, &receipt.after));
+                        .and_then(|moved| receipt.check_after(&moved));
                     if let Err(error) =
                         check.and_then(|()| rename(&mut backup, &self.archive, &self.live))
                     {
@@ -247,16 +382,18 @@ mod windows {
             let live = tree(&self.live)?;
             same(&live, receipt.before_id, &receipt.before)?;
             if exists(&self.stage)? {
-                let staged = tree(&self.stage)?;
-                same(&staged, receipt.after_id, &receipt.after)?;
-                drop(staged);
-                remove_own_stage(&self.stage, receipt.after_id)?;
+                let staged = Tree::with_security(&self.stage, CAP).map_err(|e| e.to_string())?;
+                receipt.check_after(&staged)?;
+                return self.start_cleanup(receipt, receipt_file, staged, false);
             }
             receipt_file.remove().map_err(|e| e.to_string())
         }
 
         fn discard(&self) -> Result<(), String> {
-            if !matches!(self.status()?, YarnState::Backup) {
+            if !matches!(
+                self.status()?,
+                YarnState::Backup | YarnState::DiscardPending
+            ) {
                 return Err(
                     "Recover the interrupted Yarn operation before discarding its backup".into(),
                 );
@@ -267,25 +404,112 @@ mod windows {
             if !fsutil::pin_metadata(leaf)
                 .map_err(|e| e.to_string())?
                 .is_dir()
-                || leaf.file_identity().map_err(|e| e.to_string())? != receipt.after_id
+                || leaf.file_identity().map_err(|e| e.to_string())? != receipt.after_id()?
             {
                 return Err("Yarn live profile was replaced".into());
             }
-            let old = Tree::with_entry_limit(&self.archive, CAP).map_err(|e| e.to_string())?;
+            if receipt.cleanup.is_some() {
+                return self.finish_cleanup(&receipt, receipt_file, None);
+            }
+            let old = Tree::with_security(&self.archive, CAP).map_err(|e| e.to_string())?;
             same(&old, receipt.before_id, &receipt.before)?;
-            old.remove().map_err(|e| e.to_string())?;
+            self.start_cleanup(receipt, receipt_file, old, true)
+        }
+
+        fn start_cleanup(
+            &self,
+            mut receipt: Receipt,
+            receipt_file: Tree,
+            owned: Tree,
+            archive: bool,
+        ) -> Result<(), String> {
+            receipt.cleanup = Some(Cleanup {
+                archive,
+                objects: owned.relative_identities().map_err(|e| e.to_string())?,
+            });
+            drop(receipt_file);
+            self.save_receipt(&receipt, false)?;
+            let (_, file) = self.load_receipt()?;
+            self.finish_cleanup(&receipt, file, Some(owned))
+        }
+
+        fn finish_cleanup(
+            &self,
+            receipt: &Receipt,
+            receipt_file: Tree,
+            owned: Option<Tree>,
+        ) -> Result<(), String> {
+            let cleanup = receipt
+                .cleanup
+                .as_ref()
+                .ok_or("Yarn cleanup was not confirmed")?;
+            let path = if cleanup.archive {
+                &self.archive
+            } else {
+                &self.stage
+            };
+            let tree = match owned {
+                Some(tree) => Some(tree),
+                None if exists(path)? => {
+                    Some(Tree::with_entry_limit(path, CAP).map_err(|e| e.to_string())?)
+                }
+                None => None,
+            };
+            if let Some(tree) = tree {
+                let actual = tree.relative_identities().map_err(|e| e.to_string())?;
+                if !tree.is_dir()
+                    || actual
+                        .iter()
+                        .any(|(name, object)| cleanup.objects.get(name) != Some(object))
+                {
+                    return Err(
+                        "Yarn cleanup contains objects outside the recorded operation".into(),
+                    );
+                }
+                tree.remove().map_err(|e| e.to_string())?;
+            }
             receipt_file.remove().map_err(|e| e.to_string())
         }
     }
 
+    fn directory_allows_default_config(dir: &Path) -> bool {
+        [".yarnrc", ".npmrc", "yarnrc", "npmrc"].iter().all(|name| {
+            match fsutil::read_local_scan_text(&dir.join(name)) {
+                Ok(text) => {
+                    text.len() <= 32 * 1024
+                        && !text
+                            .lines()
+                            .map(str::trim)
+                            .filter(|line| !line.starts_with(['#', ';']))
+                            .any(|line| {
+                                let lower = line.to_ascii_lowercase();
+                                [
+                                    "prefix",
+                                    "global-folder",
+                                    "yarn-path",
+                                    "userconfig",
+                                    "globalconfig",
+                                ]
+                                .iter()
+                                .any(|key| lower.contains(key))
+                            })
+                }
+                Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+            }
+        })
+    }
+
     fn uses_default_configuration(global: &Path) -> bool {
-        let configured = crate::cliglobals::roots_from_env().yarn_global;
-        if configured.as_deref() != Some(global)
+        let default_from_env =
+            std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("Yarn/Data/global"));
+        if default_from_env.as_deref() != Some(global)
             || [
                 "YARN_PREFIX",
+                "YARN_GLOBAL_FOLDER",
                 "PREFIX",
                 "YARN_RC_FILENAME",
                 "NPM_CONFIG_PREFIX",
+                "NPM_CONFIG_GLOBAL_FOLDER",
                 "NPM_CONFIG_USERCONFIG",
                 "NPM_CONFIG_GLOBALCONFIG",
             ]
@@ -302,38 +526,22 @@ mod windows {
         let Ok(cwd) = std::env::current_dir() else {
             return false;
         };
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let node_prefixes = std::env::var_os("PATH")
+            .map(|paths| {
+                std::env::split_paths(&paths)
+                    .filter(|path| {
+                        fsutil::local_scan_exists(&path.join("node.exe")).is_ok_and(|found| found)
+                    })
+                    .map(|path| path.join("etc"))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
         std::iter::once(user.as_path())
             .chain(cwd.ancestors())
-            .all(|dir| {
-                [".yarnrc", ".npmrc"].iter().all(|name| {
-                    let path = dir.join(name);
-                    match std::fs::OpenOptions::new().read(true).open(path) {
-                        Ok(file) => {
-                            use std::io::Read;
-                            let mut text = String::new();
-                            file.take(32 * 1024 + 1).read_to_string(&mut text).is_ok()
-                                && text.len() <= 32 * 1024
-                                && !text
-                                    .lines()
-                                    .map(str::trim)
-                                    .filter(|line| !line.starts_with(['#', ';']))
-                                    .any(|line| {
-                                        let lower = line.to_ascii_lowercase();
-                                        [
-                                            "prefix",
-                                            "global-folder",
-                                            "yarn-path",
-                                            "userconfig",
-                                            "globalconfig",
-                                        ]
-                                        .iter()
-                                        .any(|key| lower.contains(key))
-                                    })
-                        }
-                        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
-                    }
-                })
-            })
+            .chain(home.as_deref())
+            .chain(node_prefixes.iter().map(PathBuf::as_path))
+            .all(directory_allows_default_config)
     }
 
     pub(super) fn manage(action: YarnAction) -> Result<YarnState, String> {
@@ -360,6 +568,25 @@ mod windows {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         let _parents = fsutil::pin_local_scan_path(&home).map_err(|e| e.to_string())?;
+        let operation = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .share_mode(0)
+            .custom_flags(0x0020_0000) // FILE_FLAG_OPEN_REPARSE_POINT
+            .open(home.join("Yarn.Remova-operation.lock"))
+            .map_err(|e| e.to_string())?;
+        use std::os::windows::fs::MetadataExt;
+        if operation
+            .metadata()
+            .map_err(|e| e.to_string())?
+            .file_attributes()
+            & 0x400
+            != 0
+        {
+            return Err("Yarn operation lock must be an ordinary local file".into());
+        }
         if crate::executor::reboot::any_pending() {
             return Err(crate::executor::reboot::PENDING_MESSAGE.into());
         }
@@ -425,6 +652,27 @@ mod windows {
         }
 
         #[test]
+        fn refuses_both_system_and_user_config_redirects() {
+            let temp = TempDir::new("yarn_rc");
+            let etc = temp.path().join("etc");
+            assert!(directory_allows_default_config(&etc));
+            write(
+                &etc,
+                "npmrc",
+                "# prefix is not active\nignore-scripts=true\n",
+            );
+            assert!(directory_allows_default_config(&etc));
+            write(&etc, "npmrc", "PREFIX=C:\\custom\\bin\n");
+            assert!(!directory_allows_default_config(&etc));
+            write(
+                temp.path(),
+                ".yarnrc",
+                "global-folder \"C:\\custom\\global\"\n",
+            );
+            assert!(!directory_allows_default_config(temp.path()));
+        }
+
+        #[test]
         fn removes_scoped_package_and_restores_original_profile() {
             let temp = TempDir::new("yarn_profile");
             let profile = seed(temp.path());
@@ -458,6 +706,8 @@ mod windows {
             let profile = seed(temp.path());
             let before = digest(&profile.live);
             profile.remove("other").unwrap();
+            let note = profile.live.join("Cache/user-note.txt");
+            let modified = fs::metadata(&note).unwrap().modified().unwrap();
             write(&profile.live, "Cache/user-note.txt", "later changes");
             assert!(profile.restore().unwrap_err().contains("changed"));
             assert_eq!(
@@ -466,11 +716,114 @@ mod windows {
             );
             assert_eq!(digest(&profile.archive), before);
             write(&profile.live, "Cache/user-note.txt", "untouched");
+            fs::OpenOptions::new()
+                .write(true)
+                .open(&note)
+                .unwrap()
+                .set_times(fs::FileTimes::new().set_modified(modified))
+                .unwrap();
             fs::rename(&profile.live, &profile.stage).unwrap();
             assert!(matches!(profile.status().unwrap(), YarnState::Recovery));
             profile.restore().unwrap();
             assert_eq!(digest(&profile.live), before);
             assert!(!profile.stage.exists());
+        }
+
+        #[test]
+        fn rejects_special_attributes_and_custom_acl_before_replacing_the_original() {
+            let temp = TempDir::new("yarn_profile_metadata");
+            let profile = seed(temp.path());
+            let note = profile.live.join("Cache/user-note.txt");
+            let original = fs::metadata(&note).unwrap().permissions();
+            let mut readonly = original.clone();
+            readonly.set_readonly(true);
+            fs::set_permissions(&note, readonly).unwrap();
+            assert!(profile
+                .remove("other")
+                .unwrap_err()
+                .contains("unsupported Windows file attributes"));
+            assert!(fs::metadata(&note).unwrap().permissions().readonly());
+            fs::set_permissions(&note, original).unwrap();
+
+            crate::backup::secure_private_path(&note).unwrap();
+            let before = digest(&profile.live);
+            assert!(profile
+                .remove("other")
+                .unwrap_err()
+                .contains("changed since the backup"));
+            assert_eq!(digest(&profile.live), before);
+            assert!(matches!(profile.status().unwrap(), YarnState::Ready));
+        }
+
+        #[test]
+        fn recovers_incomplete_preparation_and_ignores_a_torn_record() {
+            let temp = TempDir::new("yarn_preparing");
+            let profile = seed(temp.path());
+            let live = tree(&profile.live).unwrap();
+            let before = live.content_fingerprint(BYTES).unwrap();
+            let mut receipt = Receipt {
+                before: before.clone(),
+                before_id: id(&live).unwrap(),
+                after: None,
+                after_id: None,
+                cleanup: None,
+            };
+            drop(live);
+            profile.save_receipt(&receipt, true).unwrap();
+            fs::create_dir(&profile.stage).unwrap();
+            profile.restore().unwrap();
+            assert!(matches!(profile.status().unwrap(), YarnState::Ready));
+
+            profile.save_receipt(&receipt, true).unwrap();
+            fs::create_dir(&profile.stage).unwrap();
+            receipt.after_id = Some(fsutil::local_directory_id(&profile.stage).unwrap());
+            profile.save_receipt(&receipt, false).unwrap();
+            write(&profile.stage, "partial.txt", "partially copied data");
+            fs::OpenOptions::new()
+                .append(true)
+                .open(&profile.receipt)
+                .unwrap()
+                .write_all(b"e30")
+                .unwrap();
+            profile.restore().unwrap();
+            assert_eq!(digest(&profile.live), before);
+            assert!(matches!(profile.status().unwrap(), YarnState::Ready));
+        }
+
+        #[test]
+        fn resumes_a_confirmed_discard_without_removing_foreign_objects() {
+            let temp = TempDir::new("yarn_discard");
+            let profile = seed(temp.path());
+            profile.remove("other").unwrap();
+            let (mut receipt, receipt_file) = profile.load_receipt().unwrap();
+            drop(receipt_file);
+            let old = tree(&profile.archive).unwrap();
+            receipt.cleanup = Some(Cleanup {
+                archive: true,
+                objects: old.relative_identities().unwrap(),
+            });
+            drop(old);
+            profile.save_receipt(&receipt, false).unwrap();
+            fs::remove_file(profile.archive.join("Cache/user-note.txt")).unwrap();
+            write(&profile.archive, "Cache/foreign.txt", "keep");
+            assert!(matches!(
+                profile.status().unwrap(),
+                YarnState::DiscardPending
+            ));
+            assert!(profile.restore().unwrap_err().contains("confirmed"));
+            assert!(profile
+                .discard()
+                .unwrap_err()
+                .contains("outside the recorded operation"));
+            let foreign = profile.archive.join("Cache/foreign.txt");
+            assert_eq!(fs::read_to_string(&foreign).unwrap(), "keep");
+            fs::remove_file(foreign).unwrap();
+            Tree::with_entry_limit(&profile.archive, CAP)
+                .unwrap()
+                .remove()
+                .unwrap();
+            profile.discard().unwrap();
+            assert!(matches!(profile.status().unwrap(), YarnState::Ready));
         }
 
         #[test]

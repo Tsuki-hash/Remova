@@ -48,6 +48,7 @@ function ResultGroup({
   onRescan,
   retryBusy,
   lockRoot,
+  allowElevatedRestart = true,
 }: {
   label: string;
   items: ItemDetail[];
@@ -57,13 +58,14 @@ function ResultGroup({
   onRescan?: () => void;
   retryBusy?: boolean;
   lockRoot?: string;
+  allowElevatedRestart?: boolean;
 }) {
   const L = t();
   const [limit, setLimit] = useState(50);
   const [openError, setOpenError] = useState<string | null>(null);
   const [lockInfo, setLockInfo] = useState<Record<string, LockState>>({});
   const [canRestartElevated, setCanRestartElevated] = useState(false);
-  const failedForPermissions = items.some(item =>
+  const failedForPermissions = allowElevatedRestart && items.some(item =>
     item.status === "failed" && cleanupItemReasonText(item.message, L) === L.reportPermissionDenied);
   useEffect(() => {
     if (!failedForPermissions) return;
@@ -166,7 +168,7 @@ function ResultGroup({
           {item.status === "failed" && <button style={{ ...css.btnGhost, height: 28 }} disabled={!canLocate}
             title={canLocate ? item.path : L.reportLocateUnavailable} aria-label={`${L.openLocation}: ${item.path}`}
             onClick={() => { setOpenError(null); void api.openPath(item.path).catch(e => setOpenError(`${item.path}: ${formatError(e)}`)); }}>{L.openLocation}</button>}
-          {item.status === "failed" && canRestartElevated && cleanupItemReasonText(item.message, L) === L.reportPermissionDenied && (
+          {allowElevatedRestart && item.status === "failed" && canRestartElevated && cleanupItemReasonText(item.message, L) === L.reportPermissionDenied && (
             <button type="button" style={{ ...css.btnGhost, height: 28 }}
               onClick={() => void offerElevatedRestart(L.reportElevateRetry)}>
               {L.elevateAskOk}
@@ -223,6 +225,7 @@ export function CleanupResultDetails({
   retryBusy,
   lockRoot,
   expandSkipped = false,
+  allowElevatedRestart,
 }: {
   items: ItemDetail[];
   /** Rendered as a heading; omit inside a container that already labels the block. */
@@ -235,6 +238,7 @@ export function CleanupResultDetails({
   /** Install directory that bounds which locking processes may be ended. */
   lockRoot?: string;
   expandSkipped?: boolean;
+  allowElevatedRestart?: boolean;
 }) {
   const L = t();
   const groups = [["failed", L.reportFailed], ["delayed", L.reportPendingReboot], ["skipped", L.reportSkipped],
@@ -249,6 +253,7 @@ export function CleanupResultDetails({
         expanded={status === "failed" || (expandSkipped && status === "skipped")}
         onRetry={status === "failed" ? onRetry : undefined}
         onRescan={status === "failed" ? onRescan : undefined}
+        allowElevatedRestart={allowElevatedRestart}
         retryBusy={retryBusy} lockRoot={lockRoot} /> : null;
     })}
     {!!other.length && <ResultGroup label={L.reportOtherResults} items={other} expanded={false} />}

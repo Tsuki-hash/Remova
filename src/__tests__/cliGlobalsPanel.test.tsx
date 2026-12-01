@@ -108,15 +108,51 @@ it("requires confirmation for Yarn removal and keeps restore visible once the pa
   expect(api.manageYarnClassic).toHaveBeenCalledTimes(1);
 
   vi.mocked(api.cliGlobals).mockResolvedValueOnce({ ...installed, items: [] });
-  vi.mocked(api.manageYarnClassic).mockResolvedValueOnce("backup").mockResolvedValueOnce("backup");
+  vi.mocked(api.manageYarnClassic).mockResolvedValueOnce("backup");
   fireEvent.click(screen.getByRole("button", { name: L.cliYarnBackupRemove }));
   const restore = await screen.findByRole("button", { name: L.restore });
   expect(api.manageYarnClassic).toHaveBeenCalledWith({ kind: "remove", name: "tool" });
   expect(screen.queryByRole("button", { name: L.cliYarnReview("tool") })).toBeNull();
-  vi.mocked(api.manageYarnClassic).mockResolvedValueOnce("ready").mockResolvedValueOnce("ready");
+  vi.mocked(api.manageYarnClassic).mockResolvedValueOnce("ready");
   fireEvent.click(restore);
   expect(await screen.findByRole("button", { name: L.cliYarnReview("tool") })).toBeTruthy();
   expect(api.manageYarnClassic).toHaveBeenCalledWith({ kind: "restore" });
+});
+
+it("retains a confirmed Yarn backup when the inventory is unavailable", async () => {
+  const L = t();
+  vi.mocked(api.cliGlobals).mockRejectedValue(new Error("inventory unavailable"));
+  vi.mocked(api.manageYarnClassic).mockResolvedValueOnce("backup");
+  render(<CliGlobalsPanel onClose={vi.fn()} />);
+  expect((await screen.findByRole("alert")).textContent).toContain("inventory unavailable");
+  expect(screen.getByRole("button", { name: L.restore })).toBeTruthy();
+  expect(screen.getByRole("button", { name: L.manageReload })).toBeTruthy();
+});
+
+it("keeps a successful Yarn operation separate from a failed refresh and a late status response", async () => {
+  const L = t();
+  const installed: Awaited<ReturnType<typeof api.cliGlobals>> = {
+    items: [{ manager: "yarn", name: "tool", yarn_direct: true, version: "1.0.0",
+      path: "C:\\Yarn\\Data\\global\\node_modules\\tool", size_kb: 1, size_capped: false }],
+    omitted: 0, notes: [], completeness: { status: "complete", roots_scanned: 1, failed_roots: [] },
+  };
+  vi.mocked(api.cliGlobals).mockResolvedValueOnce(installed);
+  vi.mocked(api.manageYarnClassic).mockResolvedValueOnce("ready");
+  render(<CliGlobalsPanel onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: L.cliYarnReview("tool") }));
+  let finishStatus!: (state: "ready") => void;
+  vi.mocked(api.cliGlobals).mockImplementationOnce(() => new Promise(() => {}));
+  vi.mocked(api.manageYarnClassic).mockImplementationOnce(() => new Promise(resolve => { finishStatus = resolve; }));
+  fireEvent.click(screen.getByRole("button", { name: L.cliRefreshPackages }));
+  vi.mocked(api.cliGlobals).mockRejectedValueOnce(new Error("inventory failed after removal"));
+  vi.mocked(api.manageYarnClassic).mockResolvedValueOnce("backup");
+  fireEvent.click(screen.getByRole("button", { name: L.cliYarnBackupRemove }));
+  expect((await screen.findByRole("alert")).textContent).toContain("inventory failed after removal");
+  finishStatus("ready");
+  await waitFor(() => expect(screen.getByRole("button", { name: L.restore })).toBeTruthy());
+  expect(toast.success).toHaveBeenCalledWith(L.cliYarnActionDone);
+  expect(toast.error).not.toHaveBeenCalled();
+  expect(screen.queryByText("yarn global remove tool --ignore-scripts")).toBeNull();
 });
 
 it("surfaces load errors as an alert", async () => {

@@ -369,6 +369,7 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
           rescanBusy={p.busy || !!p.uninstallingKey}
           deepCheckApp={reportApp ? { name: reportApp.name } : report ? { name: report.app_name } : null}
           appInstallLocation={reportApp?.install_location}
+          allowElevatedRestart={!!reportApp && !reportApp.source.toUpperCase().startsWith("HKCU")}
           onDismiss={() => p.setReport(null)}
           onRegenerate={p.onRegenerateAiReport}
         />

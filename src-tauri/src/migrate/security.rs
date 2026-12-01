@@ -4,8 +4,8 @@ use std::os::windows::io::AsRawHandle;
 use windows::Win32::Foundation::{LocalFree, HANDLE, HLOCAL};
 use windows::Win32::Security::Authorization::{GetSecurityInfo, SE_FILE_OBJECT};
 use windows::Win32::Security::{
-    AclSizeInformation, EqualSid, GetAclInformation, GetSecurityDescriptorControl, ACL,
-    ACL_SIZE_INFORMATION, DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION,
+    AclSizeInformation, EqualSid, GetAclInformation, GetLengthSid, GetSecurityDescriptorControl,
+    ACL, ACL_SIZE_INFORMATION, DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION,
     PSECURITY_DESCRIPTOR, PSID, SE_DACL_AUTO_INHERITED, SE_DACL_AUTO_INHERIT_REQ, SE_DACL_PRESENT,
     SE_DACL_PROTECTED,
 };
@@ -94,4 +94,24 @@ pub(super) fn directories_equal(source: &File, target: &File) -> io::Result<bool
     Ok(unsafe { EqualSid(source.owner, target.owner) }.is_ok()
         && source.inheritance()? == target.inheritance()?
         && source.aces()? == target.aces()?)
+}
+
+pub(crate) type ObjectSecurity = (u16, Vec<u8>, Option<(u8, Vec<u8>)>);
+
+pub(crate) fn object_security(file: &File) -> io::Result<ObjectSecurity> {
+    let security = DirectorySecurity::read(file)?;
+    if security.owner.0.is_null() {
+        return Err(io::Error::other("file owner is unavailable"));
+    }
+    let owner = unsafe {
+        std::slice::from_raw_parts(
+            security.owner.0.cast(),
+            GetLengthSid(security.owner) as usize,
+        )
+    };
+    Ok((
+        security.inheritance()?,
+        owner.to_vec(),
+        security.aces()?.map(|(rev, aces)| (rev, aces.to_vec())),
+    ))
 }

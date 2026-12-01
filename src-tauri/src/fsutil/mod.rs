@@ -1874,18 +1874,39 @@ impl PinnedLocalDeleteTree {
 
     #[cfg(windows)]
     pub(crate) fn content_fingerprint(&self, byte_limit: u64) -> Result<String, String> {
+        use std::os::windows::fs::MetadataExt;
         use std::os::windows::io::FromRawHandle;
         use windows::Win32::Storage::FileSystem::{
             GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
         };
         let mut entries = std::collections::BTreeMap::new();
         let mut bytes = 0_u64;
+        let mut path_bytes = 0_usize;
         for (path, is_dir, pin) in &self.objects {
             let relative = path.strip_prefix(&self.path).map_err(|e| e.to_string())?;
             let name = relative
                 .to_str()
                 .ok_or("tree contains a non-Unicode name")?;
+            path_bytes += name.len();
+            if path_bytes > 4 * 1024 * 1024 {
+                return Err("Yarn profile paths exceed the backup budget".into());
+            }
             pin.check_data_streams().map_err(|e| e.to_string())?;
+            let borrowed = std::mem::ManuallyDrop::new(unsafe {
+                std::fs::File::from_raw_handle(pin.handle.0)
+            });
+            let mut file = borrowed.try_clone().map_err(|e| e.to_string())?;
+            let metadata = file.metadata().map_err(|e| e.to_string())?;
+            let attributes = metadata.file_attributes();
+            // Copying an encrypted, compressed, sparse, read-only or special
+            // file or directory is outside the plain Yarn profile contract.
+            if attributes & !0xb0 != 0 {
+                return Err("Yarn profile contains unsupported Windows file attributes".into());
+            }
+            let security =
+                crate::migrate::security::object_security(&file).map_err(|e| e.to_string())?;
+            let security = serde_json::to_vec(&security).map_err(|e| e.to_string())?;
+            let security = crate::path_seal::publication_reader_digest(security.as_slice())?;
             let digest = if *is_dir {
                 None
             } else {
@@ -1902,18 +1923,59 @@ impl PinnedLocalDeleteTree {
                 if bytes > byte_limit {
                     return Err("tree exceeds backup size limit".into());
                 }
-                let borrowed = std::mem::ManuallyDrop::new(unsafe {
-                    std::fs::File::from_raw_handle(pin.handle.0)
-                });
-                let file = borrowed.try_clone().map_err(|e| e.to_string())?;
-                let mut file = file;
                 std::io::Seek::rewind(&mut file).map_err(|e| e.to_string())?;
                 Some(crate::path_seal::publication_reader_digest(file)?)
             };
-            entries.insert(name, digest);
+            entries.insert(
+                name,
+                (
+                    attributes,
+                    metadata.creation_time(),
+                    metadata.last_write_time(),
+                    security,
+                    digest,
+                ),
+            );
         }
         let encoded = serde_json::to_vec(&entries).map_err(|e| e.to_string())?;
-        Ok(crate::path_seal::map_digest(&encoded))
+        crate::path_seal::publication_reader_digest(encoded.as_slice())
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn preserve_plain_profile_metadata(
+        &self,
+        destination: &Path,
+    ) -> std::io::Result<()> {
+        use std::os::windows::fs::{FileTimesExt, MetadataExt, OpenOptionsExt};
+        use windows::core::PCWSTR;
+        use windows::Win32::Storage::FileSystem::{SetFileAttributesW, FILE_FLAGS_AND_ATTRIBUTES};
+
+        for (path, _, pin) in self.objects.iter().rev() {
+            let metadata = pin_metadata(pin)?;
+            let relative = path
+                .strip_prefix(&self.path)
+                .map_err(std::io::Error::other)?;
+            let path = destination.join(relative);
+            let file = std::fs::OpenOptions::new()
+                .access_mode(0x100) // FILE_WRITE_ATTRIBUTES
+                .custom_flags(0x0220_0000) // BACKUP_SEMANTICS | OPEN_REPARSE_POINT
+                .open(&path)?;
+            file.set_times(
+                std::fs::FileTimes::new()
+                    .set_created(metadata.created()?)
+                    .set_modified(metadata.modified()?),
+            )?;
+            let wide = wide_path_for_security(&path);
+            let plain_flags = metadata.file_attributes() & 0x20;
+            unsafe {
+                SetFileAttributesW(
+                    PCWSTR(wide.as_ptr()),
+                    FILE_FLAGS_AND_ATTRIBUTES(if plain_flags == 0 { 0x80 } else { plain_flags }),
+                )
+            }
+            .map_err(std::io::Error::other)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn read_text(&self, path: &Path) -> std::io::Result<String> {

@@ -207,7 +207,7 @@ export function TracesPanel({ onClose }: { onClose: () => void }) {
                   </button>
                   <button type="button" style={{ ...css.btnGhost, height: 26, flexShrink: 0 }}
                     disabled={registered.has(portableCatalogKey(c.exe_path))}
-                    aria-label={`${L.tracesPortableRegister}: ${c.exe_path}`}
+                    aria-label={`${registered.has(portableCatalogKey(c.exe_path)) ? L.tracesPortableRegistered : L.tracesPortableRegister}: ${c.exe_path}`}
                     onClick={() => updateCatalog([...catalog, c])}>
                     {registered.has(portableCatalogKey(c.exe_path)) ? L.tracesPortableRegistered : L.tracesPortableRegister}
                   </button>
