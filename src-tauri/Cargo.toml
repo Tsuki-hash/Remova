@@ -1,6 +1,6 @@
 [package]
 name = "remova"
-version = "1.5.2"
+version = "1.5.3"
 description = "Remova deep uninstall (Tauri)"
 edition = "2021"
 rust-version = "1.95"
