@@ -360,7 +360,7 @@ describe("checkUpdateNow flows", () => {
     await act(async () => {
       await checkUpdateNow(setUpdateInfo, L);
     });
-    expect(setUpdateInfo).not.toHaveBeenCalled();
+    expect(setUpdateInfo).toHaveBeenCalledWith(null);
     expect(toast.success).toHaveBeenCalledWith("已是最新");
     expect(openPath).not.toHaveBeenCalled();
   });
@@ -380,7 +380,7 @@ describe("checkUpdateNow flows", () => {
     });
     expect(toast.info).toHaveBeenCalledWith("还没有已发布版本");
     expect(toast.error).not.toHaveBeenCalled();
-    expect(setUpdateInfo).not.toHaveBeenCalled();
+    expect(setUpdateInfo).toHaveBeenCalledWith(null);
     expect(openPath).not.toHaveBeenCalled();
   });
 
@@ -401,7 +401,21 @@ describe("checkUpdateNow flows", () => {
     // tokens become localized text instead of leaking internals. A failed
     // check no longer auto-opens the browser.
     expect(toast.error).toHaveBeenCalledWith(formatError("offline"));
+    expect(setUpdateInfo).not.toHaveBeenCalled();
     expect(openPath).not.toHaveBeenCalled();
+  });
+
+  it("ignores a late startup check after a manual check confirms no release", async () => {
+    let finishStartup!: (result: { ok: true; info: { version: string } }) => void;
+    checkLatestRelease.mockImplementationOnce(() => new Promise(resolve => { finishStartup = resolve; }))
+      .mockResolvedValueOnce({ ok: true, info: null });
+    const spies = bootSpies();
+    const { result, unmount } = mountBoot(spies);
+    await act(async () => { await result.current(); });
+    await act(async () => { finishStartup({ ok: true, info: { version: "99.0.0" } }); });
+    expect(spies.setUpdateInfo.mock.calls).toEqual([[null]]);
+    expect(openUpdateDownload).not.toHaveBeenCalled();
+    unmount();
   });
 
   it("localizes known update tokens instead of leaking the raw reason", async () => {

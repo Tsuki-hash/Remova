@@ -9,6 +9,7 @@ import { checkLatestRelease, type UpdateInfo } from "../lib/updateCheck";
 import { consumeQuitIntent, markQuitIntent, loadCloseMode, resolveCloseAction } from "../lib/closeMode";
 import { hasPendingNativeWrites } from "../lib/nativeActivity";
 import type { InstalledAppsSnapshot } from "../types";
+import { useRequestSeq } from "./useRequestSeq";
 
 declare const __APP_VERSION__: string;
 
@@ -38,6 +39,7 @@ export function useAppBoot({
   setUpdateInfo: (v: UpdateInfo | null) => void;
   busyRef: { current: boolean };
 }) {
+  const updateRequests = useRequestSeq();
   useEffect(() => {
     let cancelled = false;
     const isCurrentInventory = startInventoryRequest();
@@ -84,14 +86,13 @@ export function useAppBoot({
       })
       .catch((e) => console.warn("[boot] diskUsage", e));
  // Silent update check on launch (never navigates)
+    const updateRequest = updateRequests.next();
     void checkLatestRelease()
       .then((res) => {
-        if (cancelled || !res.ok || !res.info) return;
-        const info = res.info;
-        if (compareSemver(info.version, __APP_VERSION__) > 0) {
-          setUpdateInfo(info);
-          toast.info(`${t().versionNew}: v${info.version}`);
-        }
+        if (!updateRequests.isCurrent(updateRequest) || !res.ok) return;
+        const update = newerRelease(res.info);
+        setUpdateInfo(update);
+        if (update) toast.info(`${t().versionNew}: v${update.version}`);
       })
       .catch(() => {});
  // Context menu --analyze handoff runs after apps load (see nav-assist hooks)
@@ -187,6 +188,7 @@ export function useAppBoot({
     })();
     return () => {
       cancelled = true;
+      updateRequests.invalidate();
       chromeDisposed = true;
       unlistenClose?.();
       unlistenQuit?.();
@@ -194,6 +196,14 @@ export function useAppBoot({
     };
  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  return () => {
+    const request = updateRequests.next();
+    return checkUpdateNow(setUpdateInfo, t(), () => updateRequests.isCurrent(request));
+  };
+}
+
+function newerRelease(info: UpdateInfo | null): UpdateInfo | null {
+  return info && compareSemver(info.version, __APP_VERSION__) > 0 ? info : null;
 }
 
 /** Manual update check from toolbox. */
@@ -206,39 +216,43 @@ export async function checkUpdateNow(
     versionUpToDate: (v: string) => string;
     versionDownloadOpenFailed: string;
   },
+  isCurrent = () => true,
 ) {
   // Check failures no longer auto-open the browser (usually offline anyway) —
   // the localized reason is the signal; the download CTA is the manual path.
   try {
     const res = await checkLatestRelease();
+    if (!isCurrent()) return;
     if (!res.ok) {
       toast.error(formatError(res.reason));
       return;
     }
     const info = res.info;
+    const update = newerRelease(info);
+    setUpdateInfo(update);
     if (!info) {
       // A repository without a published release is a normal state, not a
       // failure — the backend maps the API 404 to this branch.
       toast.info(L.versionNoRelease);
       return;
     }
-    if (compareSemver(info.version, __APP_VERSION__) > 0) {
-      setUpdateInfo(info);
+    if (update) {
       toast.success(`${L.versionNew}: v${info.version}`);
       // In-app installs stay in-app: the footer install CTA takes over.
       // Only manual installs jump to the browser.
       if (!info.installInApp) {
         const { openUpdateDownload } = await import("../lib/updateCheck");
+        if (!isCurrent()) return;
         try {
           await openUpdateDownload(info);
         } catch {
-          toast.error(L.versionDownloadOpenFailed);
+          if (isCurrent()) toast.error(L.versionDownloadOpenFailed);
         }
       }
     } else {
       toast.success(L.versionUpToDate(__APP_VERSION__));
     }
   } catch (e) {
-    toast.error(formatError(e));
+    if (isCurrent()) toast.error(formatError(e));
   }
 }

@@ -142,13 +142,21 @@ The draft contains NSIS, MSI and portable packages, `SHA256SUMS.txt` and
        'D:/acceptance/elevated-launch.json'
    )
    $tag = "v$((Get-Content -Raw package.json | ConvertFrom-Json).version)"
+   $updaterKey = gh variable get TAURI_UPDATER_PUBLIC_KEY --repo Tsuki-hash/Remova
+   if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($updaterKey)) {
+       throw 'Could not read the repository updater public key.'
+   }
    $approval = & ./scripts/release-approval.ps1 -Tag $tag -Commit $commit `
        -BundleDir 'D:/candidate' -LaunchRecord $launches `
        -PackageExeReference 'D:/acceptance/package-exe-reference.json' `
        -ReleaseMetadataPath 'D:/acceptance/release-metadata.json' `
+       -UpdaterPublicKey $updaterKey `
        -PrivateKeyPath 'D:/private/remova-release-approval/approval-private.pem' -Reviewed
    gh workflow run publish-release.yml --ref main -f "tag=$tag" -f "approval=$approval"
    ```
+
+   For a manual-download-only candidate with five attachments, omit the public
+   key lookup and the `-UpdaterPublicKey` argument.
 
    A repository maintainer or administrator dispatches **Publish release draft** from `main`.
    The job applies the same CI gate as the tag workflow and checks the approval,

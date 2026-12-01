@@ -26,7 +26,7 @@ import { usePendingAnalyze, useDragDropAnalyze } from "./hooks/useAppNavAssist";
 import { useCleanupHandlers } from "./hooks/useCleanupHandlers";
 import { useAnalyzeFlow, type AnalyzeOptions } from "./hooks/useAnalyzeFlow";
 import { ORPHAN_SCAN_STAGES, ScanProgressBar } from "./components/ScanProgressBar";
-import { useAppBoot, checkUpdateNow } from "./hooks/useAppBoot";
+import { useAppBoot } from "./hooks/useAppBoot";
 import { useAiPanelState } from "./hooks/useAiPanelState";
 import { useSystemThemeFollow } from "./hooks/useSystemThemeFollow";
 import { useShellState } from "./hooks/useShellState";
@@ -548,7 +548,7 @@ export default function App() {
     aiActions: { clearAiScanState: aiActions.clearAiScanState },
   });
 
-  useAppBoot({
+  const checkUpdate = useAppBoot({
     startInventoryRequest,
     setInventory,
     setLoading: core.setLoading,
@@ -1034,7 +1034,7 @@ export default function App() {
                 }).then(ok => { if (ok) exportHtmlReport(lastReport, L); });
               }}
               onError={core.setError}
-              onCheckUpdate={() => void checkUpdateNow(setUpdateInfo, L)}
+              onCheckUpdate={() => void checkUpdate()}
               onReopenOnboarding={reopenSafety}
               onGoSoftware={() => goNav("software")}
               onInspectFolder={(row, opener, origin) => {
