@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from "react";
+import { useRef, type ReactNode, type RefObject } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 
 /** Rows rendered when the viewport cannot be measured (tests, hidden panel). */
@@ -20,6 +20,7 @@ export function VirtualList<T>({
   listRole = false,
   ariaLabel,
   rowRole,
+  viewportRef,
 }: {
   items: T[];
   keyOf: (item: T, index: number) => string;
@@ -35,8 +36,10 @@ export function VirtualList<T>({
   ariaLabel?: string;
   /** Per-row override, e.g. a visual group header is not a list item. */
   rowRole?: (item: T, index: number) => "listitem" | "presentation" | undefined;
+  viewportRef?: RefObject<HTMLDivElement | null>;
 }) {
-  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const localRef = useRef<HTMLDivElement | null>(null);
+  const scrollRef = viewportRef ?? localRef;
   const virtualizer = useVirtualizer({
     count: items.length,
     getScrollElement: () => scrollRef.current,

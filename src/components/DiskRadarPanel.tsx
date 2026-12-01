@@ -54,6 +54,7 @@ export function DiskRadarPanel({
   const [measuredAt, setMeasuredAt] = useState<number | null>(null);
   const { next: nextRequest, isCurrent: isCurrentRequest, invalidate: invalidateRequest } = useRequestSeq();
   const busyRef = useRef(false);
+  const resultList = useRef<HTMLDivElement>(null);
   const { runReadOnly, cancel, progress } = useAssociationScan();
 
   const load = async (parent?: string, letter?: string, nextCrumbs: DirSizeRow[] = [], system = false, initialize = false) => {
@@ -217,6 +218,15 @@ export function DiskRadarPanel({
         failedLabel={L.diskRadarFailed}
         foundLabel={L.scanFoundRadar}
       />
+      {busy && !listEmpty && (
+        <div className="remova-tool-note" style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+          <span>{L.diskRadarShowingPrevious}</span>
+          <button type="button" style={css.btnGhost} onClick={() => {
+            resultList.current?.focus({ preventScroll: true });
+            resultList.current?.scrollIntoView?.({ block: "nearest" });
+          }}>{L.diskRadarViewPrevious}</button>
+        </div>
+      )}
       {largest && <p className="remova-tool-note">
         {L.radarLargestMeasured(largest.name)}{" · "}
         {largest.capped ? L.diskRadarFloor(formatSize(largest.size_kb), largest.scanned)
@@ -231,6 +241,7 @@ export function DiskRadarPanel({
         </div>
       )}
       <VirtualList
+        viewportRef={resultList}
         items={rows ?? []}
         height={320}
         estimateSize={72}

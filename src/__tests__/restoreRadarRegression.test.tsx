@@ -103,6 +103,9 @@ it("keeps the visible list when a refresh is cancelled", async () => {
   native.listTopDirSizes.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
   fireEvent.click(screen.getByRole("button", { name: t().manageReload }));
   await waitFor(() => expect(native.listTopDirSizes).toHaveBeenCalledTimes(2));
+  fireEvent.click(screen.getByRole("button", { name: t().diskRadarViewPrevious }));
+  expect(document.activeElement).toBe(screen.getByRole("list", { name: t().diskRadarTitle }));
+  expect(native.listTopDirSizes).toHaveBeenCalledTimes(2);
   fireEvent.click(screen.getByRole("button", { name: t().cancelScan }));
   await act(async () => { finish([]); });
   // The previous row survives, and the note says the list was kept.

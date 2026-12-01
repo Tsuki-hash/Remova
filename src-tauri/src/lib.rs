@@ -52,6 +52,7 @@ pub mod traces;
 pub mod triage;
 pub mod vectors;
 pub mod winsxs;
+pub mod yarn_classic;
 
 // End-to-end smokes (temp dirs / path mock only) — kept in the module tree so
 // `cargo test` actually compiles and runs them.
@@ -1814,6 +1815,15 @@ async fn remove_npm_globals(
         .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+async fn manage_yarn_classic(
+    action: yarn_classic::YarnAction,
+) -> Result<yarn_classic::YarnState, String> {
+    tauri::async_runtime::spawn_blocking(move || yarn_classic::manage(action))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Delete the contents of regenerable layouts (no backup: invariant 7; the
 /// server re-admits every path through a fresh scan first).
 #[tauri::command]
@@ -2307,6 +2317,7 @@ pub fn run() {
         // `delete_regenerable_layouts`
         // `scan_cli_globals`
         // `remove_npm_globals`
+        // `manage_yarn_classic`
         // `migrate_plan`
         // `begin_migrate_copy`
         // `migrate_copy`
@@ -2416,6 +2427,7 @@ pub fn run() {
             delete_regenerable_layouts,
             scan_cli_globals,
             remove_npm_globals,
+            manage_yarn_classic,
             migrate_plan,
             begin_migrate_copy,
             migrate_copy,

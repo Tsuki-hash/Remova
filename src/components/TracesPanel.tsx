@@ -7,6 +7,7 @@ import { formatError } from "../lib/format";
 import { toast } from "../lib/toast";
 import { LocalItemIcon } from "./AppIcon";
 import type { PortableScanResult, ScanCompleteness, TraceScanResult } from "../types";
+import { loadPortableCatalog, portableCatalogKey, savePortableCatalog } from "../lib/portableCatalog";
 import { ScanCompletenessNotice } from "./ScanCompletenessNotice";
 
 /**
@@ -19,6 +20,7 @@ export function TracesPanel({ onClose }: { onClose: () => void }) {
   const L = t();
   const [traces, setTraces] = useState<TraceScanResult | null>(null);
   const [portable, setPortable] = useState<PortableScanResult | null>(null);
+  const [catalog, setCatalog] = useState(loadPortableCatalog);
   const [shellAssoc, setShellAssoc] = useState<import("../types").ShellAssocScanResult | null>(null);
   const [shellFailed, setShellFailed] = useState(false);
   const [completeness, setCompleteness] = useState<ScanCompleteness>({
@@ -69,6 +71,11 @@ export function TracesPanel({ onClose }: { onClose: () => void }) {
     void api.openPath(path).catch((e) => toast.error(formatError(e)));
   };
   const openPrivacySettings = () => reveal("ms-settings:privacy");
+  const updateCatalog = (entries: ReturnType<typeof loadPortableCatalog>) => {
+    if (savePortableCatalog(entries)) setCatalog(entries);
+    else toast.error(L.tracesPortableSaveFailed);
+  };
+  const registered = new Set(catalog.map(entry => portableCatalogKey(entry.exe_path)));
 
   const loading = traces === null || portable === null;
   return (
@@ -198,6 +205,12 @@ export function TracesPanel({ onClose }: { onClose: () => void }) {
                   >
                     {L.copyPath}
                   </button>
+                  <button type="button" style={{ ...css.btnGhost, height: 26, flexShrink: 0 }}
+                    disabled={registered.has(portableCatalogKey(c.exe_path))}
+                    aria-label={`${L.tracesPortableRegister}: ${c.exe_path}`}
+                    onClick={() => updateCatalog([...catalog, c])}>
+                    {registered.has(portableCatalogKey(c.exe_path)) ? L.tracesPortableRegistered : L.tracesPortableRegister}
+                  </button>
                 </div>
               ))}
             </div>
@@ -206,6 +219,25 @@ export function TracesPanel({ onClose }: { onClose: () => void }) {
             <div style={{ ...css.muted, fontSize: 12, marginTop: 4 }}>{L.scanOmitted(portable.omitted)}</div>
           )}
         </>
+      )}
+
+      {!!catalog.length && (
+        <details className="remova-tool-disclosure">
+          <summary>{L.tracesPortableCatalog(catalog.length)}</summary>
+          <p className="remova-tool-note">{L.tracesPortableLocalOnly}</p>
+          <ul style={{ paddingInlineStart: 16 }}>
+            {catalog.map(entry => (
+              <li key={portableCatalogKey(entry.exe_path)} style={{ marginBottom: 6, overflowWrap: "anywhere" }}>
+                <code>{entry.exe_path}</code>{" "}
+                <button type="button" style={css.btnGhost} aria-label={`${L.openLocation}: ${entry.exe_path}`}
+                  onClick={() => reveal(entry.exe_path)}>{L.openLocation}</button>{" "}
+                <button type="button" style={css.btnGhost}
+                  aria-label={`${L.tracesPortableForget}: ${entry.exe_path}`}
+                  onClick={() => updateCatalog(catalog.filter(saved => saved !== entry))}>{L.tracesPortableForget}</button>
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
 
       {shellFailed && (

@@ -87,8 +87,8 @@ Restore Backup and Cleanup History are at the top. Browse the remaining tools by
 - **C: drive space checkup**: overview (volume shape and junction ledger with dead links), cleanup & migration (action list with cleanable rows pinned and selectable, migration candidates handed off), and component store (read-only WinSxS DISM analysis)
 - **Regenerable cache cleanup**: fixed layouts only (update downloads, temp dirs, crash dumps…), no backup by design; contents removed, directories kept, locked files reported honestly  
 - **Directory migration (junction)**: start with an empty destination, verify each file, then switch the original path to the destination. Rollback is available while the target and backup match. After an interrupted switch or rollback, Remova can restore the original folder when the receipt is valid, the original path is vacant, and both copies match. Finishing removes the verified backup and ends rollback.
-- **Global CLI packages**: read-only npm / pnpm / yarn inventory; npm packages can be removed after confirmation (exported to the safety backup first)  
-- **System traces & portable apps**: read-only report of orphaned ConsentStore entries and portable-app candidates (anything that did not pass the safety assessment is never landed in a cleanup)  
+- **Global CLI packages**: inspect npm, pnpm and Yarn Classic. Back up npm packages before removal. With a standard Windows user token, back up and remove standalone Yarn Classic packages in the default folders and restore them from Global CLI Packages. For pnpm, inspect command shims and find uninstall instructions.
+- **System traces & portable apps**: review orphaned ConsentStore entries and keep a local catalog of portable apps to find them again.
 - History timeline, CSV export, install monitor  
 - Dark / light / follow-system theme, Chinese / English
 

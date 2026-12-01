@@ -19,6 +19,7 @@ vi.mock("../lib/api", () => ({ api: native }));
 
 beforeEach(() => {
   vi.clearAllMocks();
+  localStorage.clear();
   native.consentOrphans.mockResolvedValue({ consent_orphans: [], omitted: 0, completeness: { status: "complete", roots_scanned: 1, failed_roots: [] } });
   native.portableCandidates.mockResolvedValue({ candidates: [], omitted: 0 });
   native.openPath.mockResolvedValue(undefined);
@@ -108,6 +109,27 @@ describe("TracesPanel", () => {
 
     fireEvent.click(screen.getByRole("button", { name: L.navBack }));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps an explicitly cataloged portable app across scans and removes only its catalog entry", async () => {
+    const path = "D:\\Portable\\tool.exe";
+    native.portableCandidates.mockResolvedValueOnce({ candidates: [{ exe_path: path, rule_name: "Tool rule" }], omitted: 0 });
+    const L = t();
+    const first = render(<TracesPanel onClose={() => {}} />);
+    const add = await screen.findByRole("button", { name: `${L.tracesPortableRegister}: ${path}` });
+    fireEvent.click(add);
+    expect((add as HTMLButtonElement).disabled).toBe(true);
+    expect(native.openPath).not.toHaveBeenCalled();
+    first.unmount();
+
+    render(<TracesPanel onClose={() => {}} />);
+    await screen.findByText(L.tracesPortableEmpty);
+    const summary = screen.getByText(L.tracesPortableCatalog(1));
+    summary.closest("details")!.open = true;
+    expect(screen.getByText(path)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: `${L.tracesPortableForget}: ${path}` }));
+    expect(screen.queryByText(path)).toBeNull();
+    expect(native.openPath).not.toHaveBeenCalled();
   });
 
   it("surfaces a failed scan as an error instead of an empty result", async () => {

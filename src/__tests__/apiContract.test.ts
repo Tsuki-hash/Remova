@@ -44,6 +44,7 @@ const COMMAND_KEYS = [
   "deleteRegenerableLayouts",
   "cliGlobals",
   "removeNpmGlobals",
+  "manageYarnClassic",
   "migratePlan",
   "beginMigrateCopy",
   "migrateCopy",

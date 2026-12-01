@@ -35,7 +35,7 @@ fn safe_bin_stem(stem: &str) -> bool {
             && matches!(base.as_bytes()[3], b'1'..=b'9'))
 }
 
-fn package_path(node_modules: &Path, name: &str) -> Result<PathBuf, String> {
+pub(crate) fn package_path(node_modules: &Path, name: &str) -> Result<PathBuf, String> {
     let parts: Vec<_> = name.split('/').collect();
     let valid = match parts.as_slice() {
         [pkg] => safe_bin_stem(pkg),
@@ -50,7 +50,7 @@ fn package_path(node_modules: &Path, name: &str) -> Result<PathBuf, String> {
         .fold(node_modules.to_path_buf(), |p, part| p.join(part)))
 }
 
-fn bin_entries(raw: &str, name: &str) -> Result<Vec<(String, String)>, String> {
+pub(crate) fn bin_entries(raw: &str, name: &str) -> Result<Vec<(String, String)>, String> {
     let v: serde_json::Value =
         serde_json::from_str(raw).map_err(|e| format!("invalid manifest: {e}"))?;
     if !v.is_object() {

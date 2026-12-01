@@ -1872,6 +1872,50 @@ impl PinnedLocalDeleteTree {
         self.objects.iter().any(|(p, dir, _)| p == path && !dir)
     }
 
+    #[cfg(windows)]
+    pub(crate) fn content_fingerprint(&self, byte_limit: u64) -> Result<String, String> {
+        use std::os::windows::io::FromRawHandle;
+        use windows::Win32::Storage::FileSystem::{
+            GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+        };
+        let mut entries = std::collections::BTreeMap::new();
+        let mut bytes = 0_u64;
+        for (path, is_dir, pin) in &self.objects {
+            let relative = path.strip_prefix(&self.path).map_err(|e| e.to_string())?;
+            let name = relative
+                .to_str()
+                .ok_or("tree contains a non-Unicode name")?;
+            pin.check_data_streams().map_err(|e| e.to_string())?;
+            let digest = if *is_dir {
+                None
+            } else {
+                let mut info = BY_HANDLE_FILE_INFORMATION::default();
+                unsafe { GetFileInformationByHandle(pin.handle, &mut info) }
+                    .map_err(|e| e.to_string())?;
+                if info.nNumberOfLinks != 1 {
+                    return Err("tree contains a hard-linked file".into());
+                }
+                let size = (u64::from(info.nFileSizeHigh) << 32) | u64::from(info.nFileSizeLow);
+                bytes = bytes
+                    .checked_add(size)
+                    .ok_or("tree exceeds backup size limit")?;
+                if bytes > byte_limit {
+                    return Err("tree exceeds backup size limit".into());
+                }
+                let borrowed = std::mem::ManuallyDrop::new(unsafe {
+                    std::fs::File::from_raw_handle(pin.handle.0)
+                });
+                let file = borrowed.try_clone().map_err(|e| e.to_string())?;
+                let mut file = file;
+                std::io::Seek::rewind(&mut file).map_err(|e| e.to_string())?;
+                Some(crate::path_seal::publication_reader_digest(file)?)
+            };
+            entries.insert(name, digest);
+        }
+        let encoded = serde_json::to_vec(&entries).map_err(|e| e.to_string())?;
+        Ok(crate::path_seal::map_digest(&encoded))
+    }
+
     pub(crate) fn read_text(&self, path: &Path) -> std::io::Result<String> {
         let (_, _, pin) = self
             .objects

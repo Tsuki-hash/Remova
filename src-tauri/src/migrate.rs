@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 pub(crate) mod copy_operation;
 #[cfg(windows)]
-mod finishing;
+pub(crate) mod finishing;
 #[cfg(windows)]
 mod junction;
 mod receipt;

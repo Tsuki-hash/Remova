@@ -11,6 +11,7 @@ import { groupByOrigin } from "../lib/decision";
 import type { CleanupItem, CleanupReport, FullCleanupReport } from "../types";
 import { CleanupResultDetails } from "../components/CleanupResultDetails";
 import { api } from "../lib/api";
+import { getConfirm, settleConfirm } from "../lib/confirm";
 import { useBackupSessionRequest, clearBackupSessionRequest } from "../lib/backupSessionNavigation";
 vi.mock("@tanstack/react-virtual", () => ({
   useVirtualizer: ({ count, getItemKey }: { count: number; getItemKey?: (index: number) => string }) => ({
@@ -22,6 +23,31 @@ vi.mock("@tanstack/react-virtual", () => ({
   }),
 }));
 afterEach(() => { cleanup(); setLang("zh"); });
+
+it("offers an explicit restart for a verified permission failure without replaying cleanup", async () => {
+  const elevated = vi.spyOn(api, "isElevated").mockResolvedValue(false);
+  const restart = vi.spyOn(api, "elevateRestart").mockResolvedValue(undefined);
+  try {
+    const L = t();
+    render(<CleanupResultDetails items={[
+      { path: "C:\\fixture\\access.txt", kind: "file", status: "failed", message: "Access is denied. (os error 5)" },
+      { path: "C:\\fixture\\busy.txt", kind: "file", status: "failed", message: "sharing violation (os error 32)" },
+    ]} />);
+    for (const detail of document.querySelectorAll("details")) detail.open = true;
+    const button = await screen.findByRole("button", { name: L.elevateAskOk });
+    fireEvent.click(button);
+    expect(getConfirm()?.message).toBe(L.reportElevateRetry);
+    await act(async () => { settleConfirm(false); });
+    expect(restart).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    await act(async () => { settleConfirm(true); });
+    expect(restart).toHaveBeenCalledOnce();
+  } finally {
+    settleConfirm(false);
+    restart.mockRestore();
+    elevated.mockRestore();
+  }
+});
 it.each(["required", "before_verification"] as const)("keeps %s restart guidance after residual cleanup", restart => {
   const report: FullCleanupReport = { app_name: "sample", dry_run: false, backup_dir: "", uninstall_ok: false,
     uninstall_message: "", deleted: 1, failed: 0, skipped: 0, aborted: false,

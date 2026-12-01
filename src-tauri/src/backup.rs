@@ -252,7 +252,7 @@ pub(crate) fn secure_private_path(path: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(windows)]
-fn create_private_session_dir(path: &Path) -> std::io::Result<()> {
+pub(crate) fn create_private_session_dir(path: &Path) -> std::io::Result<()> {
     use windows::core::PCWSTR;
     use windows::Win32::Security::SECURITY_ATTRIBUTES;
     use windows::Win32::Storage::FileSystem::CreateDirectoryW;

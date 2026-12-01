@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { formatError } from "../lib/format";
 import { cleanupItemReasonText } from "../lib/cleanupFeedback";
 import { backendErrorText } from "../lib/backendText";
 import { requestConfirmEx } from "../lib/confirm";
 import { t } from "../i18n";
+import { isKnownNonElevated, offerElevatedRestart } from "../lib/elevate";
 import { cssStyles as css } from "../styles";
 import type { ItemDetail, LockingProcess } from "../types";
 
@@ -61,6 +62,17 @@ function ResultGroup({
   const [limit, setLimit] = useState(50);
   const [openError, setOpenError] = useState<string | null>(null);
   const [lockInfo, setLockInfo] = useState<Record<string, LockState>>({});
+  const [canRestartElevated, setCanRestartElevated] = useState(false);
+  const failedForPermissions = items.some(item =>
+    item.status === "failed" && cleanupItemReasonText(item.message, L) === L.reportPermissionDenied);
+  useEffect(() => {
+    if (!failedForPermissions) return;
+    let mounted = true;
+    void isKnownNonElevated().then(allowed => {
+      if (mounted) setCanRestartElevated(allowed);
+    });
+    return () => { mounted = false; };
+  }, [failedForPermissions]);
   const diagnose = async (path: string) => {
     try {
       const procs = await api.diagnoseLockedPath(path);
@@ -154,6 +166,12 @@ function ResultGroup({
           {item.status === "failed" && <button style={{ ...css.btnGhost, height: 28 }} disabled={!canLocate}
             title={canLocate ? item.path : L.reportLocateUnavailable} aria-label={`${L.openLocation}: ${item.path}`}
             onClick={() => { setOpenError(null); void api.openPath(item.path).catch(e => setOpenError(`${item.path}: ${formatError(e)}`)); }}>{L.openLocation}</button>}
+          {item.status === "failed" && canRestartElevated && cleanupItemReasonText(item.message, L) === L.reportPermissionDenied && (
+            <button type="button" style={{ ...css.btnGhost, height: 28 }}
+              onClick={() => void offerElevatedRestart(L.reportElevateRetry)}>
+              {L.elevateAskOk}
+            </button>
+          )}
           {item.status === "failed" && (
             <button style={{ ...css.btnGhost, height: 28 }} disabled={!canLocate}
               onClick={() => void diagnose(item.path)}>{L.lockDiagnose}</button>

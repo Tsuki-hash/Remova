@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { CliGlobalsPanel } from "../components/CliGlobalsPanel";
 import { api } from "../lib/api";
+import { requestConfirmEx } from "../lib/confirm";
 import { toast } from "../lib/toast";
 import { setLang, t } from "../i18n";
 
@@ -12,6 +13,7 @@ vi.mock("../lib/api", () => ({
     cliGlobals: vi.fn(),
     openPath: vi.fn(),
     removeNpmGlobals: vi.fn(),
+    manageYarnClassic: vi.fn(async () => "unavailable"),
     cliResidue: vi.fn(async () => ({ entries: [], completeness: { status: "complete", roots_scanned: 3, failed_roots: [] } })),
   },
 }));
@@ -87,6 +89,34 @@ it("a partial CLI scan shows the incomplete notice instead of a clean empty stat
   render(<CliGlobalsPanel onClose={vi.fn()} />);
   expect(await screen.findByText(t().scanCompletenessPartial)).toBeTruthy();
   expect(screen.queryByText(t().cliEmpty)).toBeNull();
+});
+
+it("requires confirmation for Yarn removal and keeps restore visible once the package is gone", async () => {
+  const L = t();
+  const installed: Awaited<ReturnType<typeof api.cliGlobals>> = {
+    items: [{ manager: "yarn", name: "tool", yarn_direct: true, version: "1.0.0",
+      path: "C:\\Yarn\\Data\\global\\node_modules\\tool", size_kb: 1, size_capped: false }],
+    omitted: 0, notes: [], completeness: { status: "complete", roots_scanned: 1, failed_roots: [] },
+  };
+  vi.mocked(api.cliGlobals).mockResolvedValue(installed);
+  vi.mocked(api.manageYarnClassic).mockResolvedValueOnce("ready");
+  render(<CliGlobalsPanel onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: L.cliYarnReview("tool") }));
+  vi.mocked(requestConfirmEx).mockResolvedValueOnce({ ok: false, checked: false });
+  fireEvent.click(screen.getByRole("button", { name: L.cliYarnBackupRemove }));
+  await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: L.cliYarnBackupRemove }).disabled).toBe(false));
+  expect(api.manageYarnClassic).toHaveBeenCalledTimes(1);
+
+  vi.mocked(api.cliGlobals).mockResolvedValueOnce({ ...installed, items: [] });
+  vi.mocked(api.manageYarnClassic).mockResolvedValueOnce("backup").mockResolvedValueOnce("backup");
+  fireEvent.click(screen.getByRole("button", { name: L.cliYarnBackupRemove }));
+  const restore = await screen.findByRole("button", { name: L.restore });
+  expect(api.manageYarnClassic).toHaveBeenCalledWith({ kind: "remove", name: "tool" });
+  expect(screen.queryByRole("button", { name: L.cliYarnReview("tool") })).toBeNull();
+  vi.mocked(api.manageYarnClassic).mockResolvedValueOnce("ready").mockResolvedValueOnce("ready");
+  fireEvent.click(restore);
+  expect(await screen.findByRole("button", { name: L.cliYarnReview("tool") })).toBeTruthy();
+  expect(api.manageYarnClassic).toHaveBeenCalledWith({ kind: "restore" });
 });
 
 it("surfaces load errors as an alert", async () => {

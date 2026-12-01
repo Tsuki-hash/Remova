@@ -15,7 +15,7 @@ use super::{
     COPY_FILE_CAP,
 };
 
-pub(super) fn rename_to_sibling(
+pub(crate) fn rename_to_sibling(
     root: &DirPin,
     source: &Path,
     destination: &Path,

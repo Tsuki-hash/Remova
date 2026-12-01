@@ -39,6 +39,7 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
   const [residue, setResidue] = useState<CliResidueReport | null>(null);
   const [residueFailed, setResidueFailed] = useState(false);
   const [yarnPackage, setYarnPackage] = useState<CliGlobalItem | null>(null);
+  const [yarnState, setYarnState] = useState<Awaited<ReturnType<typeof api.manageYarnClassic>>>("unavailable");
   const yarnReview = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!yarnPackage) return;
@@ -48,9 +49,10 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
 
   const reload = async () => {
     setSel(new Set());
-    const [next, res] = await Promise.all([
+    const [next, res, yarn] = await Promise.all([
       api.cliGlobals(),
       api.cliResidue().catch(() => null),
+      api.manageYarnClassic({ kind: "status" }).catch(() => "unavailable" as const),
     ]);
     setCompleteness(
       next.completeness ?? { status: "unknown", roots_scanned: 0, failed_roots: ["legacy_payload"] },
@@ -59,6 +61,7 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
     setResidueFailed(res === null);
     setResult(next);
     setYarnPackage(null);
+    setYarnState(yarn);
   };
 
   useEffect(() => {
@@ -97,6 +100,23 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
 
   const npmRows = result?.items.filter((i) => i.manager === "npm") ?? [];
   const yarnCommand = yarnPackage ? `yarn global remove ${yarnPackage.name} --ignore-scripts` : null;
+  const changeYarn = async (action: Parameters<typeof api.manageYarnClassic>[0], title: string, message: string) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const { ok } = await requestConfirmEx({ title, message, confirmLabel: title, danger: true });
+      if (!ok) return;
+      await api.manageYarnClassic(action);
+      toast.success(L.cliYarnActionDone);
+      await reload();
+    } catch (error) {
+      toast.error(L.cliYarnActionFailed, { detail: formatError(error) });
+      const status = await api.manageYarnClassic({ kind: "status" }).catch(() => "unavailable" as const);
+      setYarnState(status);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const removeSelected = async () => {
     const names = [...sel];
@@ -226,9 +246,24 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
           <p style={css.muted}>{L.cliYarnInstructions}</p>
           <p className="ell" title={rootOf(yarnPackage)}><code>{rootOf(yarnPackage)}</code></p>
           <p><code>{yarnCommand}</code></p>
-          <button type="button" style={css.btnGhost} onClick={() => {
+          {yarnState === "ready" && <button type="button" style={css.btn} disabled={busy}
+            onClick={() => void changeYarn({ kind: "remove", name: yarnPackage.name }, L.cliYarnBackupRemove, L.cliYarnBackupConfirm(yarnPackage.name))}>
+            {L.cliYarnBackupRemove}
+          </button>}
+          <button type="button" style={css.btnGhost} disabled={busy} onClick={() => {
             void reload().catch(error => toast.error(formatError(error)));
           }}>{L.cliRefreshPackages}</button>
+        </section>
+      )}
+
+      {(yarnState === "backup" || yarnState === "recovery") && (
+        <section aria-label={L.cliYarnBackup} style={{ marginTop: 12 }}>
+          <strong>{L.cliYarnBackup}</strong>
+          <p style={css.muted}>{yarnState === "recovery" ? L.cliYarnRecoveryHint : L.cliYarnBackupHint}</p>
+          <button type="button" style={css.btnGhost} disabled={busy}
+            onClick={() => void changeYarn({ kind: "restore" }, L.restore, L.cliYarnRestoreConfirm)}>{L.restore}</button>
+          {yarnState === "backup" && <button type="button" style={css.btnGhost} disabled={busy}
+            onClick={() => void changeYarn({ kind: "discard" }, L.cliYarnDiscard, L.cliYarnDiscardConfirm)}>{L.cliYarnDiscard}</button>}
         </section>
       )}
 
