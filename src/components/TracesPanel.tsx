@@ -6,9 +6,26 @@ import { cssStyles as css } from "../styles";
 import { formatError } from "../lib/format";
 import { toast } from "../lib/toast";
 import { LocalItemIcon } from "./AppIcon";
-import type { PortableScanResult, ScanCompleteness, TraceScanResult } from "../types";
+import { useRequestSeq } from "../hooks/useRequestSeq";
 import { loadPortableCatalog, portableCatalogKey, savePortableCatalog } from "../lib/portableCatalog";
 import { ScanCompletenessNotice } from "./ScanCompletenessNotice";
+
+function useTraceSource<T>(read: () => Promise<T>) {
+  const [state, setState] = useState<{ result: T | null; loading: boolean; error?: string }>({ result: null, loading: true });
+  const { next, isCurrent, invalidate } = useRequestSeq();
+  const refresh = useCallback(async () => {
+    const request = next();
+    setState({ result: null, loading: true });
+    try {
+      const result = await read();
+      if (isCurrent(request)) setState({ result, loading: false });
+    } catch (error) {
+      if (isCurrent(request)) setState({ result: null, loading: false, error: formatError(error) });
+    }
+  }, [read, next, isCurrent]);
+  useEffect(() => { void refresh(); return invalidate; }, [refresh, invalidate]);
+  return { ...state, refresh };
+}
 
 /**
  * Read-only system-trace and portable-candidate report. Both scans are
@@ -18,47 +35,16 @@ import { ScanCompletenessNotice } from "./ScanCompletenessNotice";
  */
 export function TracesPanel({ onClose }: { onClose: () => void }) {
   const L = t();
-  const [traces, setTraces] = useState<TraceScanResult | null>(null);
-  const [portable, setPortable] = useState<PortableScanResult | null>(null);
+  const consent = useTraceSource(api.consentOrphans);
+  const candidates = useTraceSource(api.portableCandidates);
+  const associations = useTraceSource(api.shellAssocOrphans);
+  const { result: traces } = consent;
+  const { result: portable } = candidates;
+  const { result: shellAssoc } = associations;
+  const completeness = traces?.completeness ?? { status: "unknown" as const, roots_scanned: 0, failed_roots: ["legacy_payload"] };
   const [catalog, setCatalog] = useState(loadPortableCatalog);
-  const [shellAssoc, setShellAssoc] = useState<import("../types").ShellAssocScanResult | null>(null);
-  const [shellFailed, setShellFailed] = useState(false);
-  const [completeness, setCompleteness] = useState<ScanCompleteness>({
-    status: "unknown",
-    roots_scanned: 0,
-    failed_roots: ["not_scanned"],
-  });
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  const scan = useCallback(async () => {
-    setBusy(true);
-    setLoadError(null);
-    try {
-      const [tr, pb, shell] = await Promise.all([
-        api.consentOrphans(),
-        api.portableCandidates(),
-        // A failed shell-assoc scan is surfaced as a note, never folded into
-        // the result list: hiding it would read as "nothing found".
-        api.shellAssocOrphans().catch(() => null),
-      ]);
-      setTraces(tr);
-      setPortable(pb);
-      setShellAssoc(shell);
-      setShellFailed(shell === null);
-      setCompleteness(
-        tr.completeness ?? { status: "unknown", roots_scanned: 0, failed_roots: ["legacy_payload"] },
-      );
-    } catch (e) {
-      setLoadError(formatError(e));
-    } finally {
-      setBusy(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void scan();
-  }, [scan]);
+  const busy = consent.loading || candidates.loading || associations.loading;
+  const scan = () => Promise.all([consent.refresh(), candidates.refresh(), associations.refresh()]);
 
   const copyPath = (path: string) => {
     if (!navigator.clipboard) return;
@@ -77,7 +63,6 @@ export function TracesPanel({ onClose }: { onClose: () => void }) {
   };
   const registered = new Set(catalog.map(entry => portableCatalogKey(entry.exe_path)));
 
-  const loading = traces === null || portable === null;
   return (
     <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }} aria-label={L.tracesTitle}>
       <div className="remova-tool-heading">
@@ -92,13 +77,18 @@ export function TracesPanel({ onClose }: { onClose: () => void }) {
 
       <p className="remova-tool-note">{L.tracesIntro}</p>
 
-      {loadError && (
-        <div role="alert" style={{ color: "var(--danger-text)", marginBottom: 8 }}>
-          {loadError}
+      {[
+        { source: consent, label: L.tracesConsent },
+        { source: candidates, label: L.tracesPortable },
+        { source: associations, label: L.shellAssocFailed },
+      ].map(({ source, label }) => source.error !== undefined && (
+        <div key={label} role="alert" style={{ color: "var(--danger-text)", marginBottom: 8 }}>
+          <span>{label}</span>{" "}{source.error}{" "}
+          <button type="button" style={css.btnGhost} aria-label={`${L.manageReload} · ${label}`} onClick={() => void source.refresh()}>{L.manageReload}</button>
         </div>
-      )}
-      {loading && !loadError && <p style={css.muted}>{L.loadingGeneric}</p>}
-      {!loading && <ScanCompletenessNotice completeness={completeness} />}
+      ))}
+      {busy && <p role="status" style={css.muted}>{L.loadingGeneric}</p>}
+      {traces && <ScanCompletenessNotice completeness={completeness} />}
 
       {traces && (
         <>
@@ -165,7 +155,7 @@ export function TracesPanel({ onClose }: { onClose: () => void }) {
           <div style={{ fontWeight: 600, marginTop: 12 }}>{L.tracesPortable}</div>
           <div style={{ ...css.muted, fontSize: 12, margin: "4px 0 6px" }}>{L.tracesPortableHint}</div>
           {portable.candidates.length === 0 ? (
-            <p style={css.muted}>{L.tracesPortableEmpty}</p>
+            <p style={css.muted}>{portable.incomplete ? L.scanEmptyNone : L.tracesPortableEmpty}</p>
           ) : (
             <div style={{ border: "1px solid var(--border)", borderRadius: 8, maxHeight: 180, overflow: "auto" }}>
               {portable.candidates.map((c) => (
@@ -215,7 +205,8 @@ export function TracesPanel({ onClose }: { onClose: () => void }) {
               ))}
             </div>
           )}
-          {portable.omitted > 0 && (
+          {portable.incomplete && <p role="status">{L.scanIncompleteNotice}</p>}
+          {!portable.incomplete && portable.omitted > 0 && (
             <div style={{ ...css.muted, fontSize: 12, marginTop: 4 }}>{L.scanOmitted(portable.omitted)}</div>
           )}
         </>
@@ -240,21 +231,6 @@ export function TracesPanel({ onClose }: { onClose: () => void }) {
         </details>
       )}
 
-      {shellFailed && (
-        <div
-          role="alert"
-          style={{
-            ...css.muted,
-            fontSize: 12,
-            marginTop: 10,
-            padding: "6px 8px",
-            borderLeft: "3px solid var(--warn)",
-            background: "var(--surface-2)",
-          }}
-        >
-          {L.shellAssocFailed}
-        </div>
-      )}
       {shellAssoc && (
         <ScanCompletenessNotice completeness={shellAssoc.completeness} />
       )}

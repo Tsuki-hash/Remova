@@ -37,6 +37,7 @@ export type ToolItem = {
   action: () => void;
   badge?: string;
   disabled?: boolean;
+  directAction?: boolean;
 };
 
 export function ToolCard({
@@ -60,7 +61,7 @@ export function ToolCard({
       title={quick ? undefined : item.desc}
       aria-label={item.title}
       aria-description={item.badge ? `${item.desc} · ${item.badge}` : item.desc}
-      aria-expanded={active}
+      aria-expanded={item.directAction ? undefined : active}
       aria-controls={active ? "remova-more-tool-panel" : undefined}
       onClick={item.action}
     >

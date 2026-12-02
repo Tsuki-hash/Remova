@@ -7,7 +7,7 @@ import { useMoreRestore } from "../hooks/useMoreRestore";
 import type { ComponentProps } from "react";
 import { api } from "../lib/api";
 import { RELEASES_URL } from "../lib/updateCheck";
-import { t } from "../i18n";
+import { setLang, t } from "../i18n";
 import { requestBackupSession } from "../lib/backupSessionNavigation";
 
 vi.mock("../lib/api", () => ({
@@ -20,14 +20,15 @@ vi.mock("../lib/api", () => ({
     restoreSessionByName: vi.fn() },
 }));
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); setLang("zh"); });
 
 function Toolbox(props: Omit<ComponentProps<typeof MorePage>, "restore">) {
   const restore = useMoreRestore(props.onError);
   return <MorePage {...props} restore={restore} />;
 }
 
-it("opens the Releases page alongside the update check", async () => {
+it.each(["zh", "en"] as const)("opens the Releases page alongside the update check in %s", async lang => {
+  setLang(lang);
   render(
     <Toolbox
       settingsOnly
@@ -49,7 +50,9 @@ it("opens the Releases page alongside the update check", async () => {
   );
   fireEvent.click(await screen.findByRole("button", { name: t().openReleases }));
   await waitFor(() => expect(api.openPath).toHaveBeenCalledWith(RELEASES_URL));
-  expect(screen.getByRole("button", { name: t().versionCheck })).toBeTruthy();
+  expect(screen.getByRole("button", { name: t().versionCheck }).hasAttribute("aria-expanded")).toBe(false);
+  expect(screen.getByRole("button", { name: t().openReleases }).hasAttribute("aria-expanded")).toBe(false);
+  expect(screen.getByRole("button", { name: t().aiSettings }).getAttribute("aria-expanded")).toBe("false");
 });
 
 it("opens the requested backup from the toolbox", async () => {

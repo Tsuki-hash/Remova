@@ -1,3 +1,4 @@
+import { historyDate } from "../lib/format";
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { currentLang, t } from "../i18n";
@@ -39,7 +40,7 @@ export function TaskHome({ onSoftware, onSpace, onRadar, onOrphans, onHistory, o
     ["disk", L.homeLargeFolders, L.homeLargeFoldersHint, onRadar],
     ["orphan", L.homeLooseEnds, L.homeLooseEndsHint, onOrphans],
   ];
-  const time = history ? new Date(history.created_at) : null;
+  const time = historyDate(history?.created_at);
   return (
     <div className="remova-task-home">
       <section aria-labelledby="task-home-heading">
@@ -60,7 +61,7 @@ export function TaskHome({ onSoftware, onSpace, onRadar, onOrphans, onHistory, o
           <h2 id="task-home-record">{L.homeRecentCleanup}</h2>
           {history && (
             <>
-              <p><strong>{history.app_name}</strong>{" "}{time && !Number.isNaN(time.getTime()) && (
+              <p><strong>{history.app_name}</strong>{" "}{time && (
                 <time dateTime={time.toISOString()}>{time.toLocaleString(currentLang() === "zh" ? "zh-CN" : "en")}</time>
               )}</p>
               <p>{L.homeCleanupCounts(history.deleted, history.failed, history.skipped)}

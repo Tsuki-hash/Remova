@@ -224,3 +224,10 @@ export function escapeHtml(s: string): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
 }
+
+export function historyDate(raw?: string): Date | null {
+  if (!raw?.trim()) return null;
+  const value = raw.trim();
+  const date = /^\d+$/.test(value) ? new Date(Number(value) * 1000) : new Date(value);
+  return Number.isFinite(date.getTime()) ? date : null;
+}

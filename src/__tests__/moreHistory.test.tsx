@@ -26,6 +26,30 @@ const { toast } = await import("../lib/toast");
 afterEach(() => { cleanup(); setLang("zh"); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("useMoreHistory", () => {
+  it("serializes confirmed history writes and releases the controls after refreshing", async () => {
+    const { result } = renderHook(() => useMoreHistory(vi.fn()));
+    vi.mocked(requestConfirm).mockResolvedValue(true);
+    const remove = vi.mocked(api.deleteHistory).mockClear();
+    vi.mocked(api.history).mockResolvedValue([]);
+    let finish!: (count: number) => void;
+    remove.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    let first!: Promise<void>;
+    await act(async () => { first = result.current.deleteHistory("A"); });
+    expect(result.current.historyMutating).toBe(true);
+    await act(async () => {
+      await result.current.deleteHistory("B");
+      await result.current.clearHistory();
+      await result.current.exportCsv();
+    });
+    expect(remove.mock.calls).toEqual([[["A"]]]);
+    expect(result.current.historyMutating).toBe(true);
+    await act(async () => { finish(1); await first; });
+    expect(result.current.historyMutating).toBe(false);
+    remove.mockResolvedValueOnce(1);
+    await act(async () => { await result.current.deleteHistory("B"); });
+    expect(remove).toHaveBeenLastCalledWith(["B"]);
+  });
+
   it.each(["zh", "en"] as const)("retains readable history and makes partial or all-corrupt results explicit in %s", async language => {
     setLang(language);
     const row = { id: "fixture", app_name: "Readable", deleted: 1, failed: 0, skipped: 0,

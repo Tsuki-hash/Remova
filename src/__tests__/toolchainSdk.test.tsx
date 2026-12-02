@@ -2,16 +2,17 @@
 // The backend runs SDK probes; without a consumer the result never reached the
 // user and structural typing hid the missing field.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ToolchainPanel } from "../components/ToolchainPanel";
 import { setLang, t } from "../i18n";
 
 const auditToolchains = vi.fn();
+const findProjectConsumers = vi.fn();
 vi.mock("../lib/api", () => ({
   api: {
     appIconData: vi.fn(async () => null),
     auditToolchains: (...a: unknown[]) => auditToolchains(...a),
-    toolchainConsumers: vi.fn(async () => ({ hits: [], omitted: 0, completeness: { status: "complete", roots_scanned: 0, failed_roots: [] } })),
+    findProjectConsumers: (...args: unknown[]) => findProjectConsumers(...args),
   },
 }));
 afterEach(cleanup);
@@ -51,4 +52,28 @@ it("an older payload without sdks renders no SDK block", async () => {
   render(<ToolchainPanel onClose={vi.fn()} />);
   await screen.findByText(t().toolchainNoInstances);
   expect(screen.queryByText(t().toolchainSdks)).toBeNull();
+});
+
+it.each(["zh", "en"] as const)("discards late search results when the project roots change in %s", async lang => {
+  setLang(lang);
+  const l = t();
+  auditToolchains.mockResolvedValue({ instances: [], vswhere_available: true });
+  let finish!: (value: unknown) => void;
+  findProjectConsumers.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+    .mockRejectedValueOnce(new Error("unavailable")).mockResolvedValueOnce({ hits: [], omitted: 0 });
+  render(<ToolchainPanel onClose={vi.fn()} />);
+  await screen.findByText(l.toolchainNoInstances);
+  screen.getByText(l.toolchainConsumers).closest("details")!.open = true;
+  const input = screen.getByRole("textbox", { name: l.toolchainConsumersRoots });
+  const search = () => fireEvent.click(screen.getByRole("button", { name: l.toolchainSearchConsumers }));
+  fireEvent.change(input, { target: { value: "D:/A" } }); search();
+  fireEvent.change(input, { target: { value: "D:/B" } });
+  await act(async () => finish({ hits: [{ path: "D:/A/demo.sln" }], omitted: 0 }));
+  expect(screen.queryByText("D:/A/demo.sln")).toBeNull();
+  search();
+  await waitFor(() => expect(findProjectConsumers).toHaveBeenCalledWith(["D:/B"]));
+  await screen.findByRole("button", { name: l.toolchainSearchConsumers });
+  expect(screen.queryByText("D:/A/demo.sln")).toBeNull();
+  search();
+  expect(await screen.findByText(l.toolchainConsumerFound(0))).toBeTruthy();
 });

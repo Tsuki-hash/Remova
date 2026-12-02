@@ -1,3 +1,4 @@
+import { historyDate } from "../lib/format";
 import { BackButton } from "./ui/BackButton";
 import { t } from "../i18n";
 import { VirtualList } from "./ui/VirtualList";
@@ -17,10 +18,8 @@ export type HistoryRow = {
 };
 
 function formatWhen(raw?: string): string {
-  if (!raw) return "";
-  const n = Number(raw);
-  const d = Number.isFinite(n) && n > 1e8 ? new Date(n * 1000) : new Date(raw);
-  if (Number.isNaN(d.getTime())) return "";
+  const d = historyDate(raw);
+  if (!d) return "";
   const pad = (x: number) => String(x).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
@@ -176,6 +175,7 @@ export function HistoryPanel({
               </div>
               <button
                 style={{ ...css.btnGhost, height: 26, padding: "0 8px", color: "var(--danger-text)" }}
+                disabled={mutating}
                 onClick={() => onDelete(u.h.id)}
               >
                 {L.deleteHistory}

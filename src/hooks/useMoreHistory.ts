@@ -19,6 +19,7 @@ export function useMoreHistory(onError: (msg: string) => void) {
   const [historyLoadError, setHistoryLoadError] = useState<string | null>(null);
   /** True while a delete/clear is in flight; the list controls stay disabled. */
   const [historyMutating, setHistoryMutating] = useState(false);
+  const writing = useRef(false);
   const loadSequence = useRef(0);
   useEffect(() => () => { ++loadSequence.current; }, []);
 
@@ -46,6 +47,7 @@ export function useMoreHistory(onError: (msg: string) => void) {
 
   const deleteHistory = useCallback(
     async (id: string) => {
+      if (writing.current) return;
       const L = t();
       const row = history.find((h) => h.id === id);
       const label = row?.app_name ?? id;
@@ -55,7 +57,8 @@ export function useMoreHistory(onError: (msg: string) => void) {
         confirmLabel: L.deleteHistory,
         danger: true,
       });
-      if (!ok) return;
+      if (!ok || writing.current) return;
+      writing.current = true;
       // A mutation invalidates every in-flight read before it starts, and its
       // own refresh only publishes if no newer mutation has begun. Without
       // this, a slow delete refresh could overwrite a later "clear all".
@@ -72,6 +75,7 @@ export function useMoreHistory(onError: (msg: string) => void) {
       } catch (e) {
         if (sequence === loadSequence.current) onError(formatError(e));
       } finally {
+        writing.current = false;
         setHistoryMutating(false);
       }
     },
@@ -79,6 +83,7 @@ export function useMoreHistory(onError: (msg: string) => void) {
   );
 
   const clearHistory = useCallback(async () => {
+    if (writing.current) return;
     const L = t();
     const ok = await requestConfirm({
       title: L.clearHistory,
@@ -86,7 +91,8 @@ export function useMoreHistory(onError: (msg: string) => void) {
       confirmLabel: L.clearHistory,
       danger: true,
     });
-    if (!ok) return;
+    if (!ok || writing.current) return;
+    writing.current = true;
     // Same generation rule as delete: the newest mutation owns the list.
     const sequence = ++loadSequence.current;
     setHistoryMutating(true);
@@ -99,11 +105,13 @@ export function useMoreHistory(onError: (msg: string) => void) {
     } catch (e) {
       if (sequence === loadSequence.current) onError(formatError(e));
     } finally {
+      writing.current = false;
       setHistoryMutating(false);
     }
   }, [onError]);
 
   const exportCsv = useCallback(async () => {
+    if (writing.current) return;
     const L = t();
     try {
       const csv = await api.exportHistoryCsv();

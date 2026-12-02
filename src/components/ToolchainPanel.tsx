@@ -1,3 +1,4 @@
+import { useRequestSeq } from "../hooks/useRequestSeq";
 import { BackButton } from "./ui/BackButton";
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
@@ -48,19 +49,25 @@ export function ToolchainPanel({ onClose }: { onClose: () => void }) {
     // Mount-only: the load starts once; the reload button re-runs it.
   }, []);
 
+  const { next, isCurrent, invalidate } = useRequestSeq();
+  useEffect(() => invalidate, [invalidate]);
+
   const searchConsumers = async () => {
     const roots = rootsText
       .split("\n")
       .map((r) => r.trim())
       .filter(Boolean);
     if (!roots.length || consumerBusy) return;
+    const request = next();
+    setConsumers(null);
     setConsumerBusy(true);
     try {
-      setConsumers(await api.findProjectConsumers(roots));
+      const found = await api.findProjectConsumers(roots);
+      if (isCurrent(request)) setConsumers(found);
     } catch (e) {
-      toast.error(formatError(e));
+      if (isCurrent(request)) toast.error(formatError(e));
     } finally {
-      setConsumerBusy(false);
+      if (isCurrent(request)) setConsumerBusy(false);
     }
   };
 
@@ -136,7 +143,12 @@ export function ToolchainPanel({ onClose }: { onClose: () => void }) {
           style={{ ...css.input, width: "100%", minHeight: 56, fontFamily: "var(--mono)", fontSize: 11.5 }}
           placeholder={"D:\\projects\nC:\\code"}
           value={rootsText}
-          onChange={(e) => setRootsText(e.target.value)}
+          onChange={(e) => {
+            invalidate();
+            setConsumerBusy(false);
+            setConsumers(null);
+            setRootsText(e.target.value);
+          }}
           aria-label={L.toolchainConsumersRoots}
         />
         <button

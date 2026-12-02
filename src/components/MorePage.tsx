@@ -226,6 +226,7 @@ export function MorePage({
       ? [
           {
             id: "report" as const,
+            directAction: true,
             title: L.exportReport,
             desc: L.exportReportHint,
             icon: "report" as const,
@@ -365,6 +366,7 @@ export function MorePage({
   const help: ToolItem[] = [
     {
       id: "releases",
+      directAction: true,
       title: L.versionCheck,
       desc: L.versionCheckHint,
       icon: "update",
@@ -372,6 +374,7 @@ export function MorePage({
     },
     {
       id: "open-releases",
+      directAction: true,
       title: L.openReleases,
       desc: L.openReleasesHint,
       icon: "installers",
@@ -386,6 +389,7 @@ export function MorePage({
     },
     {
       id: "onboarding",
+      directAction: true,
       title: L.onboardingReopen,
       desc: L.onboardingReopenHint,
       icon: "report",
@@ -393,6 +397,7 @@ export function MorePage({
     },
     {
       id: "feedback",
+      directAction: true,
       title: L.openFeedback,
       desc: L.openFeedbackHint,
       icon: "report",

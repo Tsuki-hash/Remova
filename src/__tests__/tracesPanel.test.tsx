@@ -11,7 +11,7 @@ const native = vi.hoisted(() => ({
   appIconData: vi.fn(async () => null),
   consentOrphans: vi.fn(),
   portableCandidates: vi.fn(),
-  shellAssocOrphans: vi.fn(async () => ({ orphans: [], omitted: 0, completeness: { status: "complete", roots_scanned: 3, failed_roots: [] as string[] } })),
+  shellAssocOrphans: vi.fn(async () => ({ orphans: [] as {key: string; class: string; exe_path: string}[], omitted: 0, completeness: { status: "complete", roots_scanned: 3, failed_roots: [] as string[] } })),
   openPath: vi.fn(),
 }));
 
@@ -22,6 +22,7 @@ beforeEach(() => {
   localStorage.clear();
   native.consentOrphans.mockResolvedValue({ consent_orphans: [], omitted: 0, completeness: { status: "complete", roots_scanned: 1, failed_roots: [] } });
   native.portableCandidates.mockResolvedValue({ candidates: [], omitted: 0 });
+  native.shellAssocOrphans.mockResolvedValue({ orphans: [], omitted: 0, completeness: { status: "complete", roots_scanned: 3, failed_roots: [] } });
   native.openPath.mockResolvedValue(undefined);
 });
 afterEach(() => {
@@ -49,6 +50,31 @@ describe("TracesPanel", () => {
     await waitFor(() => expect(screen.queryByText(/fixture missing/)).toBeNull());
     view.unmount();
   });
+
+  for (const language of ["zh", "en"] as const) {
+    it.each(["consentOrphans", "portableCandidates", "shellAssocOrphans"] as const)(
+      `keeps other sources usable and retries only %s (${language})`, async source => {
+        setLang(language);
+        const l = t();
+        native.consentOrphans.mockResolvedValue({ consent_orphans: [{ key: "privacy", capability: "camera", exe_path: "privacy.exe" }], omitted: 0 });
+        native.portableCandidates.mockResolvedValue({ candidates: [{ exe_path: "portable.exe", rule_name: "fixture" }], omitted: 0 });
+        native.shellAssocOrphans.mockResolvedValue({ orphans: [{ key: "assoc", class: "test", exe_path: "assoc.exe" }], omitted: 0,
+          completeness: { status: "complete", roots_scanned: 1, failed_roots: [] } });
+        native[source].mockRejectedValueOnce(new Error("fixture error"));
+        render(<TracesPanel onClose={() => {}} />);
+        const alert = await screen.findByRole("alert");
+        for (const [name, file] of [["consentOrphans", "privacy.exe"], ["portableCandidates", "portable.exe"], ["shellAssocOrphans", "assoc.exe"]]) {
+          expect(!!screen.queryByText(file!)).toBe(name !== source);
+        }
+        if (source !== "consentOrphans") expect(screen.getByRole("button", { name: l.tracesConsentSettings })).toBeTruthy();
+        fireEvent.click(alert.querySelector("button")!);
+        await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+        for (const name of ["consentOrphans", "portableCandidates", "shellAssocOrphans"] as const) {
+          expect(native[name]).toHaveBeenCalledTimes(name === source ? 2 : 1);
+        }
+      },
+    );
+  }
 
   it("explains the read-only checkup and shows friendly empty states", async () => {
     render(<TracesPanel onClose={() => {}} />);

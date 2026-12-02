@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  historyDate,
   formatError,
   isAccessDeniedError,
   prettyAppName,
@@ -171,4 +172,12 @@ describe("update token contract", () => {
     expect(formatError("update:network")).not.toContain("network");
     expect(formatError("update:rate_limited")).not.toContain("rate_limited");
   });
+});
+
+it("reads both native epoch seconds and ISO history timestamps", () => {
+  const expected = "2026-12-01T00:00:00.000Z";
+  expect(historyDate("1796083200")?.toISOString()).toBe(expected);
+  expect(historyDate(expected)?.toISOString()).toBe(expected);
+  expect(historyDate("invalid")).toBeNull();
+  expect(historyDate()).toBeNull();
 });
