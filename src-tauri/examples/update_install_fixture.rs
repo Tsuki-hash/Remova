@@ -27,7 +27,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "updater".into(),
         serde_json::json!({
             "pubkey": public_key.trim(),
-            "endpoints": [format!("http://127.0.0.1:{port}/release.json")],
+            "endpoints": [format!("http://127.0.0.1:{port}/release-{expectation}.json")],
             "dangerousInsecureTransportProtocol": true,
             "requireSignedVersion": true,
             "windows": { "installMode": "passive" }

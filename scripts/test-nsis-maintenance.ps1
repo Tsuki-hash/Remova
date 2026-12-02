@@ -190,7 +190,11 @@ function Test-Updater([string]$Probe, [string]$Node, [string]$CurrentVersion, [s
     $web = @'
 const http = require("node:http");
 const fs = require("node:fs");
-const assets = new Map([["/release.json", "release.json"], ["/asset.exe", "asset.exe"], ["/modified.exe", "modified.exe"]]);
+const assets = new Map([["/asset.exe", "asset.exe"], ["/modified.exe", "modified.exe"]]);
+for (const outcome of ["equal", "reject", "mismatch", "install"]) {
+  const manifest = "release-" + outcome + ".json";
+  assets.set("/" + manifest, manifest);
+}
 const server = http.createServer((req, res) => {
   const file = assets.get(req.url);
   if (req.method !== "GET" || !file || !fs.existsSync(file)) return res.writeHead(404).end();
@@ -220,7 +224,7 @@ server.listen(0, "127.0.0.1", () => fs.writeFileSync("port", String(server.addre
         )) {
             @{ version = $case.Version; platforms = @{ 'windows-x86_64-nsis' = @{
                 url = "http://127.0.0.1:${port}/$($case.Asset)"; signature = $signature
-            } } } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $lab 'release.json') -Encoding utf8NoBOM
+            } } } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $lab ("release-{0}.json" -f $case.Outcome)) -Encoding utf8NoBOM
             & $Probe $port $publicKey $case.Outcome
             if ($LASTEXITCODE -ne 0) { throw "Updater probe failed: $($case.Outcome) (exit $LASTEXITCODE)." }
             if ($case.Outcome -ne 'install') { Assert-Installed $currentVersion }
