@@ -1,4 +1,4 @@
-use super::{copy_phase, MigrationCopyReport};
+use super::{copy_phase, MigrationCopyReport, MigrationPlan};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,6 +12,7 @@ const CLAIM_TIMEOUT: Duration = Duration::from_secs(60);
 
 struct Request {
     paths: Option<(String, String)>,
+    planning: bool,
     cancelled: Arc<AtomicBool>,
     reserved_at: Instant,
 }
@@ -25,7 +26,9 @@ struct Requests {
 impl Requests {
     fn expire_unclaimed(&mut self, now: Instant) {
         self.active.retain(|_, request| {
-            request.paths.is_none() || now.duration_since(request.reserved_at) < CLAIM_TIMEOUT
+            request.planning
+                || request.paths.is_none()
+                || now.duration_since(request.reserved_at) < CLAIM_TIMEOUT
         });
     }
 
@@ -40,6 +43,7 @@ impl Requests {
             id,
             Request {
                 paths: Some((source, target)),
+                planning: false,
                 cancelled: Arc::new(AtomicBool::new(false)),
                 reserved_at: now,
             },
@@ -63,13 +67,63 @@ pub(crate) fn begin(source: String, target: String) -> Result<u32, String> {
 pub(crate) fn cancel(id: u32) -> Result<(), String> {
     let mut requests = requests().lock().map_err(|_| COPY_BUSY)?;
     if let Some(request) = requests.active.get(&id) {
-        if request.paths.is_some() {
+        request.cancelled.store(true, Ordering::Release);
+        if request.paths.is_some() && !request.planning {
             requests.active.remove(&id);
-        } else {
-            request.cancelled.store(true, Ordering::Release);
         }
     }
     Ok(())
+}
+
+pub(crate) fn plan(id: u32, source: &str, target: &str) -> Result<MigrationPlan, String> {
+    plan_with(id, source, target, || super::plan(source, target))
+}
+
+fn plan_with(
+    id: u32,
+    source: &str,
+    target: &str,
+    scan: impl FnOnce() -> MigrationPlan,
+) -> Result<MigrationPlan, String> {
+    struct Planning(u32);
+    impl Drop for Planning {
+        fn drop(&mut self) {
+            if let Ok(mut requests) = requests().lock() {
+                if let Some(request) = requests.active.get_mut(&self.0) {
+                    if request.cancelled.load(Ordering::Acquire) {
+                        requests.active.remove(&self.0);
+                    } else {
+                        request.planning = false;
+                        request.reserved_at = Instant::now();
+                    }
+                }
+            }
+        }
+    }
+
+    let flag = {
+        let mut requests = requests().lock().map_err(|_| COPY_BUSY)?;
+        requests.expire_unclaimed(Instant::now());
+        let request = requests.active.get_mut(&id).ok_or(CANCELLED)?;
+        if request.planning
+            || !request
+                .paths
+                .as_ref()
+                .is_some_and(|(s, t)| s == source && t == target)
+        {
+            return Err(COPY_BUSY.into());
+        }
+        request.planning = true;
+        Arc::clone(&request.cancelled)
+    };
+    let _planning = Planning(id);
+    let _scope = CancellationScope(CURRENT.replace(Some(flag)));
+    let result = scan();
+    if cancelled() {
+        Err(CANCELLED.into())
+    } else {
+        Ok(result)
+    }
 }
 
 pub(crate) struct Operation {
@@ -84,6 +138,9 @@ impl Operation {
         let mut requests = requests().lock().map_err(|_| COPY_BUSY)?;
         requests.expire_unclaimed(Instant::now());
         let request = requests.active.get_mut(&id).ok_or(CANCELLED)?;
+        if request.planning {
+            return Err(COPY_BUSY.into());
+        }
         let (source, target) = request.paths.take().ok_or(COPY_BUSY)?;
         Ok(Self {
             id,
@@ -141,6 +198,44 @@ mod tests {
         cancel(id).unwrap();
         assert_eq!(Operation::claim(id).err().as_deref(), Some(CANCELLED));
         assert!(!cancelled());
+    }
+
+    #[test]
+    fn cancellation_of_an_active_plan_releases_the_reservation() {
+        let source = "source";
+        let target = "target";
+        let id = begin(source.into(), target.into()).unwrap();
+        let result = plan_with(id, source, target, || {
+            assert_eq!(Operation::claim(id).err().as_deref(), Some(COPY_BUSY));
+            cancel(id).unwrap();
+            assert!(cancelled());
+            super::super::plan(source, target)
+        });
+        assert_eq!(result.err().as_deref(), Some(CANCELLED));
+        assert_eq!(Operation::claim(id).err().as_deref(), Some(CANCELLED));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cancelling_after_admission_stops_the_capacity_walk() {
+        let fixture = crate::test_support::TempDir::new("migration_cancel_capacity");
+        let source = fixture.subdir("source");
+        let target = fixture.join("target");
+        std::fs::write(source.join("fixture.txt"), b"fixture").unwrap();
+        let from = source.to_str().unwrap();
+        let to = target.to_str().unwrap();
+        let id = begin(from.into(), to.into()).unwrap();
+        let result = plan_with(id, from, to, || {
+            let plan = super::super::plan_with_free(&source, &target, || {
+                cancel(id).unwrap();
+                Some(64)
+            });
+            assert_eq!(plan.rejections, [CANCELLED]);
+            plan
+        });
+        assert_eq!(result.err().as_deref(), Some(CANCELLED));
+        assert_eq!(Operation::claim(id).err().as_deref(), Some(CANCELLED));
+        assert!(!target.exists());
     }
 
     #[test]

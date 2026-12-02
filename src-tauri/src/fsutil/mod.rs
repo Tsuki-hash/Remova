@@ -305,6 +305,22 @@ pub(crate) fn scan_path_metadata(path: &Path) -> std::io::Result<std::fs::Metada
     )
 }
 
+/// Read a descendant without resolving any component through a reparse point.
+pub(crate) fn scan_relative_metadata(
+    root: &DirPin,
+    relative: &Path,
+) -> std::io::Result<std::fs::Metadata> {
+    let mut pins = Vec::new();
+    for component in relative.components() {
+        let std::path::Component::Normal(name) = component else {
+            return Err(std::io::Error::other("invalid scan component"));
+        };
+        let parent = pins.last().unwrap_or(root);
+        pins.push(open_relative(parent, name, 0x81, false)?);
+    }
+    pin_metadata(pins.last().unwrap_or(root))
+}
+
 pub fn local_scan_is_dir(path: &Path) -> bool {
     scan_path_metadata(path).is_ok_and(|md| md.is_dir())
 }

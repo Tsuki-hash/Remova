@@ -282,7 +282,7 @@ export const dict = {
     migrateRollbackDone: "已回滚：junction 移除，源目录恢复原名",
     migrateRollbackFailed: "回滚失败",
     migrateCancelled: "迁移已取消",
-    migrateCancelCopy: "取消复制",
+    migrateCancelCopy: "取消迁移",
     migrateCopyBusy: "有太多迁移复制请求正在处理。请等一项复制结束后再试。",
     migrateStateInconsistent:
       "迁移状态不一致：源目录、备份与目标的组合不属于任何已知阶段，请人工检查后再操作。",
@@ -319,6 +319,9 @@ export const dict = {
     migrateRejAncestorReparse: "路径位于联接点（junction）之下，实际操作位置会偏离输入路径，拒绝",
     migrateRejTargetProtected: "目标路径位于受保护目录内，拒绝",
     migrateRejSpaceUnknown: "无法读取目标盘剩余空间，拒绝（不盲猜容量）",
+    migrateRejPublicationUnsupported: "此 Windows 版本或目标卷不支持安全写入迁移副本。请选择支持的本地目标。",
+    migrateRejDirectoryStreams: "源目录含有额外数据流。请使用可保留目录数据流的方式迁移。",
+    migrateRejEfs: "源目录含有 Windows EFS 加密内容。请使用可保留加密状态的方式迁移。",
     migratePlanEstimate: "源体积为估算下限（目录项超过单次统计上限）；复制前不会切换任何文件",
     migrateNote: "复制期间可取消，源目录会保留。切换和删除旧副本时会分别请你确认。",
     tracesTitle: "系统痕迹与便携应用",

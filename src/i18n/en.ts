@@ -294,7 +294,7 @@ export const dict: EnDict = {
     migrateRollbackDone: "Rolled back: junction removed, source restored",
     migrateRollbackFailed: "Rollback failed",
     migrateCancelled: "Migration cancelled",
-    migrateCancelCopy: "Cancel copy",
+    migrateCancelCopy: "Cancel migration",
     migrateCopyBusy: "Too many migration copy requests are active. Try again when a copy ends.",
     migrateStateInconsistent:
       "Inconsistent migration state: the source, backup and target do not match any known phase. Inspect them manually before acting.",
@@ -331,6 +331,9 @@ export const dict: EnDict = {
     migrateRejAncestorReparse: "The path sits below a junction; the real location would differ from the typed path — refused",
     migrateRejTargetProtected: "The target path is inside a protected tree; refused",
     migrateRejSpaceUnknown: "Could not read the target drive's free space; refused (no blind capacity guess)",
+    migrateRejPublicationUnsupported: "This Windows version or destination volume cannot safely commit migration copies. Choose a supported local destination.",
+    migrateRejDirectoryStreams: "A source directory has additional data streams. Use a migration method that preserves directory streams.",
+    migrateRejEfs: "The source contains Windows EFS-encrypted data. Use a migration method that preserves encryption.",
     migratePlanEstimate: "The source size is a lower-bound estimate (the tree exceeds one walk's cap); nothing is switched before the copy verifies",
     migrateNote: "You can cancel copying and keep the original folder. Switching to the new folder and removing the old copy each require confirmation.",
     tracesTitle: "System traces & portable apps",

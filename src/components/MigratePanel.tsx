@@ -33,6 +33,9 @@ const REJECTION_TEXT: Record<string, string> = {
   target_protected_tree: "migrateRejTargetProtected",
   target_not_enough_space: "migrateRejNoSpace",
   target_space_unknown: "migrateRejSpaceUnknown",
+  target_publication_unsupported: "migrateRejPublicationUnsupported",
+  source_directory_streams_unsupported: "migrateRejDirectoryStreams",
+  source_efs_unsupported: "migrateRejEfs",
 };
 
 const CLEANUP_PENDING_PREFIX = "migrate:cleanup_pending:";
@@ -155,20 +158,22 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "" }
   // The four phase actions are plain async functions; the call sites below are
   // their single withBusy wrapper.
   const startMigration = async () => {
-    let plan: import("../types").MigrationPlan;
-    try {
-      plan = await api.migratePlan(source, target);
-    } catch (e) {
-      toast.error(backendErrorText(formatError(e)));
-      return;
-    }
-    setPlan(plan);
-    if (!plan.ok) return;
+    setPlan(null);
     if (activeMigration) setActiveMigration({ ...activeMigration, copying: true });
     let copyId: number | null = null;
     try {
       copyId = await api.beginMigrateCopy(source, target);
       if (activeMigration) setActiveMigration({ ...activeMigration, copyId });
+      const plan = await api.migratePlan(source, target, copyId);
+      if (activeMigration?.cancelRequested) {
+        toast.info(L.migrateCancelled);
+        return;
+      }
+      setPlan(plan);
+      if (!plan.ok) {
+        void api.cancelMigrateCopy(copyId).catch(() => {});
+        return;
+      }
       const r = await api.migrateCopy(copyId);
       toast.success(
         L.migrateCopyDone(r.files, formatSize(r.source_kb)),

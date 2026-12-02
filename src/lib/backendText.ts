@@ -103,6 +103,9 @@ export function backendText(raw: string, context: "cleanup" | "scan" | "idle" = 
   if (raw === "migrate:copy_required") return L.migrateCopyRequired;
   if (raw === "target_not_enough_space") return L.migrateRejNoSpace;
   if (raw === "target_space_unknown") return L.migrateRejSpaceUnknown;
+  if (raw === "target_publication_unsupported") return L.migrateRejPublicationUnsupported;
+  if (raw === "source_directory_streams_unsupported") return L.migrateRejDirectoryStreams;
+  if (raw === "source_efs_unsupported") return L.migrateRejEfs;
   if (raw.startsWith("migrate:copy_conflict: ")) return L.migrateCopyConflict(raw.slice("migrate:copy_conflict: ".length));
   if (raw.startsWith("migrate:rollback_conflict: ")) return L.migrateRollbackConflict(raw.slice("migrate:rollback_conflict: ".length));
   if (raw === "migrate:recovery_refused") return L.migrateRecoveryRefused;

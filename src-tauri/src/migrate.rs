@@ -149,6 +149,10 @@ fn lower(p: &Path) -> String {
         .to_string()
 }
 
+fn migration_path_key(path: &Path) -> String {
+    lower(&path.components().collect::<PathBuf>()).replace('/', "\\")
+}
+
 fn junction_target(source: &Path, target: &Path) -> std::io::Result<(PathBuf, (u32, u64))> {
     #[cfg(windows)]
     {
@@ -354,8 +358,12 @@ fn check_admission(
     if !rej.is_empty() {
         return rej;
     }
-    let src_l = lower(source);
-    let tgt_l = lower(target);
+    #[cfg(windows)]
+    if !crate::restore::publish::automatic_file_restore_supported() {
+        return vec!["target_publication_unsupported".into()];
+    }
+    let src_l = migration_path_key(source);
+    let tgt_l = migration_path_key(target);
     let program_data = program_data_root();
     let protected = vec![
         roots.windows.clone(),
@@ -422,7 +430,9 @@ fn check_admission(
                 if meta_is_reparse(&md) {
                     rej.push("target_is_reparse".into());
                 } else if !allow_populated_target
-                    && std::fs::read_dir(target).map(|d| d.count()).unwrap_or(1) > 0
+                    && std::fs::read_dir(target)
+                        .map(|mut entries| entries.next().is_some())
+                        .unwrap_or(true)
                 {
                     rej.push("target_not_empty".into());
                 }
@@ -447,14 +457,6 @@ fn check_admission(
     if rej.is_empty() {
         if let Err(reason) = count_source_files(source) {
             rej.push(reason.into());
-        }
-    }
-    if rej.is_empty() {
-        match tree_has_hardlinks(source) {
-            Some(true) => rej.push("source_hardlinks".into()),
-            // A tree we could not fully scan is not a tree to migrate.
-            None => rej.push("source_unreadable".into()),
-            Some(false) => {}
         }
     }
     rej
@@ -526,7 +528,15 @@ fn check_destructive(source: &Path, target: &Path, backup: &Path) -> Vec<String>
 
 /// Bounded file count of the source tree (reparse children not followed).
 fn count_source_files(root: &Path) -> Result<u64, &'static str> {
-    walk_source(root, |_, _| Ok(()))
+    walk_source(root, |path, directory| {
+        #[cfg(windows)]
+        if !directory && crate::fsutil::has_multiple_links(path) {
+            return Err("source_hardlinks");
+        }
+        #[cfg(not(windows))]
+        let _ = (path, directory);
+        Ok(())
+    })
 }
 
 fn walk_source(
@@ -536,8 +546,14 @@ fn walk_source(
     let mut stack = vec![(root.to_path_buf(), 0)];
     let mut count: u64 = 0;
     while let Some((dir, depth)) = stack.pop() {
+        if copy_cancelled() {
+            return Err(CANCELLED);
+        }
         let read = std::fs::read_dir(&dir).map_err(|_| "source_unreadable")?;
         for e in read {
+            if copy_cancelled() {
+                return Err(CANCELLED);
+            }
             // A dropped entry would understate the count.
             let e = e.map_err(|_| "source_unreadable")?;
             let child_depth = depth + 1;
@@ -562,11 +578,42 @@ fn walk_source(
     Ok(count)
 }
 
+#[cfg(windows)]
+fn source_encrypted(metadata: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_ENCRYPTED;
+    metadata.file_attributes() & FILE_ATTRIBUTE_ENCRYPTED.0 != 0
+}
+
+#[cfg(windows)]
+fn check_source_directory(path: &Path) -> Result<(), &'static str> {
+    let pins = crate::fsutil::pin_local_scan_path(path).map_err(|_| "source_unreadable")?;
+    let directory = pins.last().ok_or("source_unreadable")?;
+    let metadata = crate::fsutil::pin_metadata(directory).map_err(|_| "source_unreadable")?;
+    if source_encrypted(&metadata) {
+        return Err("source_efs_unsupported");
+    }
+    directory.check_data_streams().map_err(|error| {
+        if error.kind() == std::io::ErrorKind::InvalidData {
+            "source_directory_streams_unsupported"
+        } else {
+            "source_unreadable"
+        }
+    })
+}
+
 fn copy_space(source: &Path, target: &Path, resume: bool) -> Result<(u64, u64, u64), &'static str> {
+    #[cfg(windows)]
+    check_source_directory(source)?;
     #[cfg(windows)]
     let unit = crate::fsutil::local_allocation_unit(target).ok_or("target_space_unknown")?;
     #[cfg(not(windows))]
     let unit = 1024u64;
+    let target_pins = if resume {
+        crate::fsutil::pin_local_scan_path(target).map_err(|_| "target_space_unknown")?
+    } else {
+        Vec::new()
+    };
     let mut logical = 0u64;
     let mut required = 0u64;
     let count = walk_source(source, |path, directory| {
@@ -574,20 +621,26 @@ fn copy_space(source: &Path, target: &Path, resume: bool) -> Result<(u64, u64, u
             return Err(CANCELLED);
         }
         let relative = path.strip_prefix(source).map_err(|_| "source_unreadable")?;
-        let missing = !resume
-            || match std::fs::symlink_metadata(target.join(relative)) {
+        let missing = match target_pins.last() {
+            Some(root) => match crate::fsutil::scan_relative_metadata(root, relative) {
                 Ok(_) => false, // The existing target is verified independently before any writes.
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
                 Err(_) => return Err("target_space_unknown"),
-            };
+            },
+            None => true,
+        };
         let (size, allocation) = if directory {
+            #[cfg(windows)]
+            check_source_directory(path)?;
             (0, unit)
         } else {
-            let _pins =
-                crate::fsutil::pin_local_scan_path(path).map_err(|_| "source_unreadable")?;
             #[cfg(windows)]
             {
-                let file = streams::open(path).map_err(|_| "source_unreadable")?;
+                let file = crate::fsutil::open_local_regular_file(path)
+                    .map_err(|_| "source_unreadable")?;
+                if source_encrypted(&file.metadata().map_err(|_| "source_unreadable")?) {
+                    return Err("source_efs_unsupported");
+                }
                 streams::sizes(&file, unit).map_err(|_| "source_unreadable")?
             }
             #[cfg(not(windows))]
@@ -615,41 +668,6 @@ fn check_copy_space(required_kb: u64, free_kb: Option<i64>) -> Result<(), &'stat
         Err("target_not_enough_space")
     } else {
         Ok(())
-    }
-}
-
-/// True when any regular file in the tree reports more than one link.
-fn tree_has_hardlinks(root: &Path) -> Option<bool> {
-    #[cfg(windows)]
-    {
-        let mut stack = vec![root.to_path_buf()];
-        let mut seen = 0u64;
-        while let Some(dir) = stack.pop() {
-            let read = std::fs::read_dir(&dir).ok()?;
-            for e in read {
-                // A dropped entry would skip its hardlink check.
-                let e = e.ok()?;
-                seen += 1;
-                if seen > PLAN_FILE_CAP {
-                    return Some(false);
-                }
-                let p = e.path();
-                if is_reparse(&p) {
-                    continue;
-                }
-                if e.file_type().ok()?.is_dir() {
-                    stack.push(p);
-                } else if crate::fsutil::has_multiple_links(&p) {
-                    return Some(true);
-                }
-            }
-        }
-        Some(false)
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = root;
-        Some(false)
     }
 }
 
@@ -775,14 +793,14 @@ fn copy_new_file_cancellable(
     cancelled: &impl Fn(i64) -> bool,
 ) -> Result<(), String> {
     use crate::restore::publish;
-    use std::os::windows::fs::MetadataExt;
-    use windows::Win32::Storage::FileSystem::{
-        FILE_ATTRIBUTE_ENCRYPTED, FILE_WRITE_ATTRIBUTES, FILE_WRITE_EA, READ_CONTROL,
-    };
+    use windows::Win32::Storage::FileSystem::{FILE_WRITE_ATTRIBUTES, FILE_WRITE_EA, READ_CONTROL};
 
     let result = (|| -> std::io::Result<()> {
         let _source_pins = crate::fsutil::pin_local_scan_path(source)?;
         let source = streams::open(source)?;
+        if source_encrypted(&source.metadata()?) {
+            return Err(std::io::Error::other("source_efs_unsupported"));
+        }
         let temporary = crate::fsutil::atomic_tmp_path(destination);
         let file = publish::create_temporary_file(
             parent,
@@ -794,22 +812,26 @@ fn copy_new_file_cancellable(
         if !security::objects_equal(&source, &file)? {
             return Err(std::io::Error::other("migrate:file_permissions_differ"));
         }
-        let encrypted = |object: &std::fs::File| {
-            object
-                .metadata()
-                .map(|info| info.file_attributes() & FILE_ATTRIBUTE_ENCRYPTED.0)
-        };
-        if encrypted(&source)? != encrypted(&file)? {
+        if source_encrypted(&file.metadata()?) {
             return Err(std::io::Error::other("migrate:file_encryption_differs"));
         }
+        publish::check_temporary_publication(&file).map_err(migration_publication_error)?;
         streams::copy(source, &file, cancelled)?;
         if copy_cancelled() {
             return Err(std::io::Error::other(CANCELLED));
         }
         publish::commit_file(&file, destination.file_name().unwrap())?;
-        publish::keep_published_entry(&file)
+        publish::keep_published_entry(&file).map_err(migration_publication_error)
     })();
     result.map_err(|error| error.to_string())
+}
+
+#[cfg(windows)]
+fn migration_publication_error(error: std::io::Error) -> std::io::Error {
+    if error.kind() == std::io::ErrorKind::Unsupported {
+        return std::io::Error::other("target_publication_unsupported");
+    }
+    error
 }
 
 #[cfg(not(windows))]
@@ -895,7 +917,10 @@ fn copy_tree(
                 Ok(_) => return Err(format!("migrate:copy_conflict: {child_rel}")),
                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                     copy_new_file(&child_from, &child_to, &target_pin).map_err(|err| {
-                        if err == "migrate:cancelled" {
+                        if matches!(
+                            err.as_str(),
+                            CANCELLED | "target_publication_unsupported" | "source_efs_unsupported"
+                        ) {
                             err
                         } else {
                             format!("{child_rel}: {err}")
@@ -1002,13 +1027,15 @@ fn copy_phase_before_pin(
     let roots = crate::triage::roots_from_env();
     let receipt = receipt::Receipt::load(&source, &target);
     let rejections = check_admission(&source, &target, &roots, receipt.is_some());
-    if !rejections.is_empty() {
-        return Err(format!("admission refused: {}", rejections.join(",")));
-    }
     if copy_cancelled() {
         return Err(CANCELLED.into());
     }
+    if !rejections.is_empty() {
+        return Err(format!("admission refused: {}", rejections.join(",")));
+    }
+    let mut initial_estimate = None;
     if !target.exists() {
+        initial_estimate = Some(copy_space(&source, &target, false)?);
         std::fs::create_dir(&target).map_err(|err| err.to_string())?;
     }
     before_pin();
@@ -1030,8 +1057,11 @@ fn copy_phase_before_pin(
             receipt::Receipt::new(&source, &target).map_err(|err| err.to_string())?
         }
     };
+    let (source_kb, required, _) = match initial_estimate {
+        Some(estimate) => estimate,
+        None => copy_space(&source, &target, resuming)?,
+    };
     verify_existing_target(&source, &target)?;
-    let (source_kb, required, _) = copy_space(&source, &target, resuming)?;
     check_copy_space(required, free_space(&target))?;
     if !resuming {
         receipt.save(&target).map_err(|err| err.to_string())?;
@@ -1243,9 +1273,9 @@ fn cutover_with_junction(
             return Err(std::io::Error::other("migrate:copy_required"));
         }
         // Top up new files only after both recorded directory objects are held.
-        verify_existing_target(&source_path, target.path()).map_err(std::io::Error::other)?;
         let (_, required, _) =
             copy_space(&source_path, target.path(), true).map_err(std::io::Error::other)?;
+        verify_existing_target(&source_path, target.path()).map_err(std::io::Error::other)?;
         check_copy_space(required, free_kb_for_target(target.path()))
             .map_err(std::io::Error::other)?;
         copy_tree(
@@ -1968,6 +1998,15 @@ mod tests {
         std::fs::create_dir_all(&outside).unwrap();
         std::fs::write(outside.join("sentinel.bin"), b"outside must stay").unwrap();
         mkjunction(&target.join("sub"), &outside);
+
+        let mut receipt = receipt::Receipt::new(&source, &target).unwrap();
+        receipt.complete = true;
+        receipt.save(&target).unwrap();
+        let src = source.to_str().unwrap();
+        let dst = target.to_str().unwrap();
+        assert_eq!(plan(src, dst).rejections, ["target_space_unknown"]);
+        assert!(copy_phase(src, dst).is_err());
+        assert!(!cutover(src, dst).ok);
 
         // A cancel is armed when no run registered a generation; register this
         // fixture's run so the copy proceeds to the target check.
@@ -3393,6 +3432,121 @@ mod tests {
             .div_ceil(1024) as i64;
         copy_phase_before_pin(source, target, || {}, |_| Some(cluster_kb)).unwrap();
         assert_eq!(std::fs::read(tgt.join("added")).unwrap(), b"fixture");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn directory_data_streams_are_reported_before_payload_copy() {
+        for nested in [false, true] {
+            let tmp = crate::test_support::TempDir::new("migr-directory-stream");
+            let source = seed_source(tmp.path());
+            let target = tmp.join("target");
+            let with_stream = if nested {
+                source.join("sub")
+            } else {
+                source.clone()
+            };
+            std::fs::write(
+                format!("{}:fixture", with_stream.display()),
+                b"directory stream",
+            )
+            .unwrap();
+            let from = source.to_str().unwrap();
+            let to = target.to_str().unwrap();
+            assert_eq!(
+                plan(from, to).rejections,
+                ["source_directory_streams_unsupported"]
+            );
+            assert_eq!(
+                copy_phase(from, to).unwrap_err(),
+                "source_directory_streams_unsupported"
+            );
+            assert!(!target.exists());
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn migration_checks_publication_support_before_writing_file_bytes() {
+        use crate::restore::publish::{with_file_support_failure, FileSupportFailure};
+
+        let tmp = crate::test_support::TempDir::new("migr-publication-support");
+        let source = seed_source(tmp.path());
+        let target = tmp.join("target");
+        let from = source.to_str().unwrap();
+        let to = target.to_str().unwrap();
+        with_file_support_failure(FileSupportFailure::LegacyWindows, || {
+            assert_eq!(
+                plan(from, to).rejections,
+                ["target_publication_unsupported"]
+            );
+            assert!(copy_phase(from, to).is_err());
+            assert!(!target.exists());
+        });
+
+        let parent = crate::fsutil::pin_target_readonly(tmp.path()).unwrap();
+        with_file_support_failure(FileSupportFailure::DispositionUnsupported, || {
+            let error = copy_new_file_cancellable(&source.join("a.txt"), &target, &parent, &|_| {
+                panic!("unsupported volumes cannot reach the stream writer")
+            })
+            .unwrap_err();
+            assert_eq!(error, "target_publication_unsupported");
+            assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
+        });
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_directory_stream_added_after_copy_blocks_resume_and_cutover() {
+        for nested in [false, true] {
+            let tmp = crate::test_support::TempDir::new("migr-resume-directory-stream");
+            let source = seed_source(tmp.path());
+            let target = tmp.join("target");
+            let from = source.to_str().unwrap();
+            let to = target.to_str().unwrap();
+            copy_phase(from, to).unwrap();
+            let with_stream = if nested {
+                source.join("sub")
+            } else {
+                source.clone()
+            };
+            std::fs::write(
+                format!("{}:fixture", with_stream.display()),
+                b"directory stream",
+            )
+            .unwrap();
+            std::fs::write(source.join("new.txt"), b"new data").unwrap();
+            let refusal = "source_directory_streams_unsupported";
+            assert_eq!(plan(from, to).rejections, [refusal]);
+            assert_eq!(copy_phase(from, to).unwrap_err(), refusal);
+            let report = cutover(from, to);
+            assert!(!report.ok);
+            assert!(report.error.unwrap().contains(refusal));
+            assert!(!target.join("new.txt").exists());
+            assert!(!super::backup_path(&source).exists());
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_resume_accepts_equivalent_separator_spellings() {
+        let tmp = crate::test_support::TempDir::new("migr-resume-separators");
+        let source = seed_source(tmp.path());
+        let target = tmp.subdir("target");
+        receipt::Receipt::new(&source, &target)
+            .unwrap()
+            .save(&target)
+            .unwrap();
+        let alias = PathBuf::from(format!("{}\\\\TARGET", tmp.path().display()));
+        assert_eq!(state_of(&source, &alias), MigrationState::CopyPending);
+        let from = source.to_str().unwrap();
+        let to = alias.to_str().unwrap();
+        assert!(plan(from, to).ok);
+        copy_phase(from, to).unwrap();
+        assert_eq!(state_of(&source, &target), MigrationState::Copied);
+        assert!(cutover(from, target.to_str().unwrap()).ok);
+        assert!(rollback(from, to).ok);
+        assert_eq!(std::fs::read_dir(tmp.join("receipts")).unwrap().count(), 1);
     }
 
     /// The copy runs the same server-side admission: an IPC caller cannot aim

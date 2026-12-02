@@ -1,4 +1,4 @@
-use super::{lower, state_of, MigrationState, PendingMigration, PendingMigrations};
+use super::{migration_path_key, state_of, MigrationState, PendingMigration, PendingMigrations};
 use crate::fsutil;
 use serde::{Deserialize, Serialize};
 use std::io;
@@ -53,7 +53,7 @@ fn identity_filename((volume, file): (u32, u64)) -> String {
 }
 
 fn comparison_key(path: &str) -> String {
-    lower(Path::new(path)).replace('/', "\\")
+    migration_path_key(Path::new(path))
 }
 
 pub(super) fn pending() -> io::Result<PendingMigrations> {

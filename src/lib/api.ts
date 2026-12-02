@@ -198,8 +198,8 @@ export const api = {
   manageYarnClassic: (action: { kind: "status" | "restore" | "discard" } | { kind: "remove"; name: string }) =>
     invoke<"unavailable" | "ready" | "backup" | "recovery" | "discard_pending">("manage_yarn_classic", { action }, action.kind === "status"),
   /** Junction migration: plan / copy / cutover / finish / rollback. */
-  migratePlan: (source: string, target: string) =>
-    invoke<MigrationPlan>("migrate_plan", { source, target }),
+  migratePlan: (source: string, target: string, operationId?: number) =>
+    invoke<MigrationPlan>("migrate_plan", { source, target, operationId }),
   beginMigrateCopy: (source: string, target: string) =>
     invoke<number>("begin_migrate_copy", { source, target }),
   migrateCopy: (operationId: number) =>

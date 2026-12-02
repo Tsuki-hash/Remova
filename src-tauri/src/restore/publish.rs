@@ -13,7 +13,8 @@ use windows::core::PWSTR;
 use windows::Wdk::Foundation::OBJECT_ATTRIBUTES;
 use windows::Wdk::Storage::FileSystem::{
     FileDispositionInformationEx, FileRenameInformation, NtCreateFile, NtSetInformationFile,
-    FILE_CREATE, FILE_DELETE_ON_CLOSE, FILE_DIRECTORY_FILE, FILE_DISPOSITION_INFORMATION_EX,
+    FILE_CREATE, FILE_DELETE_ON_CLOSE, FILE_DIRECTORY_FILE, FILE_DISPOSITION_DELETE,
+    FILE_DISPOSITION_INFORMATION_EX, FILE_DISPOSITION_INFORMATION_EX_FLAGS,
     FILE_DISPOSITION_ON_CLOSE, FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_REPARSE_POINT,
     FILE_RENAME_INFORMATION, FILE_SYNCHRONOUS_IO_NONALERT, NTCREATEFILE_CREATE_DISPOSITION,
     NTCREATEFILE_CREATE_OPTIONS,
@@ -230,7 +231,7 @@ pub(crate) fn commit_file(file: &File, name: &OsStr) -> io::Result<()> {
 
 /// The read-only preview can detect versions predating FileDispositionInformationEx.
 /// Publication itself still checks the result on the actual destination volume.
-pub(super) fn automatic_file_restore_supported() -> bool {
+pub(crate) fn automatic_file_restore_supported() -> bool {
     #[cfg(test)]
     if TEST_FILE_SUPPORT_FAILURE.get() == Some(FileSupportFailure::LegacyWindows) {
         return false;
@@ -277,16 +278,31 @@ fn disposition_result(status: NTSTATUS) -> io::Result<()> {
 }
 
 pub(crate) fn keep_published_entry(file: &File) -> io::Result<()> {
+    // Remove the on-close flag only after the exclusive handle has renamed
+    // the fully prepared object. A process exit before this point is safe to retry.
+    set_delete_on_close(file, FILE_DISPOSITION_ON_CLOSE)
+}
+
+/// Probe the actual volume with the staged handle still set to delete on close.
+pub(crate) fn check_temporary_publication(file: &File) -> io::Result<()> {
+    set_delete_on_close(
+        file,
+        FILE_DISPOSITION_INFORMATION_EX_FLAGS(
+            FILE_DISPOSITION_DELETE.0 | FILE_DISPOSITION_ON_CLOSE.0,
+        ),
+    )
+}
+
+fn set_delete_on_close(
+    file: &File,
+    flags: FILE_DISPOSITION_INFORMATION_EX_FLAGS,
+) -> io::Result<()> {
     #[cfg(test)]
     if TEST_FILE_SUPPORT_FAILURE.get() == Some(FileSupportFailure::DispositionUnsupported) {
         return disposition_result(STATUS_INVALID_INFO_CLASS);
     }
-    let info = FILE_DISPOSITION_INFORMATION_EX {
-        Flags: FILE_DISPOSITION_ON_CLOSE,
-    };
+    let info = FILE_DISPOSITION_INFORMATION_EX { Flags: flags };
     let mut status = IO_STATUS_BLOCK::default();
-    // Remove the on-close flag only after the exclusive handle has renamed
-    // the fully prepared object. A process exit before this point is safe to retry.
     disposition_result(unsafe {
         NtSetInformationFile(
             HANDLE(file.as_raw_handle()),
@@ -300,7 +316,7 @@ pub(crate) fn keep_published_entry(file: &File) -> io::Result<()> {
 
 #[cfg(test)]
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum FileSupportFailure {
+pub(crate) enum FileSupportFailure {
     LegacyWindows,
     DispositionUnsupported,
 }
@@ -311,7 +327,7 @@ thread_local! {
 }
 
 #[cfg(test)]
-pub(super) fn with_file_support_failure<T>(
+pub(crate) fn with_file_support_failure<T>(
     failure: FileSupportFailure,
     work: impl FnOnce() -> T,
 ) -> T {

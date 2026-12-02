@@ -338,6 +338,22 @@ it("offers manual guidance when migration paths conflict", async () => {
   expect(screen.getByRole("button", { name: L.migrateStart })).toHaveProperty("disabled", true);
 });
 
+it("cancels a pending plan before dispatching a copy", async () => {
+  vi.mocked(api.migrateStatus).mockResolvedValue("idle");
+  let rejectPlan!: (error: Error) => void;
+  vi.mocked(api.migratePlan).mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectPlan = reject; }));
+  render(<MigratePanel onClose={vi.fn()} />);
+  type();
+  fireEvent.click(await screen.findByRole("button", { name: t().migrateStart }));
+  const cancel = await screen.findByRole("button", { name: t().migrateCancelCopy });
+  expect(api.migratePlan).toHaveBeenCalledExactlyOnceWith("C:\\src", "D:\\dst", 41);
+  fireEvent.click(cancel);
+  expect(api.cancelMigrateCopy).toHaveBeenCalledExactlyOnceWith(41);
+  rejectPlan(new Error("migrate:cancelled"));
+  await waitFor(() => expect(toast.info).toHaveBeenCalledWith(t().migrateCancelled));
+  expect(api.migrateCopy).not.toHaveBeenCalled();
+});
+
 it("reopens the same copy with its own cancel action until it settles", async () => {
   vi.mocked(api.migrateStatus).mockResolvedValue("idle");
   vi.mocked(api.migratePlan).mockResolvedValue({

@@ -1712,10 +1712,17 @@ async fn scan_cli_globals() -> Result<cliglobals::CliGlobalScanResult, String> {
 
 /// Junction migration: admission and sizes (read-only).
 #[tauri::command]
-async fn migrate_plan(source: String, target: String) -> Result<migrate::MigrationPlan, String> {
-    tauri::async_runtime::spawn_blocking(move || Ok(migrate::plan(&source, &target)))
-        .await
-        .map_err(|e| e.to_string())?
+async fn migrate_plan(
+    source: String,
+    target: String,
+    operation_id: Option<u32>,
+) -> Result<migrate::MigrationPlan, String> {
+    tauri::async_runtime::spawn_blocking(move || match operation_id {
+        Some(id) => migrate::copy_operation::plan(id, &source, &target),
+        None => Ok(migrate::plan(&source, &target)),
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Junction migration phase 2: copy + per-file diff (non-destructive).
