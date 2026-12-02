@@ -49,12 +49,29 @@ test("dist smoke checks the JavaScript and CSS linked by the entry document", { 
   writeFileSync(join(assets, "index-stale.js"), "");
   writeFileSync(join(assets, "current.js"), "");
   writeFileSync(join(assets, "current.css"), "");
+  const manifestDir = join(root, "dist", ".vite");
+  mkdirSync(manifestDir);
+  const manifest = {
+    "index.html": { file: "assets/current.js", isEntry: true, dynamicImports: ["panel"] },
+    panel: { file: "assets/panel.js", css: ["assets/panel.css"] },
+  };
+  writeFileSync(join(manifestDir, "manifest.json"), JSON.stringify(manifest));
+  for (const name of ["panel.js", "panel.css"]) writeFileSync(join(assets, name), "");
   for (const [script, css, status] of [["current.js", "current.css", 0], ["missing.js", "current.css", 1], ["current.js", "missing.css", 1]]) {
     writeFileSync(join(root, "dist", "index.html"),
       `<script type="module" src="/assets/${script}"></script><link rel="stylesheet" href="./assets/${css}">`);
     const result = run(smoke, []);
     assert.equal(result.status, status, resultText(result));
   }
+  writeFileSync(join(root, "dist", "index.html"), '<script type="module" src="/assets/current.js"></script>');
+  for (const name of ["panel.js", "panel.css"]) {
+    rmSync(join(assets, name));
+    assert.equal(run(smoke, []).status, 1);
+    writeFileSync(join(assets, name), "");
+  }
+  delete manifest.panel;
+  writeFileSync(join(manifestDir, "manifest.json"), JSON.stringify(manifest));
+  assert.equal(run(smoke, []).status, 1);
 });
 
 const fakeWindows = String.raw`

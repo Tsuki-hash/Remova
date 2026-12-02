@@ -6,6 +6,7 @@ import pkg from "./package.json";
 export default defineConfig({
   plugins: [react()],
   clearScreen: false,
+  build: { manifest: true },
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
   },

@@ -35,6 +35,18 @@ test("fails when a report is missing from the index", (t) => {
   assert.match(result.stderr, /2026-01-01-第01轮-样例\.md/);
 });
 
+test("local tool dependencies have their own documentation", (t) => {
+  const root = fixture(t, "2026-01-01/2026-01-01-第01轮-样例.md");
+  const tools = join(root, "docs", "reviews", "2026-01-01", "tools");
+  mkdirSync(join(tools, "node_modules", "npm"), { recursive: true });
+  writeFileSync(join(tools, "node.exe"), "");
+  writeFileSync(join(tools, "node_modules", "npm", "package.json"), "{}");
+  writeFileSync(join(tools, "README.md"), "Node distribution");
+  assert.equal(run(root).status, 0);
+  writeFileSync(join(root, "docs", "reviews", "2026-01-01", "extra.md"), "report");
+  assert.equal(run(root).status, 1);
+});
+
 test("passes when every report is named", (t) => {
   const root = fixture(t, "# index\n[样例](./2026-01-01/2026-01-01-第01轮-样例.md)\n");
   const result = run(root);

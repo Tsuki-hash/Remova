@@ -59,6 +59,9 @@ function collectMarkdown(dir) {
   for (const entry of readdirSync(dir)) {
     const full = join(dir, entry);
     if (statSync(full).isDirectory()) {
+      // Local reproductions may contain an unpacked Node runtime and npm packages.
+      if (entry === "node_modules" || (existsSync(join(full, "node.exe")) &&
+          existsSync(join(full, "node_modules/npm/package.json")))) continue;
       found.push(...collectMarkdown(full));
     } else if (entry.endsWith(".md")) {
       found.push(full);
