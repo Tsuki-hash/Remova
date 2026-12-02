@@ -159,6 +159,8 @@ Get-ItemProperty "HKCU:\$uninstall\*", "HKLM:\$uninstall\*" -ErrorAction Silentl
 
 ## 7. 卸载及保留的数据
 
+如同时装有 NSIS 和 MSI，先按[辨认和卸载同名安装](#辨认和卸载同名安装)核对目录、卸载器或产品 GUID，移除后再确认另一份安装仍可启动。
+
 先按第 5 节处理未完成的迁移和回滚。需要继续复制时，在实际操作账户下保留
 `%LOCALAPPDATA%\Remova\migration-copies\`、源目录和目标目录。需要保留还原能力时，
 同时保留安全库会话与校验密钥。
