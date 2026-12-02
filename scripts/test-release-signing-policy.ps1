@@ -42,6 +42,29 @@ $fixtureSignature.Status = 'NotTrusted'
 Assert-Throws { Assert-WebView2InstallerSignature 'webview2-fixture.exe' } 'valid Microsoft Corporation signature'
 Remove-Item Function:Get-AuthenticodeSignature
 $passed += 3
+& {
+    . "$PSScriptRoot/release-notes-policy.ps1"
+    $fixtures = @{
+        'Remova_1.3.0_x64-setup.exe' = 'NotSigned'
+        'Remova_1.3.0_x64_zh-CN.msi' = 'NotSigned'
+    }
+    function Get-AuthenticodeSignature([string]$LiteralPath) {
+        $status = $fixtures[[IO.Path]::GetFileName($LiteralPath)]
+        if (!$status) { throw 'Unexpected installer fixture path.' }
+        [pscustomobject]@{
+            Status = $status
+            SignerCertificate = if ($status -eq 'Valid') { $publisher }
+        }
+    }
+    if (!(Test-UnsignedInstallers $temp '1.3.0')) { throw 'Expected two unsigned installers.' }
+    $fixtures['Remova_1.3.0_x64_zh-CN.msi'] = 'Valid'
+    Assert-Throws { Test-UnsignedInstallers $temp '1.3.0' } 'same Authenticode signing mode'
+    $fixtures['Remova_1.3.0_x64-setup.exe'] = 'Valid'
+    if (Test-UnsignedInstallers $temp '1.3.0') { throw 'Expected two signed installers.' }
+    $fixtures['Remova_1.3.0_x64-setup.exe'] = 'HashMismatch'
+    Assert-Throws { Test-UnsignedInstallers $temp '1.3.0' } 'HashMismatch'
+}
+$passed += 4
 # Stubs verify orchestration only. Real cryptographic verification has its own regression.
 function npx {
     if ($args.Count -ne 6 -or ($args[0..4] -join ' ') -cne 'tauri signer sign --app-version 1.3.0' -or

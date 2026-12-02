@@ -51,12 +51,20 @@ function Get-InstalledPackageExeHash([string]$Channel, [string]$Package, [string
         $out = (New-Item -ItemType Directory -Path (Join-Path $scratch $Channel)).FullName
         $names = @('remova.exe') + @($distributionHashes.Keys)
         if ($Channel -ceq 'nsis') {
-            $include = @($names | ForEach-Object { "-ir!$_" })
+            $bootstrapperName = 'MicrosoftEdgeWebview2Setup.exe'
+            $payloadNames = if ($ExecutableOnly) { $names } else { $names + $bootstrapperName }
+            $include = @($payloadNames | ForEach-Object { "-ir!$_" })
             & $SevenZip e "-o$out" -aou $Package @include | Out-Null
             if ($LASTEXITCODE -ne 0) { throw '7-Zip could not read the NSIS installer.' }
             $files = @(Get-ChildItem -LiteralPath $out -File)
-            if ($files.Count -ne $names.Count) {
+            if ($files.Count -ne $payloadNames.Count) {
                 throw 'The NSIS installer must contain exactly one copy of each requested payload.'
+            }
+            if (!$ExecutableOnly) {
+                $bootstrapper = @($files | Where-Object Name -ieq $bootstrapperName)
+                if ($bootstrapper.Count -ne 1) { throw 'The NSIS installer must contain one WebView2 bootstrapper.' }
+                $file = Get-ExtractedPackageFile $out $bootstrapper[0].FullName
+                Assert-WebView2InstallerSignature $file.FullName
             }
         } else {
             $wxs = Join-Path $out 'package.wxs'

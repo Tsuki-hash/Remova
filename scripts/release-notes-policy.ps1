@@ -1,10 +1,15 @@
 function Test-UnsignedInstallers([string]$BundleDir, [string]$Version) {
+    $states = @()
     foreach ($name in @("Remova_${Version}_x64-setup.exe", "Remova_${Version}_x64_zh-CN.msi")) {
         $signature = Get-AuthenticodeSignature -LiteralPath (Join-Path $BundleDir $name)
-        if ($signature.Status -eq 'NotSigned') { return $true }
-        if (!$signature.SignerCertificate) { throw "Could not determine the signing mode of $name." }
+        if ($signature.Status -ne 'NotSigned' -and
+            ($signature.Status -ne 'Valid' -or !$signature.SignerCertificate)) {
+            throw "Could not determine the signing mode of $name. Authenticode status: $($signature.Status)."
+        }
+        $states += $signature.Status
     }
-    return $false
+    if ($states[0] -ne $states[1]) { throw 'The installers must use the same Authenticode signing mode.' }
+    return $states[0] -eq 'NotSigned'
 }
 
 function Assert-ReleaseDownloadNotes([string]$Body, [string]$Version, [switch]$Unsigned) {
