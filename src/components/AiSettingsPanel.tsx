@@ -48,6 +48,20 @@ const PRESETS: Preset[] = [
   },
 ];
 
+function credentialSource(provider: string, raw: string) {
+  const value = raw.trim() || (PRESETS.find(p => p.id === provider) ?? PRESETS[0]!).base;
+  try {
+    const url = new URL(value);
+    const authority = value.split("://")[1]?.split(/[/?#]/, 1)[0];
+    const hasControl = Array.from(value).some(c => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127);
+    if (!/^https?:\/\//i.test(value) || value.includes("\\") || hasControl ||
+        url.username || url.password || authority?.includes("@")) return null;
+    const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+    if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) return null;
+    return provider.trim().toLowerCase() + "|" + url.origin;
+  } catch { return null; }
+}
+
 function Label({
   children,
   hint,
@@ -85,6 +99,9 @@ export function AiSettingsPanel({ onClose, onEnabledChange }: {
 }) {
   const L = t();
   const [cfg, setCfg] = useState<AiConfigView>(empty);
+  const [storedKeySource, setStoredKeySource] = useState<string | null>(null);
+  const draftSource = credentialSource(cfg.provider, cfg.base_url);
+  const hasStoredKey = storedKeySource !== null && draftSource === storedKeySource;
   const [apiKey, setApiKey] = useState("");
   const [clearKey, setClearKey] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -99,6 +116,7 @@ export function AiSettingsPanel({ onClose, onEnabledChange }: {
       .then((config) => {
         if (cancelled) return;
         setCfg(config);
+        setStoredKeySource(config.has_api_key ? credentialSource(config.provider, config.base_url) : null);
         setLoaded(true);
         setLoadError(null);
       })
@@ -108,6 +126,7 @@ export function AiSettingsPanel({ onClose, onEnabledChange }: {
 
   const applyPreset = (p: Preset) => {
     setApiKey("");
+    setClearKey(false);
     setCfg((c) => ({
       ...c,
       provider: p.id,
@@ -130,6 +149,7 @@ export function AiSettingsPanel({ onClose, onEnabledChange }: {
         apiKey: clearKey ? "" : apiKey.trim() || null,
       });
       setCfg(next);
+      setStoredKeySource(next.has_api_key ? credentialSource(next.provider, next.base_url) : null);
       onEnabledChange?.(next.enabled);
       setApiKey("");
       setClearKey(false);
@@ -233,7 +253,12 @@ export function AiSettingsPanel({ onClose, onEnabledChange }: {
               value={cfg.base_url}
               onChange={(e) => {
                 setDirtyPreset(true);
-                setCfg((c) => ({ ...c, base_url: e.target.value }));
+                const value = e.target.value;
+                if (draftSource === null || credentialSource(cfg.provider, value) !== draftSource) {
+                  setApiKey("");
+                  setClearKey(false);
+                }
+                setCfg((c) => ({ ...c, base_url: value }));
               }}
               spellCheck={false}
               autoComplete="off"
@@ -261,7 +286,7 @@ export function AiSettingsPanel({ onClose, onEnabledChange }: {
           <Label
             htmlFor="ai-api-key"
             hint={
-              cfg.has_api_key ? (
+              hasStoredKey ? (
                 <span style={{ color: "var(--ok-ink)" }}>{L.aiApiKeySet}</span>
               ) : activePreset.needsKey ? (
                 <span style={{ color: "var(--warn-ink)" }}>{L.aiApiKeyMissing}</span>
@@ -274,13 +299,13 @@ export function AiSettingsPanel({ onClose, onEnabledChange }: {
             id="ai-api-key"
             style={inputStyle}
             type="password"
-            placeholder={cfg.has_api_key ? L.aiApiKeyKeep : activePreset.needsKey ? "sk-…" : "—"}
+            placeholder={hasStoredKey ? L.aiApiKeyKeep : activePreset.needsKey ? "sk-…" : "—"}
             value={apiKey}
             onChange={(e) => { setApiKey(e.target.value); setClearKey(false); }}
             autoComplete="new-password"
             disabled={!activePreset.needsKey || clearKey}
           />
-          {cfg.has_api_key && <label style={{ display: "flex", gap: 8, marginTop: 8 }}>
+          {hasStoredKey && <label style={{ display: "flex", gap: 8, marginTop: 8 }}>
             <input type="checkbox" checked={clearKey} onChange={(e) => {
               setClearKey(e.target.checked);
               setApiKey("");

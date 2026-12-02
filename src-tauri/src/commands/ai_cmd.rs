@@ -20,6 +20,7 @@ pub fn save_ai_config(
     api_key: Option<String>,
 ) -> Result<ai::AiConfigView, String> {
     let api_key = api_key.map(zeroize::Zeroizing::new);
+    ai::validate_setting_endpoint(&base_url)?;
     ai::update_config(move |c| {
         ai::replace_credential(c, &provider, &base_url, api_key);
         c.enabled = enabled;

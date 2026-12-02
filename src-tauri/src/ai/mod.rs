@@ -34,12 +34,29 @@ pub struct AiConfig {
     pub allow_cloud_paths: bool,
 }
 
+const REDACTED_ENDPOINT: &str = "[redacted]";
+
+fn visible_endpoint(raw: &str) -> &str {
+    if raw.contains('@') && !matches!(parse_endpoint(raw), Ok(endpoint) if !endpoint.has_userinfo) {
+        REDACTED_ENDPOINT
+    } else {
+        raw
+    }
+}
+
+pub fn validate_setting_endpoint(raw: &str) -> Result<(), String> {
+    if visible_endpoint(raw) != raw || raw.trim() == REDACTED_ENDPOINT {
+        return Err("ai:endpoint_userinfo".into());
+    }
+    Ok(())
+}
+
 impl std::fmt::Debug for AiConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AiConfig")
             .field("enabled", &self.enabled)
             .field("provider", &self.provider)
-            .field("base_url", &self.base_url)
+            .field("base_url", &visible_endpoint(&self.base_url))
             .field(
                 "api_key",
                 &if self.api_key.is_empty() {
@@ -129,10 +146,11 @@ impl From<&AiConfig> for AiConfigView {
         Self {
             enabled: c.enabled,
             provider: c.provider.clone(),
-            base_url: c.base_url.clone(),
+            base_url: visible_endpoint(&c.base_url).into(),
             model: c.model.clone(),
             allow_cloud_paths: c.allow_cloud_paths,
-            has_api_key: !c.api_key.trim().is_empty(),
+            has_api_key: !c.api_key.trim().is_empty()
+                && credential_source(&c.provider, &c.base_url).is_some(),
         }
     }
 }
@@ -233,7 +251,12 @@ fn load_config_file(p: &Path) -> Result<AiConfig, String> {
     // the ciphertext copy leaves no residue either.
     raw_key.zeroize();
     c.api_key = decrypted?;
-    if migrate {
+    let redact_endpoint = visible_endpoint(&c.base_url) != c.base_url;
+    if redact_endpoint {
+        c.base_url.zeroize();
+        c.base_url.push_str(REDACTED_ENDPOINT);
+    }
+    if migrate || redact_endpoint {
         // The wrap must not silently fail: a swallowed error leaves the
         // plaintext key on disk while the UI reports it protected.
         if let Err(e) = save_config_file(p, &c) {
@@ -306,6 +329,9 @@ fn update_config_file(p: &Path, f: impl FnOnce(&mut AiConfig)) -> Result<AiConfi
 }
 
 fn save_config_file(p: &Path, c: &AiConfig) -> Result<(), String> {
+    if visible_endpoint(&c.base_url) != c.base_url {
+        return Err("ai:endpoint_userinfo".into());
+    }
     // never clone the plaintext key into `out` — build the write
     // payload without it and store only the ciphertext.
     let mut out = AiConfig {
@@ -577,7 +603,9 @@ fn parse_endpoint(raw: &str) -> Result<Endpoint, String> {
     Ok(Endpoint {
         scheme: url.scheme().to_string(),
         host: host.to_ascii_lowercase(),
-        has_userinfo: authority.contains('@'),
+        has_userinfo: authority.contains('@')
+            || !url.username().is_empty()
+            || url.password().is_some(),
     })
 }
 

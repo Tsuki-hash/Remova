@@ -883,3 +883,43 @@ fn saved_configuration_separates_in_flight_cache_entries() {
     }
     assert!(!std::fs::read_to_string(&path).unwrap().contains("revision"));
 }
+
+#[test]
+fn credential_bearing_settings_stay_out_of_disk_views_and_debug() {
+    let tmp = crate::test_support::TempDir::new("ai-endpoint-privacy");
+    let path = tmp.join("config.json");
+    let mut cfg = AiConfig::default();
+    cfg.model = "preserved-model".into();
+    save_config_file(&path, &cfg).unwrap();
+    let original = std::fs::read(&path).unwrap();
+    for url in [
+        "https://fixture:example-only@localhost/v1",
+        "https:///fixture:example-only@localhost/v1",
+        "https://fixture:example-only@[/v1",
+        "fixture:example-only@localhost",
+    ] {
+        cfg.base_url = url.into();
+        assert!(validate_setting_endpoint(url).is_err());
+        assert!(save_config_file(&path, &cfg).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        assert!(!format!("{cfg:?}").contains("example-only"));
+        assert_eq!(AiConfigView::from(&cfg).base_url, REDACTED_ENDPOINT);
+    }
+    std::fs::write(&path, serde_json::to_vec(&cfg).unwrap()).unwrap();
+    let loaded = load_config_file(&path).unwrap();
+    assert_eq!(loaded.model, "preserved-model");
+    assert_eq!(loaded.base_url, REDACTED_ENDPOINT);
+    assert!(secure_base_url(&loaded.base_url, &loaded.provider).is_err());
+    assert!(!std::fs::read_to_string(&path)
+        .unwrap()
+        .contains("example-only"));
+    for url in [
+        "https://example.org/v1/@me",
+        "http://127.0.0.1:11434/v1",
+        "",
+    ] {
+        validate_setting_endpoint(url).unwrap();
+        update_config_file(&path, |c| c.base_url = url.into()).unwrap();
+        assert_eq!(load_config_file(&path).unwrap().base_url, url);
+    }
+}

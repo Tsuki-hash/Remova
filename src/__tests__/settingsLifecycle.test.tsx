@@ -84,3 +84,26 @@ it("shows and removes an existing path-only ignore rule", async () => {
   expect(api.unignorePath).toHaveBeenCalledWith(path);
   await screen.findByText(t().whitelistEmpty);
 });
+
+it("binds saved and newly entered credentials to the draft provider and origin", async () => {
+  const L = t();
+  const saved = { ...config, provider: "openai", base_url: "https://api.openai.com/v1", has_api_key: true };
+  vi.mocked(api.getAiConfig).mockResolvedValue(saved);
+  render(<AiSettingsPanel onClose={() => {}} />);
+  await screen.findByText(L.aiApiKeySet);
+  const url = screen.getByLabelText(L.aiBaseUrl);
+  const key = screen.getByLabelText<HTMLInputElement>(L.aiApiKey);
+  fireEvent.change(url, {target: { value: "https://api.openai.com:443/v2" }});
+  expect(screen.getByText(L.aiApiKeySet)).toBeTruthy();
+  fireEvent.change(key, {target: { value: "example-only" }});
+  fireEvent.change(url, {target: { value: "https://elsewhere.example/v1" }});
+  expect(key.value).toBe("");
+  expect(screen.queryByLabelText(L.aiApiKeyClear)).toBeNull();
+  expect(screen.getByText(L.aiApiKeyMissing)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", {name: L.aiProviderOpenAI}));
+  expect(screen.getByText(L.aiApiKeySet)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", {name: L.aiProviderAnthropic}));
+  expect(screen.queryByText(L.aiApiKeySet)).toBeNull();
+  fireEvent.change(url, {target: { value: "https://api.openai.com/v1" }});
+  expect(screen.queryByLabelText(L.aiApiKeyClear)).toBeNull();
+});
