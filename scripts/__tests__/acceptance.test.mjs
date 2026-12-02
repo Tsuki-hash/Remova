@@ -38,6 +38,25 @@ function mockRunner(root, script, functions) {
   return target;
 }
 
+test("dist smoke checks the JavaScript and CSS linked by the entry document", { skip: !hasPwsh }, t => {
+  const root = fixture(t);
+  const scripts = join(root, "scripts");
+  const assets = join(root, "dist", "assets");
+  mkdirSync(scripts);
+  mkdirSync(assets, { recursive: true });
+  const smoke = join(scripts, "smoke-dist.ps1");
+  copyFileSync(join(source, "..", "smoke-dist.ps1"), smoke);
+  writeFileSync(join(assets, "index-stale.js"), "");
+  writeFileSync(join(assets, "current.js"), "");
+  writeFileSync(join(assets, "current.css"), "");
+  for (const [script, css, status] of [["current.js", "current.css", 0], ["missing.js", "current.css", 1], ["current.js", "missing.css", 1]]) {
+    writeFileSync(join(root, "dist", "index.html"),
+      `<script type="module" src="/assets/${script}"></script><link rel="stylesheet" href="./assets/${css}">`);
+    const result = run(smoke, []);
+    assert.equal(result.status, status, resultText(result));
+  }
+});
+
 const fakeWindows = String.raw`
 function Confirm-AcceptanceVm { 'Fixture virtual machine' }
 function Test-AcceptanceElevated { $env:TEST_ACCEPTANCE_ELEVATED -eq '1' }
@@ -176,6 +195,9 @@ $script:installed = $false
 function Get-Process { }
 function Start-Process($FilePath) {
     $script:installed = -not $FilePath.EndsWith('uninstall.exe')
+    if (!$script:installed -and $env:TEST_CHANGED_HISTORY) {
+        Set-Content -LiteralPath $FixtureFiles[1] -Value 'changed during uninstall'
+    }
     if ($FilePath.EndsWith('old.exe')) { $script:installedVersion = '1.5.0' }
     if ($FilePath.EndsWith('candidate.exe')) {
         $script:installedVersion = if ($env:TEST_WRONG_UPGRADE) { '1.5.0' } else { '1.5.1' }
@@ -209,15 +231,20 @@ param($Script,$Root,$Digest,$Out)
 & $Script -PreviousInstaller (Join-Path $Root 'old.exe') -PreviousVersion '1.5.0' -CandidateInstaller (Join-Path $Root 'candidate.exe') -CandidateVersion '1.5.1' -InstallDir (Join-Path $Root 'install') -CandidateExeSha256 $Digest -Out $Out -FixtureFiles @((Join-Path $Root 'ai-config.json'),(Join-Path $Root 'history.jsonl')) -ConfirmReplaceInstalledApp
 exit $LASTEXITCODE
 `);
-  for (const wrong of [false, true]) {
-    const out = join(root, wrong ? "wrong-upgrade" : "good-upgrade");
-    const result = run(wrapper, [fake, root, exeSha, out], { TEST_ACCEPTANCE_ELEVATED: "", TEST_WRONG_UPGRADE: wrong ? "1" : "" });
-    assert.equal(result.status, wrong ? 1 : 0, resultText(result));
+  for (const scenario of ["good-upgrade", "wrong-upgrade", "changed-history"]) {
+    const out = join(root, scenario);
+    const pass = scenario === "good-upgrade";
+    const result = run(wrapper, [fake, root, exeSha, out], {
+      TEST_ACCEPTANCE_ELEVATED: "", TEST_WRONG_UPGRADE: scenario === "wrong-upgrade" ? "1" : "",
+      TEST_CHANGED_HISTORY: scenario === "changed-history" ? "1" : "",
+    });
+    assert.equal(result.status, pass ? 0 : 1, resultText(result));
     const summary = readJson(join(out, "install-matrix.json"));
     assert.equal(summary.previous_version, "1.5.0");
     assert.equal(summary.candidate_version, "1.5.1");
-    assert.equal(summary.passed, !wrong);
-    if (wrong) assert.match(summary.error, /upgrade-1\.5\.1-version failed/);
+    assert.equal(summary.passed, pass);
+    if (scenario === "changed-history") assert.match(summary.error, /uninstall-keeps-fixture failed/);
+    else if (!pass) assert.match(summary.error, /upgrade-1\.5\.1-version failed/);
     else for (const name of ["install-1.5.0", "upgrade-1.5.1", "rollback-1.5.0", "reinstall-1.5.1", "uninstall-1.5.1"]) {
       assert(summary.steps.some(({ step, ok }) => step === name && ok));
     }

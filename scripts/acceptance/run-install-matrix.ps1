@@ -188,6 +188,7 @@ try {
     $leftovers = @(Get-ChildItem -LiteralPath $InstallDir -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name)
     $binaries = @($leftovers | Where-Object { $_ -in @('remova.exe', 'list_apps.exe', 'uninstall.exe', 'verify_update.exe') })
     Assert-MatrixResult 'uninstall-binaries-removed' ($binaries.Count -eq 0) "installed binaries left=$($binaries -join ',')"
+    Assert-MatrixFixtures 'uninstall-keeps-fixture' $fixtureHashes
     Add-MatrixResult 'uninstall-leftovers' $true "remaining runtime files=$($leftovers -join ',')"
     $result.passed = $true
 } catch {
