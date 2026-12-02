@@ -142,7 +142,14 @@ The draft contains NSIS, MSI and portable packages, `SHA256SUMS.txt` and
        'D:/acceptance/elevated-launch.json'
    )
    $tag = "v$((Get-Content -Raw package.json | ConvertFrom-Json).version)"
-   $records = $launches | ForEach-Object { Get-Content -Raw -LiteralPath $_ | ConvertFrom-Json }
+   $records = @($launches | ForEach-Object {
+       Get-Content -Raw -LiteralPath $_ -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+   })
+   if ($records.Count -ne 2 -or $records[0].executable.elevated -isnot [bool] -or
+       $records[1].executable.elevated -isnot [bool] -or
+       $records[0].executable.elevated -or !$records[1].executable.elevated) {
+       throw 'Provide the client and elevated launch records in that order.'
+   }
    $commit = [string]$records[0].candidate_commit
    if ($commit -cnotmatch '^[a-f0-9]{40}$' -or
        @($records | Where-Object { $_.candidate_commit -cne $commit -or "v$($_.candidate_version)" -cne $tag }).Count) {
