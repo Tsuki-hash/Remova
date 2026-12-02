@@ -279,7 +279,10 @@ it("routes the remaining home choices and dismisses pending work", async () => {
   fireEvent.click(await screen.findByRole("button", { name: L.homeUninstall }));
   await screen.findByTestId("software");
   goHome();
-  fireEvent.click(screen.getByRole("button", { name: L.homeLargeFolders }));
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: L.homeLargeFolders }));
+    await vi.dynamicImportSettled();
+  });
   const radar = await screen.findByRole("dialog", { name: L.diskRadarShortcut });
   fireEvent.keyDown(radar, { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("dialog", { name: L.diskRadarShortcut })).toBeNull());
@@ -306,13 +309,17 @@ it("shows actionable local backup and migration reminders in the global pending 
     { name: "Later", sealed: true, status: "pending_verification", expires_at_unix: Date.now() / 1000 + 172800 },
   ]);
   const move = { source: "C:\\fixture", target: "D:\\fixture", state: "cutover" };
-  native.pendingMigrations.mockResolvedValue({ entries: [move], incomplete: true });
+  const legacy = { source: "E:\\legacy", target: "F:\\old-copy", state: "inconsistent", manual_only: true };
+  native.pendingMigrations.mockResolvedValue({ entries: [move, legacy], incomplete: true });
   render(<App />);
   await screen.findByTestId("software");
   fireEvent.click(screen.getByRole("button", { name: L.homePending }));
   const dialog = await screen.findByRole("dialog", { name: L.homePending });
   expect(await within(dialog).findByText(L.pendingExpiringBackup(1))).toBeTruthy();
   expect(within(dialog).getByText(L.pendingSourcesIncomplete)).toBeTruthy();
+  expect(within(dialog).getByText(L.pendingMoveManualVolume)).toBeTruthy();
+  expect(within(dialog).getByText([legacy.source, legacy.target].join(" → "))).toBeTruthy();
+  expect(within(dialog).queryByRole("button", { name: [L.pendingOpenMove, legacy.source].join(" ") })).toBeNull();
   fireEvent.click(within(dialog).getByRole("button", { name: `${L.pendingOpenMove} ${move.source}` }));
   await screen.findByTestId("more");
   expect(pages.more?.toolRequest).toMatchObject({ tool: "migrate", migration: { source: move.source, target: move.target } });

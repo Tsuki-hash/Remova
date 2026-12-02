@@ -22,7 +22,8 @@ vi.mock("../components/DeepRegistryCheck", () => ({
   DeepRegistryCheck: () => null,
 }));
 
-import { SoftwarePage, clearReportAppCache } from "../components/SoftwarePage";
+import { cacheReportApp, clearReportAppCache } from "../lib/reportAppCache";
+import { SoftwarePage } from "../components/SoftwarePage";
 import { appKey } from "../lib/appKey";
 
 const demo: InstalledApp = {
@@ -365,11 +366,7 @@ describe("SoftwarePage report identity", () => {
     mounted.unmount();
     for (let i = 0; i < 65; i++) {
       const app = { ...demo, name: `Cache${i}`, registry_key: `cache-${i}` };
-      const rep = { ...report, app_name: app.name, app_key: appKey(app) };
-      const view = render(
-        <SoftwarePage {...props({ apps: [app], filtered: [app], selected: null, report: rep })} />,
-      );
-      view.unmount();
+      cacheReportApp(`${app.name}\u0000${appKey(app)}`, app);
     }
     render(<SoftwarePage {...props({ apps: [], filtered: [], selected: null, report: firstReport })} />);
     expect(screen.queryByText("重新扫描该应用")).toBeNull();
