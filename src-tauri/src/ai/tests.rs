@@ -326,6 +326,19 @@ fn config_rejects_redirected_paths_and_preserves_legacy_settings() {
     assert!(stored.api_key.starts_with(KEY_PREFIX));
 }
 
+#[cfg(windows)]
+#[test]
+fn storage_prefix_in_a_user_key_round_trips_across_settings_updates() {
+    let root = crate::test_support::TempDir::new("ai-key-prefix");
+    let file = root.join("settings.json");
+    let key = "dpapi:fixture-value";
+    update_config_file(&file, |config| config.api_key = key.into()).unwrap();
+    assert!(!std::fs::read_to_string(&file).unwrap().contains(key));
+    assert_eq!(load_config_file(&file).unwrap().api_key, key);
+    update_config_file(&file, |config| config.model = "fixture".into()).unwrap();
+    assert_eq!(load_config_file(&file).unwrap().api_key, key);
+}
+
 #[test]
 fn migration_and_updates_hold_one_transaction_lock() {
     let p = std::env::temp_dir().join(format!(

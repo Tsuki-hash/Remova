@@ -352,9 +352,6 @@ fn encrypt_stored_key(key: &str) -> Result<String, String> {
     if raw.is_empty() {
         return Ok(String::new());
     }
-    if key.starts_with(KEY_PREFIX) {
-        return Ok(key.to_string());
-    }
     unsafe {
         use windows::Win32::Security::Cryptography::{
             CryptProtectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB as DATA_BLOB,
