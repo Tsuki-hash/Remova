@@ -99,7 +99,7 @@ Restore Backup and Cleanup History are at the top. Browse the remaining tools by
 
 Get the latest build from **[Releases](https://github.com/Tsuki-hash/Remova/releases)**:
 
-Windows installers are distributed unsigned. Download and install 1.5.3 manually when upgrading from 1.5.2 or earlier. Starting with 1.5.3, a current-user NSIS EXE installation launched normally can install subsequent releases after verifying the update signature. Download updates manually for MSI, portable and elevated launches.
+Windows installers are distributed unsigned. Download and install 1.5.3 manually when upgrading from 1.5.2 or earlier. Starting with 1.5.3, a current-user NSIS EXE installation launched normally can install subsequent releases after verifying the update signature. Download updates manually for MSI, portable and elevated launches. The per-user installer maintains its registered directory. The machine-wide MSI defaults to Program Files and reuses the directory recorded by the MSI on later upgrades.
 
 For manual downloads, get the package and `SHA256SUMS.txt` from the same release page. Run the following in PowerShell and compare the hash with the entry for that file. When they match, run the installer or extract the portable ZIP.
 

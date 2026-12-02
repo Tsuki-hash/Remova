@@ -37,13 +37,13 @@ cargo clippy --all-targets -- -D warnings
 # Microbenchmarks for hot pure guards (dev-only; CI compiles them via
 # clippy --all-targets but never runs them).
 cargo bench
-# CycloneDX SBOM from Cargo.lock + production npm deps (also attached to releases).
-# Run from the repository root: the script resolves both lockfiles itself.
-# From src-tauri use `node ../scripts/make-sbom.mjs`.
-node scripts/make-sbom.mjs
+# CycloneDX and license notices (both lockfiles are resolved by the script).
+cd ..
 node scripts/make-sbom.mjs --check-notices
-# Regenerate and review when changing release dependencies.
+node scripts/make-sbom.mjs
+# Regenerate and review the notices when changing release dependencies.
 node scripts/make-sbom.mjs --notices THIRD-PARTY-NOTICES.md
+cd src-tauri
 
 # Dependency audit: cargo audit (cargo-audit) and npm audit. CI runs both as
 # release gates: `cargo audit` in src-tauri and `npm audit --omit=dev
@@ -51,7 +51,7 @@ node scripts/make-sbom.mjs --notices THIRD-PARTY-NOTICES.md
 # vulnerabilities. Accepted Rust advisories live in `src-tauri/.cargo/audit.toml`
 # with a reachability argument for each entry.
 cargo audit
-npm audit --omit=dev --audit-level=high
+npm --prefix .. audit --omit=dev --audit-level=high
 # Targeted race fixture: requires Developer Mode or symlink privilege.
 # CI and release run it explicitly; do not run every ignored system test.
 cargo test copy_dir_refuses_file_swapped_to_symlink_after_enumeration -- --ignored
@@ -91,7 +91,8 @@ try {
   Remove-Item Env:REMOVA_TEST_ALLOW_SYS_MUTATION
 }
 
-# Full app
+# Full app (repository root)
+cd ..
 npx tauri dev
 npx tauri build
 npm run smoke:dist      # after a build (npm run build or tauri build)
