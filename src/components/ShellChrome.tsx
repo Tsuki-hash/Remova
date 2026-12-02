@@ -1,7 +1,7 @@
 import type { UpdateInfo } from "../lib/updateCheck";
 import { openUpdateDownload } from "../lib/updateCheck";
 import { t } from "../i18n";
-import { useId, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import {
   installUpdate,
   progressAnnouncement,
@@ -11,6 +11,7 @@ import {
 import { dialogLayer, useDialogFocus } from "../lib/useDialogFocus";
 import { UPDATE_BUSY } from "../lib/nativeActivity";
 import { toast } from "../lib/toast";
+import { useRequestSeq } from "../hooks/useRequestSeq";
 
 const linkBtn = {
   border: "none",
@@ -92,6 +93,8 @@ export function ShellFooter({
   updateBlockedReason?: string;
 }) {
   const L = t();
+  const { next: nextDownload, isCurrent: isCurrentDownload, invalidate: invalidateDownload } = useRequestSeq();
+  useLayoutEffect(() => invalidateDownload, [updateInfo, invalidateDownload]);
   const [progress, setProgress] = useState<UpdateProgress | null>(null);
   const blockedReasonId = useId();
   const overlayRef = useRef<HTMLDivElement>(null);
@@ -179,10 +182,10 @@ export function ShellFooter({
           style={linkBtn}
           title={L.versionDownloadHint}
           onClick={() => {
-            // openUpdateDownload falls back to the release page when the
-            // asset URL cannot be opened.
-            void openUpdateDownload(updateInfo).catch(() => {
-              toast.error(L.versionDownloadOpenFailed);
+            const id = nextDownload();
+            const current = () => isCurrentDownload(id);
+            void openUpdateDownload(updateInfo, current).catch(() => {
+              if (current()) toast.error(L.versionDownloadOpenFailed);
             });
           }}
         >
