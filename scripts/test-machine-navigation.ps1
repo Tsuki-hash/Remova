@@ -1,10 +1,24 @@
 # The disposable standard account can have an invisible desktop. Read its actual
 # Remova accessibility tree independently of desktop visibility.
+function Initialize-TestUserEnvironment {
+    # Start-Process -Credential can carry the launching account's environment
+    # into a process whose access token and loaded registry hive are different.
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    try { $sid = $identity.User.Value } finally { $identity.Dispose() }
+    $key = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid"
+    $path = Get-ItemPropertyValue -LiteralPath $key -Name ProfileImagePath -ErrorAction Stop
+    $directory = Get-Item -LiteralPath ([Environment]::ExpandEnvironmentVariables($path)) -ErrorAction Stop
+    $env:USERPROFILE = $directory.FullName
+    $env:LOCALAPPDATA = Join-Path $directory.FullName 'AppData\Local'
+    $env:APPDATA = Join-Path $directory.FullName 'AppData\Roaming'
+    $env:HOMEDRIVE = $directory.Root.FullName.TrimEnd('\')
+    $env:HOMEPATH = $directory.FullName.Substring($env:HOMEDRIVE.Length)
+}
+
 function Test-MachineNavigation([string]$Exe, [string]$Version, [string]$Node, [string]$PrivateProfile) {
     . (Join-Path $PSScriptRoot 'acceptance/acceptance-common.ps1')
     if (Test-AcceptanceElevated) { throw 'A standard account is required for the isolated WebView check.' }
     $path = (Get-Item -LiteralPath $Exe).FullName
-    $local = [Environment]::GetFolderPath('LocalApplicationData')
     if (!(Test-AcceptanceExecutablePath $path) -or (Get-Process -Name Remova -ErrorAction SilentlyContinue)) {
         throw 'An isolated Remova executable is required.'
     }
@@ -20,11 +34,8 @@ function Test-MachineNavigation([string]$Exe, [string]$Version, [string]$Node, [
             throw 'Use a fresh profile outside the disposable CI account.'
         }
         # Use the ordinary per-user data location under the secondary logon.
-        $profile = Join-Path $local 'app.remova.desktop'
-        $start.Environment['LOCALAPPDATA'] = $local
-        $start.Environment['APPDATA'] = [Environment]::GetFolderPath('ApplicationData')
-        $start.Environment['USERPROFILE'] = [Environment]::GetFolderPath('UserProfile')
-        $temp = [IO.Directory]::CreateDirectory((Join-Path $local 'Temp')).FullName
+        $profile = Join-Path $env:LOCALAPPDATA 'app.remova.desktop'
+        $temp = [IO.Directory]::CreateDirectory((Join-Path $env:LOCALAPPDATA 'Temp')).FullName
         $start.Environment['TEMP'] = $start.Environment['TMP'] = $temp
     }
     $start.Environment['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = '--remote-debugging-address=127.0.0.1 --remote-debugging-port=0 --force-renderer-accessibility'

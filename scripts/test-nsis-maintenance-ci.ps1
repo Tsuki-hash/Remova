@@ -66,6 +66,8 @@ param([string]$Root, [string]$UpdaterAssets)
 $ErrorActionPreference = 'Stop'
 $env:TEMP = $env:TMP = Join-Path $Root 'output'
 try {
+    . "$Root/scripts/test-machine-navigation.ps1"
+    Initialize-TestUserEnvironment
     $fixture = "$Root/scripts/test-nsis-maintenance.ps1"
     $common = @{
         ExpectedToken = 'Standard'

@@ -38,6 +38,24 @@ function mockRunner(root, script, functions) {
   return target;
 }
 
+test("secondary logon restores the token owner's profile before setup", { skip: !hasPwsh || process.platform !== "win32" }, t => {
+  const root = fixture(t);
+  const script = join(root, "check-profile.ps1");
+  writeFileSync(script, [
+    "param($Helper, $OtherProfile)",
+    "$ErrorActionPreference = 'Stop'",
+    ". $Helper",
+    "$env:USERPROFILE = $env:LOCALAPPDATA = $env:APPDATA = $OtherProfile",
+    "$env:HOMEDRIVE = $env:HOMEPATH = ''",
+    "Initialize-TestUserEnvironment",
+    "ConvertTo-Json @($env:USERPROFILE, $env:LOCALAPPDATA, $env:APPDATA, ($env:HOMEDRIVE + $env:HOMEPATH))",
+  ].join("\n"));
+  const result = run(script, [join(source, "..", "test-machine-navigation.ps1"), join(root, "other-account")]);
+  assert.equal(result.status, 0, resultText(result));
+  const profile = realpathSync(process.env.USERPROFILE);
+  assert.deepEqual(JSON.parse(result.stdout), [profile, join(profile, "AppData", "Local"), join(profile, "AppData", "Roaming"), profile]);
+});
+
 test("dist smoke checks the JavaScript and CSS linked by the entry document", { skip: !hasPwsh }, t => {
   const root = fixture(t);
   const scripts = join(root, "scripts");
