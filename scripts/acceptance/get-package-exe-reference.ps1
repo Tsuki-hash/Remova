@@ -32,10 +32,17 @@ function Get-MsiWebView2Binary([xml]$Wix) {
     $action = $Wix.SelectSingleNode("//*[local-name()='CustomAction' and @Id='InvokeBootstrapper']")
     $binary = $Wix.SelectSingleNode("//*[local-name()='Binary' and @Id='MicrosoftEdgeWebview2Setup.exe']")
     $schedule = $Wix.SelectNodes("//*[local-name()='InstallExecuteSequence']/*[local-name()='Custom' and @Action='InvokeBootstrapper']")
+    $runtime = $Wix.SelectNodes("//*[local-name()='Property' and @Id='REMOVA_MACHINE_WEBVIEW2_VERSION']/*[local-name()='RegistrySearch']")
+    if ($runtime.Count -ne 1 -or $runtime[0].GetAttribute('Root') -cne 'HKLM' -or
+        $runtime[0].GetAttribute('Win64') -cnotin @('', 'no') -or
+        $runtime[0].GetAttribute('Key') -ine 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' -or
+        $runtime[0].GetAttribute('Name') -cne 'pv' -or $runtime[0].GetAttribute('Type') -cne 'raw') {
+        throw 'The machine MSI must search for WebView2 in the machine registry.'
+    }
     if (!$action -or !$binary -or $action.GetAttribute('BinaryKey') -cne $binary.GetAttribute('Id') -or
-        $action.GetAttribute('Execute') -cne 'deferred' -or $action.GetAttribute('Return') -cnotin @('', 'check') -or
+        $action.GetAttribute('Execute') -cne 'deferred' -or $action.GetAttribute('Impersonate') -cne 'no' -or $action.GetAttribute('Return') -cnotin @('', 'check') -or
         $schedule.Count -ne 1 -or $schedule[0].GetAttribute('Before') -cne 'InstallFinalize' -or
-        ($schedule[0].InnerText -replace '\s', '') -cne 'NOT(REMOVEORINSTALLED_WEBVIEW2_VERSION)' -or
+        ($schedule[0].InnerText -replace '\s', '') -cne 'NOTREMOVEAND(NOTREMOVA_MACHINE_WEBVIEW2_VERSIONORREMOVA_MACHINE_WEBVIEW2_VERSION="0.0.0.0")' -or
         $Wix.SelectSingleNode("//*[local-name()='CustomAction' and @Id='DownloadAndInvokeBootstrapper']")) {
         throw 'The MSI must schedule its embedded WebView2 bootstrapper when the runtime is missing and check the exit status.'
     }

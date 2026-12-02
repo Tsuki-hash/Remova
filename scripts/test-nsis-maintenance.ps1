@@ -150,7 +150,7 @@ function Assert-UserRemoved([int]$TimeoutMs = 15000) {
             (Test-Path -LiteralPath $uninstallKey)
         if ($remains -and $TimeoutMs -gt 0) { Start-Sleep -Milliseconds 150 }
     } while ($remains -and $deadline.ElapsedMilliseconds -lt $TimeoutMs)
-    if ($remains -and $TimeoutMs -gt 0) { throw 'User uninstall left its executable, channel marker or registration behind.' }
+    if ($remains) { throw 'User uninstall left its executable, channel marker or registration behind.' }
 }
 
 function Assert-Installed([string]$Version) {
