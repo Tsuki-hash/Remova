@@ -1,5 +1,5 @@
 import { BackButton } from "./ui/BackButton";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { t } from "../i18n";
 import { cssStyles as css } from "../styles";
@@ -35,6 +35,7 @@ function useTraceSource<T>(read: () => Promise<T>) {
  */
 export function TracesPanel({ onClose }: { onClose: () => void }) {
   const L = t();
+  const heading = useRef<HTMLHeadingElement>(null);
   const consent = useTraceSource(api.consentOrphans);
   const candidates = useTraceSource(api.portableCandidates);
   const associations = useTraceSource(api.shellAssocOrphans);
@@ -66,7 +67,7 @@ export function TracesPanel({ onClose }: { onClose: () => void }) {
   return (
     <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }} aria-label={L.tracesTitle}>
       <div className="remova-tool-heading">
-        <h2>{L.tracesTitle}</h2>
+        <h2 ref={heading} tabIndex={-1}>{L.tracesTitle}</h2>
         <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
           <button style={{ ...css.btnGhost, height: 28 }} disabled={busy} onClick={() => void scan()}>
             {busy ? L.loadingGeneric : L.manageReload}
@@ -84,7 +85,10 @@ export function TracesPanel({ onClose }: { onClose: () => void }) {
       ].map(({ source, label }) => source.error !== undefined && (
         <div key={label} role="alert" style={{ color: "var(--danger-text)", marginBottom: 8 }}>
           <span>{label}</span>{" "}{source.error}{" "}
-          <button type="button" style={css.btnGhost} aria-label={`${L.manageReload} · ${label}`} onClick={() => void source.refresh()}>{L.manageReload}</button>
+          <button type="button" style={css.btnGhost} aria-label={`${L.manageReload} · ${label}`} onClick={event => {
+            if (document.activeElement === event.currentTarget) heading.current?.focus();
+            void source.refresh();
+          }}>{L.manageReload}</button>
         </div>
       ))}
       {busy && <p role="status" style={css.muted}>{L.loadingGeneric}</p>}

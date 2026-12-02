@@ -1,0 +1,68 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { setLang, t } from "../i18n";
+import { ToolchainPanel } from "../components/ToolchainPanel";
+import { TracesPanel } from "../components/TracesPanel";
+
+const core = vi.hoisted(() => ({ appIconData: vi.fn(async () => null), auditToolchains: vi.fn(),
+  findProjectConsumers: vi.fn(), consentOrphans: vi.fn(), portableCandidates: vi.fn(),
+  shellAssocOrphans: vi.fn() }));
+vi.mock("../lib/api", () => ({ api: core }));
+const complete = { status: "complete", roots_scanned: 1, failed_roots: [] };
+const noop = () => {};
+beforeEach(() => {
+  vi.resetAllMocks();
+  localStorage.clear();
+  core.consentOrphans.mockResolvedValue({ consent_orphans: [], omitted: 0, completeness: complete });
+  core.portableCandidates.mockResolvedValue({ candidates: [], omitted: 0, incomplete: false });
+  core.shellAssocOrphans.mockResolvedValue({ orphans: [], omitted: 0, completeness: complete });
+});
+afterEach(() => { cleanup(); setLang("zh"); });
+
+it.each(["zh", "en"] as const)("failed toolchain refresh clears old results and retry publishes the new inventory in %s", async language => {
+  setLang(language);
+  const inventory = { vswhere_available: true, instances: [], sdks: [{ tool: "dotnet", present: true, detail: "8.0.100" }],
+    package_cache_kb: 0, package_cache_capped: false, notes: [], completeness: complete };
+  core.auditToolchains.mockResolvedValueOnce(inventory).mockRejectedValueOnce(new Error("fixture audit unavailable"))
+    .mockResolvedValueOnce({ ...inventory, sdks: [] });
+  render(<ToolchainPanel onClose={noop} />);
+  const sdk = await screen.findByText(/dotnet: 8\.0\.100/);
+  fireEvent.click(screen.getByRole("button", { name: t().manageReload }));
+  expect((await screen.findByRole("alert")).textContent).toContain("fixture audit unavailable");
+  expect(document.body.contains(sdk)).toBe(false);
+  expect(screen.queryByText(t().toolchainNoInstances)).toBeNull();
+  expect(screen.queryByRole("note")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: t().manageReload }));
+  await screen.findByText(t().toolchainNoInstances);
+});
+
+it.each(["zh", "en"] as const)("keyboard retry keeps focus inside the trace panel in %s", async language => {
+  setLang(language);
+  let release!: (value: unknown) => void;
+  core.portableCandidates.mockRejectedValueOnce(new Error("fixture unavailable"))
+    .mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+  render(<TracesPanel onClose={noop} />);
+  const button = (await screen.findByRole("alert")).querySelector("button")!;
+  button.focus();
+  expect(document.activeElement).toBe(button);
+  fireEvent.click(button);
+  await screen.findByRole("status");
+  expect(document.activeElement).toBe(screen.getByRole("heading", {name: t().tracesTitle}));
+  const back = screen.getByRole("button", { name: t().navBack });
+  back.focus();
+  await act(async () => release({ candidates: [], omitted: 0, incomplete: false }));
+  expect(await screen.findByText(t().tracesPortableEmpty)).toBeTruthy();
+  expect(document.activeElement).toBe(back);
+  expect(core.consentOrphans).toHaveBeenCalledTimes(1);
+  expect(core.portableCandidates).toHaveBeenCalledTimes(2);
+});
+
+it.each(["zh","en"] as const)("initial toolchain scan shows a localized loading state in %s", language => {
+  setLang(language);
+  core.auditToolchains.mockImplementationOnce(() => new Promise(() => {}));
+  render(<ToolchainPanel onClose={noop} />);
+  expect(screen.getByRole("button", {name:t().loadingGeneric}).hasAttribute("disabled")).toBe(true);
+  expect(screen.getByRole("status").textContent).toBe(t().loadingGeneric);
+  expect(screen.queryByRole("note")).toBeNull();
+});

@@ -1,6 +1,6 @@
 import { useRequestSeq } from "../hooks/useRequestSeq";
 import { BackButton } from "./ui/BackButton";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { LocalItemIcon } from "./AppIcon";
 import { t, formatSize } from "../i18n";
@@ -8,7 +8,6 @@ import { cssStyles as css } from "../styles";
 import { formatError } from "../lib/format";
 import { toast } from "../lib/toast";
 import { ScanCompletenessNotice } from "./ScanCompletenessNotice";
-import type { ScanCompleteness } from "../types";
 
 /**
  * M4E.6 (read-only): Visual Studio family audit — every instance (not just
@@ -19,35 +18,32 @@ import type { ScanCompleteness } from "../types";
 export function ToolchainPanel({ onClose }: { onClose: () => void }) {
   const L = t();
   const [result, setResult] = useState<import("../types").ToolchainAuditResult | null>(null);
-  const [completeness, setCompleteness] = useState<ScanCompleteness>({
-    status: "unknown",
-    roots_scanned: 0,
-    failed_roots: ["not_scanned"],
-  });
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(true);
   const [rootsText, setRootsText] = useState("");
   const [consumers, setConsumers] = useState<import("../types").ConsumerSearchResult | null>(null);
   const [consumerBusy, setConsumerBusy] = useState(false);
 
-  const scan = async () => {
+  const { next: nextScan, isCurrent: currentScan, invalidate: stopScan } = useRequestSeq();
+  const scan = useCallback(async () => {
+    const request = nextScan();
     setBusy(true);
+    setResult(null);
     setLoadError(null);
     try {
       const r = await api.auditToolchains();
-      setResult(r);
-      setCompleteness(r.completeness ?? { status: "unknown", roots_scanned: 0, failed_roots: ["legacy_payload"] });
+      if (currentScan(request)) setResult(r);
     } catch (e) {
-      setLoadError(formatError(e));
+      if (currentScan(request)) setLoadError(formatError(e));
     } finally {
-      setBusy(false);
+      if (currentScan(request)) setBusy(false);
     }
-  };
+  }, [nextScan, currentScan]);
 
   useEffect(() => {
     void scan();
-    // Mount-only: the load starts once; the reload button re-runs it.
-  }, []);
+    return stopScan;
+  }, [scan, stopScan]);
 
   const { next, isCurrent, invalidate } = useRequestSeq();
   useEffect(() => invalidate, [invalidate]);
@@ -83,7 +79,10 @@ export function ToolchainPanel({ onClose }: { onClose: () => void }) {
           <BackButton onClick={onClose} />
         </div>
       </div>
-      <ScanCompletenessNotice completeness={completeness} />
+      {busy && <p role="status" style={css.muted}>{L.loadingGeneric}</p>}
+      {result && <ScanCompletenessNotice completeness={result.completeness ?? {
+        status: "unknown", roots_scanned: 0, failed_roots: [],
+      }} />}
       {loadError && <div role="alert" style={{ color: "var(--danger-text)", margin: "6px 0" }}>{loadError}</div>}
       {result && !result.vswhere_available && (
         <div style={{ ...css.muted, fontSize: 12, margin: "6px 0" }}>{L.toolchainVswhereMissing}</div>
