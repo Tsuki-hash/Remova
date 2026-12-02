@@ -2567,6 +2567,41 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn changed_file_attributes_block_cutover_until_the_copies_agree() {
+        use windows::Win32::Storage::FileSystem::{
+            SetFileAttributesW, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NORMAL,
+            FILE_ATTRIBUTE_READONLY,
+        };
+        let set = |path: &Path, attrs| unsafe {
+            SetFileAttributesW(
+                windows::core::PCWSTR(crate::fsutil::to_wide(&path.to_string_lossy()).as_ptr()),
+                attrs,
+            )
+            .unwrap()
+        };
+        for attrs in [FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_READONLY] {
+            let tmp = crate::test_support::TempDir::new("migration-file-attributes");
+            let source = seed_source(tmp.path());
+            let target = tmp.subdir("target");
+            let (from, to) = (source.to_str().unwrap(), target.to_str().unwrap());
+            copy_phase(from, to).unwrap();
+            let file = source.join("a.txt");
+            let copy = target.join("a.txt");
+            set(&file, attrs);
+            assert!(!cutover(from, to).ok);
+            assert!(!is_reparse(&source));
+            assert_eq!(std::fs::read(&file).unwrap(), std::fs::read(&copy).unwrap());
+            set(&copy, attrs);
+            set(&file, FILE_ATTRIBUTE_NORMAL);
+            assert!(!cutover(from, to).ok);
+            set(&copy, FILE_ATTRIBUTE_NORMAL);
+            assert!(cutover(from, to).ok);
+            assert!(rollback(from, to).ok);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn hidden_directories_keep_their_attributes_through_copy_cutover_and_rollback() {
         use std::os::windows::fs::MetadataExt;
         use windows::Win32::Storage::FileSystem::{SetFileAttributesW, FILE_ATTRIBUTE_HIDDEN};
@@ -3022,7 +3057,10 @@ mod tests {
         let original_permissions = old_readonly.metadata().unwrap().permissions();
         let mut readonly_permissions = original_permissions.clone();
         readonly_permissions.set_readonly(true);
-        std::fs::set_permissions(&old_readonly, readonly_permissions).unwrap();
+        std::fs::set_permissions(&old_readonly, readonly_permissions.clone()).unwrap();
+        assert!(finish(&src, &alias, true).is_err());
+        assert!(!pending_path(&source).exists());
+        std::fs::set_permissions(target.join("zzz-readonly.txt"), readonly_permissions).unwrap();
 
         let error = finish(&src, &alias, true).unwrap_err();
         assert!(error.starts_with("migrate:cleanup_pending:"), "{error}");
@@ -3065,6 +3103,11 @@ mod tests {
         std::fs::remove_dir(&pending).unwrap();
         std::fs::rename(displaced, &pending).unwrap();
 
+        std::fs::set_permissions(
+            target.join("zzz-readonly.txt"),
+            original_permissions.clone(),
+        )
+        .unwrap();
         std::fs::set_permissions(pending.join("zzz-readonly.txt"), original_permissions).unwrap();
         assert!(finish(&src, &dst, true).unwrap().removed_bak);
         assert!(!pending.exists());

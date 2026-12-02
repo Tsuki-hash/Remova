@@ -80,8 +80,8 @@ impl Drop for BackupReader {
     }
 }
 
-// Archive and directory timestamps change as children are written.
-const DIRECTORY_ATTRIBUTES: u32 = {
+// Archive and timestamps may change independently of the user-visible attributes.
+const STABLE_ATTRIBUTES: u32 = {
     use windows::Win32::Storage::FileSystem::*;
     FILE_ATTRIBUTE_HIDDEN.0
         | FILE_ATTRIBUTE_SYSTEM.0
@@ -97,9 +97,9 @@ pub(super) fn copy_directory_attributes(
     use windows::Win32::Storage::FileSystem::{
         FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_NORMAL, FILE_WRITE_ATTRIBUTES,
     };
-    let source_attrs = source.metadata()?.file_attributes() & DIRECTORY_ATTRIBUTES;
+    let source_attrs = source.metadata()?.file_attributes() & STABLE_ATTRIBUTES;
     let target_attrs = target.metadata()?.file_attributes();
-    if source_attrs == target_attrs & DIRECTORY_ATTRIBUTES {
+    if source_attrs == target_attrs & STABLE_ATTRIBUTES {
         return Ok(());
     }
     // The comparison handle stays open without delete sharing through the update.
@@ -126,17 +126,15 @@ pub(super) fn copy_directory_attributes(
         )
     }
     .map_err(io::Error::other)?;
-    if target.metadata()?.file_attributes() & DIRECTORY_ATTRIBUTES != source_attrs {
+    if target.metadata()?.file_attributes() & STABLE_ATTRIBUTES != source_attrs {
         return Err(io::Error::other("migration directory attributes differ"));
     }
     Ok(())
 }
 
 pub(super) fn equal(left: File, right: File) -> io::Result<bool> {
-    let metadata = left.metadata()?;
-    if metadata.is_dir()
-        && metadata.file_attributes() & DIRECTORY_ATTRIBUTES
-            != right.metadata()?.file_attributes() & DIRECTORY_ATTRIBUTES
+    if left.metadata()?.file_attributes() & STABLE_ATTRIBUTES
+        != right.metadata()?.file_attributes() & STABLE_ATTRIBUTES
     {
         return Ok(false);
     }
