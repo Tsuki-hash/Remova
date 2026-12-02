@@ -51,7 +51,7 @@ describe("update slot vs read-only commands", () => {
       vi.mocked(invoke).mockClear();
       await api.manageYarnClassic({ kind: "status" });
       await api.estimateCliGlobalSize("C:\\npm\\node_modules\\tool");
-      await expect(api.manageYarnClassic({ kind: "remove", name: "tool" })).rejects.toThrow(UPDATE_BUSY);
+      await expect(api.manageYarnClassic({ kind: "remove", name: "tool", path: "C:\\Yarn\\node_modules\\tool", object_id: "fixture" })).rejects.toThrow(UPDATE_BUSY);
       await expect(api.manageYarnClassic({ kind: "restore" })).rejects.toThrow(UPDATE_BUSY);
       await expect(api.manageYarnClassic({ kind: "discard" })).rejects.toThrow(UPDATE_BUSY);
       await expect(api.resetCorruptUninstallReviews(true)).rejects.toThrow(UPDATE_BUSY);

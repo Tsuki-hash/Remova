@@ -2057,6 +2057,28 @@ impl PinnedLocalDeleteTree {
             .collect()
     }
 
+    #[cfg(windows)]
+    pub(crate) fn backup_shape(&self) -> (usize, usize) {
+        let root_depth = self.path.components().count();
+        let max_depth = self
+            .objects
+            .iter()
+            .map(|(p, _, _)| p.components().count() - root_depth)
+            .max()
+            .unwrap_or(0);
+        (self.objects.len(), max_depth)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn directory_object_id(&self, path: &Path) -> std::io::Result<String> {
+        self.objects
+            .iter()
+            .find(|(p, dir, _)| *dir && p == path)
+            .ok_or_else(|| std::io::Error::other("directory missing from snapshot"))?
+            .2
+            .object_id()
+    }
+
     pub(crate) fn contains_file(&self, path: &Path) -> bool {
         self.objects.iter().any(|(p, dir, _)| p == path && !dir)
     }

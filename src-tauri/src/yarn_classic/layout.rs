@@ -151,7 +151,11 @@ fn add_shims(
     Ok(())
 }
 
-pub(super) fn plan(tree: &PinnedLocalDeleteTree, selected: &str) -> Result<Removal, String> {
+pub(super) fn plan(
+    tree: &PinnedLocalDeleteTree,
+    selection: &super::YarnSelection,
+) -> Result<Removal, String> {
+    let selected = selection.name.as_str();
     let modules = Path::new(GLOBAL).join("node_modules");
     let manifest_path = Path::new(GLOBAL).join("package.json");
     let lock_path = Path::new(GLOBAL).join("yarn.lock");
@@ -186,6 +190,16 @@ pub(super) fn plan(tree: &PinnedLocalDeleteTree, selected: &str) -> Result<Remov
             }
         }
         if name == selected {
+            let directory = tree.path().join(&path);
+            if directory != Path::new(&selection.path)
+                || tree.directory_object_id(&directory).ok().as_ref() != Some(&selection.object_id)
+                || selection
+                    .version
+                    .as_ref()
+                    .is_some_and(|v| package["version"].as_str() != Some(v.as_str()))
+            {
+                return Err("yarn:package_changed".into());
+            }
             selected_raw = raw;
         }
         packages.insert(name.clone(), path);

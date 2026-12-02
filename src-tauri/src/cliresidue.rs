@@ -84,6 +84,45 @@ fn value_looks_secret(expanded: &str) -> bool {
         || lower.contains("://") && expanded.contains('@')
 }
 
+fn npmrc_detail(key: &str, raw: &str) -> Option<String> {
+    if is_secret_key(key) {
+        return None;
+    }
+    let value = crate::cliglobals::expand_vars_with(
+        raw.trim().trim_matches(['"', '\'']),
+        NPMRC_FIELD_BYTES,
+        |variable| {
+            [
+                "APPDATA",
+                "LOCALAPPDATA",
+                "USERPROFILE",
+                "HOME",
+                "PROGRAMFILES",
+                "PROGRAMFILES(X86)",
+                "SYSTEMDRIVE",
+                "TEMP",
+                "TMP",
+            ]
+            .iter()
+            .any(|name| variable.eq_ignore_ascii_case(name))
+            .then(|| std::env::var_os(variable))
+            .flatten()
+        },
+    )?;
+    if value.contains('%') || value.contains("${") || value_looks_secret(&value) {
+        return None;
+    }
+    if key == "registry" || key.ends_with(":registry") {
+        redact_registry_url(&value)
+    } else if matches!(key, "prefix" | "store-dir" | "global-bin-dir")
+        && crate::fsutil::is_local_drive_path(&value)
+    {
+        Some(value)
+    } else {
+        None
+    }
+}
+
 /// Extract the exe path a shim/`Applications`-style command string points at:
 /// the first quoted token, else the first whitespace-delimited token.
 pub fn command_exe_path(command: &str) -> Option<String> {
@@ -550,8 +589,7 @@ pub fn scan_residue_with(roots: &crate::cliglobals::CliRoots) -> CliResidueRepor
     }
 
     // .npmrc keys — key names only; secret values never leave this module.
-    if let Some(npmrc) = std::env::var_os("USERPROFILE").map(|home| Path::new(&home).join(".npmrc"))
-    {
+    if let Some(npmrc) = crate::cliglobals::npmrc_path() {
         if let Some(raw) = read_npmrc_evidence(&npmrc, &mut failed_roots) {
             for line in raw.lines() {
                 let line = line.trim().trim_start_matches('\u{feff}');
@@ -574,28 +612,11 @@ pub fn scan_residue_with(roots: &crate::cliglobals::CliRoots) -> CliResidueRepor
                 if !interesting {
                     continue;
                 }
-                let secret_key = is_secret_key(&key_lower);
-                let expanded = if secret_key {
-                    String::new()
-                } else {
-                    let Some(expanded) =
-                        crate::cliglobals::expand_env_vars(value, NPMRC_FIELD_BYTES)
-                    else {
-                        budget.result_capped = true;
-                        continue;
-                    };
-                    expanded
-                };
-                // Environment expansion can resolve a variable to a value
-                // carrying a credential: re-run the heuristic on the result
-                // before it leaves the module.
-                let detail = if secret_key || value_looks_secret(&expanded) {
-                    None
-                } else if key_lower.contains("registry") {
-                    redact_registry_url(&expanded)
-                } else {
-                    Some(expanded)
-                };
+                if value.len() > NPMRC_FIELD_BYTES {
+                    budget.result_capped = true;
+                    continue;
+                }
+                let detail = npmrc_detail(&key_lower, value);
                 let redacted = detail.is_none();
                 push(
                     &mut entries,
@@ -862,6 +883,18 @@ mod tests {
         std::fs::write(&npmrc, vec![b'x'; 1_048_577]).unwrap();
         assert!(read_npmrc_evidence(&npmrc, &mut failed).is_none());
         assert_eq!(failed.len(), 1);
+    }
+
+    #[test]
+    fn diagnostic_paths_expose_only_local_paths_from_known_variables() {
+        assert_eq!(
+            npmrc_detail("prefix", r"C:\Tools"),
+            Some(r"C:\Tools".into())
+        );
+        assert_eq!(npmrc_detail("prefix", "opaque-fixture"), None);
+        assert_eq!(npmrc_detail("prefix", r"C:\Tools\%CUSTOM_VALUE%"), None);
+        assert_eq!(npmrc_detail("prefix", r"C:\Tools\${AUTH_TOKEN}"), None);
+        assert_eq!(npmrc_detail("other-prefix", r"C:\Tools"), None);
     }
 
     #[test]

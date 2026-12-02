@@ -93,11 +93,19 @@ pub enum YarnState {
     DiscardPending,
 }
 
+#[derive(Clone, Deserialize)]
+pub struct YarnSelection {
+    pub name: String,
+    pub path: String,
+    pub object_id: String,
+    pub version: Option<String>,
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum YarnAction {
     Status,
-    Remove { name: String },
+    Remove(YarnSelection),
     Restore,
     Discard,
 }
@@ -291,7 +299,29 @@ mod windows {
             )
         }
 
+        #[cfg(test)]
+        fn selection(&self, name: &str) -> super::YarnSelection {
+            let path = self.live.join("Data/global/node_modules").join(name);
+            let object_id = fsutil::pin_target_readonly(&path)
+                .unwrap()
+                .object_id()
+                .unwrap();
+            let manifest: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(path.join("package.json")).unwrap()).unwrap();
+            super::YarnSelection {
+                name: name.into(),
+                path: path.to_string_lossy().into_owned(),
+                object_id,
+                version: manifest["version"].as_str().map(str::to_owned),
+            }
+        }
+
+        #[cfg(test)]
         fn remove(&self, name: &str) -> Result<(), String> {
+            self.remove_selection(&self.selection(name))
+        }
+
+        fn remove_selection(&self, selected: &super::YarnSelection) -> Result<(), String> {
             let mut phase_start = std::time::Instant::now();
             if !matches!(self.status()?, YarnState::Ready) {
                 return Err(
@@ -300,7 +330,7 @@ mod windows {
             }
             let mut live = tree(&self.live)?;
             let before_id = id(&live)?;
-            let plan = layout::plan(&live, name)?;
+            let plan = layout::plan(&live, selected)?;
             let allocation_unit =
                 fsutil::local_allocation_unit(&self.live).ok_or("yarn:space_unavailable")?;
             let (before, copy_bytes) = live.content_fingerprint_and_size(BYTES, allocation_unit)?;
@@ -804,14 +834,14 @@ mod windows {
         }
         match action {
             YarnAction::Status => unreachable!(),
-            YarnAction::Remove { name } => {
+            YarnAction::Remove(selected) => {
                 if !default_configuration(&global) {
                     return Err(
                         "Yarn removal requires the default per-user global and bin directories"
                             .into(),
                     );
                 }
-                profile.remove(&name)?;
+                profile.remove_selection(&selected)?;
             }
             YarnAction::Restore => profile.restore()?,
             YarnAction::Discard => profile.discard()?,
@@ -884,6 +914,33 @@ mod windows {
             );
             write(live, "Cache/user-note.txt", "untouched");
             profile
+        }
+
+        #[test]
+        fn remove_checks_the_reviewed_directory_and_version_before_staging() {
+            let tmp = TempDir::new("yarn-reviewed-object");
+            let profile = seed(tmp.path());
+            let selected = profile.selection("other");
+            let dir = Path::new(&selected.path);
+            let manifest = dir.join("package.json");
+            let original = fs::read(&manifest).unwrap();
+            fs::write(&manifest, r#"{"name":"other","version":"2.0.0"}"#).unwrap();
+            assert_eq!(
+                profile.remove_selection(&selected).unwrap_err(),
+                "yarn:package_changed"
+            );
+            fs::rename(dir, tmp.path().join("previous")).unwrap();
+            fs::create_dir(dir).unwrap();
+            fs::write(&manifest, original).unwrap();
+            assert_eq!(
+                profile.remove_selection(&selected).unwrap_err(),
+                "yarn:package_changed"
+            );
+            assert!(!profile.receipt.exists());
+            let fresh = profile.selection("other");
+            profile.remove_selection(&fresh).unwrap();
+            profile.restore().unwrap();
+            assert!(manifest.is_file());
         }
 
         fn digest(path: &Path) -> String {
@@ -1231,9 +1288,8 @@ mod windows {
                 file.sync_all().unwrap();
             }
             let home = Some(temp.path());
-            let action = || YarnAction::Remove {
-                name: "remova-fixture-a".into(),
-            };
+            let selected = profile.selection("remova-fixture-a");
+            let action = || YarnAction::Remove(selected.clone());
             let before = digest(&profile.live);
             assert!(matches!(
                 manage_at(YarnAction::Status, home, true, |_| true, || false).unwrap(),

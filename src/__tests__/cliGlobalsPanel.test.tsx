@@ -139,7 +139,7 @@ it("retries only CLI residue and keeps focus through repeated failure and recove
 
 it("moves focus from the removed residue retry to the result after a full refresh", async () => {
   const L = t();
-  const entry = { manager: "yarn", name: "tool", version: null, path: "C:\\Yarn\\node_modules\\tool", yarn_direct: true, size_kb: 0, size_capped: true };
+  const entry = { manager: "yarn", name: "tool", version: null, path: "C:\\Yarn\\node_modules\\tool", yarn_direct: true, object_id: "yarn-fixture", size_kb: 0, size_capped: true };
   vi.mocked(api.cliGlobals).mockResolvedValue({ items: [entry], omitted: 0, notes: [], completeness: complete });
   vi.mocked(api.cliResidue).mockRejectedValueOnce(new Error("scan failed"));
   render(<CliGlobalsPanel onClose={vi.fn()} />);
@@ -157,7 +157,7 @@ it.each(["backup", "recovery", "discard_pending"] as const)("opens the active Ya
   const L = t();
   vi.mocked(api.cliGlobals).mockResolvedValueOnce({
     items: [{ manager: "yarn", name: "tool", version: "1", path: "C:\\Yarn\\node_modules\\tool",
-      yarn_direct: true, size_kb: 1, size_capped: false }],
+      yarn_direct: true, object_id: "yarn-fixture", size_kb: 1, size_capped: false }],
     omitted: 0, notes: [], completeness: complete,
   });
   vi.mocked(api.manageYarnClassic).mockResolvedValueOnce(state);
@@ -171,7 +171,7 @@ it.each(["backup", "recovery", "discard_pending"] as const)("opens the active Ya
 it.each([false, true])("refreshes the newer Yarn selection, handling a version change: %s", async changed => {
   const L = t();
   const tool = { manager: "yarn", name: "tool", version: "1", path: "C:\\Yarn\\node_modules\\tool",
-    yarn_direct: true, size_kb: 1, size_capped: false };
+    yarn_direct: true, object_id: "yarn-fixture", size_kb: 1, size_capped: false };
   const newer = { ...tool, name: "another", path: "C:\\Yarn\\node_modules\\another" };
   const inventory = { items: [tool, newer], omitted: 0, notes: [], completeness: complete };
   let finish!: (data: Awaited<ReturnType<typeof api.cliGlobals>>) => void;
@@ -193,7 +193,7 @@ it("holds a single measurement while a newer inventory request is pending", asyn
   const L = t();
   const payload: Awaited<ReturnType<typeof api.cliGlobals>> = {
     items: [{ manager: "yarn", name: "tool", version: null, path: "C:\\Yarn\\node_modules\\tool",
-      yarn_direct: true, size_kb: 0, size_capped: true }],
+      yarn_direct: true, object_id: "yarn-fixture", size_kb: 0, size_capped: true }],
     omitted: 0, notes: [], completeness: { status: "complete", roots_scanned: 1, failed_roots: [] },
   };
   let inventory!: (value: typeof payload) => void;
@@ -248,7 +248,7 @@ it("shows a Yarn Classic uninstall command only for a verified direct package", 
 it.each([false, true])("keeps focus during Yarn refresh and handles a missing package (moved: %s)", async moved => {
   const L = t();
   const installed = {
-    items: [{ manager: "yarn", name: "tool", yarn_direct: true, version: "1", path: "C:\\Yarn\\node_modules\\tool", size_kb: 1, size_capped: false }],
+    items: [{ manager: "yarn", name: "tool", yarn_direct: true, object_id: "yarn-fixture", version: "1", path: "C:\\Yarn\\node_modules\\tool", size_kb: 1, size_capped: false }],
     omitted: 0, notes: [], completeness: { status: "complete" as const, roots_scanned: 1, failed_roots: [] },
   };
   let finish!: (payload: typeof installed) => void;
@@ -278,7 +278,7 @@ it("a partial CLI scan shows the incomplete notice instead of a clean empty stat
 it("requires confirmation for Yarn removal and keeps restore visible once the package is gone", async () => {
   const L = t();
   const installed: Awaited<ReturnType<typeof api.cliGlobals>> = {
-    items: [{ manager: "yarn", name: "tool", yarn_direct: true, version: "1.0.0",
+    items: [{ manager: "yarn", name: "tool", yarn_direct: true, object_id: "yarn-fixture", version: "1.0.0",
       path: "C:\\Yarn\\Data\\global\\node_modules\\tool", size_kb: 1, size_capped: false }],
     omitted: 0, notes: [], completeness: { status: "complete", roots_scanned: 1, failed_roots: [] },
   };
@@ -295,7 +295,7 @@ it("requires confirmation for Yarn removal and keeps restore visible once the pa
   vi.mocked(api.manageYarnClassic).mockResolvedValueOnce("backup");
   fireEvent.click(screen.getByRole("button", { name: L.cliYarnBackupRemove }));
   const restore = await screen.findByRole("button", { name: L.restore });
-  expect(api.manageYarnClassic).toHaveBeenCalledWith({ kind: "remove", name: "tool" });
+  expect(api.manageYarnClassic).toHaveBeenCalledWith({ kind: "remove", name: "tool", version: "1.0.0", object_id: "yarn-fixture", path: installed.items[0]!.path });
   expect(screen.queryByRole("button", { name: L.cliYarnReview("tool") })).toBeNull();
   vi.mocked(api.manageYarnClassic).mockResolvedValueOnce("ready");
   fireEvent.click(restore);
@@ -316,7 +316,7 @@ it("retains a confirmed Yarn backup when the inventory is unavailable", async ()
 it("hides manual commands while a fresh status is pending and preserves a successful backup if inventory fails", async () => {
   const L = t();
   const installed: Awaited<ReturnType<typeof api.cliGlobals>> = {
-    items: [{ manager: "yarn", name: "tool", yarn_direct: true, version: "1.0.0",
+    items: [{ manager: "yarn", name: "tool", yarn_direct: true, object_id: "yarn-fixture", version: "1.0.0",
       path: "C:\\Yarn\\Data\\global\\node_modules\\tool", size_kb: 1, size_capped: false }],
     omitted: 0, notes: [], completeness: { status: "complete", roots_scanned: 1, failed_roots: [] },
   };
@@ -424,7 +424,7 @@ it("does not carry a selection through a pending inventory refresh", async () =>
 it("refreshes a reopened Yarn panel after the previous panel finishes a write", async () => {
   const L = t();
   const item = { manager: "yarn", name: "app", version: null, path: "C:\\Yarn\\node_modules\\app",
-    yarn_direct: true, size_kb: 1, size_capped: false };
+    yarn_direct: true, object_id: "yarn-fixture", size_kb: 1, size_capped: false };
   vi.mocked(api.cliGlobals).mockResolvedValue({ items: [item], omitted: 0, notes: [], completeness: complete });
   let finish!: (state: "backup") => void;
   vi.mocked(api.manageYarnClassic).mockResolvedValueOnce("ready")
@@ -433,7 +433,7 @@ it("refreshes a reopened Yarn panel after the previous panel finishes a write", 
   const first = render(<CliGlobalsPanel onClose={vi.fn()} />);
   fireEvent.click(await screen.findByRole("button", { name: L.cliYarnReview("app") }));
   fireEvent.click(await screen.findByRole("button", { name: L.cliYarnBackupRemove }));
-  await waitFor(() => expect(api.manageYarnClassic).toHaveBeenCalledWith({ kind: "remove", name: "app" }));
+  await waitFor(() => expect(api.manageYarnClassic).toHaveBeenCalledWith({ kind: "remove", name: "app", version: null, object_id: item.object_id, path: item.path }));
   first.unmount();
   render(<CliGlobalsPanel onClose={vi.fn()} />);
   fireEvent.click(await screen.findByRole("button", { name: L.cliYarnReview("app") }));
@@ -444,4 +444,31 @@ it("refreshes a reopened Yarn panel after the previous panel finishes a write", 
   fireEvent.click(restore);
   await waitFor(() => expect(screen.queryByRole("button", { name: L.restore })).toBeNull());
   expect(document.activeElement).toBe(screen.getByRole("heading", { name: L.cliTitle }));
+});
+
+it.each(["success", "partial", "error"] as const)("refreshes the current panel after a pending npm write ends in %s", async outcome => {
+  const pkg = { manager: "npm", name: "tool", version: "1", path: "C:/fixture/tool", object_id: "fixture1", size_kb: 1, size_capped: false };
+  let present = true;
+  let finish!: () => void;
+  vi.mocked(api.cliGlobals).mockImplementation(async () => ({ items: present ? [pkg] : [], omitted: 0, notes: [], completeness: complete }));
+  vi.mocked(api.removeNpmGlobals).mockImplementationOnce(() => new Promise((resolve, reject) => {
+    finish = () => {
+      if (outcome === "error") { reject(new Error("fixture error")); return; }
+      present = false;
+      resolve({ removed: ["tool"], failed: outcome === "partial" ? ["other"] : [], backup_dir: "backup" });
+    };
+  }));
+  const first = render(<CliGlobalsPanel onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("checkbox", { name: "tool" }));
+  fireEvent.click(screen.getByRole("button", { name: t().cliRemove }));
+  await waitFor(() => expect(finish).toBeTypeOf("function"));
+  first.unmount();
+  render(<CliGlobalsPanel onClose={vi.fn()} />);
+  expect(await screen.findByRole("checkbox", { name: "tool" })).toHaveProperty("disabled", true);
+  await act(async () => finish());
+  if (outcome === "error") {
+    await waitFor(() => expect(screen.getByRole("checkbox", { name: "tool" })).toHaveProperty("disabled", false));
+  } else {
+    await waitFor(() => expect(screen.queryByRole("checkbox", { name: "tool" })).toBeNull());
+  }
 });

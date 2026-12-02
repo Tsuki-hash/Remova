@@ -59,18 +59,31 @@ pub fn roots_from_env() -> CliRoots {
     // Every root is resolved per machine: env override → the user's npmrc →
     // the manager's documented default. No absolute path is baked in.
     let npmrc = npmrc_path();
+    let explicit_config = var("NPM_CONFIG_USERCONFIG").is_some_and(|p| !p.as_os_str().is_empty());
+    let config = npmrc.as_deref().map(crate::fsutil::read_local_scan_text);
+    let config_failed = config.as_ref().is_some_and(|result| match result {
+        Err(e) => explicit_config || e.kind() != std::io::ErrorKind::NotFound,
+        Ok(_) => false,
+    });
+    let value = |key| {
+        config
+            .as_ref()
+            .and_then(|result| result.as_ref().ok())
+            .map_or(Ok(None), |raw| npmrc_value(raw, key))
+    };
+    let prefix = value("prefix");
     let npm_prefix = npm_prefix_from(
         var("npm_config_prefix"),
-        npmrc.as_deref().and_then(|p| npmrc_value_at(p, "prefix")),
-        var("APPDATA"),
+        prefix.as_ref().ok().cloned().flatten(),
+        if config_failed || prefix.is_err() {
+            None
+        } else {
+            var("APPDATA")
+        },
     );
     let pnpm_home = var("PNPM_HOME")
         .filter(|p| !p.as_os_str().is_empty())
-        .or_else(|| {
-            npmrc
-                .as_deref()
-                .and_then(|p| npmrc_value_at(p, "global-bin-dir"))
-        })
+        .or_else(|| value("global-bin-dir").ok().flatten())
         .or_else(|| var("LOCALAPPDATA").map(|local| local.join("pnpm")));
     let yarn_global = var("YARN_GLOBAL_FOLDER")
         .filter(|p| !p.as_os_str().is_empty())
@@ -95,7 +108,10 @@ fn npm_prefix_from(
         .or_else(|| appdata.map(|appdata| appdata.join("npm")))
 }
 
-fn npmrc_path() -> Option<PathBuf> {
+pub(crate) fn npmrc_path() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("NPM_CONFIG_USERCONFIG").filter(|p| !p.is_empty()) {
+        return Some(PathBuf::from(path));
+    }
     std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
         .map(|home| PathBuf::from(home).join(".npmrc"))
@@ -135,9 +151,15 @@ fn yarnrc_global_folder_at(path: &Path) -> Option<PathBuf> {
 /// Read one key from the user's `~/.npmrc`, with `%VAR%` / `${VAR}` expansion.
 /// npm applies ini last-wins semantics, so a repeated key resolves to its last
 /// value; a valueless line is skipped rather than ending the search.
+#[cfg(test)]
 fn npmrc_value_at(path: &Path, key: &str) -> Option<PathBuf> {
-    let raw = crate::fsutil::read_local_scan_text(path).ok()?;
-    let mut found: Option<PathBuf> = None;
+    npmrc_value(&crate::fsutil::read_local_scan_text(path).ok()?, key)
+        .ok()
+        .flatten()
+}
+
+fn npmrc_value(raw: &str, key: &str) -> Result<Option<PathBuf>, ()> {
+    let mut found = Ok(None);
     for line in raw.lines() {
         let line = line.trim().trim_start_matches('\u{feff}');
         if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
@@ -153,7 +175,9 @@ fn npmrc_value_at(path: &Path, key: &str) -> Option<PathBuf> {
         if value.is_empty() {
             continue;
         }
-        found = expand_env_vars(value, 128 * 1024).map(PathBuf::from);
+        found = expand_env_vars(value, 128 * 1024)
+            .map(|v| Some(PathBuf::from(v)))
+            .ok_or(());
     }
     found
 }
@@ -161,6 +185,14 @@ fn npmrc_value_at(path: &Path, key: &str) -> Option<PathBuf> {
 /// npmrc values may use either Windows (`%APPDATA%`) or npm (`${HOME}`)
 /// variable syntax. Unknown variables stay literal.
 pub(crate) fn expand_env_vars(raw: &str, limit: usize) -> Option<String> {
+    expand_vars_with(raw, limit, |key| std::env::var_os(key))
+}
+
+pub(crate) fn expand_vars_with(
+    raw: &str,
+    limit: usize,
+    lookup: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> Option<String> {
     if raw.len() > limit {
         return None;
     }
@@ -176,7 +208,7 @@ pub(crate) fn expand_env_vars(raw: &str, limit: usize) -> Option<String> {
                     .and_then(|name| name.find('%').map(|end| (&name[..end], end + 2)))
             });
         if let Some((value, consumed)) =
-            variable.and_then(|(key, len)| std::env::var_os(key).map(|value| (value, len)))
+            variable.and_then(|(key, len)| lookup(key).map(|value| (value, len)))
         {
             let value = value.to_string_lossy();
             if value.len() > limit - out.len() {
@@ -273,11 +305,7 @@ fn push_pkg(
     let pins =
         crate::fsutil::pin_local_scan_path(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     #[cfg(windows)]
-    let object_id = if manager == "npm" {
-        pins.last().and_then(|pin| pin.object_id().ok())
-    } else {
-        None
-    };
+    let object_id = pins.last().and_then(|pin| pin.object_id().ok());
     #[cfg(not(windows))]
     let object_id = {
         let _ = pins;
@@ -413,7 +441,7 @@ fn scan_pnpm_shims(
     let _pins = crate::fsutil::pin_local_scan_path(home).map_err(|_| ())?;
     let (read, mut incomplete) =
         crate::fsutil::read_local_scan_dir_capped(home, ROOT_ENTRY_LIMIT).map_err(|_| ())?;
-    let mut found = false;
+    let mut shims = std::collections::BTreeMap::new();
     for entry in read {
         if crate::scan_task::cancelled() {
             return Err(());
@@ -426,28 +454,43 @@ fn scan_pnpm_shims(
             }
         };
         let name = entry.file_name().to_string_lossy().into_owned();
-        // Windows shims are commonly upper-case (`TOOL.CMD`); matching only the
-        // lower-case spelling silently dropped them from the inventory.
         let lower = name.to_ascii_lowercase();
-        if lower.ends_with(".cmd") || lower.ends_with(".ps1") {
-            // One command may carry both shims; the .cmd is the canonical row.
-            if lower.ends_with(".cmd") {
-                found = true;
-                if out.len() >= ITEM_CAP {
-                    *omitted += 1;
-                } else {
-                    out.push(CliGlobalItem {
-                        manager: "pnpm".into(),
-                        name: name[..name.len() - 4].to_string(),
-                        version: None,
-                        path: entry.path().to_string_lossy().into_owned(),
-                        size_kb: 0,
-                        size_capped: false,
-                        yarn_direct: false,
-                        object_id: None,
-                    });
-                }
+        let Some(stem) = lower
+            .strip_suffix(".cmd")
+            .or_else(|| lower.strip_suffix(".ps1"))
+        else {
+            continue;
+        };
+        match entry.file_type() {
+            Ok(kind) if kind.is_file() => {}
+            Ok(_) => continue,
+            Err(_) => {
+                incomplete = true;
+                continue;
             }
+        }
+        let shim = (name[..name.len() - 4].to_string(), entry.path());
+        if lower.ends_with(".cmd") {
+            shims.insert(stem.to_owned(), shim);
+        } else {
+            shims.entry(stem.to_owned()).or_insert(shim);
+        }
+    }
+    let found = !shims.is_empty();
+    for (name, path) in shims.into_values() {
+        if out.len() >= ITEM_CAP {
+            *omitted += 1;
+        } else {
+            out.push(CliGlobalItem {
+                manager: "pnpm".into(),
+                name,
+                path: path.to_string_lossy().into_owned(),
+                version: None,
+                size_kb: 0,
+                size_capped: false,
+                yarn_direct: false,
+                object_id: None,
+            });
         }
     }
     if incomplete {
@@ -617,6 +660,56 @@ mod tests {
             format!(r#"{{"name":"{name}","version":"{version}"}}"#),
         )
         .unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn explicit_user_config_selects_the_active_global_prefix() {
+        use crate::test_support::{EnvLock, EnvVar, TempDir};
+        let _guard = EnvLock::new();
+        let tmp = TempDir::new("npm-user-config");
+        let _home = EnvVar::set("USERPROFILE", tmp.path());
+        let old = tmp.subdir("old");
+        let new = tmp.subdir("active");
+        for (prefix, version) in [(&old, "1"), (&new, "2")] {
+            let dir = prefix.join("node_modules/shared");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                dir.join("package.json"),
+                format!(r#"{{"version":"{version}"}}"#),
+            )
+            .unwrap();
+        }
+        std::fs::write(tmp.join(".npmrc"), format!("prefix={}", old.display())).unwrap();
+        let config = tmp.join("alternate.ini");
+        std::fs::write(&config, format!("prefix={}", new.display())).unwrap();
+        let _config = EnvVar::set("NPM_CONFIG_USERCONFIG", &config);
+        let _no_override = EnvVar::set("npm_config_prefix", "");
+        let rows = scan_with(&roots_from_env()).items;
+        assert!(rows.iter().any(|i| i.manager == "npm"
+            && i.name == "shared"
+            && i.version.as_deref() == Some("2")));
+        std::fs::remove_file(&config).unwrap();
+        let roots = roots_from_env();
+        assert!(roots.npm_prefix.is_none());
+        assert!(scan_with(&roots).notes.iter().any(|n| n == "npm"));
+        let _override = EnvVar::set("npm_config_prefix", &old);
+        assert_eq!(roots_from_env().npm_prefix.as_ref(), Some(&old));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn pnpm_prefers_cmd_and_includes_standalone_powershell_files() {
+        let tmp = crate::test_support::TempDir::new("pnpm-kinds");
+        tmp.subdir("folder.cmd");
+        for file in ["only.ps1", "Tool.CMD", "tool.ps1"] {
+            std::fs::write(tmp.join(file), []).unwrap();
+        }
+        let mut items = Vec::new();
+        scan_pnpm_shims(tmp.path(), &mut items, &mut 0).unwrap();
+        assert_eq!(items.len(), 2);
+        assert!(items.iter().any(|i| i.name == "only"));
+        assert!(items.iter().any(|i| i.path.ends_with("Tool.CMD")));
     }
 
     #[cfg(windows)]

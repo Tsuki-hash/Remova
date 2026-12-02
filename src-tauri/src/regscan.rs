@@ -579,18 +579,22 @@ pub fn list_values(key: &str) -> Vec<(String, String)> {
 /// Enumerate at most `max` registry values. Used by bounded scans so a huge
 /// key is not fully materialized before the cap is applied.
 pub fn list_values_capped(key: &str, max: usize) -> Vec<(String, String)> {
+    list_values_with_status(key, max).0
+}
+
+pub(crate) fn list_values_with_status(key: &str, max: usize) -> (Vec<(String, String)>, bool) {
     if crate::scan_task::cancelled() || max == 0 {
-        return vec![];
+        return (vec![], true);
     }
     #[cfg(not(windows))]
     {
         let _ = (key, max);
-        vec![]
+        (vec![], true)
     }
     #[cfg(windows)]
     {
         let Some((hive, sub, access)) = parse_alias(key) else {
-            return vec![];
+            return (vec![], true);
         };
         unsafe {
             let sub_w = to_wide(&sub);
@@ -603,12 +607,14 @@ pub fn list_values_capped(key: &str, max: usize) -> Vec<(String, String)> {
                 &mut root,
             ) != ERROR_SUCCESS
             {
-                return vec![];
+                return (vec![], true);
             }
             let mut out = vec![];
             let mut n = 0u32;
+            let mut incomplete = false;
             loop {
                 if crate::scan_task::cancelled() || n as usize >= max {
+                    incomplete = true;
                     break;
                 }
                 let mut vname = vec![0u16; 256];
@@ -632,6 +638,7 @@ pub fn list_values_capped(key: &str, max: usize) -> Vec<(String, String)> {
                     let need_name = vname_len as usize;
                     let need_data = data_len as usize;
                     if need_name > (1 << 14) || need_data > (1 << 20) {
+                        incomplete = true;
                         n += 1; // pathological — skip this value, keep enumerating
                         continue;
                     }
@@ -657,10 +664,12 @@ pub fn list_values_capped(key: &str, max: usize) -> Vec<(String, String)> {
                 if st == ERROR_MORE_DATA {
                     // Second failure (value grew again / buffer race) — skip
                     // this value and keep enumerating instead of dropping the rest.
+                    incomplete = true;
                     n += 1;
                     continue;
                 }
                 if st != ERROR_SUCCESS {
+                    incomplete |= st != windows::Win32::Foundation::ERROR_NO_MORE_ITEMS;
                     break;
                 }
                 n += 1;
@@ -671,7 +680,7 @@ pub fn list_values_capped(key: &str, max: usize) -> Vec<(String, String)> {
                 }
             }
             let _ = RegCloseKey(root);
-            out
+            (out, incomplete)
         }
     }
 }

@@ -194,6 +194,7 @@ fn apply_private_acl_with_sid(_path: &Path, _sid: &str) -> std::io::Result<()> {
     Ok(())
 }
 
+pub(crate) const SECURE_TREE_DEPTH: u8 = 64;
 pub(crate) const SECURE_TREE_BUDGET: u32 = 1_000_000;
 
 #[cfg(test)]
@@ -211,7 +212,7 @@ fn secure_tree_with_sid(
     if *budget == 0 {
         return Err(std::io::Error::other("backup ACL walk budget exhausted"));
     }
-    if depth > 64 {
+    if depth > SECURE_TREE_DEPTH {
         return Err(std::io::Error::other("backup ACL walk depth exceeded"));
     }
     *budget -= 1;
@@ -561,7 +562,7 @@ fn publication_inventory(
         left: &mut u32,
         out: &mut std::collections::BTreeMap<PathBuf, Option<String>>,
     ) -> Result<(), String> {
-        if depth > 64 || *left == 0 {
+        if depth > SECURE_TREE_DEPTH || *left == 0 {
             return Err("backup publication inventory budget exceeded".into());
         }
         if crate::executor::cleanup_cancelled() {

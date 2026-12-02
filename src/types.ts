@@ -376,6 +376,7 @@ export type PortableCandidate = {
   rule_name: string;
 };
 export type PortableScanResult = {
+  incomplete?: boolean;
   candidates: PortableCandidate[];
   omitted: number;
 };

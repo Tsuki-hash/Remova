@@ -201,47 +201,65 @@ fn collect_targets(
     Ok(targets)
 }
 
+#[cfg(windows)]
+fn admit_backup_shapes(
+    shapes: impl IntoIterator<Item = (usize, usize)>,
+    budget: usize,
+) -> Result<(), String> {
+    // The published tree also contains its root, files, registry, path map and manifest.
+    let mut remaining = budget
+        .checked_sub(5)
+        .ok_or("npm backup has no space for its manifest")?;
+    for (nodes, depth) in shapes {
+        if depth + 2 > usize::from(crate::backup::SECURE_TREE_DEPTH) || nodes > remaining {
+            return Err("npm backup exceeds the publication tree limit".into());
+        }
+        remaining -= nodes;
+    }
+    Ok(())
+}
+
 /// Dedicated handle-backed backup: generic backup_items reopens sources and its
 /// copy_dir creates source markers, incompatible with immutable sharing pins.
 fn backup_targets(targets: &[PackageTargets], session: &Path) -> Result<(), String> {
-    backup_targets_with(targets, session, |_, _| Ok(()), |_| Ok(()))
+    backup_targets_with(
+        targets,
+        session,
+        crate::backup::SECURE_TREE_BUDGET as usize,
+        |_, _| Ok(()),
+        |_| Ok(()),
+    )
 }
 
 fn backup_targets_with(
     targets: &[PackageTargets],
     session: &Path,
+    node_budget: usize,
     before_copy: impl FnOnce(&Path, &Path) -> Result<(), String>,
     before_seal: impl FnOnce(&Path) -> Result<(), String>,
 ) -> Result<(), String> {
     #[cfg(not(windows))]
     {
-        let _ = (targets, session, before_copy, before_seal);
+        let _ = (targets, session, node_budget, before_copy, before_seal);
         Err("Windows backup required".into())
     }
     #[cfg(windows)]
     {
+        let files = || targets.iter().flat_map(|target| &target.files);
+        admit_backup_shapes(
+            files().map(PinnedLocalDeleteTree::backup_shape),
+            node_budget,
+        )?;
         let stage = crate::path_seal::backup_stage()?;
         let mut map = std::collections::BTreeMap::new();
-        std::fs::create_dir_all(stage.path().join("files")).map_err(|e| e.to_string())?;
-        let mut index = 0;
-        for target in targets {
-            for file in &target.files {
-                let rel = format!("{index}_npm");
-                index += 1;
-                map.insert(rel, file.path().to_string_lossy().into_owned());
-            }
-        }
+        let directory = stage.path().join("files");
+        std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
         before_copy(stage.path(), session)?;
-        for target in targets {
-            for file in &target.files {
-                let rel = map
-                    .iter()
-                    .find(|(_, p)| Path::new(p.as_str()) == file.path())
-                    .unwrap()
-                    .0;
-                file.copy_to(&stage.path().join("files").join(rel))
-                    .map_err(|e| format!("copy: {e}"))?;
-            }
+        for (index, file) in files().enumerate() {
+            let key = format!("{index}_npm");
+            file.copy_to(&directory.join(&key))
+                .map_err(|e| format!("copy: {e}"))?;
+            map.insert(key, file.path().to_string_lossy().into_owned());
         }
         stage.verify_snapshots()?;
         std::fs::create_dir(stage.path().join("registry")).map_err(|e| e.to_string())?;
@@ -392,6 +410,54 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn backup_admission_accounts_for_wrapping_and_every_package() {
+        let budget = crate::backup::SECURE_TREE_BUDGET as usize;
+        let available = budget - 5;
+        assert!(admit_backup_shapes([(1, 62), (available - 1, 0)], budget).is_ok());
+        assert!(admit_backup_shapes([(1, 63)], budget).is_err());
+        assert!(admit_backup_shapes(
+            [(available / 2, 1), (available - available / 2 + 1, 1)],
+            budget
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn over_budget_batch_and_deep_package_fail_before_any_copy() {
+        let tmp = crate::test_support::TempDir::new("npm-batch-budget");
+        let (prefix, nm) = seed(tmp.path(), "one");
+        let second = nm.join("two");
+        std::fs::create_dir(&second).unwrap();
+        std::fs::write(second.join("package.json"), "{}").unwrap();
+        let selected = [wanted("one").remove(0), wanted("two").remove(0)];
+        let check = |budget| {
+            let targets = collect_targets(&prefix, &nm, &selected).unwrap();
+            let session = tmp.join("session");
+            let error = backup_targets_with(
+                &targets,
+                &session,
+                budget,
+                |_, _| panic!("over-budget sources reached copy"),
+                |_| panic!("over-budget sources reached publication"),
+            )
+            .unwrap_err();
+            assert!(error.contains("publication tree limit"), "{error}");
+            assert!(!session.exists());
+            intact(&prefix, &nm, "one");
+            assert!(second.join("package.json").is_file());
+        };
+        // Each package fits on its own. Together the two trees and three shims exceed 12 nodes.
+        check(12);
+        let mut deep = second.clone();
+        for _ in 0..63 {
+            deep.push("d");
+        }
+        std::fs::create_dir_all(deep).unwrap();
+        check(crate::backup::SECURE_TREE_BUDGET as usize);
+    }
+
     #[test]
     fn same_name_in_another_prefix_does_not_match_the_confirmed_package() {
         let tmp = crate::test_support::TempDir::new("npm_confirmation");
@@ -480,6 +546,7 @@ mod tests {
                     backup_targets_with(
                         targets,
                         session,
+                        crate::backup::SECURE_TREE_BUDGET as usize,
                         |stage, _| {
                             std::fs::write(stage.join("files/0_npm"), b"copy collision").unwrap();
                             Ok(())
@@ -673,6 +740,7 @@ mod tests {
             backup_targets_with(
                 targets,
                 session,
+                crate::backup::SECURE_TREE_BUDGET as usize,
                 |stage, _| {
                     std::fs::write(stage.join("files/0_npm"), b"copy collision").unwrap();
                     Ok(())
@@ -688,6 +756,7 @@ mod tests {
             backup_targets_with(
                 targets,
                 session,
+                crate::backup::SECURE_TREE_BUDGET as usize,
                 |_, _| Ok(()),
                 |session| {
                     assert!(

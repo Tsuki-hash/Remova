@@ -195,7 +195,7 @@ export const api = {
   /** Remove npm global packages (server re-admits; Safety Vault backup first). */
   removeNpmGlobals: (packages: { name: string; path: string; object_id: string }[]) =>
     invoke<NpmCleanupReport>("remove_npm_globals", { packages }),
-  manageYarnClassic: (action: { kind: "status" | "restore" | "discard" } | { kind: "remove"; name: string }) =>
+  manageYarnClassic: (action: { kind: "status" | "restore" | "discard" } | { kind: "remove"; name: string; path: string; object_id: string; version?: string | null }) =>
     invoke<"unavailable" | "ready" | "backup" | "recovery" | "discard_pending">("manage_yarn_classic", { action }, action.kind === "status"),
   /** Junction migration: plan / copy / cutover / finish / rollback. */
   migratePlan: (source: string, target: string, operationId?: number) =>
