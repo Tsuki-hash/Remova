@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 const ITEM_CAP: usize = 500;
 const SIZE_ENTRY_BUDGET: usize = 30_000;
+const MANIFEST_BYTE_BUDGET: usize = 8 * 1024 * 1024;
 const ROOT_ENTRY_LIMIT: usize = 2500;
 const SCOPE_ENTRY_LIMIT: usize = 1000;
 
@@ -29,6 +30,8 @@ pub struct CliGlobalItem {
     pub size_capped: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub yarn_direct: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub object_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -195,8 +198,25 @@ pub(crate) fn expand_env_vars(raw: &str, limit: usize) -> Option<String> {
 }
 
 /// Read `"version"` out of a package.json without failing the listing.
-fn package_version(pkg_dir: &Path) -> Option<String> {
-    let raw = crate::fsutil::read_local_scan_text(&pkg_dir.join("package.json")).ok()?;
+fn package_version(pkg_dir: &Path, budget: &mut PackageScanBudget) -> Option<String> {
+    let limit = budget.manifest_bytes.min(1024 * 1024);
+    if limit == 0 {
+        budget.manifests_capped = true;
+        return None;
+    }
+    let raw = match crate::fsutil::read_local_scan_text_with_limit(
+        &pkg_dir.join("package.json"),
+        limit,
+    ) {
+        Ok(raw) => raw,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(_) => {
+            budget.manifest_bytes -= limit;
+            budget.manifests_capped = true;
+            return None;
+        }
+    };
+    budget.manifest_bytes -= raw.len();
     let v: serde_json::Value = serde_json::from_str(&raw).ok()?;
     v.get("version")?
         .as_str()
@@ -204,10 +224,44 @@ fn package_version(pkg_dir: &Path) -> Option<String> {
         .map(str::to_string)
 }
 
+struct PackageScanBudget {
+    size_entries: usize,
+    manifest_bytes: usize,
+    manifests_capped: bool,
+}
+
+impl Default for PackageScanBudget {
+    fn default() -> Self {
+        Self {
+            size_entries: SIZE_ENTRY_BUDGET,
+            manifest_bytes: MANIFEST_BYTE_BUDGET,
+            manifests_capped: false,
+        }
+    }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn package_versions_share_the_manifest_byte_budget() {
+    let temp = crate::test_support::TempDir::new("cli_manifest_budget");
+    let manifest = r#"{"version":"1.0.0"}"#;
+    std::fs::write(temp.join("package.json"), manifest).unwrap();
+    let mut budget = PackageScanBudget {
+        manifest_bytes: manifest.len(),
+        ..Default::default()
+    };
+    assert_eq!(
+        package_version(temp.path(), &mut budget).as_deref(),
+        Some("1.0.0")
+    );
+    assert_eq!(package_version(temp.path(), &mut budget), None);
+    assert!(budget.manifests_capped);
+}
+
 fn push_pkg(
     out: &mut Vec<CliGlobalItem>,
     omitted: &mut u32,
-    size_entries: &mut usize,
+    budget: &mut PackageScanBudget,
     manager: &str,
     name: String,
     dir: &Path,
@@ -216,17 +270,30 @@ fn push_pkg(
         *omitted += 1;
         return Ok(());
     }
-    let _pins =
+    let pins =
         crate::fsutil::pin_local_scan_path(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let (size_kb, size_capped) = crate::fsutil::local_scan_size_with_budget(dir, size_entries);
+    #[cfg(windows)]
+    let object_id = if manager == "npm" {
+        pins.last().and_then(|pin| pin.object_id().ok())
+    } else {
+        None
+    };
+    #[cfg(not(windows))]
+    let object_id = {
+        let _ = pins;
+        None
+    };
+    let (size_kb, size_capped) =
+        crate::fsutil::local_scan_size_with_budget(dir, &mut budget.size_entries);
     out.push(CliGlobalItem {
         manager: manager.into(),
         name,
-        version: package_version(dir),
+        version: package_version(dir, budget),
         path: dir.to_string_lossy().into_owned(),
         size_kb,
         size_capped,
         yarn_direct: false,
+        object_id,
     });
     Ok(())
 }
@@ -238,7 +305,7 @@ fn scan_node_modules_tree(
     manager: &str,
     out: &mut Vec<CliGlobalItem>,
     omitted: &mut u32,
-    size_entries: &mut usize,
+    budget: &mut PackageScanBudget,
 ) -> Result<bool, ()> {
     let node_modules = root.join("node_modules");
     // Root is held by scan_manager. A missing child is empty, not a failed
@@ -315,7 +382,7 @@ fn scan_node_modules_tree(
                 if push_pkg(
                     out,
                     omitted,
-                    size_entries,
+                    budget,
                     manager,
                     format!("{name}/{scoped_name}"),
                     &sp,
@@ -325,7 +392,7 @@ fn scan_node_modules_tree(
                     incomplete = true;
                 }
             }
-        } else if push_pkg(out, omitted, size_entries, manager, name, &path).is_err() {
+        } else if push_pkg(out, omitted, budget, manager, name, &path).is_err() {
             incomplete = true;
         }
     }
@@ -377,6 +444,7 @@ fn scan_pnpm_shims(
                         size_kb: 0,
                         size_capped: false,
                         yarn_direct: false,
+                        object_id: None,
                     });
                 }
             }
@@ -403,7 +471,7 @@ pub fn scan_with(roots: &CliRoots) -> CliGlobalScanResult {
     let mut roots_scanned = 0u32;
     let mut failed_roots = Vec::new();
     let mut cancelled = false;
-    let mut size_entries = SIZE_ENTRY_BUDGET;
+    let mut budget = PackageScanBudget::default();
     // A manager is reported once when its root is missing, unreadable, or the
     // scan fails — all three are "not scanned" with the same user-facing note.
     let mut scan_manager = |name: &str, root: Option<&Path>, scan: ManagerScan| {
@@ -438,7 +506,7 @@ pub fn scan_with(roots: &CliRoots) -> CliGlobalScanResult {
         "npm",
         roots.npm_prefix.as_deref(),
         &mut |root, items, omitted| {
-            scan_node_modules_tree(root, "npm", items, omitted, &mut size_entries)
+            scan_node_modules_tree(root, "npm", items, omitted, &mut budget)
         },
     );
     scan_manager(
@@ -451,7 +519,7 @@ pub fn scan_with(roots: &CliRoots) -> CliGlobalScanResult {
         roots.yarn_global.as_deref(),
         &mut |root, items, omitted| {
             let start = items.len();
-            let result = scan_node_modules_tree(root, "yarn", items, omitted, &mut size_entries);
+            let result = scan_node_modules_tree(root, "yarn", items, omitted, &mut budget);
             let direct = yarn_classic_dependencies(root);
             for item in &mut items[start..] {
                 item.yarn_direct = direct.contains(&item.name);
@@ -463,6 +531,9 @@ pub fn scan_with(roots: &CliRoots) -> CliGlobalScanResult {
         cancelled = true;
     }
     items.sort_by_key(|i| (i.manager.clone(), i.name.to_lowercase()));
+    if budget.manifests_capped {
+        failed_roots.push("CLI globals: package metadata scan incomplete".into());
+    }
     let completeness = if cancelled {
         crate::scan_contract::ScanCompleteness::cancelled(roots_scanned)
     } else if failed_roots.is_empty() {
@@ -631,16 +702,19 @@ mod tests {
         let tmp = crate::test_support::TempDir::new("cli_size_budget");
         pkg(tmp.path(), "first", "1.0");
         pkg(tmp.path(), "second", "2.0");
-        let mut entries = 1;
+        let mut budget = PackageScanBudget {
+            size_entries: 1,
+            ..Default::default()
+        };
         let mut items = Vec::new();
         let mut omitted = 0;
         assert!(
-            scan_node_modules_tree(tmp.path(), "npm", &mut items, &mut omitted, &mut entries)
+            scan_node_modules_tree(tmp.path(), "npm", &mut items, &mut omitted, &mut budget)
                 .unwrap()
         );
         assert_eq!(items.len(), 2);
         assert_eq!(omitted, 0);
-        assert_eq!(entries, 0);
+        assert_eq!(budget.size_entries, 0);
         assert_eq!(
             items
                 .iter()
@@ -702,7 +776,13 @@ mod tests {
         let manifest = root.join("node_modules/good/package.json");
         std::fs::remove_file(&manifest).unwrap();
         junction(&manifest, &other);
-        assert_eq!(package_version(&root.join("node_modules/good")), None);
+        assert_eq!(
+            package_version(
+                &root.join("node_modules/good"),
+                &mut PackageScanBudget::default()
+            ),
+            None
+        );
         let (_, capped) = crate::fsutil::local_scan_size(&root.join("node_modules/good"));
         assert!(capped);
     }
@@ -940,8 +1020,16 @@ mod tests {
         let temp = crate::test_support::TempDir::new("cli_package_version");
         let version = |len| serde_json::json!({ "version": "v".repeat(len) }).to_string();
         std::fs::write(temp.path().join("package.json"), version(256)).unwrap();
-        assert_eq!(package_version(temp.path()).unwrap().len(), 256);
+        assert_eq!(
+            package_version(temp.path(), &mut PackageScanBudget::default())
+                .unwrap()
+                .len(),
+            256
+        );
         std::fs::write(temp.path().join("package.json"), version(257)).unwrap();
-        assert_eq!(package_version(temp.path()), None);
+        assert_eq!(
+            package_version(temp.path(), &mut PackageScanBudget::default()),
+            None
+        );
     }
 }

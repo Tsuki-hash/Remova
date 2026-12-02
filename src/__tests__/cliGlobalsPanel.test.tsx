@@ -13,6 +13,9 @@ const complete = { status: "complete" as const, roots_scanned: 1, failed_roots: 
 vi.mock("../lib/api", () => ({
   api: {
     cliGlobals: vi.fn(),
+    beginAssociationScan: vi.fn(async () => 51),
+    cancelAssociationScan: vi.fn(async () => true),
+    associationScanProgress: vi.fn(async () => null),
     estimateCliGlobalSize: vi.fn(),
     openPath: vi.fn(),
     removeNpmGlobals: vi.fn(),
@@ -134,6 +137,22 @@ it("retries only CLI residue and keeps focus through repeated failure and recove
   expect(api.cliResidue).toHaveBeenCalledTimes(3);
 });
 
+it("moves focus from the removed residue retry to the result after a full refresh", async () => {
+  const L = t();
+  const entry = { manager: "yarn", name: "tool", version: null, path: "C:\\Yarn\\node_modules\\tool", yarn_direct: true, size_kb: 0, size_capped: true };
+  vi.mocked(api.cliGlobals).mockResolvedValue({ items: [entry], omitted: 0, notes: [], completeness: complete });
+  vi.mocked(api.cliResidue).mockRejectedValueOnce(new Error("scan failed"));
+  render(<CliGlobalsPanel onClose={vi.fn()} />);
+  const retry = await screen.findByRole("button", { name: L.cliResidueRetry });
+  fireEvent.click(await screen.findByRole("button", { name: L.cliYarnReview("tool") }));
+  const refresh = screen.getByRole("button", { name: L.cliRefreshPackages });
+  retry.focus();
+  fireEvent.click(refresh);
+  expect(await screen.findByText(L.cliResidueLoaded)).toBe(document.activeElement);
+  expect(screen.queryByRole("button", { name: L.cliResidueRetry })).toBeNull();
+  expect(api.cliGlobals).toHaveBeenCalledTimes(2);
+});
+
 it.each(["backup", "recovery", "discard_pending"] as const)("opens the active Yarn %s section", async state => {
   const L = t();
   vi.mocked(api.cliGlobals).mockResolvedValueOnce({
@@ -162,6 +181,7 @@ it.each([false, true])("refreshes the newer Yarn selection, handling a version c
   fireEvent.click(await screen.findByRole("button", { name: L.cliYarnReview("tool") }));
   fireEvent.click(screen.getByRole("button", { name: L.cliRefreshPackages }));
   fireEvent.click(screen.getByRole("button", { name: L.cliYarnReview("another") }));
+  await waitFor(() => expect(api.cliGlobals).toHaveBeenCalledTimes(2));
   await act(async () => { finish({ ...inventory, items: [tool, changed ? { ...newer, version: "2" } : newer] }); });
   expect(screen.queryByRole("region", { name: L.cliYarnReview("tool") })).toBeNull();
   const review = screen.queryByRole("region", { name: L.cliYarnReview("another") });
@@ -243,6 +263,7 @@ it.each([false, true])("keeps focus during Yarn refresh and handles a missing pa
   expect(refresh.getAttribute("aria-disabled")).toBe("true");
   const target = moved ? screen.getByRole("button", { name: L.navBack }) : screen.getByRole("heading", { name: L.cliTitle });
   if (moved) target.focus();
+  await waitFor(() => expect(api.cliGlobals).toHaveBeenCalledTimes(2));
   await act(async () => { finish({ ...installed, items: [] }); });
   expect(document.activeElement).toBe(target);
 });
@@ -310,8 +331,11 @@ it("hides manual commands while a fresh status is pending and preserves a succes
   fireEvent.click(screen.getByRole("button", { name: L.cliRefreshPackages }));
   expect(screen.queryByText("yarn global remove tool --ignore-scripts")).toBeNull();
   expect(screen.queryByRole("button", { name: L.cliYarnBackupRemove })).toBeNull();
-  finishStatus("ready");
-  finishInventory(installed);
+  await waitFor(() => expect(api.cliGlobals).toHaveBeenCalledTimes(2));
+  await act(async () => {
+    finishStatus("ready");
+    finishInventory(installed);
+  });
   const remove = await screen.findByRole("button", { name: L.cliYarnBackupRemove });
   vi.mocked(api.cliGlobals).mockRejectedValueOnce(new Error("inventory failed after removal"));
   vi.mocked(api.manageYarnClassic).mockResolvedValueOnce("backup");
@@ -335,7 +359,7 @@ it("removes selected npm packages after a no-override confirm and reports", asyn
   vi.mocked(api.cliGlobals)
     .mockResolvedValueOnce({
       items: [
-        { manager: "npm", name: "rimraf", version: "6.0.0", path: "C:\\npm\\node_modules\\rimraf", size_kb: 500, size_capped: false },
+        { manager: "npm", name: "rimraf", version: "6.0.0", path: "C:\\npm\\node_modules\\rimraf", object_id: "fixture-id", size_kb: 500, size_capped: false },
         { manager: "pnpm", name: "cowsay", version: null, path: "C:\\pnpm\\cowsay.cmd", size_kb: 0, size_capped: false },
       ],
       omitted: 0,
@@ -352,7 +376,7 @@ it("removes selected npm packages after a no-override confirm and reports", asyn
   fireEvent.click(await screen.findByRole("checkbox", { name: "rimraf" }));
   fireEvent.click(screen.getByRole("button", { name: L.cliRemove }));
   await waitFor(() =>
-    expect(api.removeNpmGlobals).toHaveBeenCalledWith([{ name: "rimraf" }]),
+    expect(api.removeNpmGlobals).toHaveBeenCalledWith([{ name: "rimraf", path: "C:\\npm\\node_modules\\rimraf", object_id: "fixture-id" }]),
   );
   await waitFor(() => expect(toast.success).toHaveBeenCalled());
   // pnpm rows never get a checkbox: only npm is gated.
@@ -363,7 +387,7 @@ it.each(["zh", "en"] as const)("keeps the localized and technical npm backup ref
   setLang(lang);
   const L = t();
   vi.mocked(api.cliGlobals).mockResolvedValue({
-    items: [{ manager: "npm", name: "rimraf", version: "6.0.0", path: "C:\\npm\\node_modules\\rimraf", size_kb: 1, size_capped: false }],
+    items: [{ manager: "npm", name: "rimraf", version: "6.0.0", path: "C:\\npm\\node_modules\\rimraf", object_id: "fixture-id", size_kb: 1, size_capped: false }],
     omitted: 0, notes: [], completeness: { status: "complete", roots_scanned: 1, failed_roots: [] },
   });
   const detail = "rimraf: named data streams cannot be backed up or restored";
@@ -374,4 +398,50 @@ it.each(["zh", "en"] as const)("keeps the localized and technical npm backup ref
   await waitFor(() => expect(toast.error).toHaveBeenCalledWith(L.backendNpmBackupFailed,
     { detail: `${L.backendBackupNamedStreams}\n${detail}` }));
   expect(toast.success).not.toHaveBeenCalled();
+});
+
+it("does not carry a selection through a pending inventory refresh", async () => {
+  const L = t();
+  const app = { manager: "npm", name: "tool", version: "1", path: "C:\\npm\\node_modules\\tool", object_id: "original", size_kb: 1, size_capped: false };
+  const yarn = { ...app, manager: "yarn", name: "yarn-tool", path: "C:\\Yarn\\node_modules\\yarn-tool", yarn_direct: true };
+  const inventory = { items: [app, yarn], notes: [], omitted: 0, completeness: complete };
+  let finish!: (value: Awaited<ReturnType<typeof api.cliGlobals>>) => void;
+  vi.mocked(api.cliGlobals).mockResolvedValueOnce(inventory)
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  render(<CliGlobalsPanel onClose={vi.fn()} />);
+  const checkbox = await screen.findByRole("checkbox", { name: "tool" });
+  fireEvent.click(checkbox);
+  fireEvent.click(screen.getByRole("button", { name: L.cliYarnReview("yarn-tool") }));
+  fireEvent.click(screen.getByRole("button", { name: L.cliRefreshPackages }));
+  expect(checkbox).toHaveProperty("disabled", true);
+  fireEvent.click(checkbox);
+  await waitFor(() => expect(api.cliGlobals).toHaveBeenCalledTimes(2));
+  await act(async () => finish({ ...inventory, items: [{ ...app, version: "2", object_id: "replacement" }, yarn] }));
+  expect(screen.getByRole("checkbox", { name: "tool" })).toHaveProperty("checked", false);
+  expect(screen.getByRole("button", { name: L.cliRemove })).toHaveProperty("disabled", true);
+});
+
+it("refreshes a reopened Yarn panel after the previous panel finishes a write", async () => {
+  const L = t();
+  const item = { manager: "yarn", name: "app", version: null, path: "C:\\Yarn\\node_modules\\app",
+    yarn_direct: true, size_kb: 1, size_capped: false };
+  vi.mocked(api.cliGlobals).mockResolvedValue({ items: [item], omitted: 0, notes: [], completeness: complete });
+  let finish!: (state: "backup") => void;
+  vi.mocked(api.manageYarnClassic).mockResolvedValueOnce("ready")
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValueOnce("ready").mockResolvedValueOnce("backup").mockResolvedValueOnce("ready");
+  const first = render(<CliGlobalsPanel onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: L.cliYarnReview("app") }));
+  fireEvent.click(await screen.findByRole("button", { name: L.cliYarnBackupRemove }));
+  await waitFor(() => expect(api.manageYarnClassic).toHaveBeenCalledWith({ kind: "remove", name: "app" }));
+  first.unmount();
+  render(<CliGlobalsPanel onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: L.cliYarnReview("app") }));
+  expect(screen.queryByText(L.cliYarnInstructions)).toBeNull();
+  await act(async () => { finish("backup"); });
+  const restore = await screen.findByRole("button", { name: L.restore });
+  restore.focus();
+  fireEvent.click(restore);
+  await waitFor(() => expect(screen.queryByRole("button", { name: L.restore })).toBeNull());
+  expect(document.activeElement).toBe(screen.getByRole("heading", { name: L.cliTitle }));
 });

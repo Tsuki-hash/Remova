@@ -246,6 +246,7 @@ export const dict: EnDict = {
     toolReadOnly: "Read-only",
     cliRemove: "Remove selected (npm)",
     cliRemoving: "Removing…",
+    cliPackageChanged: "The package or its location changed. Refresh the inventory and select it again.",
     cliRemoveTitle: "Remove npm global packages",
     cliRemoveConfirm: (n: number) =>
       `This removes ${n} npm global packages and their command shims. Each package is exported to the safety backup first (restorable under Toolbox → Restore backup); run elevated when needed. Continue?`,

@@ -189,11 +189,11 @@ export const api = {
   deleteRegenerableLayouts: (paths: string[]) =>
     invoke<RegenerableCleanupReport>("delete_regenerable_layouts", { paths }),
   /** Global CLI package inventory, npm/pnpm/yarn (read-only). */
-  cliGlobals: () => invoke<CliGlobalScanResult>("scan_cli_globals"),
+  cliGlobals: (scanId?: number) => invoke<CliGlobalScanResult>("scan_cli_globals", { scanId }),
   estimateCliGlobalSize: (path: string) =>
     invoke<{ kb: number; capped: boolean }>("estimate_cli_global_size", { path }),
   /** Remove npm global packages (server re-admits; Safety Vault backup first). */
-  removeNpmGlobals: (packages: { name: string }[]) =>
+  removeNpmGlobals: (packages: { name: string; path: string; object_id: string }[]) =>
     invoke<NpmCleanupReport>("remove_npm_globals", { packages }),
   manageYarnClassic: (action: { kind: "status" | "restore" | "discard" } | { kind: "remove"; name: string }) =>
     invoke<"unavailable" | "ready" | "backup" | "recovery" | "discard_pending">("manage_yarn_classic", { action }, action.kind === "status"),

@@ -204,6 +204,7 @@ export type CliGlobalItem = {
   size_kb: number;
   size_capped: boolean;
   yarn_direct?: boolean;
+  object_id?: string;
 };
 export type CliGlobalScanResult = {
   items: CliGlobalItem[];

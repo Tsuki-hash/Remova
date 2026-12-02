@@ -98,6 +98,7 @@ export function backendText(raw: string, context: "cleanup" | "scan" | "idle" = 
   if (raw === "cleanup cancelled during backup") return L.backendCleanupCancelledBackup;
   if (raw === "yarn:insufficient_space") return L.cliYarnSpaceLow;
   if (raw === "yarn:space_unavailable") return L.cliYarnSpaceUnknown;
+  if (raw === "npm:package_changed") return L.cliPackageChanged;
   if (raw === "migrate:cancelled") return L.migrateCancelled;
   if (raw === "migrate:copy_busy") return L.migrateCopyBusy;
   if (raw === "migrate:copy_required") return L.migrateCopyRequired;

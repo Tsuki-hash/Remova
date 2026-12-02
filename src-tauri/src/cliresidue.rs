@@ -49,29 +49,30 @@ fn is_secret_key(key_lower: &str) -> bool {
     SECRET_KEY_MARKERS.iter().any(|m| key_lower.contains(m))
 }
 
-/// Strip credentials from a registry URL: keep only scheme + host, dropping
-/// userinfo (RFC 3986: authority ends at the **last** `@`), path and query —
-/// the query string can carry `?token=` style secrets.
-pub fn redact_registry_url(raw: &str) -> String {
-    let trimmed = raw.trim();
-    let Some(scheme_end) = trimmed.find("://") else {
-        // Schemeless registry values: keep everything after the last `@`
-        // (userinfo before host), credentials included in the dropped part.
-        return trimmed
-            .rsplit_once('@')
-            .map(|(_, host)| host.to_string())
-            .unwrap_or_else(|| trimmed.to_string());
-    };
-    let (scheme, rest) = trimmed.split_at(scheme_end + 3);
-    // Authority ends at the first `/` or `?` — never at an `@` inside the
-    // path. Userinfo, if present, terminates at the **last** `@` before that.
-    let authority_end = rest.find(['/', '?']).unwrap_or(rest.len());
-    let authority = &rest[..authority_end];
-    let host = match authority.rsplit_once('@') {
-        Some((_, host)) => host,
-        None => authority,
-    };
-    format!("{scheme}{host}")
+/// Return only the origin of a valid HTTP(S) registry URL.
+fn redact_registry_url(raw: &str) -> Option<String> {
+    let raw = raw.trim().trim_matches(['"', '\'']);
+    let (scheme, _) = raw.split_once("://")?;
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+        return None;
+    }
+    let url = tauri::Url::parse(raw).ok()?;
+    let host = url.host_str()?;
+    let port = url
+        .port()
+        .map_or_else(String::new, |port| format!(":{port}"));
+    Some(format!("{}://{host}{port}", url.scheme()))
+}
+
+fn read_npmrc_evidence(path: &Path, failed_roots: &mut Vec<String>) -> Option<String> {
+    match crate::fsutil::read_local_scan_text(path) {
+        Ok(raw) => Some(raw),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => {
+            failed_roots.push("npm: .npmrc unreadable or over the scan limit".into());
+            None
+        }
+    }
 }
 
 /// True when an expanded `.npmrc` value still looks credential-bearing after
@@ -551,7 +552,7 @@ pub fn scan_residue_with(roots: &crate::cliglobals::CliRoots) -> CliResidueRepor
     // .npmrc keys — key names only; secret values never leave this module.
     if let Some(npmrc) = std::env::var_os("USERPROFILE").map(|home| Path::new(&home).join(".npmrc"))
     {
-        if let Ok(raw) = crate::fsutil::read_local_scan_text(&npmrc) {
+        if let Some(raw) = read_npmrc_evidence(&npmrc, &mut failed_roots) {
             for line in raw.lines() {
                 let line = line.trim().trim_start_matches('\u{feff}');
                 if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
@@ -588,14 +589,14 @@ pub fn scan_residue_with(roots: &crate::cliglobals::CliRoots) -> CliResidueRepor
                 // Environment expansion can resolve a variable to a value
                 // carrying a credential: re-run the heuristic on the result
                 // before it leaves the module.
-                let redacted = secret_key || value_looks_secret(&expanded);
-                let detail = if redacted {
-                    "<redacted>".into()
+                let detail = if secret_key || value_looks_secret(&expanded) {
+                    None
                 } else if key_lower.contains("registry") {
                     redact_registry_url(&expanded)
                 } else {
-                    expanded
+                    Some(expanded)
                 };
+                let redacted = detail.is_none();
                 push(
                     &mut entries,
                     &mut budget,
@@ -603,7 +604,7 @@ pub fn scan_residue_with(roots: &crate::cliglobals::CliRoots) -> CliResidueRepor
                         manager: "npm".into(),
                         kind: "npmrc_key".into(),
                         name: key.to_string(),
-                        detail,
+                        detail: detail.unwrap_or_else(|| "<redacted>".into()),
                         redacted,
                     },
                 );
@@ -832,24 +833,35 @@ mod tests {
     }
 
     #[test]
-    fn secret_keys_are_redacted_and_registry_urls_keep_the_host() {
+    fn secret_keys_are_redacted_and_registry_urls_keep_the_origin() {
         assert!(is_secret_key("authtoken"));
         assert!(is_secret_key("//registry.npmjs.org/:_authToken"));
-        // Path and query are stripped too: a registry URL can carry
-        // `?token=` style secrets in its query.
         assert_eq!(
-            redact_registry_url("https://user:pass@registry.example.com/path?token=x"),
-            "https://registry.example.com"
+            redact_registry_url(
+                "https://user:pass@registry.example.com:8443/path?sample=test#fragment"
+            )
+            .as_deref(),
+            Some("https://registry.example.com:8443")
         );
         assert_eq!(
-            redact_registry_url("registry.npmjs.org"),
-            "registry.npmjs.org"
+            redact_registry_url("https://registry.example.com#sample-fragment").as_deref(),
+            Some("https://registry.example.com")
         );
-        // Schemeless values with userinfo keep only the host.
-        assert_eq!(
-            redact_registry_url("user:pass@registry.example.com"),
-            "registry.example.com"
-        );
+        assert_eq!(redact_registry_url("registry.npmjs.org"), None);
+        assert_eq!(redact_registry_url("invalid fixture value"), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn npmrc_read_failures_are_distinct_from_an_absent_config() {
+        let fixture = crate::test_support::TempDir::new("npmrc_diagnostics");
+        let npmrc = fixture.join(".npmrc");
+        let mut failed = Vec::new();
+        assert!(read_npmrc_evidence(&npmrc, &mut failed).is_none());
+        assert!(failed.is_empty());
+        std::fs::write(&npmrc, vec![b'x'; 1_048_577]).unwrap();
+        assert!(read_npmrc_evidence(&npmrc, &mut failed).is_none());
+        assert_eq!(failed.len(), 1);
     }
 
     #[test]

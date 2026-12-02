@@ -1704,10 +1704,13 @@ async fn estimate_cli_global_size(path: String) -> Result<SizeEstimate, String> 
 
 /// Global CLI package inventory, npm/pnpm/yarn (read-only).
 #[tauri::command]
-async fn scan_cli_globals() -> Result<cliglobals::CliGlobalScanResult, String> {
-    tauri::async_runtime::spawn_blocking(cliglobals::scan_cli_globals)
-        .await
-        .map_err(|e| e.to_string())
+async fn scan_cli_globals(scan_id: Option<u32>) -> Result<cliglobals::CliGlobalScanResult, String> {
+    let id = scan_id.map_or_else(scan_task::begin, Ok)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        scan_task::run_scoped(id, "cli_globals", cliglobals::scan_cli_globals)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Junction migration: admission and sizes (read-only).

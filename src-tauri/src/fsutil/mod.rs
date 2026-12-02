@@ -1185,6 +1185,30 @@ pub struct DirPin {
 
 impl DirPin {
     #[cfg(windows)]
+    pub(crate) fn object_id(&self) -> std::io::Result<String> {
+        use windows::Win32::Storage::FileSystem::{
+            FileIdInfo, GetFileInformationByHandleEx, FILE_ID_INFO,
+        };
+        let mut info = FILE_ID_INFO::default();
+        unsafe {
+            GetFileInformationByHandleEx(
+                self.handle,
+                FileIdInfo,
+                std::ptr::from_mut(&mut info).cast(),
+                std::mem::size_of_val(&info) as u32,
+            )
+        }
+        .map_err(std::io::Error::other)?;
+        let id = u128::from_le_bytes(info.FileId.Identifier);
+        if id == 0 {
+            return Err(std::io::Error::other(
+                "volume did not report a file identity",
+            ));
+        }
+        Ok(format!("{:016x}:{id:032x}", info.VolumeSerialNumber))
+    }
+
+    #[cfg(windows)]
     fn file_information(
         &self,
     ) -> std::io::Result<windows::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {

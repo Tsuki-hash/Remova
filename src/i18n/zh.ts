@@ -234,6 +234,7 @@ export const dict = {
     toolReadOnly: "只读",
     cliRemove: "删除所选（npm）",
     cliRemoving: "正在删除…",
+    cliPackageChanged: "包或安装位置已变化。请刷新清单后重新选择。",
     cliRemoveTitle: "删除 npm 全局包",
     cliRemoveConfirm: (n: number) =>
       `将删除 ${n} 个 npm 全局包及其命令 shim。删除前会整包导出到安全备份（可在「工具箱 → 还原备份」恢复）；需要时以管理员身份运行。继续？`,

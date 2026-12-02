@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NpmPackageRef {
     pub name: String,
+    pub path: Option<String>,
+    pub object_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -139,6 +141,15 @@ fn collect_targets(
             .map_err(|e| format!("not an admitted npm global package {}: {e}", w.name))?;
         if !pkg.is_dir() {
             return Err("package is not an ordinary directory".into());
+        }
+        if w.path.as_deref().is_some_and(|path| Path::new(path) != dir) {
+            return Err("npm:package_changed".into());
+        }
+        #[cfg(windows)]
+        if let Some(expected) = &w.object_id {
+            if pkg.root_pin().object_id().ok().as_ref() != Some(expected) {
+                return Err("npm:package_changed".into());
+            }
         }
         let raw = pkg
             .read_text(&dir.join("package.json"))
@@ -322,15 +333,16 @@ pub fn remove_npm_globals(wanted: &[NpmPackageRef]) -> Result<NpmCleanupReport, 
     let fresh = crate::cliglobals::scan_with(&roots);
     let prefix = roots.npm_prefix.ok_or("npm global folder not found")?;
     for w in wanted {
-        if !fresh
-            .items
-            .iter()
-            .any(|i| i.manager == "npm" && i.name == w.name)
+        if w.path.is_none()
+            || w.object_id.is_none()
+            || !fresh.items.iter().any(|i| {
+                i.manager == "npm"
+                    && i.name == w.name
+                    && Some(i.path.as_str()) == w.path.as_deref()
+                    && i.object_id == w.object_id
+            })
         {
-            return Err(format!(
-                "package is no longer listed by the fresh scan: {}",
-                w.name
-            ));
+            return Err("npm:package_changed".into());
         }
     }
     remove_with(&prefix, &prefix.join("node_modules"), wanted)
@@ -364,7 +376,11 @@ mod tests {
         (prefix, nm)
     }
     fn wanted(name: &str) -> Vec<NpmPackageRef> {
-        vec![NpmPackageRef { name: name.into() }]
+        vec![NpmPackageRef {
+            name: name.into(),
+            path: None,
+            object_id: None,
+        }]
     }
     fn intact(prefix: &Path, nm: &Path, name: &str) {
         assert_eq!(
@@ -374,6 +390,30 @@ mod tests {
         for ext in [".cmd", ".ps1", ""] {
             assert!(prefix.join(format!("tool{ext}")).is_file());
         }
+    }
+
+    #[test]
+    fn same_name_in_another_prefix_does_not_match_the_confirmed_package() {
+        let tmp = crate::test_support::TempDir::new("npm_confirmation");
+        let (first, one) = seed(&tmp.subdir("one"), "tool");
+        let (second, two) = seed(&tmp.subdir("two"), "tool");
+        let dir = one.join("tool");
+        let pins = crate::fsutil::pin_local_scan_path(&dir).unwrap();
+        let wanted = [NpmPackageRef {
+            name: "tool".into(),
+            path: Some(dir.to_str().unwrap().into()),
+            object_id: Some(pins.last().unwrap().object_id().unwrap()),
+        }];
+        drop(pins);
+        assert!(collect_targets(&second, &two, &wanted).is_err());
+        let changed = [NpmPackageRef {
+            path: Some(two.join("tool").to_str().unwrap().into()),
+            ..wanted[0].clone()
+        }];
+        assert!(collect_targets(&second, &two, &changed).is_err());
+        assert!(collect_targets(&first, &one, &wanted).is_ok());
+        intact(&first, &one, "tool");
+        intact(&second, &two, "tool");
     }
 
     #[test]
