@@ -592,14 +592,22 @@ $reference | ConvertTo-Json -Depth 3
         url = "https://github.com/$signedRepository/releases/download/$tag/$($names.nsis)"
     } } }
     $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $manifestPath
+    $manifestBytes = [IO.File]::ReadAllBytes($manifestPath)
     $signedParams = @{ Tag = $tag; Commit = $commit; BundleDir = $signedBundle.FullName; Repository = $signedRepository }
     $verification = @{ UpdaterPublicKey = (Get-Content -LiteralPath "$probeKey.pub" -Raw).Trim(); UpdaterVerifier = $verifier }
     $signedApproval = & $check @signedParams @prepare @verification -LaunchRecord $evidence -UpdaterEnabled 'true'
-    $manifest.version = '1.4.2'
-    $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $manifestPath
-    Must-Refuse { & $check @signedParams -ApprovalJson $signedApproval -PublicKeyPem $publicKey -UpdaterEnabled 'true' } 'Updater manifest must match'
-    $manifest.version = '1.4.1'
-    $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $manifestPath
+    try {
+        $manifest.version = '1.4.2'
+        $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $manifestPath
+        Must-Refuse { & $check @signedParams -ApprovalJson $signedApproval -PublicKeyPem $publicKey -UpdaterEnabled 'true' } 'Updater manifest must match'
+
+        [IO.File]::WriteAllBytes($manifestPath, $manifestBytes)
+        [IO.File]::AppendAllText($manifestPath, ' ')
+        Must-Refuse { & $check @signedParams -ApprovalJson $signedApproval -PublicKeyPem $publicKey -UpdaterEnabled 'true' } 'draft attachment changed: latest.json'
+    } finally {
+        # Approval binds the original bytes, including key order and whitespace.
+        [IO.File]::WriteAllBytes($manifestPath, $manifestBytes)
+    }
     $msiProof = [IO.File]::ReadAllBytes($msiSignature)
     [IO.File]::WriteAllText($msiSignature, 'invalid fixture signature')
     Must-Refuse { & $check @signedParams @prepare @verification -LaunchRecord $evidence -UpdaterEnabled 'true' } 'Could not verify the update signature'
