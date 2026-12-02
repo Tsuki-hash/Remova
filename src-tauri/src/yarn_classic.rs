@@ -707,9 +707,26 @@ mod windows {
     }
 
     fn log_timing(phase: &str, start: std::time::Instant) {
-        let elapsed = start.elapsed();
-        if cfg!(test) || elapsed >= std::time::Duration::from_secs(1) {
-            eprintln!("Yarn Classic {phase} took {} ms", elapsed.as_millis());
+        let message = format!(
+            "Remova: Yarn Classic {phase} took {} ms",
+            start.elapsed().as_millis()
+        );
+        #[cfg(test)]
+        eprintln!("{message}");
+        let wide: Vec<u16> = message.encode_utf16().chain(std::iter::once(0)).collect();
+        // SAFETY: the buffer is null-terminated and lives through the call.
+        unsafe {
+            windows::Win32::System::Diagnostics::Debug::OutputDebugStringW(windows::core::PCWSTR(
+                wide.as_ptr(),
+            ));
+        }
+    }
+
+    struct CleanupLockTiming(std::time::Instant);
+
+    impl Drop for CleanupLockTiming {
+        fn drop(&mut self) {
+            log_timing("cleanup lock held", self.0);
         }
     }
 
@@ -760,6 +777,7 @@ mod windows {
         let _guard = crate::executor::CLEANUP_LOCK
             .lock()
             .unwrap_or_else(|e| e.into_inner());
+        let _timing = CleanupLockTiming(std::time::Instant::now());
         log_timing("cleanup lock wait", waiting_since);
         let _parents = fsutil::pin_local_scan_path(home).map_err(|e| e.to_string())?;
         let operation = std::fs::OpenOptions::new()

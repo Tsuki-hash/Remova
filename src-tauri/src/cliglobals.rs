@@ -124,7 +124,7 @@ fn yarnrc_global_folder_at(path: &Path) -> Option<PathBuf> {
         if value.is_empty() {
             continue;
         }
-        found = Some(PathBuf::from(expand_env_vars(value)));
+        found = expand_env_vars(value, 128 * 1024).map(PathBuf::from);
     }
     found
 }
@@ -150,53 +150,58 @@ fn npmrc_value_at(path: &Path, key: &str) -> Option<PathBuf> {
         if value.is_empty() {
             continue;
         }
-        found = Some(PathBuf::from(expand_env_vars(value)));
+        found = expand_env_vars(value, 128 * 1024).map(PathBuf::from);
     }
     found
 }
 
 /// npmrc values may use either Windows (`%APPDATA%`) or npm (`${HOME}`)
 /// variable syntax. Unknown variables stay literal.
-fn expand_env_vars(raw: &str) -> String {
+pub(crate) fn expand_env_vars(raw: &str, limit: usize) -> Option<String> {
+    if raw.len() > limit {
+        return None;
+    }
     let mut out = String::with_capacity(raw.len());
     let mut i = 0;
     while i < raw.len() {
-        if raw[i..].starts_with("${") {
-            if let Some(end) = raw[i + 2..].find('}') {
-                let name = &raw[i + 2..i + 2 + end];
-                if let Some(v) = std::env::var_os(name) {
-                    out.push_str(&v.to_string_lossy());
-                    i += 2 + end + 1;
-                    continue;
-                }
+        let rest = &raw[i..];
+        let variable = rest
+            .strip_prefix("${")
+            .and_then(|name| name.find('}').map(|end| (&name[..end], end + 3)))
+            .or_else(|| {
+                rest.strip_prefix('%')
+                    .and_then(|name| name.find('%').map(|end| (&name[..end], end + 2)))
+            });
+        if let Some((value, consumed)) =
+            variable.and_then(|(key, len)| std::env::var_os(key).map(|value| (value, len)))
+        {
+            let value = value.to_string_lossy();
+            if value.len() > limit - out.len() {
+                return None;
             }
-        } else if raw[i..].starts_with('%') {
-            if let Some(end) = raw[i + 1..].find('%') {
-                let name = &raw[i + 1..i + 1 + end];
-                if let Some(v) = std::env::var_os(name) {
-                    out.push_str(&v.to_string_lossy());
-                    i += 1 + end + 1;
-                    continue;
-                }
-            }
+            out.push_str(&value);
+            i += consumed;
+            continue;
         }
-        let ch = raw[i..].chars().next().expect("char boundary");
+
+        let ch = rest.chars().next().expect("char boundary");
+        if ch.len_utf8() > limit - out.len() {
+            return None;
+        }
         out.push(ch);
         i += ch.len_utf8();
     }
-    out
-}
-
-/// Public wrapper for the CLI residue diagnostics.
-pub fn expand_env_vars_public(raw: &str) -> String {
-    expand_env_vars(raw)
+    Some(out)
 }
 
 /// Read `"version"` out of a package.json without failing the listing.
 fn package_version(pkg_dir: &Path) -> Option<String> {
     let raw = crate::fsutil::read_local_scan_text(&pkg_dir.join("package.json")).ok()?;
     let v: serde_json::Value = serde_json::from_str(&raw).ok()?;
-    v.get("version")?.as_str().map(str::to_string)
+    v.get("version")?
+        .as_str()
+        .filter(|version| version.len() <= 256)
+        .map(str::to_string)
 }
 
 fn push_pkg(
@@ -911,12 +916,32 @@ mod tests {
     #[test]
     fn npmrc_prefix_keeps_unknown_env_tokens_literal() {
         assert_eq!(
-            expand_env_vars(r"%REMOva_TEST_NOT_SET%\npm"),
-            r"%REMOva_TEST_NOT_SET%\npm"
+            expand_env_vars(r"%REMOva_TEST_NOT_SET%\npm", 256).as_deref(),
+            Some(r"%REMOva_TEST_NOT_SET%\npm")
         );
         assert_eq!(
-            expand_env_vars(r"${REMOva_TEST_NOT_SET}/npm"),
-            r"${REMOva_TEST_NOT_SET}/npm"
+            expand_env_vars(r"${REMOva_TEST_NOT_SET}/npm", 256).as_deref(),
+            Some(r"${REMOva_TEST_NOT_SET}/npm")
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn expansion_and_package_versions_respect_display_budgets() {
+        let key = "%TEMP%";
+        let value = expand_env_vars(key, 1024).expect("Windows temporary directory");
+        let raw = key.repeat(100);
+        assert_eq!(
+            expand_env_vars(&raw, value.len() * 100).unwrap().len(),
+            value.len() * 100
+        );
+        assert!(expand_env_vars(&raw, value.len() * 100 - 1).is_none());
+
+        let temp = crate::test_support::TempDir::new("cli_package_version");
+        let version = |len| serde_json::json!({ "version": "v".repeat(len) }).to_string();
+        std::fs::write(temp.path().join("package.json"), version(256)).unwrap();
+        assert_eq!(package_version(temp.path()).unwrap().len(), 256);
+        std::fs::write(temp.path().join("package.json"), version(257)).unwrap();
+        assert_eq!(package_version(temp.path()), None);
     }
 }

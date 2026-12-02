@@ -109,6 +109,8 @@ pub fn command_exe_path(command: &str) -> Option<String> {
 const RESIDUE_DIRECTORY_BUDGET: usize = 12_000;
 const RESIDUE_DIRECTORY_LIMIT: usize = 2_500;
 const RESIDUE_RESULT_LIMIT: usize = 500;
+const RESIDUE_RESULT_BYTES: usize = 1024 * 1024;
+const NPMRC_FIELD_BYTES: usize = 8 * 1024;
 const RESIDUE_MANIFEST_BYTES: usize = 8 * 1024 * 1024;
 const RESIDUE_COMMAND_LIMIT: usize = 16_384;
 const RESIDUE_COMMAND_BYTES: usize = 1024 * 1024;
@@ -119,6 +121,8 @@ struct ResidueBudget {
     command_limit: usize,
     command_bytes: usize,
     incomplete: bool,
+    result_bytes: usize,
+    result_capped: bool,
 }
 
 impl ResidueBudget {
@@ -129,6 +133,8 @@ impl ResidueBudget {
             command_limit: RESIDUE_COMMAND_LIMIT,
             command_bytes: RESIDUE_COMMAND_BYTES,
             incomplete: false,
+            result_bytes: RESIDUE_RESULT_BYTES,
+            result_capped: false,
         }
     }
 
@@ -253,15 +259,32 @@ fn shim_target_missing(prefix: &Path, stem: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn push(out: &mut Vec<CliResidueEntry>, entry: CliResidueEntry) {
-    if out.len() <= RESIDUE_RESULT_LIMIT {
-        out.push(entry);
+fn push(out: &mut Vec<CliResidueEntry>, budget: &mut ResidueBudget, entry: CliResidueEntry) {
+    if out.len() >= RESIDUE_RESULT_LIMIT {
+        budget.result_capped = true;
+        return;
     }
+    // Account for JSON escaping and the separator between rows.
+    let bytes = serde_json::to_vec(&entry)
+        .expect("residue entries serialize")
+        .len()
+        + 1;
+    if bytes > budget.result_bytes {
+        budget.result_capped = true;
+        return;
+    }
+    budget.result_bytes -= bytes;
+    out.push(entry);
 }
 
 /// Read the persisted Machine/User PATH and report entries that match a
 /// manager root. Bounded reads via `regscan::read_string`.
-fn path_entries_for(out: &mut Vec<CliResidueEntry>, manager: &str, root_lower: &str) {
+fn path_entries_for(
+    out: &mut Vec<CliResidueEntry>,
+    budget: &mut ResidueBudget,
+    manager: &str,
+    root_lower: &str,
+) {
     for (alias, key) in [
         (
             "Machine",
@@ -285,11 +308,12 @@ fn path_entries_for(out: &mut Vec<CliResidueEntry>, manager: &str, root_lower: &
             {
                 push(
                     out,
+                    budget,
                     CliResidueEntry {
                         manager: manager.into(),
                         kind: "path_entry".into(),
                         name: alias.to_string(),
-                        detail: expanded.clone(),
+                        detail: expanded,
                         redacted: false,
                     },
                 );
@@ -320,6 +344,7 @@ pub fn scan_residue_with(roots: &crate::cliglobals::CliRoots) -> CliResidueRepor
                 roots_scanned += 1;
                 push(
                     &mut entries,
+                    &mut budget,
                     CliResidueEntry {
                         manager: "npm".into(),
                         kind: "prefix_root".into(),
@@ -373,6 +398,7 @@ pub fn scan_residue_with(roots: &crate::cliglobals::CliRoots) -> CliResidueRepor
                             };
                             push(
                                 &mut entries,
+                                &mut budget,
                                 CliResidueEntry {
                                     manager: "npm".into(),
                                     kind: kind.into(),
@@ -412,6 +438,7 @@ pub fn scan_residue_with(roots: &crate::cliglobals::CliRoots) -> CliResidueRepor
                                 ) {
                                     push(
                                         &mut entries,
+                                        &mut budget,
                                         CliResidueEntry {
                                             manager: "npm".into(),
                                             kind: "pkg_no_manifest".into(),
@@ -451,6 +478,7 @@ pub fn scan_residue_with(roots: &crate::cliglobals::CliRoots) -> CliResidueRepor
                             {
                                 push(
                                     &mut entries,
+                                    &mut budget,
                                     CliResidueEntry {
                                         manager: "npm".into(),
                                         kind: "pkg_no_manifest".into(),
@@ -464,6 +492,7 @@ pub fn scan_residue_with(roots: &crate::cliglobals::CliRoots) -> CliResidueRepor
                         if empty {
                             push(
                                 &mut entries,
+                                &mut budget,
                                 CliResidueEntry {
                                     manager: "npm".into(),
                                     kind: "empty_scope_dir".into(),
@@ -478,7 +507,12 @@ pub fn scan_residue_with(roots: &crate::cliglobals::CliRoots) -> CliResidueRepor
                     failed_roots.push("npm: node_modules unreadable".into());
                 }
                 let root_lower = npm.to_string_lossy().to_lowercase().replace('/', "\\");
-                path_entries_for(&mut entries, "npm", root_lower.trim_end_matches('\\'));
+                path_entries_for(
+                    &mut entries,
+                    &mut budget,
+                    "npm",
+                    root_lower.trim_end_matches('\\'),
+                );
             }
         } else {
             failed_roots.push("npm".into());
@@ -498,6 +532,7 @@ pub fn scan_residue_with(roots: &crate::cliglobals::CliRoots) -> CliResidueRepor
                     roots_scanned += 1;
                     push(
                         &mut entries,
+                        &mut budget,
                         CliResidueEntry {
                             manager: manager.into(),
                             kind: "prefix_root".into(),
@@ -526,6 +561,10 @@ pub fn scan_residue_with(roots: &crate::cliglobals::CliRoots) -> CliResidueRepor
                     continue;
                 };
                 let key = key.trim();
+                if key.len() > NPMRC_FIELD_BYTES {
+                    budget.result_capped = true;
+                    continue;
+                }
                 let key_lower = key.to_lowercase();
                 let interesting = ["prefix", "registry", "global-bin-dir", "store-dir"]
                     .iter()
@@ -534,12 +573,22 @@ pub fn scan_residue_with(roots: &crate::cliglobals::CliRoots) -> CliResidueRepor
                 if !interesting {
                     continue;
                 }
-                let redacted = is_secret_key(&key_lower);
-                let expanded = crate::cliglobals::expand_env_vars_public(value);
+                let secret_key = is_secret_key(&key_lower);
+                let expanded = if secret_key {
+                    String::new()
+                } else {
+                    let Some(expanded) =
+                        crate::cliglobals::expand_env_vars(value, NPMRC_FIELD_BYTES)
+                    else {
+                        budget.result_capped = true;
+                        continue;
+                    };
+                    expanded
+                };
                 // Environment expansion can resolve a variable to a value
                 // carrying a credential: re-run the heuristic on the result
                 // before it leaves the module.
-                let redacted = redacted || value_looks_secret(&expanded);
+                let redacted = secret_key || value_looks_secret(&expanded);
                 let detail = if redacted {
                     "<redacted>".into()
                 } else if key_lower.contains("registry") {
@@ -549,6 +598,7 @@ pub fn scan_residue_with(roots: &crate::cliglobals::CliRoots) -> CliResidueRepor
                 };
                 push(
                     &mut entries,
+                    &mut budget,
                     CliResidueEntry {
                         manager: "npm".into(),
                         kind: "npmrc_key".into(),
@@ -564,8 +614,7 @@ pub fn scan_residue_with(roots: &crate::cliglobals::CliRoots) -> CliResidueRepor
     if budget.incomplete {
         failed_roots.push("CLI residue: evidence scan limit reached".into());
     }
-    if entries.len() > RESIDUE_RESULT_LIMIT {
-        entries.truncate(RESIDUE_RESULT_LIMIT);
+    if budget.result_capped {
         failed_roots.push("CLI residue: result limit reached".into());
     }
     let completeness = if crate::scan_task::cancelled() {
@@ -592,6 +641,25 @@ pub fn scan_cli_residue() -> CliResidueReport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn residue_result_budget_includes_escaped_json_and_reports_omissions() {
+        let entry = || CliResidueEntry {
+            manager: "npm".into(),
+            kind: "npmrc_key".into(),
+            name: "registry".into(),
+            detail: "\t".repeat(128),
+            redacted: false,
+        };
+        let mut budget = ResidueBudget::new(1);
+        budget.result_bytes = serde_json::to_vec(&entry()).unwrap().len() + 1;
+        let mut out = Vec::new();
+        push(&mut out, &mut budget, entry());
+        assert!(!budget.result_capped);
+        push(&mut out, &mut budget, entry());
+        assert!(budget.result_capped);
+        assert_eq!(out.len(), 1);
+    }
 
     #[cfg(windows)]
     #[test]
