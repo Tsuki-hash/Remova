@@ -57,6 +57,43 @@ SectionEnd
     $child | Set-Content -LiteralPath $childScript -Encoding utf8
     $installer.Replace('@LAUNCH_BLOCK@', $block.Value) | Set-Content -LiteralPath $installerScript -Encoding utf8
 
+    $detection = [regex]::Match($template, '(?ms)^Section WebView2\r?\n(.*?)^    ; Webview2 installation')
+    if (!$detection.Success) { throw 'Missing WebView2 detection section.' }
+    $logic = $detection.Groups[1].Value -replace '(?m)^\s*ReadRegStr \$4 HKLM [^\r\n]+', '    StrCpy $$4 "${MACHINE}"'
+    $logic = $logic -replace '(?m)^\s*ReadRegStr \$4 HKCU [^\r\n]+', '    StrCpy $$4 "${CURRENT_USER}"'
+    $scopeScript = Join-Path $fixture 'scope.nsi'
+    $scopeProbe = Join-Path $fixture 'scope.exe'
+    @'
+Unicode true
+!include "LogicLib.nsh"
+!include "x64.nsh"
+Name "Runtime detection"
+OutFile "${OUTPUT}"
+RequestExecutionLevel user
+SilentInstall silent
+Section
+@DETECTION@
+    SetErrorLevel 7
+  ${Else}
+    SetErrorLevel 0
+  ${EndIf}
+SectionEnd
+'@.Replace('@DETECTION@', $logic) | Set-Content -LiteralPath $scopeScript -Encoding utf8
+    foreach ($case in @(
+        @{ machine = ''; user = ''; expected = 7 }
+        @{ machine = '0.0.0.0'; user = '0.0.0.0'; expected = 7 }
+        @{ machine = '0.0.0.0'; user = '158.0.1.1'; expected = 0 }
+        @{ machine = '158.0.1.1'; user = ''; expected = 0 }
+    )) {
+        & $MakeNsis /V2 "/DOUTPUT=$scopeProbe" "/DMACHINE=$($case.machine)" "/DCURRENT_USER=$($case.user)" $scopeScript
+        if ($LASTEXITCODE) { throw 'Could not compile the WebView2 scope fixture.' }
+        $test = Start-Process -FilePath $scopeProbe -WindowStyle Hidden -PassThru -Wait
+        try {
+            if ($test.ExitCode -ne $case.expected) { throw 'Unexpected runtime detection decision.' }
+        } finally { $test.Dispose() }
+        Write-Host "Detection passed for machine '$($case.machine)' and user '$($case.user)'."
+    }
+
     $cases = @(
         @{ name = 'missing child'; childExit = $null; expectedExit = 2 },
         @{ name = 'nonzero exit'; childExit = 23; expectedExit = 2 },

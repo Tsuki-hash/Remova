@@ -277,10 +277,11 @@
 
         {{#if install_webview}}
         <!-- WebView2 -->
-        <Property Id="INSTALLED_WEBVIEW2_VERSION">
-            <RegistrySearch Id="Webview2VersionSystemx64" Root="HKLM" Key="SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" Name="pv" Type="raw" />
-            <RegistrySearch Id="Webview2VersionSystemx86" Root="HKLM" Key="SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" Name="pv" Type="raw" />
-            <RegistrySearch Id="Webview2VersionUser" Root="HKCU" Key="SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" Name="pv" Type="raw"/>
+        <!-- Edge Update records the machine runtime in the 32-bit registry view. -->
+        <Property Id="REMOVA_MACHINE_WEBVIEW2_VERSION">
+            <RegistrySearch Id="Webview2VersionMachine" Root="HKLM" Win64="no"
+                            Key="SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+                            Name="pv" Type="raw" />
         </Property>
 
         {{#if download_bootstrapper}}
@@ -288,7 +289,7 @@
         <CustomAction Id='DownloadAndInvokeBootstrapper' Directory="INSTALLDIR" Execute="deferred" ExeCommand='powershell.exe -NoProfile -windowstyle hidden try [\{] [\[]Net.ServicePointManager[\]]::SecurityProtocol = [\[]Net.SecurityProtocolType[\]]::Tls12 [\}] catch [\{][\}]; Invoke-WebRequest -Uri "https://go.microsoft.com/fwlink/p/?LinkId=2124703" -OutFile "$env:TEMP\MicrosoftEdgeWebview2Setup.exe" ; Start-Process -FilePath "$env:TEMP\MicrosoftEdgeWebview2Setup.exe" -ArgumentList ({{webview_installer_args}} &apos;/install&apos;) -Wait' Return='check'/>
         <InstallExecuteSequence>
             <Custom Action='DownloadAndInvokeBootstrapper' Before='InstallFinalize'>
-                <![CDATA[NOT(REMOVE OR INSTALLED_WEBVIEW2_VERSION)]]>
+                <![CDATA[NOT REMOVE AND (NOT REMOVA_MACHINE_WEBVIEW2_VERSION OR REMOVA_MACHINE_WEBVIEW2_VERSION = "0.0.0.0")]]>
             </Custom>
         </InstallExecuteSequence>
         {{/if}}
@@ -296,10 +297,10 @@
         {{#if webview2_bootstrapper_path}}
         <!-- Embedded webview bootstrapper mode -->
         <Binary Id="MicrosoftEdgeWebview2Setup.exe" SourceFile="{{webview2_bootstrapper_path}}"/>
-        <CustomAction Id='InvokeBootstrapper' BinaryKey='MicrosoftEdgeWebview2Setup.exe' Execute="deferred" ExeCommand='{{webview_installer_args}} /install' Return='check' />
+        <CustomAction Id='InvokeBootstrapper' BinaryKey='MicrosoftEdgeWebview2Setup.exe' Execute="deferred" Impersonate="no" ExeCommand='{{webview_installer_args}} /install' Return='check' />
         <InstallExecuteSequence>
             <Custom Action='InvokeBootstrapper' Before='InstallFinalize'>
-                <![CDATA[NOT(REMOVE OR INSTALLED_WEBVIEW2_VERSION)]]>
+                <![CDATA[NOT REMOVE AND (NOT REMOVA_MACHINE_WEBVIEW2_VERSION OR REMOVA_MACHINE_WEBVIEW2_VERSION = "0.0.0.0")]]>
             </Custom>
         </InstallExecuteSequence>
         {{/if}}
@@ -307,10 +308,10 @@
         {{#if webview2_installer_path}}
         <!-- Embedded offline installer -->
         <Binary Id="MicrosoftEdgeWebView2RuntimeInstaller.exe" SourceFile="{{webview2_installer_path}}"/>
-        <CustomAction Id='InvokeStandalone' BinaryKey='MicrosoftEdgeWebView2RuntimeInstaller.exe' Execute="deferred" ExeCommand='{{webview_installer_args}} /install' Return='check' />
+        <CustomAction Id='InvokeStandalone' BinaryKey='MicrosoftEdgeWebView2RuntimeInstaller.exe' Execute="deferred" Impersonate="no" ExeCommand='{{webview_installer_args}} /install' Return='check' />
         <InstallExecuteSequence>
             <Custom Action='InvokeStandalone' Before='InstallFinalize'>
-                <![CDATA[NOT(REMOVE OR INSTALLED_WEBVIEW2_VERSION)]]>
+                <![CDATA[NOT REMOVE AND (NOT REMOVA_MACHINE_WEBVIEW2_VERSION OR REMOVA_MACHINE_WEBVIEW2_VERSION = "0.0.0.0")]]>
             </Custom>
         </InstallExecuteSequence>
         {{/if}}
@@ -330,8 +331,9 @@
             <Custom Action='UpdateWebView2ViaEdgeUpdate' Before='InstallFinalize'>
                 <![CDATA[
                   NOT REMOVE
-                  AND INSTALLED_WEBVIEW2_VERSION
-                  AND (INSTALLED_WEBVIEW2_VERSION < MINIMUM_WEBVIEW2_VERSION)
+                  AND REMOVA_MACHINE_WEBVIEW2_VERSION
+                  AND REMOVA_MACHINE_WEBVIEW2_VERSION <> "0.0.0.0"
+                  AND (REMOVA_MACHINE_WEBVIEW2_VERSION < MINIMUM_WEBVIEW2_VERSION)
                 ]]>
             </Custom>
         </InstallExecuteSequence>

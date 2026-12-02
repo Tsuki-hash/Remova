@@ -25,10 +25,13 @@ function New-MachinePackages([string]$Repo, [string]$Stage, [string]$Product) {
     if ($search.Root -cne 'HKLM' -or $store.Root -cne 'HKLM' -or $search.Key -cne $machineKey -or $store.Key -cne $machineKey) {
         throw 'Rendered MSI must read and write the same machine installation directory.'
     }
-    # Run a harmless native program under each account to check machine-wide access.
-    $payload = Join-Path $Stage 'remova.exe'
-    Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32/whoami.exe') -Destination $payload
-    $doc.SelectSingleNode('//*[local-name()="File" and @Id="Path"]').SetAttribute('Source', $payload)
+    # Keep the release executable so the second account can verify real WebView2 navigation.
+    $runtime = $doc.SelectSingleNode('//*[@Id="Webview2VersionMachine"]')
+    $action = $doc.SelectSingleNode('//*[@Id="InvokeBootstrapper" and @BinaryKey]')
+    if ($runtime.Root -cne 'HKLM' -or $runtime.Win64 -cne 'no' -or $action.Impersonate -cne 'no' -or $action.Return -cne 'check') {
+        throw 'The machine fixture requires a machine runtime lookup and a checked machine bootstrapper.'
+    }
+    $runtime.Key = "Software\$Product\RuntimeProbe"
     foreach ($version in '1.0.0', '1.1.0') {
         $productNode.Version = $version
         $prefix = Join-Path $Stage "machine-$version"
@@ -40,15 +43,17 @@ function New-MachinePackages([string]$Repo, [string]$Stage, [string]$Product) {
     }
 }
 
-function Invoke-MachineSetup([string]$Verb, [string]$Msi) {
-    $p = Start-Process -FilePath "$env:SystemRoot/System32/msiexec.exe" -ArgumentList $Verb, ('"{0}"' -f $Msi), '/qn', '/norestart' -WindowStyle Hidden -Wait -PassThru
+function Invoke-MachineSetup([string]$Verb, [string]$Msi, [string]$Log, [string]$InstallDir) {
+    $arguments = @($Verb, ('"{0}"' -f $Msi), '/qn', '/norestart')
+    if ($Log) { $arguments += @('/l*v', ('"{0}"' -f $Log)) }
+    if ($InstallDir) { $arguments += ('INSTALLDIR="{0}"' -f $InstallDir) }
+    $p = Start-Process -FilePath "$env:SystemRoot/System32/msiexec.exe" -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
     try {
         if ($p.ExitCode -ne 0) { throw "Machine installation $Verb failed with exit code $($p.ExitCode)." }
     } finally { $p.Dispose() }
 }
 
-function Read-MachineInstall([string]$Product, [string]$Version) {
-    $folder = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) $Product
+function Read-MachineInstall([string]$Product, [string]$Version, [string]$Folder = (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) $Product)) {
     $entry = @(Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
         Where-Object { $_.DisplayName -ceq $Product })
     if ($entry.Count -ne 1 -or $entry[0].DisplayVersion -cne $Version -or $entry[0].InstallLocation.TrimEnd('\') -ine $folder) {
@@ -57,9 +62,16 @@ function Read-MachineInstall([string]$Product, [string]$Version) {
     $saved = Get-ItemPropertyValue -LiteralPath "HKLM:\Software\$Product\$Product\MSI" -Name InstallDir
     if ($saved.TrimEnd('\') -ine $folder) { throw 'MSI recorded the wrong installation directory.' }
     $exe = Join-Path $folder 'remova.exe'
-    $sid = & $exe /user /fo csv /nh
-    if ($LASTEXITCODE -or !$sid) { throw 'Machine application did not start.' }
     "$($entry[0].PSChildName) $Version $folder $((Get-FileHash -LiteralPath $exe).Hash)"
+}
+
+function Assert-MachineRemoved([string]$Product, [string]$Folder) {
+    $entries = @(Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
+        Where-Object { $_.DisplayName -ceq $Product })
+    $saved = Get-ItemProperty -LiteralPath "HKLM:\Software\$Product\$Product\MSI" -ErrorAction SilentlyContinue
+    if ($entries.Count -or $saved.InstallDir -or (Test-Path -LiteralPath (Join-Path $Folder 'remova.exe'))) {
+        throw 'Machine uninstall left the executable or machine registration behind.'
+    }
 }
 
 function Wait-UserInstallStep($Process, [string]$Output, [string]$Name) {

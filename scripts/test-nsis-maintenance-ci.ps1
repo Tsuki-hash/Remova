@@ -7,6 +7,7 @@ $fixture = Join-Path $PSScriptRoot 'test-nsis-maintenance.ps1'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $source = (Resolve-Path (Join-Path $repo 'src-tauri/target/release/nsis/x64')).Path
 $toolDir = (Resolve-Path (Join-Path $env:LOCALAPPDATA 'tauri/NSIS')).Path
+& (Join-Path $PSScriptRoot 'test-msi-webview2.ps1') -Package (Get-Item (Join-Path $repo 'src-tauri/target/release/bundle/msi/*_x64_zh-CN.msi')).FullName
 & $fixture -ExpectedToken Elevated -TemplateDirectory $source
 
 # The separate standard account needs a working directory it can resolve.
@@ -45,6 +46,8 @@ try {
     $nextMsi = Join-Path $stage 'machine-1.1.0.msi'
     Copy-Item -LiteralPath $toolDir -Destination (Join-Path $stage 'NSIS') -Recurse
     Copy-Item -LiteralPath $fixture -Destination $stagedScripts
+    $checks = (New-Item -ItemType Directory -Path (Join-Path $stagedScripts 'acceptance')).FullName
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'acceptance/acceptance-common.ps1') -Destination $checks
     Copy-Item -LiteralPath (Join-Path $repo 'package.json'), (Join-Path $repo 'LICENSE'), (Join-Path $repo 'THIRD-PARTY-NOTICES.md') -Destination $stage
     $static = Join-Path $stage 'src-tauri'
     Copy-Item -LiteralPath (Join-Path $repo 'src-tauri/windows'), (Join-Path $repo 'src-tauri/icons') -Destination $static -Recurse
@@ -85,10 +88,35 @@ try {
     try {
         Wait-UserInstallStep $process $output 'user-installed'
         # First install with the other account's NSIS already present.
-        Invoke-MachineSetup /i $seedMsi
-        $installedMsi = $seedMsi
+        $folder = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) $product
+        $probeKey = "Software\$product\RuntimeProbe"
+        $userHive = [Microsoft.Win32.RegistryKey]::OpenBaseKey('CurrentUser', 'Registry32')
+        $machineHive = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', 'Registry32')
+        try {
+            $userProbe = $userHive.CreateSubKey($probeKey)
+            try { $userProbe.SetValue('pv', '158.0.0.1') } finally { $userProbe.Dispose() }
+            $runtimeLog = Join-Path $stage 'machine-runtime.log'
+            Invoke-MachineSetup /i $seedMsi $runtimeLog
+            $installedMsi = $seedMsi
+            if (!(Select-String -LiteralPath $runtimeLog -Pattern 'CustomActionSchedule\(Action=InvokeBootstrapper,' -Quiet)) {
+                throw 'The machine bootstrapper did not execute with only a per-user fixture registration.'
+            }
+            $actualRuntime = $machineHive.OpenSubKey('Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}')
+            if (!$actualRuntime) { throw 'No machine WebView2 runtime is registered after setup.' }
+            try { $version = [version]$actualRuntime.GetValue('pv') } finally { $actualRuntime.Dispose() }
+            if ($version -le [version]'0.0.0.0') { throw 'The machine WebView2 registration is invalid.' }
+            $machineProbe = $machineHive.CreateSubKey($probeKey)
+            try { $machineProbe.SetValue('pv', $version.ToString()) } finally { $machineProbe.Dispose() }
+        } finally { $userHive.Dispose(); $machineHive.Dispose() }
         $before = Read-MachineInstall $product '1.0.0'
+        $detected = $false
+        try { Assert-MachineRemoved $product $folder } catch {
+            if ($_.Exception.Message -notlike 'Machine uninstall left *') { throw }
+            $detected = $true
+        }
+        if (!$detected) { throw 'Uninstall check accepted an installed machine package.' }
         Invoke-MachineSetup /x $seedMsi
+        Assert-MachineRemoved $product $folder
         $installedMsi = $null
         # Populate the MSI account's own HKCU from the same NSIS installer template.
         $userFolder = Join-Path $stage 'user-install'
@@ -113,6 +141,7 @@ try {
         $installedMsi = $nextMsi
         $after = Read-MachineInstall $product '1.1.0'
         Invoke-MachineSetup /x $nextMsi
+        Assert-MachineRemoved $product $folder
         $installedMsi = $null
         Invoke-MachineSetup /i $nextMsi
         $installedMsi = $nextMsi
@@ -133,7 +162,25 @@ try {
         if ((Get-FileHash -LiteralPath $ownExe).Hash -cne $ownHash -or !(Test-Path -LiteralPath $userUninstallKey)) {
             throw 'Machine maintenance changed the same-account NSIS installation.'
         }
+        . (Join-Path $PSScriptRoot 'acceptance/acceptance-common.ps1')
+        $exe = Join-Path $folder 'remova.exe'
+        $appVersion = (Get-Content -Raw (Join-Path $repo 'package.json') | ConvertFrom-Json).version
+        $observed = Get-AcceptanceLaunchObservation $exe $appVersion (Get-FileHash $exe).Hash.ToLowerInvariant() -ObserveToken
+        if (!$observed.uia_ready -or !$observed.elevated) { throw 'Machine account did not render the installed application.' }
         Write-Host "Machine upgrade and independent uninstall checks passed: $after"
+        Invoke-MachineSetup /x $nextMsi
+        Assert-MachineRemoved $product $folder
+        $installedMsi = $null
+        $custom = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) "$product-custom"
+        Invoke-MachineSetup /i $seedMsi -InstallDir $custom
+        $installedMsi = $seedMsi
+        $null = Read-MachineInstall $product '1.0.0' $custom
+        Invoke-MachineSetup /i $nextMsi
+        $installedMsi = $nextMsi
+        $null = Read-MachineInstall $product '1.1.0' $custom
+        Invoke-MachineSetup /x $nextMsi
+        Assert-MachineRemoved $product $custom
+        $installedMsi = $null
     } finally {
         if (!$process.HasExited) { $process.Kill($true); $process.WaitForExit() }
         $process.Dispose()
@@ -141,6 +188,12 @@ try {
 } finally {
     if ($installedMsi) { Invoke-MachineSetup /x $installedMsi }
     if ($product -cmatch '^RemovaSetupFixture-[a-f0-9]{32}$') {
+        if ($probeKey) {
+            foreach ($kind in 'CurrentUser','LocalMachine') {
+                $hive = [Microsoft.Win32.RegistryKey]::OpenBaseKey($kind, 'Registry32')
+                try { $hive.DeleteSubKey($probeKey, $false) } finally { $hive.Dispose() }
+            }
+        }
         foreach ($key in @($userUninstallKey, $userVendorKey)) {
             if ($key -and (Test-Path -LiteralPath $key)) { Remove-Item -LiteralPath $key -Recurse -Force }
         }

@@ -143,6 +143,16 @@ function Build-Setup([string]$FileName, [string]$Version, [switch]$PrepareUninst
     return $exe
 }
 
+function Assert-UserRemoved([int]$TimeoutMs = 15000) {
+    $deadline = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $remains = (Test-Path -LiteralPath $binary) -or (Test-Path -LiteralPath (Join-Path $install '.remova-install-channel')) -or
+            (Test-Path -LiteralPath $uninstallKey)
+        if ($remains -and $TimeoutMs -gt 0) { Start-Sleep -Milliseconds 150 }
+    } while ($remains -and $deadline.ElapsedMilliseconds -lt $TimeoutMs)
+    if ($remains -and $TimeoutMs -gt 0) { throw 'User uninstall left its executable, channel marker or registration behind.' }
+}
+
 function Assert-Installed([string]$Version) {
     if ((Get-ItemProperty -LiteralPath $uninstallKey).DisplayVersion -cne $Version -or
         !(Test-Path -LiteralPath $binary -PathType Leaf) -or
@@ -183,8 +193,10 @@ function Test-Updater([string]$Probe, [string]$Node, [string]$CurrentVersion, [s
         if (!(Test-Path -LiteralPath $ready)) { throw 'Machine installation did not finish.' }
         $machineExe = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) "$product\remova.exe"
         $machineHash = (Get-FileHash -LiteralPath $machineExe).Hash
-        & $machineExe | Out-Null
-        if ($LASTEXITCODE) { throw 'Machine application failed to start as the standard user.' }
+        . (Join-Path $PSScriptRoot 'acceptance/acceptance-common.ps1')
+        $observed = Get-AcceptanceLaunchObservation $machineExe $currentVersion $machineHash.ToLowerInvariant() -ObserveToken
+        if (!$observed.uia_ready -or $observed.elevated) { throw 'Second account did not render the installed application.' }
+        Write-Host "Standard account observed installed Remova WebView2 navigation: $($observed.sha256)"
     }
 
     $web = @'
@@ -248,7 +260,14 @@ server.listen(0, "127.0.0.1", () => fs.writeFileSync("port", String(server.addre
             Assert-Installed $nextVersion
             if ((Get-Content -Raw -LiteralPath $binary) -cne 'upgraded fixture') { throw 'Machine maintenance changed the user payload.' }
         }
+        $detected = $false
+        try { Assert-UserRemoved 0 } catch {
+            if ($_.Exception.Message -notlike 'User uninstall left *') { throw }
+            $detected = $true
+        }
+        if (!$detected) { throw 'Uninstall check accepted an installed user package.' }
         Invoke-Setup $uninstaller '/S'
+        Assert-UserRemoved
         Write-Host "Updater fixture passed: $currentVersion to $nextVersion in the original directory; same, changed and mislabeled updates refused."
     } finally {
         if (!$server.HasExited) { $server.Kill() }
