@@ -281,12 +281,11 @@ pub(crate) fn check_manifest_seal_capacity(
     session: &Path,
     path_map: &BTreeMap<String, String>,
     reg_digests: &BTreeMap<String, String>,
-    manifest_digest: &str,
 ) -> Result<(), String> {
     let name = session_name_of(session).ok_or("seal: bad session name")?;
     let mut payload = v2::payload_with_files(&name, path_map, reg_digests.clone(), None)?;
-    payload.file_manifest_digest = Some(manifest_digest.to_owned());
-    // The key ID and MAC are fixed-width hex, so every key yields the same
+    payload.file_manifest_digest = Some("0".repeat(64));
+    // The manifest SHA-256, key ID and MAC are fixed-width hex, so every key yields the same
     // serialized size. The preflight writes nothing and needs no real key.
     v2::envelope(&[0; 32], &payload).map(|_| ())
 }

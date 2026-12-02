@@ -295,6 +295,7 @@ export const dict = {
     backendNotRegenerable: (p: string) => `不是可再生的固定布局，已拒绝：${p}`,
     backendMigrateState: "迁移不在可收尾的状态（请重新打开面板查看当前阶段）",
     backendNpmBackupFailed: "备份失败，npm 包未删除（详见技术详情）",
+    cliNpmBackupMapTooLarge: "本批安装路径超过单次备份容量。已保留所选包，请减少每批选择的包数后重试。",
     backendNpmStale: (p: string) => `该包已不在最新扫描清单中，已拒绝：${p}`,
     backendNpmNoRoot: "未找到 npm 全局目录",
     backendNpmNotAdmitted: (p: string) => `不是可删除的 npm 全局包，已拒绝：${p}`,

@@ -717,7 +717,7 @@ pub(crate) fn publish_verified_stage(
     }
     validate_payload_capacity(files.keys().map(String::as_str))?;
     let manifest_digest = write_file_manifest(private, &files)?;
-    crate::path_seal::check_manifest_seal_capacity(session, map, digests, &manifest_digest)?;
+    crate::path_seal::check_manifest_seal_capacity(session, map, digests)?;
     drop(files);
     inventory.insert(
         PathBuf::from(FILE_MANIFEST_NAME),

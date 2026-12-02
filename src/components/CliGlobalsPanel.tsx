@@ -322,7 +322,8 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
       const detail = raw.startsWith(NPM_BACKUP_FAILURE_PREFIX) ? raw.slice(NPM_BACKUP_FAILURE_PREFIX.length) : undefined;
       const message = formatError(e);
       if (detail) {
-        toast.error(L.backendNpmBackupFailed, { detail: message === L.backendNpmBackupFailed ? detail : `${message}\n${detail}` });
+        const title = message === L.cliNpmBackupMapTooLarge ? message : L.backendNpmBackupFailed;
+        toast.error(title, { detail: message === title ? detail : [message, detail].join("\n") });
       } else {
         toast.error(backendErrorText(message));
       }

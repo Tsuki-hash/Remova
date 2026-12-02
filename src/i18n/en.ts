@@ -307,6 +307,7 @@ export const dict: EnDict = {
     backendNotRegenerable: (p: string) => `Not a regenerable fixed layout; refused: ${p}`,
     backendMigrateState: "The migration is not in a state that can be finished (reopen the panel to see the current phase)",
     backendNpmBackupFailed: "Backup failed; the npm packages were kept (see technical details)",
+    cliNpmBackupMapTooLarge: "The selected installation paths exceed the limit for one backup. The packages were kept. Select fewer packages and try again.",
     backendNpmStale: (p: string) => `The package is no longer in the fresh scan; refused: ${p}`,
     backendNpmNoRoot: "npm global folder not found",
     backendNpmNotAdmitted: (p: string) => `Not a removable npm global package; refused: ${p}`,

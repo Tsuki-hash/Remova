@@ -250,26 +250,27 @@ fn backup_targets_with(
             files().map(PinnedLocalDeleteTree::backup_shape),
             node_budget,
         )?;
+        let planned: Vec<_> = files()
+            .enumerate()
+            .map(|(index, file)| (format!("{index}_npm"), file))
+            .collect();
+        let map = planned
+            .iter()
+            .map(|(key, file)| (key.clone(), file.path().to_string_lossy().into_owned()))
+            .collect();
+        let registry = std::collections::BTreeMap::new();
+        crate::path_seal::check_manifest_seal_capacity(session, &map, &registry)?;
         let stage = crate::path_seal::backup_stage()?;
-        let mut map = std::collections::BTreeMap::new();
         let directory = stage.path().join("files");
         std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
         before_copy(stage.path(), session)?;
-        for (index, file) in files().enumerate() {
-            let key = format!("{index}_npm");
-            file.copy_to(&directory.join(&key))
+        for (key, file) in planned {
+            file.copy_to(&directory.join(key))
                 .map_err(|e| format!("copy: {e}"))?;
-            map.insert(key, file.path().to_string_lossy().into_owned());
         }
         stage.verify_snapshots()?;
         std::fs::create_dir(stage.path().join("registry")).map_err(|e| e.to_string())?;
-        crate::backup::publish_verified_stage(
-            stage.path(),
-            session,
-            &map,
-            &std::collections::BTreeMap::new(),
-            before_seal,
-        )
+        crate::backup::publish_verified_stage(stage.path(), session, &map, &registry, before_seal)
     }
 }
 
@@ -456,6 +457,41 @@ mod tests {
         }
         std::fs::create_dir_all(deep).unwrap();
         check(crate::backup::SECURE_TREE_BUDGET as usize);
+    }
+
+    #[test]
+    fn long_target_map_exceeding_the_seal_is_rejected_before_copy() {
+        let tmp = crate::test_support::TempDir::new("npm-target-map");
+        let mut root = tmp.path().to_owned();
+        for _ in 0..4 {
+            root.push("a".repeat(150));
+        }
+        std::fs::create_dir_all(&root).unwrap();
+        let mut files = Vec::new();
+        for index in 0..256 {
+            let path = root.join(format!("shim-{index}.cmd"));
+            std::fs::write(&path, b"fixture").unwrap();
+            files.push(PinnedLocalDeleteTree::new(&path).unwrap());
+        }
+        let targets = [PackageTargets {
+            name: "fixture".into(),
+            files,
+        }];
+        let session = tmp.join("session");
+        let error = backup_targets_with(
+            &targets,
+            &session,
+            crate::backup::SECURE_TREE_BUDGET as usize,
+            |_, _| panic!("oversized seal reached backup copying"),
+            |_| panic!("oversized seal reached publication"),
+        )
+        .unwrap_err();
+        assert_eq!(error, "seal:v2_input_too_large");
+        assert!(!session.exists());
+        assert_eq!(
+            std::fs::read(root.join("shim-255.cmd")).unwrap(),
+            b"fixture"
+        );
     }
 
     #[test]

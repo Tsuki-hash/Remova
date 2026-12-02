@@ -383,20 +383,23 @@ it("removes selected npm packages after a no-override confirm and reports", asyn
   expect(screen.queryByRole("checkbox", { name: "cowsay" })).toBeNull();
 });
 
-it.each(["zh", "en"] as const)("keeps the localized and technical npm backup refusal in %s", async lang => {
+it.each([
+  ["zh", "streams"], ["en", "streams"], ["zh", "seal"], ["en", "seal"],
+] as const)("keeps the localized and technical npm backup refusal in %s for %s", async (lang, reason) => {
   setLang(lang);
   const L = t();
   vi.mocked(api.cliGlobals).mockResolvedValue({
     items: [{ manager: "npm", name: "rimraf", version: "6.0.0", path: "C:\\npm\\node_modules\\rimraf", object_id: "fixture-id", size_kb: 1, size_capped: false }],
     omitted: 0, notes: [], completeness: { status: "complete", roots_scanned: 1, failed_roots: [] },
   });
-  const detail = "rimraf: named data streams cannot be backed up or restored";
+  const detail = reason === "seal" ? "seal:v2_input_too_large" : "rimraf: named data streams cannot be backed up or restored";
   vi.mocked(api.removeNpmGlobals).mockRejectedValueOnce(`backup failed; npm packages kept: ${detail}`);
   render(<CliGlobalsPanel onClose={vi.fn()} />);
   fireEvent.click(await screen.findByRole("checkbox", { name: "rimraf" }));
   fireEvent.click(screen.getByRole("button", { name: L.cliRemove }));
-  await waitFor(() => expect(toast.error).toHaveBeenCalledWith(L.backendNpmBackupFailed,
-    { detail: `${L.backendBackupNamedStreams}\n${detail}` }));
+  const title = reason === "seal" ? L.cliNpmBackupMapTooLarge : L.backendNpmBackupFailed;
+  const details = reason === "seal" ? detail : [L.backendBackupNamedStreams, detail].join("\n");
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith(title, { detail: details }));
   expect(toast.success).not.toHaveBeenCalled();
 });
 

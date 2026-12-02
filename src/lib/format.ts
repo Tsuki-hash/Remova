@@ -1,6 +1,6 @@
 /** Shared display helpers for app rows and reports. */
 import { t } from "../i18n";
-import { backendErrorText } from "./backendText";
+import { backendErrorText, NPM_BACKUP_FAILURE_PREFIX } from "./backendText";
 
 export function prettyPublisher(raw: string): string {
   const s = (raw || "").trim();
@@ -93,6 +93,7 @@ export function formatError(e: unknown, ctx: ErrorContext = "invoke"): string {
   if (/^ai:config_(?:dir_unavailable|read_failed|write_failed)(?:::|$)/.test(raw)) return L.aiErrConfigStorage;
   // Backup errors may embed the seal code in a per-item failure message.
   if (raw.includes("seal:")) {
+    if (raw === NPM_BACKUP_FAILURE_PREFIX + "seal:v2_input_too_large") return L.cliNpmBackupMapTooLarge;
     if (raw.includes("requires_admin")) return L.errSealAdmin;
     if (raw.includes("seal:legacy_manual_restore_only")) return L.errSealLegacy;
     if (raw.includes("seal:file_manifest_too_large")) return L.errSealManifestTooLarge;
