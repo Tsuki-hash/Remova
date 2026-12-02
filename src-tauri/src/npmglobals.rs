@@ -291,7 +291,11 @@ fn remove_with_backup(
     let targets = collect_targets(prefix, node_modules, wanted)?;
     let session = crate::backup::create_session("npm-globals")
         .map_err(|e| format!("backup session failed: {e}"))?;
-    backup(&targets, &session).map_err(|e| format!("backup failed; npm packages kept: {e}"))?;
+    if let Err(error) = backup(&targets, &session) {
+        // Keep all partially published material available for recovery.
+        let _ = crate::fsutil::remove_empty_backup_session(&session);
+        return Err(format!("backup failed; npm packages kept: {error}"));
+    }
     #[cfg(windows)]
     let (seal, _seal_pin) = crate::path_seal::hold_verified_seal(&session)?;
     #[cfg(windows)]
@@ -772,6 +776,24 @@ mod tests {
         }
         let _backup =
             crate::test_support::EnvVar::set("REMOVA_BACKUP_DIR", tmp.path().join("vault"));
+        for _ in 0..2 {
+            let mut created = PathBuf::new();
+            let error = remove_with_backup(&prefix, &nm, &wanted("keepme"), |_, session| {
+                created = session.to_owned();
+                Err("capacity limit".into())
+            })
+            .unwrap_err();
+            assert!(error.contains("capacity limit") && !created.exists());
+            assert_eq!(original, snapshot());
+        }
+        let mut partial = PathBuf::new();
+        remove_with_backup(&prefix, &nm, &wanted("keepme"), |_, session| {
+            partial = session.join("partial-copy");
+            std::fs::write(&partial, "preserved").unwrap();
+            Err("incomplete backup".into())
+        })
+        .unwrap_err();
+        assert_eq!(std::fs::read(partial).unwrap(), b"preserved");
         let e = remove_with_backup(&prefix, &nm, &wanted("keepme"), |targets, session| {
             backup_targets_with(
                 targets,

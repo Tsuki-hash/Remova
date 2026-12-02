@@ -171,15 +171,53 @@ fn npmrc_value(raw: &str, key: &str) -> Result<Option<PathBuf>, ()> {
         if !candidate.trim().eq_ignore_ascii_case(key) {
             continue;
         }
-        let value = value.trim().trim_matches(|c| c == '"' || c == '\'');
+        let value = npmrc_path_text(value);
         if value.is_empty() {
             continue;
         }
-        found = expand_env_vars(value, 128 * 1024)
-            .map(|v| Some(PathBuf::from(v)))
+        found = expand_env_vars(&value, 128 * 1024)
+            .and_then(
+                |v| match v.strip_prefix("~/").or_else(|| v.strip_prefix(r"~\")) {
+                    Some(rest) => std::env::var_os("HOME")
+                        .filter(|home| !home.is_empty())
+                        .or_else(|| std::env::var_os("USERPROFILE"))
+                        .map(|home| PathBuf::from(home).join(rest)),
+                    None => Some(PathBuf::from(v)),
+                },
+            )
+            .map(Some)
             .ok_or(());
     }
     found
+}
+
+// npm's INI reader treats unescaped # and ; as comments in unquoted values.
+fn npmrc_path_text(raw: &str) -> String {
+    let text = raw.trim();
+    for quote in ['"', '\''] {
+        if let Some(quoted) = text.strip_prefix(quote).and_then(|v| v.strip_suffix(quote)) {
+            if quote == '"' {
+                if let Ok(path) = serde_json::from_str::<String>(text) {
+                    if !path.chars().any(char::is_control) {
+                        return path;
+                    }
+                }
+            }
+            return quoted.to_owned();
+        }
+    }
+    let mut value = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '#' | ';' => break,
+            '\\' if matches!(chars.peek(), Some('\\' | '#' | ';')) => {
+                value.push(chars.next().unwrap())
+            }
+            _ => value.push(ch),
+        }
+    }
+    value.trim_end().into()
 }
 
 /// npmrc values may use either Windows (`%APPDATA%`) or npm (`${HOME}`)
@@ -997,6 +1035,29 @@ mod tests {
             npmrc_value_at(&npmrc, "prefix"),
             Some(PathBuf::from(r"D:\second\two"))
         );
+    }
+
+    #[test]
+    fn npmrc_paths_follow_home_and_ini_comment_rules() {
+        let _env = crate::backup::lock_backup_env();
+        let tmp = crate::test_support::TempDir::new("npmrc-home-and-comments");
+        let _home = crate::test_support::EnvVar::set("HOME", tmp.path());
+        for value in ["~/tools", r"~\tools ; note", "~/tools # note"] {
+            assert_eq!(
+                npmrc_value(&format!("prefix={value}"), "prefix"),
+                Ok(Some(tmp.join("tools")))
+            );
+        }
+        for (value, expected) in [
+            (r#""D:\foo#bar""#, r"D:\foo#bar"),
+            (r"D:\foo\#bar;note", r"D:\foo#bar"),
+            (r"D:\foo\;bar # note", r"D:\foo;bar"),
+        ] {
+            assert_eq!(
+                npmrc_value(&format!("prefix={value}"), "prefix"),
+                Ok(Some(expected.into()))
+            );
+        }
     }
 
     #[test]

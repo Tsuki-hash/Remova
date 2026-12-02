@@ -28,36 +28,36 @@ pub struct PortableScanResult {
     pub incomplete: bool,
 }
 
-/// Pure cross-reference: the exe lives outside every install root. Paths are
-/// compared case-insensitively at component boundaries.
-fn claimed_by_install(exe_path: &str, install_roots: &[String]) -> bool {
-    let exe = exe_path.to_lowercase();
-    install_roots.iter().any(|root| {
-        let r = root
-            .trim()
-            .to_lowercase()
-            .trim_end_matches('\\')
-            .to_string();
-        !r.is_empty() && (exe.starts_with(&format!("{r}\\")) || exe == r)
-    })
+/// Normalize ownership roots once. A rule only visits its own path components.
+fn owner_roots(roots: &[String]) -> std::collections::HashSet<String> {
+    roots
+        .iter()
+        .map(|root| root.trim().trim_end_matches('\\').to_lowercase())
+        .filter(|root| !root.is_empty())
+        .collect()
+}
+
+fn claimed_by_install(lowercase_exe: &str, roots: &std::collections::HashSet<String>) -> bool {
+    roots.contains(lowercase_exe)
+        || lowercase_exe
+            .match_indices('\\')
+            .any(|(i, _)| roots.contains(&lowercase_exe[..i]))
 }
 
 /// Scan firewall rules for live executables no install record claims.
 pub fn scan_portable_candidates() -> PortableScanResult {
-    let apps = crate::apps::scan_installed_inventory();
-    let roots: Vec<String> = apps
-        .iter()
-        .map(|a| a.install_location.trim().to_string())
-        .filter(|l| !l.is_empty())
-        .collect();
+    let inventory = crate::apps::scan_install_owners();
     let (rules, incomplete) =
         crate::regscan::list_values_with_status(crate::firewall::FIREWALL_RULES_KEY, RULE_CAP);
-    let mut result = candidates_from_rules(rules, &roots);
-    result.incomplete = incomplete || crate::scan_task::cancelled();
-    result
+    candidates_from_rules(rules, &inventory, incomplete)
 }
 
-fn candidates_from_rules(rules: Vec<(String, String)>, roots: &[String]) -> PortableScanResult {
+fn candidates_from_rules(
+    rules: Vec<(String, String)>,
+    inventory: &crate::apps::InstallInventory,
+    incomplete: bool,
+) -> PortableScanResult {
+    let roots = owner_roots(&inventory.install_roots);
     let mut candidates = std::collections::BTreeMap::new();
     for (value_name, raw) in rules {
         if crate::scan_task::cancelled() {
@@ -76,7 +76,7 @@ fn candidates_from_rules(rules: Vec<(String, String)>, roots: &[String]) -> Port
         }
         let key = exe.to_lowercase();
         if candidates.contains_key(&key)
-            || claimed_by_install(&exe, roots)
+            || claimed_by_install(&key, &roots)
             || !Path::new(&exe).is_file()
         {
             continue;
@@ -92,7 +92,9 @@ fn candidates_from_rules(rules: Vec<(String, String)>, roots: &[String]) -> Port
     PortableScanResult {
         omitted: candidates.len().saturating_sub(RESULT_CAP) as u32,
         candidates: candidates.into_values().take(RESULT_CAP).collect(),
-        incomplete: false,
+        incomplete: incomplete
+            || crate::scan_task::cancelled()
+            || inventory.completeness.status != crate::scan_contract::ScanStatus::Complete,
     }
 }
 
@@ -119,24 +121,70 @@ mod tests {
         let mut invalid = rows[..100].to_vec();
         invalid.push(("other".into(), "v2.0|Name=incomplete|".into()));
         for (rules, count, omitted) in [(repeats, 3, 0), (invalid, 100, 0), (rows, 100, 5)] {
-            let result = candidates_from_rules(rules, &[]);
+            let _source = crate::apps::inventory_test_support::use_source(|| {
+                (vec![], crate::scan_contract::ScanCompleteness::complete())
+            });
+            let inventory = crate::apps::scan_install_owners();
+            let result = candidates_from_rules(rules, &inventory, false);
             assert_eq!((result.candidates.len(), result.omitted), (count, omitted));
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn raw_owner_roots_and_both_inventory_statuses_contribute_to_portable_results() {
+        use crate::scan_contract::ScanCompleteness;
+        let temp = crate::test_support::TempDir::new("portable-install-owners");
+        let owned = temp.join("helper.exe");
+        std::fs::write(&owned, []).unwrap();
+        let rule = (
+            "fixture".into(),
+            format!("v2.0|App={}|Name=helper|", owned.display()),
+        );
+        for (state, partial) in [
+            (ScanCompleteness::complete(), false),
+            (ScanCompleteness::partial(2, vec!["HKLM64".into()]), true),
+            (ScanCompleteness::cancelled(1), true),
+        ] {
+            let app: crate::apps::InstalledApp = serde_json::from_value(serde_json::json!({
+                "name": "", "version": "1", "publisher": "", "install_location": temp.path(),
+                "uninstall_string": "", "quiet_uninstall_string": "", "source": "HKCU",
+                "registry_key": "fixture", "estimated_size_kb": 0, "install_date": "", "display_icon": ""
+            })).unwrap();
+            let _source = crate::apps::inventory_test_support::use_source(move || {
+                (vec![app.clone()], state.clone())
+            });
+            let inventory = crate::apps::scan_install_owners();
+            assert!(inventory.apps.is_empty());
+            for firewall_partial in [false, true] {
+                let result =
+                    candidates_from_rules(vec![rule.clone()], &inventory, firewall_partial);
+                assert!(result.candidates.is_empty());
+                assert_eq!(result.incomplete, partial || firewall_partial);
+            }
         }
     }
 
     #[test]
     fn claim_matching_respects_boundaries() {
-        let roots = vec![r"C:\Program Files\App".to_string()];
-        assert!(claimed_by_install(
-            r"C:\Program Files\App\bin\x.exe",
-            &roots
-        ));
-        assert!(!claimed_by_install(
-            r"C:\Program Files\Appx\bin\x.exe",
-            &roots
-        ));
-        assert!(!claimed_by_install(r"D:\Portables\x.exe", &roots));
-        // Some install records point straight at the exe; equality claims it.
-        assert!(claimed_by_install(r"C:\Program Files\App", &roots));
+        let roots = owner_roots(&[
+            r" C:\Program Files\App\ ".into(),
+            r"D:\".into(),
+            r"\\server\share".into(),
+        ]);
+        for (path, expected) in [
+            (r"C:\Program Files\App\bin\x.exe", true),
+            (r"C:\Program Files\Appx\bin\x.exe", false),
+            (r"C:\Program Files\App", true),
+            (r"D:\Portables\x.exe", true),
+            (r"\\server\share\bin", true),
+            (r"\\server\shared\bin", false),
+        ] {
+            assert_eq!(
+                claimed_by_install(&path.to_lowercase(), &roots),
+                expected,
+                "{path}"
+            );
+        }
     }
 }
