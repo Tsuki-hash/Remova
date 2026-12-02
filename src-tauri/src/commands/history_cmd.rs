@@ -4,8 +4,12 @@ use crate::fsutil;
 use crate::history;
 
 #[tauri::command]
-pub fn list_cleanup_history() -> Result<history::HistoryRead, String> {
-    history::load_with_status(crate::constants::HISTORY_LIST_CAP)
+pub fn list_cleanup_history(all: Option<bool>) -> Result<history::HistoryRead, String> {
+    history::load_with_status(if all.unwrap_or(false) {
+        history::HISTORY_MAX_ROWS
+    } else {
+        crate::constants::HISTORY_LIST_CAP
+    })
 }
 
 /// Delete rows by runtime ids from `list_cleanup_history`. Returns removed count.
@@ -26,7 +30,7 @@ pub async fn clear_cleanup_history() -> Result<(), String> {
 
 #[tauri::command]
 pub fn export_history_csv() -> Result<String, String> {
-    let result = history::load_with_status(crate::constants::HISTORY_CSV_CAP)?;
+    let result = history::load_with_status(history::HISTORY_MAX_ROWS)?;
     // Excel (the default Windows .csv handler) needs a UTF-8 BOM
     // or it decodes Chinese app names as ANSI.
     let mut out = String::from(

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api } from "../lib/api";
 import { formatError } from "../lib/format";
 import { requestConfirm } from "../lib/confirm";
@@ -10,6 +10,25 @@ function historyResult(result: HistoryEntry[] | HistoryRead): HistoryRead {
   return Array.isArray(result) ? { entries: result, corrupt_rows: 0 } : result;
 }
 
+// A native history write outlives the toolbox that initiated it.
+let pendingWrite: Promise<void> | null = null;
+const listeners = new Set<() => void>();
+const isWriting = () => pendingWrite !== null;
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+};
+function beginWrite() {
+  let release!: () => void;
+  pendingWrite = new Promise<void>(resolve => { release = resolve; });
+  listeners.forEach(notify => notify());
+  return () => {
+    pendingWrite = null;
+    release();
+    listeners.forEach(notify => notify());
+  };
+}
+
 export function useMoreHistory(onError: (msg: string) => void) {
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [historyCorruptRows, setHistoryCorruptRows] = useState(0);
@@ -18,8 +37,7 @@ export function useMoreHistory(onError: (msg: string) => void) {
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyLoadError, setHistoryLoadError] = useState<string | null>(null);
   /** True while a delete/clear is in flight; the list controls stay disabled. */
-  const [historyMutating, setHistoryMutating] = useState(false);
-  const writing = useRef(false);
+  const historyMutating = useSyncExternalStore(subscribe, isWriting);
   const loadSequence = useRef(0);
   useEffect(() => () => { ++loadSequence.current; }, []);
 
@@ -30,7 +48,11 @@ export function useMoreHistory(onError: (msg: string) => void) {
     setHistoryLoading(true);
     setHistoryLoadError(null);
     try {
-      const h = historyResult(await api.history());
+      while (pendingWrite) {
+        await pendingWrite;
+        if (sequence !== loadSequence.current) return;
+      }
+      const h = historyResult(await api.history(true));
       if (sequence !== loadSequence.current) return;
       setHistory(h.entries);
       setHistoryCorruptRows(h.corrupt_rows);
@@ -47,7 +69,7 @@ export function useMoreHistory(onError: (msg: string) => void) {
 
   const deleteHistory = useCallback(
     async (id: string) => {
-      if (writing.current) return;
+      if (isWriting()) return;
       const L = t();
       const row = history.find((h) => h.id === id);
       const label = row?.app_name ?? id;
@@ -57,33 +79,32 @@ export function useMoreHistory(onError: (msg: string) => void) {
         confirmLabel: L.deleteHistory,
         danger: true,
       });
-      if (!ok || writing.current) return;
-      writing.current = true;
+      if (!ok || isWriting()) return;
+      const finish = beginWrite();
       // A mutation invalidates every in-flight read before it starts, and its
       // own refresh only publishes if no newer mutation has begun. Without
       // this, a slow delete refresh could overwrite a later "clear all".
       const sequence = ++loadSequence.current;
-      setHistoryMutating(true);
       try {
         const removed = await api.deleteHistory([id]);
-        const h = historyResult(await api.history());
+        if (sequence !== loadSequence.current) return;
+        const h = historyResult(await api.history(true));
         if (sequence !== loadSequence.current) return;
         setHistory(h.entries);
         setHistoryCorruptRows(h.corrupt_rows);
         if (removed > 0) toast.success(L.historyDeleted);
         else toast.info(L.historyDeleteNoMatch);
       } catch (e) {
-        if (sequence === loadSequence.current) onError(formatError(e));
+        onError(formatError(e));
       } finally {
-        writing.current = false;
-        setHistoryMutating(false);
+        finish();
       }
     },
     [history, onError],
   );
 
   const clearHistory = useCallback(async () => {
-    if (writing.current) return;
+    if (isWriting()) return;
     const L = t();
     const ok = await requestConfirm({
       title: L.clearHistory,
@@ -91,11 +112,10 @@ export function useMoreHistory(onError: (msg: string) => void) {
       confirmLabel: L.clearHistory,
       danger: true,
     });
-    if (!ok || writing.current) return;
-    writing.current = true;
+    if (!ok || isWriting()) return;
+    const finish = beginWrite();
     // Same generation rule as delete: the newest mutation owns the list.
     const sequence = ++loadSequence.current;
-    setHistoryMutating(true);
     try {
       await api.clearHistory();
       if (sequence !== loadSequence.current) return;
@@ -103,15 +123,14 @@ export function useMoreHistory(onError: (msg: string) => void) {
       setHistoryCorruptRows(0);
       toast.success(L.historyCleared);
     } catch (e) {
-      if (sequence === loadSequence.current) onError(formatError(e));
+      onError(formatError(e));
     } finally {
-      writing.current = false;
-      setHistoryMutating(false);
+      finish();
     }
   }, [onError]);
 
   const exportCsv = useCallback(async () => {
-    if (writing.current) return;
+    if (isWriting()) return;
     const L = t();
     try {
       const csv = await api.exportHistoryCsv();

@@ -38,7 +38,7 @@ pub fn load_with_status(limit: usize) -> Result<HistoryRead, String> {
 }
 
 const HISTORY_MAX_BYTES: usize = 2 * 1024 * 1024;
-const HISTORY_MAX_ROWS: usize = 2000;
+pub(crate) const HISTORY_MAX_ROWS: usize = 2000;
 
 #[cfg(test)]
 thread_local! {
@@ -514,6 +514,33 @@ fn unix_now_secs() -> String {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn full_history_search_and_csv_include_every_retained_row() {
+        use crate::commands::history_cmd::{export_history_csv, list_cleanup_history};
+        let tmp = crate::test_support::TempDir::new("history-retained");
+        tmp.subdir("Remova");
+        let _guard = super::use_history_dir(tmp.path());
+        for count in [201, 501, 1000, super::HISTORY_MAX_ROWS - 1] {
+            let mut contents = String::from("unreadable row\n");
+            for n in 0..count {
+                contents.push_str(&row(&format!("App-{n:04}")));
+                contents.push('\n');
+            }
+            std::fs::write(super::history_path(), contents).unwrap();
+            let all = list_cleanup_history(Some(true)).unwrap();
+            assert_eq!(all.entries.len(), count);
+            assert_eq!(all.entries.last().unwrap().app_name, "App-0000");
+            assert_eq!(all.corrupt_rows, 1);
+            assert_eq!(
+                list_cleanup_history(None).unwrap().entries.len(),
+                crate::constants::HISTORY_LIST_CAP
+            );
+            let csv = export_history_csv().unwrap();
+            assert_eq!(csv.lines().count(), count + 2);
+            assert!(csv.contains("App-0000") && csv.contains("# skipped_unreadable_rows,1"));
+        }
+    }
+
+    #[test]
     fn public_history_keeps_valid_rows_and_reports_local_corruption() {
         let tmp = crate::test_support::TempDir::new("history-public-partial");
         tmp.subdir("Remova");
@@ -522,7 +549,7 @@ mod tests {
         for bad in ["", "broken\n", "{\"app_name\":", "broken\nsecond bad\n"] {
             let contents = format!("{}\n{bad}", row("Readable"));
             std::fs::write(&path, &contents).unwrap();
-            let result = crate::commands::history_cmd::list_cleanup_history().unwrap();
+            let result = crate::commands::history_cmd::list_cleanup_history(None).unwrap();
             assert_eq!(result.entries.len(), 1);
             assert_eq!(result.entries[0].app_name, "Readable");
             assert_eq!(result.corrupt_rows, bad.lines().count());
@@ -536,20 +563,20 @@ mod tests {
                 super::delete_by_ids(&[result.entries[0].id.clone()]).unwrap(),
                 1
             );
-            let remaining = crate::commands::history_cmd::list_cleanup_history().unwrap();
+            let remaining = crate::commands::history_cmd::list_cleanup_history(None).unwrap();
             assert!(remaining.entries.is_empty());
             assert_eq!(remaining.corrupt_rows, bad.lines().count());
         }
         std::fs::write(&path, "bad\n").unwrap();
-        let all_bad = crate::commands::history_cmd::list_cleanup_history().unwrap();
+        let all_bad = crate::commands::history_cmd::list_cleanup_history(None).unwrap();
         assert!(all_bad.entries.is_empty());
         assert_eq!(all_bad.corrupt_rows, 1);
         std::fs::write(&path, "x".repeat(super::HISTORY_MAX_BYTES + 1)).unwrap();
-        assert!(crate::commands::history_cmd::list_cleanup_history().is_err());
+        assert!(crate::commands::history_cmd::list_cleanup_history(None).is_err());
         assert!(crate::commands::history_cmd::export_history_csv().is_err());
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();
-        assert!(crate::commands::history_cmd::list_cleanup_history().is_err());
+        assert!(crate::commands::history_cmd::list_cleanup_history(None).is_err());
         assert!(crate::commands::history_cmd::export_history_csv().is_err());
     }
 

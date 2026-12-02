@@ -82,9 +82,6 @@ pub const DISK_RADAR_TOP_N: usize = 12;
 /// History list cap.
 pub const HISTORY_LIST_CAP: usize = 200;
 
-/// History CSV export cap.
-pub const HISTORY_CSV_CAP: usize = 500;
-
 /// Scheduled-task manage list cap.
 pub const MANAGE_TASK_LIST_CAP: usize = 500;
 
