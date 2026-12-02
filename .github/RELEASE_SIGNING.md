@@ -142,6 +142,12 @@ The draft contains NSIS, MSI and portable packages, `SHA256SUMS.txt` and
        'D:/acceptance/elevated-launch.json'
    )
    $tag = "v$((Get-Content -Raw package.json | ConvertFrom-Json).version)"
+   $records = $launches | ForEach-Object { Get-Content -Raw -LiteralPath $_ | ConvertFrom-Json }
+   $commit = [string]$records[0].candidate_commit
+   if ($commit -cnotmatch '^[a-f0-9]{40}$' -or
+       @($records | Where-Object { $_.candidate_commit -cne $commit -or "v$($_.candidate_version)" -cne $tag }).Count) {
+       throw 'Both launch records must match the candidate commit and release version.'
+   }
    $updaterKey = gh variable get TAURI_UPDATER_PUBLIC_KEY --repo Tsuki-hash/Remova
    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($updaterKey)) {
        throw 'Could not read the repository updater public key.'
