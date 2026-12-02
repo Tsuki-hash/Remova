@@ -62,15 +62,15 @@ cargo test privileged_key_store_acl_and_missing_state_regression -- --ignored
 
 # Ignored tests: what actually runs, and what is manual.
 #
-# CI runs the two fixture tests above and three read-only native checks
-# listed below. Release runs the two fixture tests above. For other local
+# CI runs the native checks and fixtures listed below. For other local
 # tests, use `cargo test -- --list --ignored` and check the ignore reason before running them.
 #
 # | 测试 | 执行方式 | 它会动什么 |
 # | --- | --- | --- |
 # | `copy_dir_refuses_file_swapped_to_symlink_after_enumeration` | CI 自动 | 纯 temp dir；需要 symlink 特权或开发者模式 |
 # | `privileged_key_store_acl_and_missing_state_regression` | CI 自动 | 测试 seals-root 下的隔离 ProgramData ACL 夹具；需要提权 token |
-# | `startup_folder_approved_values_are_full_file_names` | CI 自动 | 只读；CI 检查实际运行了这个用例 |
+# | `startup_folder_approved_fixture_matches_complete_filenames` | 默认套件 | 在独立的 HKCU 临时子项中写入测试数据，结束时清理 |
+# | `encrypted_migration_sources_and_destinations_keep_plaintext_unpublished` | Windows CI 专项 | 在支持 EFS 的 NTFS 临时目录中加密测试文件，需要可加密的测试账户 |
 # | `rename_value_refuses_existing_destination_without_changing_either` | 手动 | 往真实 HKCU Run 写/删带唯一前缀的临时值（RAII 清理）；需 `REMOVA_TEST_ALLOW_SYS_MUTATION=1` |
 # | `read_reg_path_value_reads_real_user_environment` | CI 自动 | 只读，原生读 `HKCU\Environment` 的 Path |
 # | `service_image_string_reads_real_image_paths` | CI 自动 | 只读，枚举 `HKLM64\SYSTEM\CurrentControlSet\Services` |
@@ -79,7 +79,9 @@ cargo test privileged_key_store_acl_and_missing_state_regression -- --ignored
 #   real registry / real machine state (stock machines may lack the fixture):
 cargo test read_reg_path_value_reads_real_user_environment -- --ignored
 cargo test service_image_string_reads_real_image_paths -- --ignored
-cargo test startup_folder_approved_values_are_full_file_names -- --ignored
+cargo test manage::tests::startup_folder_approved_fixture_matches_complete_filenames -- --exact
+# Disposable EFS-capable NTFS environment:
+cargo test --locked migrate::tests::encrypted_migration_sources_and_destinations_keep_plaintext_unpublished -- --ignored --exact
 #   real-system side effects; opt in with REMOVA_TEST_ALLOW_SYS_MUTATION=1:
 cargo test restore_point_nonfatal -- --ignored
 # Writes temporary entries to the real HKCU Run key and may trigger security

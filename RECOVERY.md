@@ -66,9 +66,24 @@
    - 迁移源旁仍存在的 `<源>.bak` 或 `<源>.bak.cleanup` 目录。
    - 尚未完成的还原所用的整份备份会话。副本请放在安全库目录之外，以免旧版本启动时也按保留期回收。保留原机上的会话封印和密钥存储。
 3. 从 Releases 下载目标旧版本安装包，校验 `SHA256SUMS.txt`。
-4. 安装版先用 Windows「已安装的应用」卸载当前 Remova。卸载时保留应用数据，再运行同渠道旧安装包。便携版在单独的文件夹解压旧 ZIP，保留新版本目录，以便需要时恢复使用。
+4. 安装版按下方“辨认和卸载同名安装”核实渠道，卸载时保留应用数据，再运行该渠道的旧安装包。便携版在单独的文件夹解压旧 ZIP，保留新版本目录，以便需要时恢复使用。
 5. 启动旧版，确认应用列表与历史记录可读。保留整个备份会话目录、其外置清单与原机密钥存储。
 6. 如果需要自动恢复 1.5.0 创建的带摘要会话，请先回到能读取该格式的 Remova 版本，并在同一 Windows 安装和相应权限下重试。请保留原始文件和封印，交由维护者协助处理读取失败的会话。
+
+### 辨认和卸载同名安装
+
+当前用户的 NSIS 和全机 MSI 可以同时显示为 Remova，版本号也可能相同。退出应用前，在任务管理器中对正在使用的 Remova 选择“打开文件所在的位置”，记下完整目录。退出后，在这个 Windows 用户的 PowerShell 中列出两边的登记。
+
+```powershell
+$uninstall = 'Software\Microsoft\Windows\CurrentVersion\Uninstall'
+Get-ItemProperty "HKCU:\$uninstall\*", "HKLM:\$uninstall\*" -ErrorAction SilentlyContinue |
+    Where-Object DisplayName -eq 'Remova' |
+    Select-Object DisplayName, DisplayVersion, InstallLocation, PSPath, PSChildName, WindowsInstaller
+```
+
+- **当前用户 NSIS** 对应 HKCU 中的登记。核对 `InstallLocation` 指向刚记下的目录，该目录内 `.remova-install-channel` 的内容应为 `nsis-current-user-v1`。在当前用户的普通权限会话中，打开该目录自己的 `uninstall.exe`，保留应用数据。降级时运行同渠道的 `-setup.exe`。
+- **全机 MSI** 对应 HKLM 中 `WindowsInstaller` 为 `1` 的登记，子项名称是该次安装的产品 GUID。用 `Get-ItemPropertyValue 'HKLM:\Software\remova\Remova\MSI' -Name InstallDir` 复核安装目录。运行原版本 MSI 的“删除”，或在管理员终端运行 `msiexec.exe /x "{已核对的产品 GUID}"`。降级时运行同渠道的 `.msi`。
+- 卸载后重新查询登记，确认所选目录的 `remova.exe` 已移除，另一渠道的登记与程序仍在。若两个登记指向同一目录、找不到对应标记或路径互相矛盾，先按第 2 节保存数据和登记路径，保留两份安装，请维护者核对。
 
 ---
 
