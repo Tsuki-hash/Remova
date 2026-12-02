@@ -297,11 +297,8 @@ jobs:
             # The fwlink target is not pinned, so the downloaded binary has to
             # prove itself before anything executes it: a valid Authenticode
             # signature from Microsoft, or the job fails here.
-            $sig = Get-AuthenticodeSignature -FilePath $dl
-            if ($sig.Status -ne 'Valid') { throw "WebView2 installer signature: $($sig.Status)" }
-            if ($null -eq $sig.SignerCertificate -or $sig.SignerCertificate.Subject -notmatch 'Microsoft') {
-              throw "WebView2 installer signer is not Microsoft: $($sig.SignerCertificate.Subject)"
-            }
+            . ./scripts/acceptance/webview2-signature.ps1
+            Assert-WebView2InstallerSignature $dl
             $p = Start-Process -FilePath $dl -Args "/silent /install" -PassThru -Wait
             if ($p.ExitCode -notin 0, 3010) {
               Write-Error "WebView2 installer exit code $($p.ExitCode)"

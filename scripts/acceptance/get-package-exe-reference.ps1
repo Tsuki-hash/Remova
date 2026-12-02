@@ -10,6 +10,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/acceptance-common.ps1"
+. "$PSScriptRoot/webview2-signature.ps1"
 $identity = Get-AcceptanceArtifacts $Artifacts $CandidateVersion
 if (@($identity.checks | Where-Object { $_.status -ne 'pass' }).Count) {
     throw 'The candidate packages do not match the release checksums.'
@@ -65,11 +66,7 @@ function Get-InstalledPackageExeHash([string]$Channel, [string]$Package, [string
             if (!$ExecutableOnly) {
                 $binary = Get-MsiWebView2Binary $wix
                 $bootstrapper = Get-ExtractedPackageFile $out ($binary.GetAttribute('SourceFile'))
-                $signature = Get-AuthenticodeSignature -LiteralPath $bootstrapper.FullName
-                if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.GetNameInfo(
-                    [Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -cne 'Microsoft Corporation') {
-                    throw 'The embedded WebView2 bootstrapper must have a valid Microsoft signature.'
-                }
+                Assert-WebView2InstallerSignature $bootstrapper.FullName
             }
             $files = @($wix.SelectNodes("//*[local-name()='File']") | Where-Object { $_.Name -iin $names })
         }

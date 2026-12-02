@@ -22,6 +22,26 @@ function Assert-Throws([scriptblock]$Call, [string]$Expected) {
     }
     throw "Expected failure containing: $Expected"
 }
+. "$PSScriptRoot/acceptance/webview2-signature.ps1"
+function Get-AuthenticodeSignature([string]$LiteralPath) {
+    if ($LiteralPath -cne 'webview2-fixture.exe') { throw 'Expected the literal fixture path.' }
+    $fixtureSignature
+}
+$publisher = [pscustomobject]@{ Name = 'Microsoft Corporation'; Subject = 'CN=Microsoft Corporation' }
+$publisher | Add-Member ScriptMethod GetNameInfo {
+    param($kind, $forIssuer)
+    if ($kind -ne 'SimpleName' -or $forIssuer) { throw 'Expected the signer simple name.' }
+    $this.Name
+}
+$fixtureSignature = [pscustomobject]@{ Status = 'Valid'; SignerCertificate = $publisher }
+Assert-WebView2InstallerSignature 'webview2-fixture.exe'
+$publisher.Name = 'Other Publisher'
+Assert-Throws { Assert-WebView2InstallerSignature 'webview2-fixture.exe' } 'valid Microsoft Corporation signature'
+$publisher.Name = 'Microsoft Corporation'
+$fixtureSignature.Status = 'NotTrusted'
+Assert-Throws { Assert-WebView2InstallerSignature 'webview2-fixture.exe' } 'valid Microsoft Corporation signature'
+Remove-Item Function:Get-AuthenticodeSignature
+$passed += 3
 # Stubs verify orchestration only. Real cryptographic verification has its own regression.
 function npx {
     if ($args.Count -ne 6 -or ($args[0..4] -join ' ') -cne 'tauri signer sign --app-version 1.3.0' -or
