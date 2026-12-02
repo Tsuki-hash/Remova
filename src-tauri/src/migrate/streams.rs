@@ -3,7 +3,7 @@
 
 use std::fs::{File, OpenOptions};
 use std::io;
-use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
 use std::path::Path;
 use windows::Win32::Foundation::{
@@ -80,7 +80,70 @@ impl Drop for BackupReader {
     }
 }
 
+// Archive and directory timestamps change as children are written.
+const DIRECTORY_ATTRIBUTES: u32 = {
+    use windows::Win32::Storage::FileSystem::*;
+    FILE_ATTRIBUTE_HIDDEN.0
+        | FILE_ATTRIBUTE_SYSTEM.0
+        | FILE_ATTRIBUTE_READONLY.0
+        | FILE_ATTRIBUTE_NOT_CONTENT_INDEXED.0
+};
+
+pub(super) fn copy_directory_attributes(
+    source: &File,
+    target: &File,
+    target_path: &Path,
+) -> io::Result<()> {
+    use windows::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_NORMAL, FILE_WRITE_ATTRIBUTES,
+    };
+    let source_attrs = source.metadata()?.file_attributes() & DIRECTORY_ATTRIBUTES;
+    let target_attrs = target.metadata()?.file_attributes();
+    if source_attrs == target_attrs & DIRECTORY_ATTRIBUTES {
+        return Ok(());
+    }
+    // The comparison handle stays open without delete sharing through the update.
+    let writer = OpenOptions::new()
+        .access_mode(FILE_WRITE_ATTRIBUTES.0)
+        .share_mode(1)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0 | FILE_FLAG_OPEN_REPARSE_POINT.0)
+        .open(target_path)?;
+    let attrs = source_attrs | (target_attrs & FILE_ATTRIBUTE_ARCHIVE.0);
+    let basic = FILE_BASIC_INFO {
+        FileAttributes: if attrs == 0 {
+            FILE_ATTRIBUTE_NORMAL.0
+        } else {
+            attrs
+        },
+        ..Default::default()
+    };
+    unsafe {
+        SetFileInformationByHandle(
+            HANDLE(writer.as_raw_handle()),
+            FileBasicInfo,
+            std::ptr::from_ref(&basic).cast(),
+            std::mem::size_of_val(&basic) as u32,
+        )
+    }
+    .map_err(io::Error::other)?;
+    if target.metadata()?.file_attributes() & DIRECTORY_ATTRIBUTES != source_attrs {
+        return Err(io::Error::other("migration directory attributes differ"));
+    }
+    Ok(())
+}
+
 pub(super) fn equal(left: File, right: File) -> io::Result<bool> {
+    let metadata = left.metadata()?;
+    if metadata.is_dir()
+        && metadata.file_attributes() & DIRECTORY_ATTRIBUTES
+            != right.metadata()?.file_attributes() & DIRECTORY_ATTRIBUTES
+    {
+        return Ok(false);
+    }
+    contents_equal(left, right)
+}
+
+pub(super) fn contents_equal(left: File, right: File) -> io::Result<bool> {
     if !super::security::objects_equal(&left, &right)? {
         return Ok(false);
     }

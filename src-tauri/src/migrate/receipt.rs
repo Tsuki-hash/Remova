@@ -61,6 +61,13 @@ pub(super) fn pending() -> io::Result<PendingMigrations> {
 }
 
 fn pending_at(root: &Path) -> io::Result<PendingMigrations> {
+    pending_at_with_locations(root, super::migration_location_rejections)
+}
+
+fn pending_at_with_locations(
+    root: &Path,
+    locations: impl Fn(&[(&str, &Path)]) -> Vec<String>,
+) -> io::Result<PendingMigrations> {
     const ENTRY_LIMIT: usize = 256;
     const RESULT_LIMIT: usize = 24;
     let _pins = match fsutil::pin_local_scan_path(root) {
@@ -104,11 +111,16 @@ fn pending_at(root: &Path) -> io::Result<PendingMigrations> {
         };
         let source = saved.source;
         let target = saved.target;
-        if !super::migration_location_rejections(&[
+        let rejections = locations(&[
             ("source", Path::new(&source)),
             ("target", Path::new(&target)),
-        ])
-        .is_empty()
+        ]);
+        let manual_only = rejections
+            .iter()
+            .any(|reason| reason == "migration_volume_unsupported");
+        if rejections
+            .iter()
+            .any(|reason| reason != "migration_volume_unsupported")
             || saved.source_id == saved.target_id
             || fsutil::local_directory_id(Path::new(&target)).ok() != Some(saved.target_id)
         {
@@ -116,12 +128,17 @@ fn pending_at(root: &Path) -> io::Result<PendingMigrations> {
             continue;
         }
         seen.insert(saved.target_id);
-        let state = state_of(Path::new(&source), Path::new(&target));
+        let state = if manual_only {
+            MigrationState::Inconsistent
+        } else {
+            state_of(Path::new(&source), Path::new(&target))
+        };
         if !matches!(
             state,
             MigrationState::Absent | MigrationState::Idle | MigrationState::Finished
         ) {
             result.entries.push(PendingMigration {
+                manual_only,
                 source,
                 target,
                 state,
@@ -158,6 +175,36 @@ fn pending_receipts_include_verified_copy_and_flag_unreadable_entries() {
     assert!(pending.entries.iter().any(|entry| {
         entry.state == MigrationState::CopyPending && entry.target == idle_target.to_string_lossy()
     }));
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn verified_legacy_volume_receipt_is_listed_for_manual_recovery() {
+    let tmp = crate::test_support::TempDir::new("pending-legacy-volume");
+    let source = tmp.subdir("source");
+    let target = tmp.subdir("target");
+    let receipt = Receipt::new(&source, &target).unwrap();
+    let root = receipt_root(&target).unwrap();
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(
+        root.join(receipt_filename(&receipt.target)),
+        serde_json::to_vec(&receipt).unwrap(),
+    )
+    .unwrap();
+    let pending =
+        pending_at_with_locations(&root, |_| vec!["migration_volume_unsupported".into()]).unwrap();
+    assert_eq!(pending.entries.len(), 1);
+    let entry = &pending.entries[0];
+    assert!(entry.manual_only);
+    assert_eq!(Path::new(&entry.source), source);
+    assert_eq!(Path::new(&entry.target), target);
+    assert!(
+        pending_at_with_locations(&root, |_| vec!["target_not_local_fixed".into()])
+            .unwrap()
+            .entries
+            .is_empty()
+    );
+    assert!(!super::supported_filesystem("ReFS"));
 }
 
 impl Receipt {

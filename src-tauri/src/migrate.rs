@@ -125,6 +125,7 @@ pub enum MigrationState {
 
 #[derive(Debug, Serialize)]
 pub struct PendingMigration {
+    pub manual_only: bool,
     pub source: String,
     pub target: String,
     pub state: MigrationState,
@@ -929,6 +930,7 @@ fn copy_tree(
                 to.display()
             ));
         }
+        streams::copy_directory_attributes(&source, &target, to).map_err(|err| err.to_string())?;
     }
     let read = std::fs::read_dir(from).map_err(|e| e.to_string())?;
     for entry in read {
@@ -1035,13 +1037,23 @@ fn compare_trees(a: &Path, b: &Path, allow_extra_in_b: bool) -> Result<Vec<Strin
     walk(a, Path::new(""), 0, &mut ma)?;
     walk(b, Path::new(""), 0, &mut mb)?;
     let mut diffs = Vec::new();
-    if !files_equal(a, b)? {
+    let entries_equal = |left: &Path, right: &Path| {
+        // Existing directories may still need their basic attributes synchronized.
+        #[cfg(windows)]
+        if allow_extra_in_b {
+            return streams::open(left)
+                .and_then(|a| streams::contents_equal(a, streams::open(right)?))
+                .map_err(|err| err.to_string());
+        }
+        files_equal(left, right)
+    };
+    if !entries_equal(a, b)? {
         diffs.push("root directory streams or permissions".into());
     }
     for (k, va) in &ma {
         match mb.get(k) {
             Some(vb) if vb == va => {
-                if !files_equal(&a.join(k), &b.join(k))? {
+                if !entries_equal(&a.join(k), &b.join(k))? {
                     diffs.push(k.display().to_string());
                 }
             }
@@ -2551,6 +2563,78 @@ mod tests {
         drop(held);
         assert!(rollback(src, dst).ok);
         assert!(!is_reparse(&source));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn hidden_directories_keep_their_attributes_through_copy_cutover_and_rollback() {
+        use std::os::windows::fs::MetadataExt;
+        use windows::Win32::Storage::FileSystem::{SetFileAttributesW, FILE_ATTRIBUTE_HIDDEN};
+        let hidden =
+            |path: &Path| path.metadata().unwrap().file_attributes() & FILE_ATTRIBUTE_HIDDEN.0 != 0;
+        let hide = |path: &Path| unsafe {
+            SetFileAttributesW(
+                windows::core::PCWSTR(crate::fsutil::to_wide(&path.to_string_lossy()).as_ptr()),
+                FILE_ATTRIBUTE_HIDDEN,
+            )
+            .unwrap()
+        };
+        let tmp = crate::test_support::TempDir::new("migration-directory-attributes");
+        let source = seed_source(tmp.path());
+        let target = tmp.subdir("target");
+        let child = source.join("private");
+        std::fs::create_dir(&child).unwrap();
+        hide(&source);
+        hide(&child);
+        let (from, to) = (source.to_str().unwrap(), target.to_str().unwrap());
+        copy_phase(from, to).unwrap();
+        assert!(hidden(&target) && hidden(&target.join("private")));
+        let late = source.join("late");
+        std::fs::create_dir(&late).unwrap();
+        hide(&late);
+        assert!(cutover(from, to).ok);
+        assert!(hidden(&target.join("late")) && hidden(&source.join("private")));
+        assert!(rollback(from, to).ok);
+        assert!(hidden(&source) && hidden(&source.join("late")));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires NTFS with EFS and a disposable account that can encrypt files"]
+    fn encrypted_migration_sources_and_destinations_keep_plaintext_unpublished() {
+        use windows::Win32::Storage::FileSystem::EncryptFileW;
+        let encrypt = |path: &Path| unsafe {
+            EncryptFileW(windows::core::PCWSTR(
+                crate::fsutil::to_wide(&path.to_string_lossy()).as_ptr(),
+            ))
+            .unwrap();
+            assert!(source_encrypted(&std::fs::metadata(path).unwrap()));
+        };
+        for case in ["source-root", "source-file", "target", "target-parent"] {
+            let tmp = crate::test_support::TempDir::new("migration-efs");
+            let source = seed_source(tmp.path());
+            let parent = tmp.subdir("destination");
+            let target = parent.join("target");
+            match case {
+                "source-root" => encrypt(&source),
+                "source-file" => encrypt(&source.join("a.txt")),
+                "target" => {
+                    std::fs::create_dir(&target).unwrap();
+                    encrypt(&target);
+                }
+                _ => encrypt(&parent),
+            }
+            let expected = if case.starts_with("source") {
+                "source_efs_unsupported"
+            } else {
+                "target_efs_unsupported"
+            };
+            assert_eq!(copy_space(&source, &target, false).unwrap_err(), expected);
+            assert!(copy_phase(source.to_str().unwrap(), target.to_str().unwrap()).is_err());
+            assert!(source.join("a.txt").is_file());
+            assert!(std::fs::read_dir(&target)
+                .map_or(!target.exists(), |mut entries| entries.next().is_none()));
+        }
     }
 
     #[cfg(windows)]

@@ -1157,6 +1157,7 @@ export const dict = {
     pendingMoveCutover: "已切换，等待完成迁移或回滚。",
     pendingMoveCleanup: "已确认迁移，仍有临时数据待收尾。",
     pendingMoveRecover: "迁移被中断，可以回到迁移页核对恢复选项。",
+    pendingMoveManualVolume: "此旧任务所在卷需要手工恢复。请先关闭写入程序，保留上方源目录、目标目录和迁移收据，再按《恢复手册》5.7 节核对两侧内容。自动迁移需要 NTFS。",
     pendingMoveCheck: "需要核对源目录和目标目录的状态。",
     pendingOpenMove: "查看迁移",
     launchPage: "启动后打开",

@@ -1172,6 +1172,7 @@ export const dict: EnDict = {
     pendingMoveCutover: "The folder was switched. Finish the move or roll it back.",
     pendingMoveCleanup: "The move was confirmed and temporary data still needs cleanup.",
     pendingMoveRecover: "The move was interrupted. Open the migration page to review recovery options.",
+    pendingMoveManualVolume: "This older move needs manual recovery on this volume. Close programs writing to these folders, keep both directories and the receipt, then compare their contents using section 5.7 of the recovery guide. Automatic migration requires NTFS.",
     pendingMoveCheck: "Review the status of the source and destination folders.",
     pendingOpenMove: "View migration",
     launchPage: "Open on startup",

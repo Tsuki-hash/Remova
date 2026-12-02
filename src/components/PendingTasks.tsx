@@ -81,13 +81,13 @@ export function PendingTasks({ busy, monitoring, monitorRecovery, onClose, onOpe
             <button type="button" style={css.btnGhost} disabled={busy} onClick={() => onOpenTool({ tool: "restore" })}>{L.pendingOpenBackups}</button>
           </div>
         )}
-        {snapshot?.migrations.map(({ source, target, state }) => (
+        {snapshot?.migrations.map(({ source, target, state, manual_only }) => (
           <div className="remova-inbox-item" key={`${source}\n${target}`}>
             <div><strong>{L.toolboxMigrate}</strong><p>{source} → {target}</p>
-              <p>{moveState[state] ?? L.pendingMoveCheck}</p></div>
-            <button type="button" style={css.btnGhost} disabled={busy}
+              <p>{manual_only ? L.pendingMoveManualVolume : moveState[state] ?? L.pendingMoveCheck}</p></div>
+            {!manual_only && <button type="button" style={css.btnGhost} disabled={busy}
               aria-label={`${L.pendingOpenMove} ${source}`}
-              onClick={() => onOpenTool({ tool: "migrate", migration: { source, target } })}>{L.pendingOpenMove}</button>
+              onClick={() => onOpenTool({ tool: "migrate", migration: { source, target } })}>{L.pendingOpenMove}</button>}
           </div>
         ))}
         {loading ? <p role="status">{L.loadingGeneric}</p> : snapshot?.incomplete ? <p role="status">{L.pendingSourcesIncomplete}</p>
