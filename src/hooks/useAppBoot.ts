@@ -244,7 +244,7 @@ export async function checkUpdateNow(
         const { openUpdateDownload } = await import("../lib/updateCheck");
         if (!isCurrent()) return;
         try {
-          await openUpdateDownload(info);
+          await openUpdateDownload(info, isCurrent);
         } catch {
           if (isCurrent()) toast.error(L.versionDownloadOpenFailed);
         }

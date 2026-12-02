@@ -8,6 +8,8 @@ import { requestConfirmEx } from "../lib/confirm";
 import { toast } from "../lib/toast";
 import { setLang, t } from "../i18n";
 
+const complete = { status: "complete" as const, roots_scanned: 1, failed_roots: [] };
+
 vi.mock("../lib/api", () => ({
   api: {
     cliGlobals: vi.fn(),
@@ -93,6 +95,78 @@ it("measures the new version after an older request on the same path finishes", 
   expect(api.estimateCliGlobalSize).toHaveBeenCalledTimes(2);
   expect(screen.getByText("24 KB")).toBeTruthy();
   expect(screen.queryByText("12 KB")).toBeNull();
+});
+
+it.each([false, true])("drops a queued size request on close when the old request fails: %s", async fails => {
+  const firstItem = { manager: "npm", name: "tool", version: "1", path: "C:\\npm\\node_modules\\tool", size_kb: 0, size_capped: true };
+  const inventory = { items: [firstItem], omitted: 0, notes: [], completeness: complete };
+  vi.mocked(api.cliGlobals).mockResolvedValueOnce(inventory)
+    .mockResolvedValueOnce({ ...inventory, items: [{ ...firstItem, version: "2" }] });
+  let finish!: () => void;
+  vi.mocked(api.estimateCliGlobalSize).mockImplementationOnce(() => new Promise((resolve, reject) => {
+    finish = () => fails ? reject(new Error("old request failed")) : resolve({ kb: 12, capped: false });
+  }));
+  const first = render(<CliGlobalsPanel onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: t().cliMeasurePackage("tool") }));
+  first.unmount();
+  const second = render(<CliGlobalsPanel onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: t().cliMeasurePackage("tool") }));
+  second.unmount();
+  await act(async () => { finish(); });
+  expect(api.estimateCliGlobalSize).toHaveBeenCalledOnce();
+});
+
+it("retries only CLI residue and keeps focus through repeated failure and recovery", async () => {
+  const L = t();
+  vi.mocked(api.cliGlobals).mockResolvedValueOnce({ items: [], omitted: 0, notes: [], completeness: complete });
+  vi.mocked(api.cliResidue).mockRejectedValueOnce(new Error("scan failed"))
+    .mockRejectedValueOnce(new Error("scan failed again"));
+  render(<CliGlobalsPanel onClose={vi.fn()} />);
+  const retry = await screen.findByRole("button", { name: L.cliResidueRetry });
+  retry.focus();
+  fireEvent.click(retry);
+  await waitFor(() => expect(retry.getAttribute("aria-disabled")).toBe("false"));
+  expect(document.activeElement).toBe(retry);
+  fireEvent.click(retry);
+  expect(await screen.findByText(L.cliResidueLoaded)).toBe(document.activeElement);
+  expect(screen.queryByText(L.cliResidueFailed)).toBeNull();
+  expect(api.cliGlobals).toHaveBeenCalledOnce();
+  expect(api.cliResidue).toHaveBeenCalledTimes(3);
+});
+
+it.each(["backup", "recovery", "discard_pending"] as const)("opens the active Yarn %s section", async state => {
+  const L = t();
+  vi.mocked(api.cliGlobals).mockResolvedValueOnce({
+    items: [{ manager: "yarn", name: "tool", version: "1", path: "C:\\Yarn\\node_modules\\tool",
+      yarn_direct: true, size_kb: 1, size_capped: false }],
+    omitted: 0, notes: [], completeness: complete,
+  });
+  vi.mocked(api.manageYarnClassic).mockResolvedValueOnce(state);
+  render(<CliGlobalsPanel onClose={vi.fn()} />);
+  const backup = await screen.findByRole("region", { name: L.cliYarnBackup });
+  fireEvent.click(screen.getByRole("button", { name: L.cliYarnReview("tool") }));
+  expect(document.activeElement).toBe(backup);
+  expect(screen.queryByRole("region", { name: L.cliYarnReview("tool") })).toBeNull();
+});
+
+it.each([false, true])("refreshes the newer Yarn selection, handling a version change: %s", async changed => {
+  const L = t();
+  const tool = { manager: "yarn", name: "tool", version: "1", path: "C:\\Yarn\\node_modules\\tool",
+    yarn_direct: true, size_kb: 1, size_capped: false };
+  const newer = { ...tool, name: "another", path: "C:\\Yarn\\node_modules\\another" };
+  const inventory = { items: [tool, newer], omitted: 0, notes: [], completeness: complete };
+  let finish!: (data: Awaited<ReturnType<typeof api.cliGlobals>>) => void;
+  vi.mocked(api.cliGlobals).mockResolvedValueOnce(inventory)
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  render(<CliGlobalsPanel onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: L.cliYarnReview("tool") }));
+  fireEvent.click(screen.getByRole("button", { name: L.cliRefreshPackages }));
+  fireEvent.click(screen.getByRole("button", { name: L.cliYarnReview("another") }));
+  await act(async () => { finish({ ...inventory, items: [tool, changed ? { ...newer, version: "2" } : newer] }); });
+  expect(screen.queryByRole("region", { name: L.cliYarnReview("tool") })).toBeNull();
+  const review = screen.queryByRole("region", { name: L.cliYarnReview("another") });
+  if (changed) expect(review).toBeNull();
+  expect(document.activeElement).toBe(changed ? screen.getByRole("heading", { name: L.cliTitle }) : review);
 });
 
 it("holds a single measurement while a newer inventory request is pending", async () => {

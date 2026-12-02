@@ -321,6 +321,7 @@ describe("checkUpdateNow flows", () => {
     expect(toast.success).toHaveBeenCalled();
     expect(openUpdateDownload).toHaveBeenCalledWith(
       expect.objectContaining({ version: "99.0.0", downloadUrl: "https://example.com/dl" }),
+      expect.any(Function),
     );
   });
 

@@ -21,13 +21,14 @@ function packageIdentity({ manager, name, version, path }: CliGlobalItem) {
   return JSON.stringify([manager, name, version, path]);
 }
 
-function measurePackage(item: CliGlobalItem): ReturnType<typeof api.estimateCliGlobalSize> {
+function measurePackage(item: CliGlobalItem, isCurrent: () => boolean): Promise<Awaited<ReturnType<typeof api.estimateCliGlobalSize>> | undefined> {
+  if (!isCurrent()) return Promise.resolve(undefined);
   const { path } = item;
   const identity = packageIdentity(item);
   const active = packageMeasurements.get(path);
   if (active) {
     if (active.identity === identity) return active.request;
-    const retry = () => measurePackage(item);
+    const retry = () => measurePackage(item, isCurrent);
     return active.request.then(retry, retry);
   }
   const request = api.estimateCliGlobalSize(path).finally(() => { packageMeasurements.delete(path); });
@@ -72,21 +73,48 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
   const { next: nextMeasure, isCurrent: isCurrentMeasure, invalidate: invalidateMeasure } = useRequestSeq();
   const [residue, setResidue] = useState<CliResidueReport | null>(null);
   const [residueFailed, setResidueFailed] = useState(false);
+  const [residueLoading, setResidueLoading] = useState(false);
+  const { next: nextResidue, isCurrent: isCurrentResidue, invalidate: invalidateResidue } = useRequestSeq();
+  const residueStatus = useRef<HTMLParagraphElement>(null);
   const [yarnPackage, setYarnPackage] = useState<CliGlobalItem | null>(null);
+  const selectedYarn = useRef<CliGlobalItem | null>(null);
   const [yarnState, setYarnState] = useState<Awaited<ReturnType<typeof api.manageYarnClassic>> | null>(null);
   const [yarnChecking, setYarnChecking] = useState(true);
   const [yarnAction, setYarnAction] = useState<string | null>(null);
   const hasYarnBackup = yarnState === "backup" || yarnState === "recovery" || yarnState === "discard_pending";
   const yarnReview = useRef<HTMLElement>(null);
+  const yarnBackup = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const focusYarnReview = useRef(false);
   const { next, isCurrent, invalidate } = useRequestSeq();
   useEffect(() => {
     if (!yarnPackage || !focusYarnReview.current) return;
     focusYarnReview.current = false;
-    yarnReview.current?.focus({ preventScroll: true });
-    yarnReview.current?.scrollIntoView?.({ block: "nearest" });
-  }, [yarnPackage]);
+    const destination = hasYarnBackup ? yarnBackup.current : yarnReview.current;
+    destination?.focus({ preventScroll: true });
+    destination?.scrollIntoView?.({ block: "nearest" });
+  }, [hasYarnBackup, yarnPackage]);
+
+  const reloadResidue = useCallback(async (opener?: HTMLButtonElement) => {
+    const request = nextResidue();
+    setResidueLoading(true);
+    try {
+      const data = await api.cliResidue();
+      if (!isCurrentResidue(request)) return;
+      if (opener && opener.ownerDocument.activeElement === opener) {
+        residueStatus.current?.focus({ preventScroll: true });
+      }
+      setResidue(data);
+      setResidueFailed(false);
+    } catch {
+      if (isCurrentResidue(request)) {
+        setResidue(null);
+        setResidueFailed(true);
+      }
+    } finally {
+      if (isCurrentResidue(request)) setResidueLoading(false);
+    }
+  }, [isCurrentResidue, nextResidue]);
 
   const reload = useCallback(async (checkYarn = true, review?: { item: CliGlobalItem; opener: HTMLButtonElement }) => {
     const request = next();
@@ -101,19 +129,20 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
         setLoadError(null);
         setCompleteness(data.completeness ?? { status: "unknown", roots_scanned: 0, failed_roots: ["legacy_payload"] });
         setResult(data);
-        const refreshed = review && data.items.find(item => item.yarn_direct && packageIdentity(item) === packageIdentity(review.item));
-        if (!refreshed && review && review.opener.ownerDocument.activeElement === review.opener) {
+        const selection = selectedYarn.current;
+        const refreshed = selection && data.items.find(item => item.yarn_direct && packageIdentity(item) === packageIdentity(selection));
+        if (!refreshed && review && selection === review.item
+          && review.opener.ownerDocument.activeElement === review.opener) {
+          heading.current?.focus({ preventScroll: true });
+        } else if (!refreshed && selection && yarnReview.current?.contains(document.activeElement)) {
           heading.current?.focus({ preventScroll: true });
         }
+        selectedYarn.current = refreshed ?? null;
         setYarnPackage(refreshed ?? null);
       }, error => { if (isCurrent(request)) setLoadError(formatError(error)); }).finally(() => {
         if (isCurrent(request)) setInventoryLoading(false);
       }),
-      api.cliResidue().then(data => {
-        if (!isCurrent(request)) return;
-        setResidue(data);
-        setResidueFailed(false);
-      }, () => { if (isCurrent(request)) setResidueFailed(true); }),
+      reloadResidue(),
       checkYarn && api.manageYarnClassic({ kind: "status" }).then(state => {
         if (!isCurrent(request)) return;
         setYarnState(state);
@@ -122,12 +151,12 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
         if (isCurrent(request)) setYarnChecking(false);
       }),
     ]);
-  }, [invalidateMeasure, isCurrent, next]);
+  }, [invalidateMeasure, isCurrent, next, reloadResidue]);
 
   useEffect(() => {
     void reload();
-    return () => { invalidate(); invalidateMeasure(); };
-  }, [reload, invalidate, invalidateMeasure]);
+    return () => { invalidate(); invalidateMeasure(); invalidateResidue(); };
+  }, [reload, invalidate, invalidateMeasure, invalidateResidue]);
 
   const measure = async (item: CliGlobalItem, opener: HTMLButtonElement) => {
     if (inventoryLoading || busy || activeMeasurement.current) return;
@@ -138,8 +167,9 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
     setMeasuring(path);
     setMeasurementNotice(L.cliMeasuringPackage(name));
     try {
-      const { kb, capped } = await measurePackage(item);
-      if (isCurrentMeasure(request)) {
+      const measurement = await measurePackage(item, () => isCurrentMeasure(request));
+      if (measurement && isCurrentMeasure(request)) {
+        const { kb, capped } = measurement;
         if ((kb > 0 || !capped) && opener.ownerDocument.activeElement === opener) {
           opener.parentElement?.querySelector<HTMLElement>("[data-cli-size]")?.focus({ preventScroll: true });
         }
@@ -340,9 +370,12 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
                   )}
                   {m === "yarn" && r.yarn_direct && /^(?:@[a-z0-9][a-z0-9_.-]*\/)?[a-z0-9][a-z0-9_.-]*$/i.test(r.name) && (
                     <button type="button" style={css.btnGhost} onClick={() => {
-                      if (yarnPackage === r) {
-                        yarnReview.current?.focus({ preventScroll: true });
+                      if (hasYarnBackup || yarnPackage === r) {
+                        const destination = hasYarnBackup ? yarnBackup.current : yarnReview.current;
+                        destination?.focus({ preventScroll: true });
+                        destination?.scrollIntoView?.({ block: "nearest" });
                       } else {
+                        selectedYarn.current = r;
                         focusYarnReview.current = true;
                         setYarnPackage(r);
                       }
@@ -376,7 +409,7 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
       )}
 
       {hasYarnBackup && (
-        <section tabIndex={-1} aria-label={L.cliYarnBackup} aria-busy={Boolean(yarnAction)} style={{ marginTop: 12 }}>
+        <section ref={yarnBackup} tabIndex={-1} aria-label={L.cliYarnBackup} aria-busy={Boolean(yarnAction)} style={{ marginTop: 12 }}>
           <strong>{L.cliYarnBackup}</strong>
           <p style={css.muted}>{yarnState === "discard_pending" ? L.cliYarnDiscardPending :
             yarnState === "recovery" ? L.cliYarnRecoveryHint : L.cliYarnBackupHint}</p>
@@ -408,9 +441,16 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
         </div>
       )}
 
+      <p ref={residueStatus} role="status" tabIndex={-1} style={{ ...css.muted, margin: 0 }}>
+        {residueLoading ? L.loadingGeneric : residue && L.cliResidueLoaded}
+      </p>
       {residueFailed && (
-        <div role="note" style={{ ...css.muted, fontSize: 12, marginTop: 8 }}>
-          {L.cliResidueFailed}
+        <div style={{ ...css.muted, fontSize: 12, marginTop: 8 }}>
+          <span role="alert">{L.cliResidueFailed}</span>{" "}
+          <button type="button" style={css.btnGhost} aria-disabled={residueLoading}
+            onClick={({ currentTarget }) => { if (!residueLoading) void reloadResidue(currentTarget); }}>
+            {L.cliResidueRetry}
+          </button>
         </div>
       )}
       {residue?.completeness && !residueFailed && residue.completeness.status !== "complete" && (

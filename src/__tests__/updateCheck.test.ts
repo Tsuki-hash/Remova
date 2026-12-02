@@ -105,4 +105,19 @@ describe("updateCheck", () => {
       openUpdateDownload({ version: "1.3.0", url: RELEASES_URL }),
     ).rejects.toThrow("no shell");
   });
+
+  it("skips the old release page if a newer check supersedes a pending download", async () => {
+    const openPath = vi.mocked(api.openPath);
+    let fail!: (error: Error) => void;
+    let current = true;
+    openPath.mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
+    const pending = openUpdateDownload(
+      { version: "1.3.0", url: RELEASES_URL, downloadUrl: "https://example/d.exe" },
+      () => current,
+    );
+    current = false;
+    fail(new Error("no shell"));
+    await pending;
+    expect(openPath).toHaveBeenCalledExactlyOnceWith("https://example/d.exe");
+  });
 });

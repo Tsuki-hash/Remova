@@ -40,7 +40,8 @@ export async function checkLatestRelease(): Promise<UpdateCheckResult> {
 
 /** Open the installer download when available; on failure fall back to the
  * release page (never re-open the same dead download URL). */
-export async function openUpdateDownload(info: UpdateInfo): Promise<void> {
+export async function openUpdateDownload(info: UpdateInfo, isCurrent = () => true): Promise<void> {
+  if (!isCurrent()) return;
   if (info.downloadUrl) {
     try {
       await api.openPath(info.downloadUrl);
@@ -49,5 +50,5 @@ export async function openUpdateDownload(info: UpdateInfo): Promise<void> {
       // fall through to the release page
     }
   }
-  await api.openPath(info.url || RELEASES_URL);
+  if (isCurrent()) await api.openPath(info.url || RELEASES_URL);
 }
