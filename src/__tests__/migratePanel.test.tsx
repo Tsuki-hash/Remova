@@ -7,7 +7,7 @@ import { MigratePanel } from "../components/MigratePanel";
 import { api } from "../lib/api";
 import { requestConfirmEx } from "../lib/confirm";
 import { toast } from "../lib/toast";
-import { t } from "../i18n";
+import { setLang, t } from "../i18n";
 import type { MigrationState } from "../types";
 import migrationWire from "./fixtures/migration-state-wire.json";
 
@@ -47,6 +47,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  setLang("zh");
   // mockReset (not clearAllMocks): mockResolvedValueOnce queues and mock
   // implementations survive clearAllMocks and would leak across tests — e.g.
   // a never-settling migrateCopy promise would hang a later test. mockReset
@@ -101,6 +102,24 @@ it("renders plan rejections in the user's language", async () => {
   expect(api.migrateCopy).not.toHaveBeenCalled();
   // Unknown codes fall back to the raw code instead of disappearing.
   expect(screen.getByText("made_up_code")).toBeTruthy();
+});
+
+it.each(["zh", "en"] as const)("localizes cutover refusals in %s", async language => {
+  setLang(language);
+  const L = t();
+  vi.mocked(api.migrateStatus).mockResolvedValue("copied");
+  const refusal = { ok: false, junction: "C:\\src", backup: "", rolled_back: false };
+  vi.mocked(api.migrateCutover)
+    .mockResolvedValueOnce({ ...refusal, error: "target_efs_unsupported" })
+    .mockResolvedValueOnce({ ...refusal, error: "source_directory_streams_unsupported" })
+    .mockResolvedValueOnce({ ...refusal, error: "admission refused: migration_volume_unsupported" });
+  render(<MigratePanel onClose={vi.fn()} initialSource="C:\\src" initialTarget="D:\\dst" />);
+
+  for (const detail of [L.migrateRejTargetEfs, L.migrateRejDirectoryStreams, L.migrateRejVolumeType]) {
+    fireEvent.click(await screen.findByRole("button", { name: L.migrateCutover }));
+    await waitFor(() => expect(toast.error).toHaveBeenLastCalledWith(L.migrateCutoverFailed, { detail }));
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: L.migrateCutover }).disabled).toBe(false));
+  }
 });
 
 it("shows pending permissions and a capped size estimate in the plan", async () => {
@@ -347,11 +366,34 @@ it("cancels a pending plan before dispatching a copy", async () => {
   fireEvent.click(await screen.findByRole("button", { name: t().migrateStart }));
   const cancel = await screen.findByRole("button", { name: t().migrateCancelCopy });
   expect(api.migratePlan).toHaveBeenCalledExactlyOnceWith("C:\\src", "D:\\dst", 41);
+  expect(screen.getByRole("listitem", { current: "step" }).textContent).toContain(t().stepPlan);
+  expect(screen.getByText(t().migrateCheckingPlan)).toBeTruthy();
   fireEvent.click(cancel);
   expect(api.cancelMigrateCopy).toHaveBeenCalledExactlyOnceWith(41);
   rejectPlan(new Error("migrate:cancelled"));
   await waitFor(() => expect(toast.info).toHaveBeenCalledWith(t().migrateCancelled));
   expect(api.migrateCopy).not.toHaveBeenCalled();
+});
+
+it("releases an unstarted copy when the plan wins the race with a failed cancel request", async () => {
+  vi.mocked(api.migrateStatus).mockResolvedValue("idle");
+  let complete!: (value: Awaited<ReturnType<typeof api.migratePlan>>) => void;
+  let rejectCancel!: (reason: Error) => void;
+  vi.mocked(api.migratePlan).mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
+  vi.mocked(api.cancelMigrateCopy).mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectCancel = reject; }));
+  render(<MigratePanel onClose={vi.fn()} />);
+  type();
+  const L = t();
+  fireEvent.click(screen.getByRole("button", { name: L.migrateStart }));
+  fireEvent.click(await screen.findByRole("button", { name: L.migrateCancelCopy }));
+  await act(async () => {
+    complete({ source: "C:\\src", target: "D:\\dst", ok: true, rejections: [], source_kb: 1,
+      source_kb_capped: false, file_count: 1, target_free_kb: 1000, free_space_known: true });
+    rejectCancel(new Error("cancel call did not reach the worker"));
+  });
+  await waitFor(() => expect(api.cancelMigrateCopy).toHaveBeenCalledTimes(2));
+  expect(api.migrateCopy).not.toHaveBeenCalled();
+  expect(toast.info).toHaveBeenCalledWith(L.migrateCancelled);
 });
 
 it("reopens the same copy with its own cancel action until it settles", async () => {
@@ -388,6 +430,7 @@ it("reopens the same copy with its own cancel action until it settles", async ()
   expect(screen.getByRole("button", { name: t().migrateWorking })).toHaveProperty("disabled", true);
   expect(api.beginMigrateCopy).toHaveBeenCalledOnce();
   const cancel = screen.getByRole("button", { name: t().migrateCancelCopy });
+  cancel.focus();
   fireEvent.click(cancel);
   expect(api.cancelMigrateCopy).toHaveBeenCalledExactlyOnceWith(41);
   expect(cancel).toHaveProperty("disabled", true);
@@ -401,6 +444,7 @@ it("reopens the same copy with its own cancel action until it settles", async ()
   vi.mocked(api.migrateCopy).mockResolvedValueOnce({
     files: 1, source_kb: 1, files_capped: false, reparse_skipped: [],
   });
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: t().migrateStart }));
   fireEvent.click(screen.getByRole("button", { name: t().migrateStart }));
   await waitFor(() => expect(api.migrateCopy).toHaveBeenLastCalledWith(42));
   expect(api.beginMigrateCopy).toHaveBeenLastCalledWith("C:\\different-source", "D:\\different-target");

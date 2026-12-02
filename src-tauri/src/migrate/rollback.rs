@@ -19,7 +19,7 @@ fn verification_refused(err: io::Error) -> Failure {
     )
 }
 
-fn verify_restored_archive(
+pub(super) fn verify_renamed_archive(
     archive: &PinnedLocalDeleteTree,
     source: &Path,
     target: &Target,
@@ -132,7 +132,7 @@ pub(super) fn switch(
         ));
     }
 
-    match verify_restored_archive(&archive, source, &target, &identities) {
+    match verify_renamed_archive(&archive, source, &target, &identities) {
         Ok((_published, _target_pins)) => transition
             .complete_transition(target.path())
             .map_err(receipt_failed),
@@ -185,7 +185,7 @@ pub(super) fn recover_interrupted(
     // The source can be claimed after the status check. The held backup can
     // only be renamed to an unoccupied sibling, even in that race.
     rename_to_sibling(archive.root_pin(), backup, source).map_err(verification_refused)?;
-    match verify_restored_archive(&archive, source, &target, &identities) {
+    match verify_renamed_archive(&archive, source, &target, &identities) {
         Ok((_published, _pins)) => transition
             .complete_transition(target.path())
             .map_err(receipt_failed),

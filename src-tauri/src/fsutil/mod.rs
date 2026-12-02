@@ -192,13 +192,24 @@ fn open_relative_with_share(
     share: u32,
     allow_reparse: bool,
 ) -> std::io::Result<DirPin> {
+    relative_child(parent, name, access, share, allow_reparse, false)
+}
+
+fn relative_child(
+    parent: &DirPin,
+    name: &std::ffi::OsStr,
+    access: u32,
+    share: u32,
+    allow_reparse: bool,
+    create_directory: bool,
+) -> std::io::Result<DirPin> {
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStrExt;
         use windows::core::PWSTR;
         use windows::Wdk::Foundation::OBJECT_ATTRIBUTES;
         use windows::Wdk::Storage::FileSystem::{
-            NtCreateFile, FILE_OPEN, NTCREATEFILE_CREATE_OPTIONS,
+            NtCreateFile, FILE_CREATE, FILE_DIRECTORY_FILE, FILE_OPEN, NTCREATEFILE_CREATE_OPTIONS,
         };
         use windows::Win32::Foundation::{HANDLE, UNICODE_STRING};
         use windows::Win32::Storage::FileSystem::{
@@ -236,8 +247,20 @@ fn open_relative_with_share(
                 None,
                 FILE_FLAGS_AND_ATTRIBUTES(0),
                 FILE_SHARE_MODE(share),
-                FILE_OPEN,
-                NTCREATEFILE_CREATE_OPTIONS(0x0020_0000 | 0x20),
+                if create_directory {
+                    FILE_CREATE
+                } else {
+                    FILE_OPEN
+                },
+                NTCREATEFILE_CREATE_OPTIONS(
+                    0x0020_0000
+                        | 0x20
+                        | if create_directory {
+                            FILE_DIRECTORY_FILE.0
+                        } else {
+                            0
+                        },
+                ),
                 None,
                 0,
             )
@@ -266,11 +289,55 @@ fn open_relative_with_share(
     }
     #[cfg(not(windows))]
     {
-        let _ = (parent, name, access, share, allow_reparse);
+        let _ = (parent, name, access, share, allow_reparse, create_directory);
         Err(std::io::Error::other(
             "handle-relative scanning requires Windows",
         ))
     }
+}
+
+pub(crate) fn open_local_child(parent: &DirPin, name: &std::ffi::OsStr) -> std::io::Result<DirPin> {
+    open_relative(parent, name, 0x81, false)
+}
+
+pub(crate) fn create_local_child_directory(
+    parent: &DirPin,
+    name: &std::ffi::OsStr,
+) -> std::io::Result<DirPin> {
+    if is_reparse_metadata(&pin_metadata(parent)?) {
+        return Err(std::io::Error::other(
+            "destination parent is a reparse point",
+        ));
+    }
+    relative_child(parent, name, 0x81, 1, false, true)
+}
+
+#[cfg(windows)]
+pub(crate) fn remove_created_empty_child(
+    parent: &DirPin,
+    name: &std::ffi::OsStr,
+    expected: (u32, u64),
+) -> std::io::Result<()> {
+    use windows::Win32::Storage::FileSystem::{
+        FileDispositionInfo, SetFileInformationByHandle, DELETE, FILE_DISPOSITION_INFO,
+    };
+    let child = open_relative(parent, name, 0x81 | DELETE.0, false)?;
+    if !pin_metadata(&child)?.is_dir() || child.file_identity()? != expected {
+        return Err(std::io::Error::other("created directory identity changed"));
+    }
+    let info = FILE_DISPOSITION_INFO {
+        DeleteFile: true.into(),
+    };
+    // Windows refuses directory disposition when the directory is nonempty.
+    unsafe {
+        SetFileInformationByHandle(
+            child.handle,
+            FileDispositionInfo,
+            std::ptr::from_ref(&info).cast(),
+            std::mem::size_of_val(&info) as u32,
+        )
+    }
+    .map_err(std::io::Error::other)
 }
 
 #[cfg(windows)]
@@ -303,22 +370,6 @@ pub(crate) fn scan_path_metadata(path: &Path) -> std::io::Result<std::fs::Metada
         pins.last()
             .ok_or_else(|| std::io::Error::other("empty handle chain"))?,
     )
-}
-
-/// Read a descendant without resolving any component through a reparse point.
-pub(crate) fn scan_relative_metadata(
-    root: &DirPin,
-    relative: &Path,
-) -> std::io::Result<std::fs::Metadata> {
-    let mut pins = Vec::new();
-    for component in relative.components() {
-        let std::path::Component::Normal(name) = component else {
-            return Err(std::io::Error::other("invalid scan component"));
-        };
-        let parent = pins.last().unwrap_or(root);
-        pins.push(open_relative(parent, name, 0x81, false)?);
-    }
-    pin_metadata(pins.last().unwrap_or(root))
 }
 
 pub fn local_scan_is_dir(path: &Path) -> bool {
@@ -493,11 +544,16 @@ pub(crate) fn read_local_scan_text_with_limit(
 /// Open an ordinary local file by its verified final handle, without reopening its path.
 #[cfg(windows)]
 pub(crate) fn open_local_regular_file(path: &Path) -> std::io::Result<std::fs::File> {
-    use std::os::windows::io::FromRawHandle;
     let pins = retry_file_operation(false, || pin_local_scan_path(path))?;
     let pin = pins
         .last()
         .ok_or_else(|| std::io::Error::other("empty handle chain"))?;
+    clone_pinned_regular_file(pin)
+}
+
+#[cfg(windows)]
+pub(crate) fn clone_pinned_regular_file(pin: &DirPin) -> std::io::Result<std::fs::File> {
+    use std::os::windows::io::FromRawHandle;
     if !pin_metadata(pin)?.is_file() {
         return Err(std::io::Error::other("not an ordinary local file"));
     }
@@ -572,6 +628,20 @@ pub(crate) fn read_local_directory_entries(
 }
 
 type DirectoryEntries = (Vec<(std::ffi::OsString, u32)>, bool);
+
+#[cfg(windows)]
+pub(crate) fn read_pinned_directory_entries(
+    pin: &DirPin,
+    limit: usize,
+    stop: impl Fn() -> bool,
+) -> std::io::Result<DirectoryEntries> {
+    if is_reparse_metadata(&pin_metadata(pin)?) {
+        return Err(std::io::Error::other("directory became a reparse point"));
+    }
+    relative_entries_with_limit(pin, limit, true, stop, |name, attributes| {
+        (name, attributes)
+    })
+}
 
 fn relative_entries_with_limit<T>(
     pin: &DirPin,
@@ -1115,13 +1185,26 @@ pub struct DirPin {
 
 impl DirPin {
     #[cfg(windows)]
-    pub(crate) fn file_identity(&self) -> std::io::Result<(u32, u64)> {
+    fn file_information(
+        &self,
+    ) -> std::io::Result<windows::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
         use windows::Win32::Storage::FileSystem::{
             GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
         };
         let mut info = BY_HANDLE_FILE_INFORMATION::default();
         unsafe { GetFileInformationByHandle(self.handle, &mut info) }
             .map_err(std::io::Error::other)?;
+        Ok(info)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn file_link_count(&self) -> std::io::Result<u32> {
+        Ok(self.file_information()?.nNumberOfLinks)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn file_identity(&self) -> std::io::Result<(u32, u64)> {
+        let info = self.file_information()?;
         let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
         if index == 0 {
             return Err(std::io::Error::other(

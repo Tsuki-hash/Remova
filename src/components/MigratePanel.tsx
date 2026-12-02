@@ -36,16 +36,21 @@ const REJECTION_TEXT: Record<string, string> = {
   target_publication_unsupported: "migrateRejPublicationUnsupported",
   source_directory_streams_unsupported: "migrateRejDirectoryStreams",
   source_efs_unsupported: "migrateRejEfs",
+  target_efs_unsupported: "migrateRejTargetEfs",
+  source_child_reparse: "migrateRejSourceChildReparse",
+  migration_volume_unsupported: "migrateRejVolumeType",
 };
 
 const CLEANUP_PENDING_PREFIX = "migrate:cleanup_pending:";
+const ADMISSION_REFUSED_PREFIX = "admission refused: ";
 
 type MigrationOperation = {
   source: string;
   target: string;
-  copying: boolean;
+  phase: "action" | "planning" | "copying";
   copyId: number | null;
   cancelRequested: boolean;
+  cancelRequest?: Promise<void>;
 };
 
 // An operation can outlive the panel or the entire More page.
@@ -64,6 +69,14 @@ function setActiveMigration(operation: MigrationOperation | null) {
 function rejectionText(L: ReturnType<typeof t>, code: string): string {
   const key = REJECTION_TEXT[code];
   return key ? (L[key as keyof typeof L] as string) : code;
+}
+
+function migrationErrorText(L: ReturnType<typeof t>, raw: string): string {
+  if (raw.startsWith(ADMISSION_REFUSED_PREFIX)) {
+    return raw.slice(ADMISSION_REFUSED_PREFIX.length).split(",")
+      .map(code => rejectionText(L, code.trim())).join("\n");
+  }
+  return REJECTION_TEXT[raw] ? rejectionText(L, raw) : backendErrorText(raw);
 }
 
 /**
@@ -88,6 +101,7 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "" }
   const [state, setState] = useState<MigrationState | null>(null);
   const [actionFocus, setActionFocus] = useState<HTMLButtonElement | null>(null);
   const primaryAction = useRef<HTMLButtonElement>(null);
+  const cancellingFocus = useRef<HTMLButtonElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const busy = operation !== null;
   const reopenedDuringOperation = useRef(busy);
@@ -131,12 +145,15 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "" }
   }, [busy, source, target, refreshState]);
 
   useLayoutEffect(() => {
-    if (busy || !actionFocus) return;
+    if (busy) return;
+    const opener = cancellingFocus.current ?? actionFocus;
+    cancellingFocus.current = null;
+    if (!opener) return;
     setActionFocus(null);
-    const doc = actionFocus.ownerDocument;
-    if (doc.activeElement !== doc.body) return;
-    if (actionFocus.isConnected && !actionFocus.disabled) {
-      actionFocus.focus();
+    const doc = opener.ownerDocument;
+    if (doc.activeElement !== doc.body && doc.activeElement !== opener) return;
+    if (opener.isConnected && !opener.disabled) {
+      opener.focus();
     } else if (primaryAction.current && !primaryAction.current.disabled) {
       primaryAction.current.focus();
     } else {
@@ -146,7 +163,7 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "" }
 
   const withBusy = async (opener: HTMLButtonElement, work: () => Promise<void>) => {
     if (activeMigration) return;
-    setActiveMigration({ source, target, copying: false, copyId: null, cancelRequested: false });
+    setActiveMigration({ source, target, phase: "action", copyId: null, cancelRequested: false });
     try {
       await work();
     } finally {
@@ -159,21 +176,29 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "" }
   // their single withBusy wrapper.
   const startMigration = async () => {
     setPlan(null);
-    if (activeMigration) setActiveMigration({ ...activeMigration, copying: true });
+    if (activeMigration) setActiveMigration({ ...activeMigration, phase: "planning" });
     let copyId: number | null = null;
+    let copying = false;
+    let released = false;
+    let cancelledBeforeCopy = false;
     try {
       copyId = await api.beginMigrateCopy(source, target);
       if (activeMigration) setActiveMigration({ ...activeMigration, copyId });
       const plan = await api.migratePlan(source, target, copyId);
       if (activeMigration?.cancelRequested) {
-        toast.info(L.migrateCancelled);
+        cancelledBeforeCopy = true;
+        try {
+          await activeMigration.cancelRequest;
+          released = true;
+        } catch {
+          // The finalizer retries releasing the reservation before settling.
+        }
         return;
       }
       setPlan(plan);
-      if (!plan.ok) {
-        void api.cancelMigrateCopy(copyId).catch(() => {});
-        return;
-      }
+      if (!plan.ok) return;
+      if (activeMigration) setActiveMigration({ ...activeMigration, phase: "copying" });
+      copying = true;
       const r = await api.migrateCopy(copyId);
       toast.success(
         L.migrateCopyDone(r.files, formatSize(r.source_kb)),
@@ -183,25 +208,40 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "" }
       // A cancel is the user's own choice, not a failure. Check the raw error:
       // formatError would already localize it, hiding the token.
       const raw = typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
-      if (raw === "migrate:cancelled") toast.info(L.migrateCancelled);
+      if (raw === "migrate:cancelled") {
+        released = true;
+        toast.info(L.migrateCancelled);
+      }
       else {
-        if (copyId !== null) void api.cancelMigrateCopy(copyId).catch(() => {});
-        toast.error(backendErrorText(formatError(e)));
+        // A transport failure can arrive before the native worker claims the ID.
+        copying = false;
+        toast.error(migrationErrorText(L, formatError(e)));
       }
     } finally {
-      if (activeMigration) setActiveMigration({ ...activeMigration, copyId: null });
+      if (!copying && !released && copyId !== null) {
+        try {
+          await api.cancelMigrateCopy(copyId);
+          released = true;
+        } catch (error) {
+          toast.error(backendErrorText(formatError(error)));
+        }
+      }
+      if (cancelledBeforeCopy && released) toast.info(L.migrateCancelled);
+      if (activeMigration) setActiveMigration({ ...activeMigration, copyId: null, phase: "action" });
     }
     await refreshState(source, target);
   };
 
-  const cancelCopy = () => {
+  const cancelCopy = (opener: HTMLButtonElement) => {
     const operation = activeMigration;
     if (!operation || operation.copyId === null || operation.cancelRequested) return;
     const { copyId } = operation;
-    setActiveMigration({ ...operation, cancelRequested: true });
-    void api.cancelMigrateCopy(copyId).catch((e) => {
-      if (activeMigration?.copyId !== copyId) return;
-      setActiveMigration({ ...activeMigration, cancelRequested: false });
+    if (opener.ownerDocument.activeElement === opener) cancellingFocus.current = opener;
+    const request = api.cancelMigrateCopy(copyId);
+    setActiveMigration({ ...operation, cancelRequested: true, cancelRequest: request });
+    void request.catch((e) => {
+      if (activeMigration?.copyId !== copyId || activeMigration.phase !== "copying") return;
+      setActiveMigration({ ...activeMigration, cancelRequested: false, cancelRequest: undefined });
       toast.error(backendErrorText(formatError(e)));
     });
   };
@@ -225,11 +265,11 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "" }
         toast.success(L.migrateCutoverDone);
       } else if (r.rolled_back) {
         toast.error(L.migrateRolledBack, {
-          detail: r.error ? backendErrorText(r.error) : undefined,
+          detail: r.error ? migrationErrorText(L, r.error) : undefined,
         });
       } else {
         toast.error(L.migrateCutoverFailed, {
-          detail: r.error ? backendErrorText(r.error) : undefined,
+          detail: r.error ? migrationErrorText(L, r.error) : undefined,
         });
       }
     } catch (e) {
@@ -322,7 +362,7 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "" }
         const steps = [L.stepPlan, L.stepCopy, L.stepCutover, L.stepFinish];
         // The current step is the action the user takes NEXT: after a copy
         // the cutover is next; after a cutover the finish is next.
-        const idx = operation?.copying || copyPending ? 1 : state === "cutover" || cleanupPending ? 3 : state === "copied" ? 2 : state === "finished" ? 4 : 0;
+        const idx = operation?.phase === "planning" ? 0 : operation?.phase === "copying" || copyPending ? 1 : state === "cutover" || cleanupPending ? 3 : state === "copied" ? 2 : state === "finished" ? 4 : 0;
         return (
           <ol aria-label={L.migrateTitle} style={{ display: "flex", gap: 6, flexWrap: "wrap", listStyle: "none", margin: "8px 0", padding: 0 }}>
             {steps.map((label, i) => {
@@ -385,11 +425,17 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "" }
           <span style={{ ...css.muted, fontSize: 12 }}>{L.migrateFinishLater}</span>
         )}
         {operation?.copyId != null && (
-          <button type="button" style={{ ...css.btnGhost, height: 30 }} disabled={operation.cancelRequested} onClick={cancelCopy}>
+          <button type="button" style={{ ...css.btnGhost, height: 30 }} disabled={operation.cancelRequested}
+            onClick={({ currentTarget }) => cancelCopy(currentTarget)}>
             {L.migrateCancelCopy}
           </button>
         )}
       </div>
+
+      {operation && operation.phase !== "action" && (
+        <p role="status" style={css.muted}>{operation.cancelRequested ? L.migrateCancelling :
+          operation.phase === "planning" ? L.migrateCheckingPlan : L.migrateCopying}</p>
+      )}
 
       {state === "inconsistent" && (
         <div role="alert" style={{ color: "var(--danger-text)", fontSize: 12, marginTop: 6 }}>
@@ -410,7 +456,7 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "" }
       {plan && (
         <div style={{ marginTop: 10, borderTop: "1px solid var(--border)", paddingTop: 8 }}>
           {plan.ok ? (
-            <div role="status">
+            <div role={operation?.phase === "copying" ? undefined : "status"}>
               {L.migratePlanOk(formatSize(plan.source_kb), String(plan.file_count), formatSize(plan.target_free_kb))}
               {plan.root_permissions_pending && (
                 <div style={{ ...css.muted, fontSize: 12, marginTop: 2 }}>{L.migrateRootPermissionsPending}</div>
