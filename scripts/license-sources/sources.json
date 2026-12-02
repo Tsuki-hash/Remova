@@ -59,6 +59,13 @@
   },
   "installers": [
     {
+      "name": "Tauri CLI 2.12.3 WiX installer template",
+      "channel": "MSI",
+      "license": "MIT",
+      "source": "https://github.com/tauri-apps/tauri/blob/tauri-cli-v2.12.3/crates/tauri-bundler/src/bundle/windows/msi/main.wxs",
+      "documents": [{ "file": "tauri-nsis-template-MIT.txt" }]
+    },
+    {
       "name": "Tauri CLI 2.12.3 NSIS installer template",
       "channel": "NSIS",
       "license": "MIT",

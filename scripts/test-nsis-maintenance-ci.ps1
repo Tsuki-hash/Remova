@@ -16,6 +16,10 @@ $stage = Join-Path $parent "remova-nsis-token-$nonce"
 $userName = 'RemovaTest' + $nonce.Substring(0, 8)
 $password = ConvertTo-SecureString (([guid]::NewGuid().ToString('N')) + '!aB7') -AsPlainText -Force
 $account = $null
+$installedMsi = $null
+$userVendorKey = $null
+$userUninstallKey = $null
+. (Join-Path $PSScriptRoot 'test-machine-install.ps1')
 try {
     $null = New-Item -ItemType Directory -Path $stage
     $account = New-LocalUser -Name $userName -Password $password -Description 'Temporary NSIS test account'
@@ -35,6 +39,10 @@ try {
     # Create the signed installer as the build account. The updater consumes
     # only the installer, its signature and the public key.
     $updaterAssets = & $fixture -TemplateDirectory $source -PrepareUpdaterAssetsIn $stage
+    $product = Split-Path -Leaf $updaterAssets
+    New-MachinePackages $repo $stage $product
+    $seedMsi = Join-Path $stage 'machine-1.0.0.msi'
+    $nextMsi = Join-Path $stage 'machine-1.1.0.msi'
     Copy-Item -LiteralPath $toolDir -Destination (Join-Path $stage 'NSIS') -Recurse
     Copy-Item -LiteralPath $fixture -Destination $stagedScripts
     Copy-Item -LiteralPath (Join-Path $repo 'package.json'), (Join-Path $repo 'LICENSE'), (Join-Path $repo 'THIRD-PARTY-NOTICES.md') -Destination $stage
@@ -62,7 +70,7 @@ try {
     }
     & $fixture @common *> "$Root/output/standard.log"
     & $fixture @common -UpdaterProbe "$Root/src-tauri/target/release/update_install_fixture.exe" `
-        -NodeExecutable "$Root/node.exe" -UpdaterAssets $UpdaterAssets *>> "$Root/output/standard.log"
+        -NodeExecutable "$Root/node.exe" -UpdaterAssets $UpdaterAssets -MachineFixture "$Root/output" *>> "$Root/output/standard.log"
     exit 0
 } catch {
     $_ | Out-String | Add-Content -LiteralPath "$Root/output/standard.log"
@@ -75,6 +83,40 @@ try {
         -WorkingDirectory $stage -WindowStyle Hidden -PassThru `
         -ArgumentList '-NoProfile', '-NonInteractive', '-File', "`"$stage/run-standard.ps1`"", "`"$stage`"", "`"$updaterAssets`""
     try {
+        Wait-UserInstallStep $process $output 'user-installed'
+        # First install with the other account's NSIS already present.
+        Invoke-MachineSetup /i $seedMsi
+        $installedMsi = $seedMsi
+        $before = Read-MachineInstall $product '1.0.0'
+        Invoke-MachineSetup /x $seedMsi
+        $installedMsi = $null
+        # Populate the MSI account's own HKCU from the same NSIS installer template.
+        $userFolder = Join-Path $stage 'user-install'
+        $userVendorKey = "HKCU:\Software\$product"
+        $userUninstallKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$product"
+        $seed = Start-Process -FilePath (Join-Path $updaterAssets 'same-account-seed.exe') -WindowStyle Hidden -Wait -PassThru -ArgumentList "/S /NS /D=$userFolder"
+        try { if ($seed.ExitCode) { throw "Same-account NSIS seed failed with exit code $($seed.ExitCode)." } } finally { $seed.Dispose() }
+        $ownExe = Join-Path $userFolder 'remova.exe'
+        $registryDir = (Get-Item -LiteralPath (Join-Path $userVendorKey $product)).GetValue('')
+        if ($registryDir -ine $userFolder -or (Get-ItemPropertyValue -LiteralPath $userUninstallKey -Name InstallLocation).Trim('"') -ine $userFolder) {
+            throw 'Same-account NSIS files and registration do not agree.'
+        }
+        $ownHash = (Get-FileHash -LiteralPath $ownExe).Hash
+        Invoke-MachineSetup /i $seedMsi
+        $installedMsi = $seedMsi
+        if ((Read-MachineInstall $product '1.0.0') -cne $before) { throw 'User directory changed the MSI default.' }
+        Set-Content (Join-Path $output 'machine-ready') 'ready'
+        Wait-UserInstallStep $process $output 'user-updated'
+        if ((Read-MachineInstall $product '1.0.0') -cne $before) { throw 'Signed NSIS update changed the MSI.' }
+        Write-Host "Machine installation survived the signed user update: $before"
+        Invoke-MachineSetup /i $nextMsi
+        $installedMsi = $nextMsi
+        $after = Read-MachineInstall $product '1.1.0'
+        Invoke-MachineSetup /x $nextMsi
+        $installedMsi = $null
+        Invoke-MachineSetup /i $nextMsi
+        $installedMsi = $nextMsi
+        Set-Content (Join-Path $output 'machine-maintained') 'ready'
         if (!$process.WaitForExit(240000)) {
             $process.Kill($true)
             $process.WaitForExit()
@@ -87,9 +129,27 @@ try {
             $log -notmatch 'Updater fixture passed:') {
             throw 'The standard-token NSIS fixture did not complete maintenance and updater checks.'
         }
-    } finally { $process.Dispose() }
+        if ((Read-MachineInstall $product '1.1.0') -cne $after) { throw 'User uninstall changed the machine installation.' }
+        if ((Get-FileHash -LiteralPath $ownExe).Hash -cne $ownHash -or !(Test-Path -LiteralPath $userUninstallKey)) {
+            throw 'Machine maintenance changed the same-account NSIS installation.'
+        }
+        Write-Host "Machine upgrade and independent uninstall checks passed: $after"
+    } finally {
+        if (!$process.HasExited) { $process.Kill($true); $process.WaitForExit() }
+        $process.Dispose()
+    }
 } finally {
-    if ($account) { Remove-LocalUser -SID $account.SID }
+    if ($installedMsi) { Invoke-MachineSetup /x $installedMsi }
+    if ($product -cmatch '^RemovaSetupFixture-[a-f0-9]{32}$') {
+        foreach ($key in @($userUninstallKey, $userVendorKey)) {
+            if ($key -and (Test-Path -LiteralPath $key)) { Remove-Item -LiteralPath $key -Recurse -Force }
+        }
+    }
+    if ($account) {
+        $profile = Get-CimInstance Win32_UserProfile -Filter "SID='$($account.SID.Value)'"
+        Remove-LocalUser -SID $account.SID
+        if ($profile -and !$profile.Special -and !$profile.Loaded) { $profile | Remove-CimInstance }
+    }
     $actual = Get-Item -LiteralPath $stage -ErrorAction SilentlyContinue
     if ($actual -and $actual.Parent.FullName -eq $parent -and $actual.Name -ceq "remova-nsis-token-$nonce" -and
         -not ($actual.Attributes -band [IO.FileAttributes]::ReparsePoint)) {

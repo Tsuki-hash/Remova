@@ -224,6 +224,9 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 Var ReinstallPageCheck
 Page custom PageReinstall PageLeaveReinstall
 Function PageReinstall
+  ; The per-user channel only maintains its own registered installation.
+  StrCpy $WixMode 0
+  !if "${INSTALLMODE}" != "currentUser"
   ; Uninstall previous WiX installation if exists.
   ;
   ; A WiX installer stores the installation info in registry
@@ -251,6 +254,7 @@ Function PageReinstall
     StrCpy $R6 "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$1"
     Goto compare_version
   wix_loop_done:
+  !endif
 
   ; Check if there is an existing installation, if not, abort the reinstall page
   ReadRegStr $R0 SHCTX "${UNINSTKEY}" ""
@@ -556,6 +560,24 @@ Function .onInit
   !endif
 
   !insertmacro SetContext
+
+  !if "${INSTALLMODE}" == "currentUser"
+    ${If} $UpdateMode = 1
+      !insertmacro RemovaPrepareUserUninstall
+      ClearErrors
+      FileOpen $5 "$4\.remova-install-channel" r
+      IfErrors remova_invalid_update
+      FileRead $5 $6
+      FileClose $5
+      StrCmp $6 "nsis-current-user-v1" 0 remova_invalid_update
+      StrCpy $INSTDIR $4
+      Goto remova_update_verified
+      remova_invalid_update:
+        SetErrorLevel 5
+        Quit
+      remova_update_verified:
+    ${EndIf}
+  !endif
 
   ${If} $INSTDIR == "${PLACEHOLDER_INSTALL_DIR}"
     ; Set default install location

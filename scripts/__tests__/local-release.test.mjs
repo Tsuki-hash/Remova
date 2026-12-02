@@ -36,6 +36,7 @@ test("local staging binds all build outputs and verifies the staged payload", { 
   put("src-tauri/tauri.conf.json", JSON.stringify({ version: "1.5.1", plugins: { updater: { pubkey: "" } } }));
   put("src-tauri/windows/installer.nsi", "fixture");
   put("src-tauri/windows/installer-hooks.nsh", "fixture");
+  put("src-tauri/windows/installer.wxs", "fixture");
   copyFileSync(join(scripts, "stage-local-release.ps1"), put("scripts/stage-local-release.ps1", ""));
   put("scripts/package-portable.ps1", String.raw`
 $release = Join-Path $PSScriptRoot '../src-tauri/target/release'
@@ -74,7 +75,7 @@ $result | ConvertTo-Json -Depth 3
   git(["init", "-q"]);
   git(["add", "."]);
   git(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Create fixture"]);
-  const inputs = ["package-lock.json", "src-tauri/Cargo.lock", "src-tauri/tauri.conf.json", "src-tauri/windows/installer.nsi", "src-tauri/windows/installer-hooks.nsh"];
+  const inputs = ["package-lock.json", "src-tauri/Cargo.lock", "src-tauri/tauri.conf.json", "src-tauri/windows/installer.nsi", "src-tauri/windows/installer-hooks.nsh", "src-tauri/windows/installer.wxs"];
   const record = { schema_version: 2, commit: git(["rev-parse", "HEAD"]),
     inputs_sha256: Object.fromEntries(inputs.map(name => [name, sha(readFileSync(join(checkout, name)))])),
     outputs_sha256: expected };

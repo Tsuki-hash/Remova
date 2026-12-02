@@ -4,3 +4,4 @@
 /scripts/license-sources/*.md text eol=lf -whitespace
 /src-tauri/windows/installer.nsi text eol=lf
 /src-tauri/windows/installer-hooks.nsh text eol=lf
+/src-tauri/windows/installer.wxs text eol=lf

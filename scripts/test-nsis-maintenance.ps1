@@ -8,7 +8,8 @@ param(
     [string]$UpdaterProbe,
     [string]$NodeExecutable,
     [string]$PrepareUpdaterAssetsIn,
-    [string]$UpdaterAssets
+    [string]$UpdaterAssets,
+    [string]$MachineFixture
 )
 
 $ErrorActionPreference = 'Stop'
@@ -172,6 +173,20 @@ function Test-Updater([string]$Probe, [string]$Node, [string]$CurrentVersion, [s
     Invoke-Setup $prior "/S /NS /D=$install"
     Assert-Installed $CurrentVersion
 
+    if ($MachineFixture) {
+        Set-Content (Join-Path $MachineFixture 'user-installed') $install
+        $ready = Join-Path $MachineFixture 'machine-ready'
+        $wait = [Diagnostics.Stopwatch]::StartNew()
+        while (!(Test-Path -LiteralPath $ready) -and $wait.Elapsed.TotalSeconds -lt 120) {
+            Start-Sleep -Milliseconds 200
+        }
+        if (!(Test-Path -LiteralPath $ready)) { throw 'Machine installation did not finish.' }
+        $machineExe = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) "$product\remova.exe"
+        $machineHash = (Get-FileHash -LiteralPath $machineExe).Hash
+        & $machineExe | Out-Null
+        if ($LASTEXITCODE) { throw 'Machine application failed to start as the standard user.' }
+    }
+
     $web = @'
 const http = require("node:http");
 const fs = require("node:fs");
@@ -219,6 +234,16 @@ server.listen(0, "127.0.0.1", () => fs.writeFileSync("port", String(server.addre
         if ((Get-Content -Raw -LiteralPath $binary) -cne 'upgraded fixture') {
             throw 'Upgrade did not replace the installed program.'
         }
+        if ($MachineFixture) {
+            if ((Get-FileHash -LiteralPath $machineExe).Hash -cne $machineHash) { throw 'User update changed the machine binary.' }
+            Set-Content (Join-Path $MachineFixture 'user-updated') $install
+            $ready = Join-Path $MachineFixture 'machine-maintained'
+            $wait = [Diagnostics.Stopwatch]::StartNew()
+            while (!(Test-Path -LiteralPath $ready) -and $wait.Elapsed.TotalSeconds -lt 120) { Start-Sleep -Milliseconds 200 }
+            if (!(Test-Path -LiteralPath $ready)) { throw 'Machine maintenance did not finish.' }
+            Assert-Installed $nextVersion
+            if ((Get-Content -Raw -LiteralPath $binary) -cne 'upgraded fixture') { throw 'Machine maintenance changed the user payload.' }
+        }
         Invoke-Setup $uninstaller '/S'
         Write-Host "Updater fixture passed: $currentVersion to $nextVersion in the original directory; same, changed and mislabeled updates refused."
     } finally {
@@ -254,6 +279,9 @@ try {
             foreach ($name in $publicAssets) {
                 Copy-Item -LiteralPath (Join-Path $lab $name) -Destination $prepared
             }
+            # Seed the build account's real registry and files on an elevated test host.
+            $sameAccountSeed = Build-Setup 'same-account-seed.exe' $currentVersion -PrepareUninstaller
+            Copy-Item -LiteralPath $sameAccountSeed -Destination $prepared
             $prepared
         } else {
             Test-Updater (Resolve-Path -LiteralPath $UpdaterProbe).Path $node $currentVersion $nextVersion

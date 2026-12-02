@@ -19,7 +19,7 @@ try {
         throw 'Build the candidate from a clean checkout of the target commit.'
     }
     $inputs = [ordered]@{}
-    foreach ($file in 'package-lock.json', 'src-tauri/Cargo.lock', 'src-tauri/tauri.conf.json', 'src-tauri/windows/installer.nsi', 'src-tauri/windows/installer-hooks.nsh') {
+    foreach ($file in 'package-lock.json', 'src-tauri/Cargo.lock', 'src-tauri/tauri.conf.json', 'src-tauri/windows/installer.nsi', 'src-tauri/windows/installer-hooks.nsh', 'src-tauri/windows/installer.wxs') {
         $inputs[$file] = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
     }
     & (Join-Path $PSScriptRoot 'check-windows-build-tools.ps1')

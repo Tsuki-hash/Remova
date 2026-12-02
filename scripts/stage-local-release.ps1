@@ -28,7 +28,7 @@ try {
         throw 'This procedure requires the matching unsigned/manual-download configuration.'
     }
     $expectedInputs = @('package-lock.json', 'src-tauri/Cargo.lock', 'src-tauri/tauri.conf.json',
-        'src-tauri/windows/installer.nsi', 'src-tauri/windows/installer-hooks.nsh')
+        'src-tauri/windows/installer.nsi', 'src-tauri/windows/installer-hooks.nsh', 'src-tauri/windows/installer.wxs')
     $expectedOutputs = @('remova.exe', "bundle/nsis/Remova_${version}_x64-setup.exe", "bundle/msi/Remova_${version}_x64_zh-CN.msi")
     foreach ($entry in @(@{ Expected = $expectedInputs; Actual = $build.inputs_sha256 },
         @{ Expected = $expectedOutputs; Actual = $build.outputs_sha256 })) {
