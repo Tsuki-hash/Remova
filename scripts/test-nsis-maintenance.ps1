@@ -193,10 +193,8 @@ function Test-Updater([string]$Probe, [string]$Node, [string]$CurrentVersion, [s
         if (!(Test-Path -LiteralPath $ready)) { throw 'Machine installation did not finish.' }
         $machineExe = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) "$product\remova.exe"
         $machineHash = (Get-FileHash -LiteralPath $machineExe).Hash
-        . (Join-Path $PSScriptRoot 'acceptance/acceptance-common.ps1')
-        $observed = Get-AcceptanceLaunchObservation $machineExe $currentVersion $machineHash.ToLowerInvariant() -ObserveToken
-        if (!$observed.uia_ready -or $observed.elevated) { throw 'Second account did not render the installed application.' }
-        Write-Host "Standard account observed installed Remova WebView2 navigation: $($observed.sha256)"
+        . (Join-Path $PSScriptRoot 'test-machine-navigation.ps1')
+        Test-MachineNavigation $machineExe $currentVersion $node
     }
 
     $web = @'

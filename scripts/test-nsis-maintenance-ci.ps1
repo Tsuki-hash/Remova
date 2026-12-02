@@ -45,7 +45,8 @@ try {
     $seedMsi = Join-Path $stage 'machine-1.0.0.msi'
     $nextMsi = Join-Path $stage 'machine-1.1.0.msi'
     Copy-Item -LiteralPath $toolDir -Destination (Join-Path $stage 'NSIS') -Recurse
-    Copy-Item -LiteralPath $fixture -Destination $stagedScripts
+    Copy-Item -LiteralPath $fixture, (Join-Path $PSScriptRoot 'test-machine-navigation.ps1'),
+        (Join-Path $PSScriptRoot 'test-installed-navigation.mjs') -Destination $stagedScripts
     $checks = (New-Item -ItemType Directory -Path (Join-Path $stagedScripts 'acceptance')).FullName
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'acceptance/acceptance-common.ps1') -Destination $checks
     Copy-Item -LiteralPath (Join-Path $repo 'package.json'), (Join-Path $repo 'LICENSE'), (Join-Path $repo 'THIRD-PARTY-NOTICES.md') -Destination $stage

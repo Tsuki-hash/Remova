@@ -1,0 +1,58 @@
+// Observe the accessibility tree of the disposable Windows test user's Remova page.
+import { readFile, stat } from "node:fs/promises";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+
+const [profile, startTime] = process.argv.slice(2);
+if (!profile || !startTime || !Number.isFinite(Number(startTime))) throw new Error("Expected the test user's WebView directory and launch time");
+
+async function hasSoftwareButton(endpoint) {
+  const socket = new WebSocket(endpoint);
+  try {
+    return await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("Accessibility request timed out")), 2000);
+      socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "Accessibility.getFullAXTree" }));
+      socket.onerror = () => { clearTimeout(timer); reject(new Error("Accessibility connection failed")); };
+      socket.onmessage = ({ data }) => {
+        const reply = JSON.parse(data);
+        if (reply.id !== 1) return;
+        clearTimeout(timer);
+        resolve(reply.result?.nodes?.some(node => !node.ignored && node.role?.value === "button" &&
+          ["Software", "软件"].includes(node.name?.value) &&
+          !node.properties?.some(prop => prop.name === "disabled" && prop.value?.value === true)));
+      };
+    });
+  } finally { socket.close(); }
+}
+
+let observed = "waiting for the test user's WebView";
+const deadline = Date.now() + 55000;
+while (Date.now() < deadline) {
+  for (const folder of [join(profile, "EBWebView"), profile]) {
+    try {
+      const file = join(folder, "DevToolsActivePort");
+      if ((await stat(file)).mtimeMs + 1000 < Number(startTime)) continue;
+      const port = (await readFile(file, "utf8")).split(/\r?\n/, 1)[0].trim();
+      if (!/^[1-9]\d{0,4}$/.test(port) || Number(port) > 65535) continue;
+      observed = "the WebView listener is available";
+      const response = await fetch("http://127.0.0.1:" + port + "/json/list", { signal: AbortSignal.timeout(1500), redirect: "error" });
+      for (const page of await response.json()) {
+        if (page.type !== "page" || !/^(?:https?:\/\/tauri\.localhost|tauri:\/\/localhost)(?:\/|$)/i.test(page.url)) continue;
+        const endpoint = new URL(page.webSocketDebuggerUrl);
+        if (endpoint.protocol !== "ws:" || endpoint.username || endpoint.password ||
+            !["localhost", "127.0.0.1"].includes(endpoint.hostname) ||
+            endpoint.port !== port || !endpoint.pathname.startsWith("/devtools/page/")) continue;
+        endpoint.hostname = "127.0.0.1";
+        observed = "the Remova document is available";
+        if (await hasSoftwareButton(endpoint)) {
+          console.log("Installed Remova rendered its enabled Software navigation button.");
+          process.exit(0);
+        }
+      }
+    } catch (error) {
+      if (error.code !== "ENOENT") observed = error.message;
+    }
+  }
+  await delay(200);
+}
+throw new Error("Installed WebView did not render navigation: " + observed);
