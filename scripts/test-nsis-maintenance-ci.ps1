@@ -9,9 +9,8 @@ $source = (Resolve-Path (Join-Path $repo 'src-tauri/target/release/nsis/x64')).P
 $toolDir = (Resolve-Path (Join-Path $env:LOCALAPPDATA 'tauri/NSIS')).Path
 & $fixture -ExpectedToken Elevated -TemplateDirectory $source
 
-# A separate non-admin account works even on runners without a split UAC
-# token. It gets a private registry hive and runs only the staged fixture.
-$parent = (Resolve-Path -LiteralPath ([IO.Path]::GetTempPath())).Path
+# The separate standard account needs a working directory it can resolve.
+$parent = (Resolve-Path -LiteralPath ([Environment]::GetFolderPath('CommonApplicationData'))).Path
 $nonce = [guid]::NewGuid().ToString('N')
 $stage = Join-Path $parent "remova-nsis-token-$nonce"
 $userName = 'RemovaTest' + $nonce.Substring(0, 8)
@@ -23,7 +22,6 @@ try {
     Add-LocalGroupMember -SID ([Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')) -Member $account
     $output = (New-Item -ItemType Directory -Path (Join-Path $stage 'output')).FullName
     $stagedScripts = (New-Item -ItemType Directory -Path (Join-Path $stage 'scripts')).FullName
-    $stagedCli = (New-Item -ItemType Directory -Path (Join-Path $stage 'node_modules/@tauri-apps') -Force).FullName
     $build = (New-Item -ItemType Directory -Path (Join-Path $stage 'src-tauri/target/release') -Force).FullName
     $template = (New-Item -ItemType Directory -Path (Join-Path $build 'nsis/x64') -Force).FullName
     foreach ($file in 'installer.nsi', 'utils.nsh', 'FileAssociation.nsh', 'English.nsh', 'SimpChinese.nsh') {
@@ -34,9 +32,9 @@ try {
     }
     Copy-Item -LiteralPath (Join-Path $repo 'src-tauri/target/release/examples/update_install_fixture.exe') -Destination $build
     Copy-Item -LiteralPath (Get-Command node.exe).Source -Destination (Join-Path $stage 'node.exe')
-    foreach ($package in 'cli', 'cli-win32-x64-msvc') {
-        Copy-Item -LiteralPath (Join-Path $repo "node_modules/@tauri-apps/$package") -Destination $stagedCli -Recurse
-    }
+    # Create the signed installer as the build account. The updater consumes
+    # only the installer, its signature and the public key.
+    $updaterAssets = & $fixture -TemplateDirectory $source -PrepareUpdaterAssetsIn $stage
     Copy-Item -LiteralPath $toolDir -Destination (Join-Path $stage 'NSIS') -Recurse
     Copy-Item -LiteralPath $fixture -Destination $stagedScripts
     Copy-Item -LiteralPath (Join-Path $repo 'package.json'), (Join-Path $repo 'LICENSE'), (Join-Path $repo 'THIRD-PARTY-NOTICES.md') -Destination $stage
@@ -52,7 +50,7 @@ try {
     if ($LASTEXITCODE) { throw 'Cannot grant the NSIS test account access to the evidence folder.' }
 
     $worker = @'
-param([string]$Root)
+param([string]$Root, [string]$UpdaterAssets)
 $ErrorActionPreference = 'Stop'
 $env:TEMP = $env:TMP = Join-Path $Root 'output'
 try {
@@ -63,7 +61,8 @@ try {
         MakeNsis = "$Root/NSIS/makensis.exe"
     }
     & $fixture @common *> "$Root/output/standard.log"
-    & $fixture @common -UpdaterProbe "$Root/src-tauri/target/release/update_install_fixture.exe" -NodeExecutable "$Root/node.exe" *>> "$Root/output/standard.log"
+    & $fixture @common -UpdaterProbe "$Root/src-tauri/target/release/update_install_fixture.exe" `
+        -NodeExecutable "$Root/node.exe" -UpdaterAssets $UpdaterAssets *>> "$Root/output/standard.log"
     exit 0
 } catch {
     $_ | Out-String | Add-Content -LiteralPath "$Root/output/standard.log"
@@ -74,7 +73,7 @@ try {
     $credential = [pscredential]::new("$env:COMPUTERNAME\$userName", $password)
     $process = Start-Process -FilePath (Join-Path $PSHOME 'pwsh.exe') -Credential $credential -LoadUserProfile `
         -WorkingDirectory $stage -WindowStyle Hidden -PassThru `
-        -ArgumentList '-NoProfile', '-NonInteractive', '-File', "`"$stage/run-standard.ps1`"", "`"$stage`""
+        -ArgumentList '-NoProfile', '-NonInteractive', '-File', "`"$stage/run-standard.ps1`"", "`"$stage`"", "`"$updaterAssets`""
     try {
         if (!$process.WaitForExit(240000)) {
             $process.Kill($true)

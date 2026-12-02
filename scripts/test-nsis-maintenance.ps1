@@ -6,7 +6,9 @@ param(
     [ValidateSet('Standard', 'Elevated')][string]$ExpectedToken,
     [switch]$VerifyElevation,
     [string]$UpdaterProbe,
-    [string]$NodeExecutable
+    [string]$NodeExecutable,
+    [string]$PrepareUpdaterAssetsIn,
+    [string]$UpdaterAssets
 )
 
 $ErrorActionPreference = 'Stop'
@@ -18,6 +20,9 @@ if ($ExpectedToken -and ($elevated -ne ($ExpectedToken -eq 'Elevated'))) {
 }
 if ($UpdaterProbe -and ($elevated -or $VerifyElevation)) {
     throw 'Run the updater fixture with a normal Windows token.'
+}
+if (($PrepareUpdaterAssetsIn -and ($UpdaterProbe -or $UpdaterAssets)) -or ($UpdaterAssets -and !$UpdaterProbe)) {
+    throw 'Prepare updater assets separately from running the updater probe.'
 }
 $source = (Resolve-Path -LiteralPath $TemplateDirectory).Path
 $template = Get-Content -Raw -LiteralPath (Join-Path $source 'installer.nsi')
@@ -41,8 +46,15 @@ function Invoke-Setup([string]$Exe, [string]$Arguments, [int]$Expected = 0) {
 }
 
 $parent = (Resolve-Path -LiteralPath ([IO.Path]::GetTempPath())).Path
-$product = 'RemovaSetupFixture-' + [guid]::NewGuid().ToString('N')
-$lab = (New-Item -ItemType Directory -Path (Join-Path $parent $product)).FullName
+$labName = 'RemovaSetupFixture-' + [guid]::NewGuid().ToString('N')
+$product = if ($UpdaterAssets) {
+    $UpdaterAssets = (Resolve-Path -LiteralPath $UpdaterAssets).Path
+    Split-Path -Leaf $UpdaterAssets
+} else {
+    $labName
+}
+if ($product -cnotmatch '^RemovaSetupFixture-[a-f0-9]{32}$') { throw 'Invalid updater fixture identity.' }
+$lab = (New-Item -ItemType Directory -Path (Join-Path $parent $labName)).FullName
 $payload = Join-Path $lab 'remova.exe'
 $install = Join-Path $lab 'custom install'
 $uninstaller = Join-Path $install 'uninstall.exe'
@@ -139,23 +151,26 @@ function Assert-Installed([string]$Version) {
     }
 }
 
-function Test-Updater([string]$Probe) {
-    $node = if ($NodeExecutable) { (Resolve-Path -LiteralPath $NodeExecutable).Path } else { (Get-Command node.exe).Source }
+function New-UpdaterAssets([string]$Node, [string]$CurrentVersion, [string]$NextVersion) {
     $signer = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../node_modules/@tauri-apps/cli/tauri.js')).Path
-    $currentVersion = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../package.json') | ConvertFrom-Json).version
-    $parts = [Version]$currentVersion
-    $nextVersion = '{0}.{1}.{2}' -f $parts.Major, $parts.Minor, ($parts.Build + 1)
-    $prior = Build-Setup 'updater-seed.exe' $currentVersion
-    Invoke-Setup $prior "/S /NS /D=$install"
-    Assert-Installed $currentVersion
+    $null = Build-Setup 'updater-seed.exe' $CurrentVersion
     [IO.File]::WriteAllText($payload, 'upgraded fixture')
-    $next = Build-Setup 'asset.exe' $nextVersion
+    $next = Build-Setup 'asset.exe' $NextVersion
     $key = Join-Path $lab 'fixture.key'
     $password = 'temporary-installer-fixture'
-    $output = & $node $signer signer generate --ci --password $password --write-keys $key 2>&1
-    if ($LASTEXITCODE -ne 0) { throw 'Could not generate a temporary updater key.' }
-    $output = & $node $signer signer sign --private-key-path $key --password $password --app-version $nextVersion $next 2>&1
-    if ($LASTEXITCODE -ne 0) { throw 'Could not sign the updater fixture.' }
+    $null = & $Node $signer signer generate --ci --password $password --write-keys $key 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "Could not generate a temporary updater key (exit $LASTEXITCODE)." }
+    $null = & $Node $signer signer sign --private-key-path $key --password $password --app-version $NextVersion $next 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "Could not sign the updater fixture (exit $LASTEXITCODE)." }
+}
+
+function Test-Updater([string]$Probe, [string]$Node, [string]$CurrentVersion, [string]$NextVersion) {
+    $parts = [Version]$CurrentVersion
+    $prior = Join-Path $lab 'updater-seed.exe'
+    $next = Join-Path $lab 'asset.exe'
+    $publicKey = Join-Path $lab 'fixture.key.pub'
+    Invoke-Setup $prior "/S /NS /D=$install"
+    Assert-Installed $CurrentVersion
 
     $web = @'
 const http = require("node:http");
@@ -191,8 +206,8 @@ server.listen(0, "127.0.0.1", () => fs.writeFileSync("port", String(server.addre
             @{ version = $case.Version; platforms = @{ 'windows-x86_64-nsis' = @{
                 url = "http://127.0.0.1:${port}/$($case.Asset)"; signature = $signature
             } } } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $lab 'release.json') -Encoding utf8NoBOM
-            & $Probe $port "$key.pub" $case.Outcome
-            if ($LASTEXITCODE -ne 0) { throw "Updater probe failed: $($case.Outcome)." }
+            & $Probe $port $publicKey $case.Outcome
+            if ($LASTEXITCODE -ne 0) { throw "Updater probe failed: $($case.Outcome) (exit $LASTEXITCODE)." }
             if ($case.Outcome -ne 'install') { Assert-Installed $currentVersion }
         }
         $timer.Restart()
@@ -218,8 +233,31 @@ try {
     }
     [IO.File]::WriteAllText($payload, 'NSIS maintenance fixture')
     [IO.File]::WriteAllText($sentinel, 'keep')
-    if ($UpdaterProbe) {
-        Test-Updater (Resolve-Path -LiteralPath $UpdaterProbe).Path
+    if ($UpdaterProbe -or $PrepareUpdaterAssetsIn) {
+        $node = if ($NodeExecutable) { (Resolve-Path -LiteralPath $NodeExecutable).Path } else { (Get-Command node.exe).Source }
+        $null = & $node --version
+        if ($LASTEXITCODE -ne 0) { throw "Could not start the fixture Node executable (exit $LASTEXITCODE)." }
+        $currentVersion = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../package.json') | ConvertFrom-Json).version
+        $parts = [Version]$currentVersion
+        $nextVersion = '{0}.{1}.{2}' -f $parts.Major, $parts.Minor, ($parts.Build + 1)
+        $publicAssets = 'updater-seed.exe', 'asset.exe', 'asset.exe.sig', 'fixture.key.pub'
+        if ($UpdaterAssets) {
+            foreach ($name in $publicAssets) {
+                Copy-Item -LiteralPath (Join-Path $UpdaterAssets $name) -Destination $lab
+            }
+        } else {
+            New-UpdaterAssets $node $currentVersion $nextVersion
+        }
+        if ($PrepareUpdaterAssetsIn) {
+            $output = (Resolve-Path -LiteralPath $PrepareUpdaterAssetsIn).Path
+            $prepared = (New-Item -ItemType Directory -Path (Join-Path $output $product)).FullName
+            foreach ($name in $publicAssets) {
+                Copy-Item -LiteralPath (Join-Path $lab $name) -Destination $prepared
+            }
+            $prepared
+        } else {
+            Test-Updater (Resolve-Path -LiteralPath $UpdaterProbe).Path $node $currentVersion $nextVersion
+        }
         return
     }
     $current = Build-Setup 'current.exe' '1.4.1'
