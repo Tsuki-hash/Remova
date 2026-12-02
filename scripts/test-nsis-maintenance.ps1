@@ -5,7 +5,8 @@ param(
     [string]$TemplateDirectory = (Join-Path $PSScriptRoot '../src-tauri/target/release/nsis/x64'),
     [ValidateSet('Standard', 'Elevated')][string]$ExpectedToken,
     [switch]$VerifyElevation,
-    [string]$UpdaterProbe
+    [string]$UpdaterProbe,
+    [string]$NodeExecutable
 )
 
 $ErrorActionPreference = 'Stop'
@@ -139,6 +140,8 @@ function Assert-Installed([string]$Version) {
 }
 
 function Test-Updater([string]$Probe) {
+    $node = if ($NodeExecutable) { (Resolve-Path -LiteralPath $NodeExecutable).Path } else { (Get-Command node.exe).Source }
+    $signer = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../node_modules/@tauri-apps/cli/tauri.js')).Path
     $currentVersion = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../package.json') | ConvertFrom-Json).version
     $parts = [Version]$currentVersion
     $nextVersion = '{0}.{1}.{2}' -f $parts.Major, $parts.Minor, ($parts.Build + 1)
@@ -149,9 +152,9 @@ function Test-Updater([string]$Probe) {
     $next = Build-Setup 'asset.exe' $nextVersion
     $key = Join-Path $lab 'fixture.key'
     $password = 'temporary-installer-fixture'
-    $output = & npx tauri signer generate --ci --password $password --write-keys $key 2>&1
+    $output = & $node $signer signer generate --ci --password $password --write-keys $key 2>&1
     if ($LASTEXITCODE -ne 0) { throw 'Could not generate a temporary updater key.' }
-    $output = & npx tauri signer sign --private-key-path $key --password $password --app-version $nextVersion $next 2>&1
+    $output = & $node $signer signer sign --private-key-path $key --password $password --app-version $nextVersion $next 2>&1
     if ($LASTEXITCODE -ne 0) { throw 'Could not sign the updater fixture.' }
 
     $web = @'
@@ -167,7 +170,7 @@ const server = http.createServer((req, res) => {
 server.listen(0, "127.0.0.1", () => fs.writeFileSync("port", String(server.address().port)));
 '@
     Set-Content -LiteralPath (Join-Path $lab 'fixture.cjs') -Value $web -Encoding utf8NoBOM
-    $server = Start-Process -FilePath (Get-Command node.exe).Source -ArgumentList 'fixture.cjs' -WorkingDirectory $lab -WindowStyle Hidden -PassThru
+    $server = Start-Process -FilePath $node -ArgumentList 'fixture.cjs' -WorkingDirectory $lab -WindowStyle Hidden -PassThru
     try {
         $portFile = Join-Path $lab 'port'
         $timer = [Diagnostics.Stopwatch]::StartNew()

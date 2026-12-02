@@ -82,10 +82,7 @@ jobs:
       - name: install pinned Rust and verify Windows build tools
         shell: pwsh
         run: |
-          rustup show active-toolchain
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          rustup component add rustfmt clippy
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./scripts/install-pinned-rust.ps1
           ./scripts/check-windows-build-tools.ps1
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

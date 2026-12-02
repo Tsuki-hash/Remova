@@ -22,6 +22,8 @@ try {
     $account = New-LocalUser -Name $userName -Password $password -Description 'Temporary NSIS test account'
     Add-LocalGroupMember -SID ([Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')) -Member $account
     $output = (New-Item -ItemType Directory -Path (Join-Path $stage 'output')).FullName
+    $stagedScripts = (New-Item -ItemType Directory -Path (Join-Path $stage 'scripts')).FullName
+    $stagedCli = (New-Item -ItemType Directory -Path (Join-Path $stage 'node_modules/@tauri-apps') -Force).FullName
     $build = (New-Item -ItemType Directory -Path (Join-Path $stage 'src-tauri/target/release') -Force).FullName
     $template = (New-Item -ItemType Directory -Path (Join-Path $build 'nsis/x64') -Force).FullName
     foreach ($file in 'installer.nsi', 'utils.nsh', 'FileAssociation.nsh', 'English.nsh', 'SimpChinese.nsh') {
@@ -30,8 +32,14 @@ try {
     foreach ($binary in 'list_apps.exe', 'verify_update.exe') {
         Copy-Item -LiteralPath (Join-Path $repo "src-tauri/target/release/$binary") -Destination $build
     }
+    Copy-Item -LiteralPath (Join-Path $repo 'src-tauri/target/release/examples/update_install_fixture.exe') -Destination $build
+    Copy-Item -LiteralPath (Get-Command node.exe).Source -Destination (Join-Path $stage 'node.exe')
+    foreach ($package in 'cli', 'cli-win32-x64-msvc') {
+        Copy-Item -LiteralPath (Join-Path $repo "node_modules/@tauri-apps/$package") -Destination $stagedCli -Recurse
+    }
     Copy-Item -LiteralPath $toolDir -Destination (Join-Path $stage 'NSIS') -Recurse
-    Copy-Item -LiteralPath $fixture, (Join-Path $repo 'LICENSE'), (Join-Path $repo 'THIRD-PARTY-NOTICES.md') -Destination $stage
+    Copy-Item -LiteralPath $fixture -Destination $stagedScripts
+    Copy-Item -LiteralPath (Join-Path $repo 'package.json'), (Join-Path $repo 'LICENSE'), (Join-Path $repo 'THIRD-PARTY-NOTICES.md') -Destination $stage
     $static = Join-Path $stage 'src-tauri'
     Copy-Item -LiteralPath (Join-Path $repo 'src-tauri/windows'), (Join-Path $repo 'src-tauri/icons') -Destination $static -Recurse
     $rendered = Join-Path $template 'installer.nsi'
@@ -48,7 +56,14 @@ param([string]$Root)
 $ErrorActionPreference = 'Stop'
 $env:TEMP = $env:TMP = Join-Path $Root 'output'
 try {
-    & "$Root/test-nsis-maintenance.ps1" -ExpectedToken Standard -TemplateDirectory "$Root/src-tauri/target/release/nsis/x64" -MakeNsis "$Root/NSIS/makensis.exe" *> "$Root/output/standard.log"
+    $fixture = "$Root/scripts/test-nsis-maintenance.ps1"
+    $common = @{
+        ExpectedToken = 'Standard'
+        TemplateDirectory = "$Root/src-tauri/target/release/nsis/x64"
+        MakeNsis = "$Root/NSIS/makensis.exe"
+    }
+    & $fixture @common *> "$Root/output/standard.log"
+    & $fixture @common -UpdaterProbe "$Root/src-tauri/target/release/update_install_fixture.exe" -NodeExecutable "$Root/node.exe" *>> "$Root/output/standard.log"
     exit 0
 } catch {
     $_ | Out-String | Add-Content -LiteralPath "$Root/output/standard.log"
@@ -61,7 +76,7 @@ try {
         -WorkingDirectory $stage -WindowStyle Hidden -PassThru `
         -ArgumentList '-NoProfile', '-NonInteractive', '-File', "`"$stage/run-standard.ps1`"", "`"$stage`""
     try {
-        if (!$process.WaitForExit(180000)) {
+        if (!$process.WaitForExit(240000)) {
             $process.Kill($true)
             $process.WaitForExit()
             throw 'The standard-token NSIS fixture timed out.'
@@ -69,8 +84,9 @@ try {
         $log = Get-Content -Raw -LiteralPath (Join-Path $output 'standard.log')
         Write-Host $log.Trim()
         if ($process.ExitCode -ne 0 -or $log -notmatch 'fixture passed: standard setup' -or
-            $log -notmatch 'fixture passed: invalid paths and commands refused') {
-            throw 'The standard-token NSIS fixture did not complete both checks.'
+            $log -notmatch 'fixture passed: invalid paths and commands refused' -or
+            $log -notmatch 'Updater fixture passed:') {
+            throw 'The standard-token NSIS fixture did not complete maintenance and updater checks.'
         }
     } finally { $process.Dispose() }
 } finally {

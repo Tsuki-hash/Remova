@@ -42,9 +42,9 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
 
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          components: rustfmt, clippy
+      - name: install the pinned Rust toolchain
+        shell: pwsh
+        run: ./scripts/install-pinned-rust.ps1
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -200,8 +200,7 @@ jobs:
       - name: install pinned Rust and verify Windows build tools
         shell: pwsh
         run: |
-          rustup show active-toolchain
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./scripts/install-pinned-rust.ps1
           ./scripts/check-windows-build-tools.ps1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -215,9 +214,6 @@ jobs:
       - name: NSIS WebView2 failure regression
         shell: pwsh
         run: pwsh -NoProfile -File scripts/test-nsis-webview2.ps1
-      - name: NSIS per-user maintenance regression (standard and elevated)
-        shell: pwsh
-        run: ./scripts/test-nsis-maintenance-ci.ps1
       - name: install WebView2 (launch smoke prerequisite)
         shell: pwsh
         run: |
@@ -244,6 +240,12 @@ jobs:
             }
             Write-Host "WebView2 installed (exit $($p.ExitCode))"
           }
+      - name: NSIS maintenance and signed updater regressions
+        shell: pwsh
+        run: |
+          cargo build --manifest-path src-tauri/Cargo.toml --release --locked --example update_install_fixture
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./scripts/test-nsis-maintenance-ci.ps1
       - name: app launch smoke
         shell: pwsh
         run: npm run smoke:launch

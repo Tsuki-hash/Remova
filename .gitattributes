@@ -2,3 +2,5 @@
 /THIRD-PARTY-NOTICES.md text eol=lf -whitespace
 /scripts/license-sources/*.txt text eol=lf -whitespace
 /scripts/license-sources/*.md text eol=lf -whitespace
+/src-tauri/windows/installer.nsi text eol=lf
+/src-tauri/windows/installer-hooks.nsh text eol=lf
