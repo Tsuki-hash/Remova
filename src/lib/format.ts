@@ -91,6 +91,9 @@ export function formatError(e: unknown, ctx: ErrorContext = "invoke"): string {
   if (raw === "reboot:gate_not_corrupt") return L.rebootGateNotCorrupt;
   if (raw === "reboot:gate_rename_failed") return L.rebootGateRenameFailed;
   if (raw === "ai:endpoint_userinfo") return L.aiErrEndpointUserInfo;
+  if (raw === "ai:endpoint_query_or_fragment" || raw.endsWith("::ai:endpoint_query_or_fragment")) {
+    return L.aiErrEndpointQueryOrFragment;
+  }
   if (/^ai:config_(?:dir_unavailable|read_failed|write_failed)(?:::|$)/.test(raw)) return L.aiErrConfigStorage;
   // Backup errors may embed the seal code in a per-item failure message.
   if (raw.includes("seal:")) {

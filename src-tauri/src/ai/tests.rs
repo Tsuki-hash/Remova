@@ -923,3 +923,46 @@ fn credential_bearing_settings_stay_out_of_disk_views_and_debug() {
         assert_eq!(load_config_file(&path).unwrap().base_url, url);
     }
 }
+#[test]
+fn ai_endpoint_query_and_fragment_are_rejected_and_scrubbed() {
+    let root = crate::test_support::TempDir::new("ai-url-parts");
+    let path = root.join("config.json");
+    let mut config = AiConfig::default();
+    save_config_file(&path, &config).unwrap();
+    let original = std::fs::read(&path).unwrap();
+    for address in [
+        "https://example.test/v1?key=fixture-only",
+        "https://example.test/v1#fixture-only",
+        "http://127.0.0.1:11434/v1?fixture-only#",
+        "https://example.test/v1?",
+        "https://example.test/v1#",
+    ] {
+        config.base_url = address.into();
+        let refused = "ai:endpoint_query_or_fragment";
+        assert_eq!(validate_setting_endpoint(address).unwrap_err(), refused);
+        assert_eq!(save_config_file(&path, &config).unwrap_err(), refused);
+        assert_eq!(
+            secure_base_url(address, &config.provider).unwrap_err(),
+            refused
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        assert_eq!(AiConfigView::from(&config).base_url, REDACTED_ENDPOINT);
+        assert!(!format!("{config:?}").contains(address));
+    }
+    config.base_url = "https://example.test/v1?key=fixture-only".into();
+    std::fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
+    assert_eq!(load_config_file(&path).unwrap().base_url, REDACTED_ENDPOINT);
+    assert!(!std::fs::read_to_string(&path)
+        .unwrap()
+        .contains("fixture-only"));
+
+    #[cfg(windows)]
+    {
+        config.api_key = "dpapi:invalid-encrypted-fixture".into();
+        std::fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
+        assert!(load_config_file(&path).is_err());
+        let saved: AiConfig = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved.base_url, REDACTED_ENDPOINT);
+        assert_eq!(saved.api_key, config.api_key);
+    }
+}

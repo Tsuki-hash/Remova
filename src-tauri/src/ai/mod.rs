@@ -36,8 +36,18 @@ pub struct AiConfig {
 
 const REDACTED_ENDPOINT: &str = "[redacted]";
 
-fn visible_endpoint(raw: &str) -> &str {
+fn unsafe_endpoint(raw: &str) -> Option<&'static str> {
     if raw.contains('@') && !matches!(parse_endpoint(raw), Ok(endpoint) if !endpoint.has_userinfo) {
+        Some("ai:endpoint_userinfo")
+    } else if raw.contains(['?', '#']) {
+        Some("ai:endpoint_query_or_fragment")
+    } else {
+        None
+    }
+}
+
+fn visible_endpoint(raw: &str) -> &str {
+    if unsafe_endpoint(raw).is_some() {
         REDACTED_ENDPOINT
     } else {
         raw
@@ -45,7 +55,10 @@ fn visible_endpoint(raw: &str) -> &str {
 }
 
 pub fn validate_setting_endpoint(raw: &str) -> Result<(), String> {
-    if visible_endpoint(raw) != raw || raw.trim() == REDACTED_ENDPOINT {
+    if let Some(error) = unsafe_endpoint(raw) {
+        return Err(error.into());
+    }
+    if raw.trim() == REDACTED_ENDPOINT {
         return Err("ai:endpoint_userinfo".into());
     }
     Ok(())
@@ -242,20 +255,29 @@ fn load_config_file(p: &Path) -> Result<AiConfig, String> {
     drop(file);
     let mut c: AiConfig =
         serde_json::from_str(&s).map_err(|e| format!("ai:config_read_failed::{e}"))?;
+    let redact_endpoint = unsafe_endpoint(&c.base_url).is_some();
+    if redact_endpoint {
+        c.base_url.zeroize();
+        c.base_url.push_str(REDACTED_ENDPOINT);
+    }
     // take ownership of the stored bytes so the pre-image is wiped
     // explicitly instead of being dropped by the field assignment.
     let mut raw_key = std::mem::take(&mut c.api_key);
     let decrypted = decrypt_stored_key(&raw_key);
     // migrate a legacy plaintext key to DPAPI at rest on first load.
     let migrate = !raw_key.is_empty() && !raw_key.starts_with(KEY_PREFIX);
+    // A corrupt DPAPI value must not prevent scrubbing the endpoint. Preserve
+    // the opaque encrypted bytes so settings still fail with the original error.
+    if decrypted.is_err() && redact_endpoint && raw_key.starts_with(KEY_PREFIX) {
+        c.api_key = raw_key;
+        let sanitized = serde_json::to_string_pretty(&c);
+        c.api_key.zeroize();
+        write_config_file(p, &sanitized.map_err(|e| e.to_string())?)?;
+        return decrypted.map(|_| c);
+    }
     // the ciphertext copy leaves no residue either.
     raw_key.zeroize();
     c.api_key = decrypted?;
-    let redact_endpoint = visible_endpoint(&c.base_url) != c.base_url;
-    if redact_endpoint {
-        c.base_url.zeroize();
-        c.base_url.push_str(REDACTED_ENDPOINT);
-    }
     if migrate || redact_endpoint {
         // The wrap must not silently fail: a swallowed error leaves the
         // plaintext key on disk while the UI reports it protected.
@@ -329,8 +351,8 @@ fn update_config_file(p: &Path, f: impl FnOnce(&mut AiConfig)) -> Result<AiConfi
 }
 
 fn save_config_file(p: &Path, c: &AiConfig) -> Result<(), String> {
-    if visible_endpoint(&c.base_url) != c.base_url {
-        return Err("ai:endpoint_userinfo".into());
+    if let Some(error) = unsafe_endpoint(&c.base_url) {
+        return Err(error.into());
     }
     // never clone the plaintext key into `out` — build the write
     // payload without it and store only the ciphertext.
@@ -629,6 +651,9 @@ fn secure_base_url(raw: &str, provider: &str) -> Result<String, String> {
     let endpoint = parse_endpoint(&effective)?;
     if endpoint.has_userinfo {
         return Err("ai endpoint must not contain user information".into());
+    }
+    if effective.contains(['?', '#']) {
+        return Err("ai:endpoint_query_or_fragment".into());
     }
     if endpoint.scheme == "http" && !is_loopback_host(&endpoint.host) {
         return Err("ai endpoint must use https (http is only allowed for localhost)".into());
