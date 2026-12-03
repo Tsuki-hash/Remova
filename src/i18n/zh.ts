@@ -368,6 +368,7 @@ export const dict = {
     closeChoiceBody: "可以最小化到系统托盘继续在后台运行，也可以完全退出程序。",
     closeChoiceRemember: "记住我的选择，不再询问",
     langToggle: "English",
+    backendAppIgnored: "已跳过忽略列表中的软件。",
     batchConfirm: (n: number, official?: boolean) =>
       `将依次处理 ${n} 个已选软件${official ? "，优先调用软件自带的卸载器" : ""}。只选择判定为「确定」的残留。任一软件失败后，后续软件不会开始处理。备份可选，对整批生效。继续？`,
     cleanupConfirm: (n: number, official: boolean) =>

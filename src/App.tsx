@@ -465,6 +465,8 @@ export default function App() {
     aiRisk,
     apps,
     multi,
+    ignorePub,
+    ignoreName,
     flow: cleanupFlow,
     refreshApps,
     onAfterCleanup,

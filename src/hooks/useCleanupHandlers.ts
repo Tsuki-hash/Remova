@@ -4,8 +4,9 @@ import { api, type FullCleanupOptions } from "../lib/api";
 import type { CleanupItem, CleanupReport, FullCleanupReport, InstalledApp, ScanResult } from "../types";
 import type { Strings } from "../i18n";
 import { t } from "../i18n";
-import { formatError, prettyAppName } from "../lib/format";
+import { formatError, prettyAppName, sourceLabel } from "../lib/format";
 import { requestConfirmEx } from "../lib/confirm";
+import { isAppIgnored } from "../lib/ignoreApps";
 import { toast } from "../lib/toast";
 import {
   buildCleanupRiskBits,
@@ -23,6 +24,20 @@ import { loadRestorePointPref } from "../lib/restorePointPref";
 import { rescanFailure, uninstallReviewFromResult, type UninstallReview } from "../lib/uninstallReview";
 
 type BatchControl = { id: symbol; current: boolean };
+const NO_IGNORE_RULES: readonly string[] = [];
+
+function batchTargetNames(apps: InstalledApp[], L: Strings) {
+  const names = apps.map(app => prettyAppName(app.name, app.source));
+  const counts = new Map<string, number>();
+  for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
+  return apps.map((app, i) => {
+    const name = names[i]!;
+    const label = counts.get(name) === 1 ? name : [
+      name, app.version, sourceLabel(app.source, L), app.install_location || app.registry_key,
+    ].filter(Boolean).join(" · ");
+    return label.replace(/[\r\n\t\u2028\u2029]/g, " ");
+  });
+}
 
 /** Grouped cleanup setters. */
 export type CleanupFlowSetters = {
@@ -53,6 +68,8 @@ export function useCleanupHandlers({
   aiRisk,
   apps,
   multi,
+  ignorePub = NO_IGNORE_RULES,
+  ignoreName = NO_IGNORE_RULES,
   flow,
   refreshApps,
   onAfterCleanup,
@@ -71,6 +88,8 @@ export function useCleanupHandlers({
   aiRisk?: string | null;
   apps: InstalledApp[];
   multi: Set<string>;
+  ignorePub?: readonly string[];
+  ignoreName?: readonly string[];
   flow: CleanupFlowSetters;
   refreshApps: () => Promise<void>;
   /** auto re-analyze after successful official uninstall + cleanup. */
@@ -120,6 +139,15 @@ export function useCleanupHandlers({
   const activeBatch = useRef<BatchControl | null>(null);
   const activeWrite = useRef<{ id: number; batch?: BatchControl; cancelRequested?: boolean } | null>(null);
   const batchQueueRef = useRef<InstalledApp[]>([]);
+  const batchIgnoreRules = useRef<{ publishers: readonly string[]; names: readonly string[] } | null>(null);
+  useLayoutEffect(() => {
+    batchIgnoreRules.current = { publishers: ignorePub, names: ignoreName };
+    return () => { batchIgnoreRules.current = null; };
+  }, [ignorePub, ignoreName]);
+  const canProcessBatchApp = useCallback((app: InstalledApp) => {
+    const rules = batchIgnoreRules.current;
+    return !!rules && !isAppIgnored(app, rules.publishers, rules.names);
+  }, []);
 
   const backupEnabledRef = useRef(false);
   /** Invalidates an in-flight verify probe when a newer cleanup starts. */
@@ -517,24 +545,32 @@ export function useCleanupHandlers({
 
   const batchCleanup = useCallback(
     async (queueOverride?: InstalledApp[], reviewReceipts: ReadonlyMap<string, number> = new Map()) => {
- // one Set for the whole filter, not per row.
-      const multiSet = new Set(multi);
-      const queue = queueOverride ?? apps.filter((a) => multiSet.has(appKey(a)));
+      let queue = (queueOverride ?? apps.filter(app => multi.has(appKey(app)))).filter(canProcessBatchApp);
       if (!queue.length) {
         toast.info(L.selectRowHint);
         return;
       }
       if (busyRef.current || batching) return;
-      const { ok, checked } = await requestConfirmEx({
-        title: L.batchUninstall,
-        message: L.batchConfirm(queue.length, queue.some(a => !reviewReceipts.has(appKey(a)))),
-        confirmLabel: L.batchUninstall,
-        danger: true,
-        checkbox: { label: L.confirmBackupBeforeCleanup, defaultChecked: false, status: L.cleanupBackupStatus },
-      });
-      if (!ok) return;
- // confirm is async — another cleanup may have taken busyRef meanwhile.
-      if (busyRef.current || batching) return;
+      let backup = false;
+      while (queue.length) {
+        const { ok, checked } = await requestConfirmEx({
+          title: L.batchUninstall,
+          message: [
+            L.batchConfirm(queue.length, queue.some(app => !reviewReceipts.has(appKey(app)))),
+            ...batchTargetNames(queue, L).map(name => `• ${name}`),
+          ].join("\n"),
+          confirmLabel: L.batchUninstall,
+          danger: true,
+          checkbox: { label: L.confirmBackupBeforeCleanup, defaultChecked: backup, status: L.cleanupBackupStatus },
+        });
+        if (!ok || busyRef.current) return;
+        backup = checked;
+        const stillEligible = queue.filter(canProcessBatchApp);
+        if (stillEligible.length === queue.length) break;
+        queue = stillEligible;
+        toast.info(L.backendAppIgnored);
+      }
+      if (!queue.length) return;
       setBatchTotal(queue.length);
       batchQueueRef.current = queue;
       const control = { id: Symbol(), current: false };
@@ -562,9 +598,10 @@ export function useCleanupHandlers({
               });
             },
             cancelRef: control,
+            canProcessApp: canProcessBatchApp,
             runCleanup: (app, items, options) => runControlledCleanup(app, items, options, control),
           },
-          checked,
+          backup,
           reviewReceipts,
           true,
         );
@@ -578,7 +615,7 @@ export function useCleanupHandlers({
         busyRef.current = false;
       }
     },
-    [apps, multi, L, setMulti, setError, busyRef, batchUseOfficial, batching, refreshApps, runControlledCleanup],
+    [apps, multi, L, setMulti, setError, busyRef, batchUseOfficial, batching, refreshApps, runControlledCleanup, canProcessBatchApp],
   );
 
   const cancelBatch = useCallback(() => {

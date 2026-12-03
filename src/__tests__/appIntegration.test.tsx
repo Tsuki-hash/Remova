@@ -1165,6 +1165,62 @@ describe("App orchestration", () => {
     expect(software().showBatchSummary).toBe(true);
   });
 
+  it.each([
+    ["zh", "name"], ["en", "name"], ["zh", "publisher"], ["en", "publisher"],
+  ] as const)("only confirms and processes eligible batch targets (%s, %s)", async (lang, rule) => {
+    i18n.setLang(lang);
+    const visible = { ...other, publisher: "Other publisher" };
+    native.listApps.mockResolvedValue(inventory(demo, visible));
+    native.analyze.mockResolvedValue({ app_name: visible.name, app_key: appKey(visible), items: [] });
+    await mount();
+    act(() => { software().toggleMulti(appKey(demo)); software().toggleMulti(appKey(visible)); });
+    act(() => {
+      if (rule === "name") software().listIgnoreApp(demo);
+      else software().listIgnorePublisher(demo);
+    });
+    await waitFor(() => expect([...software().multi]).toEqual([appKey(visible)]));
+    act(() => software().batchCleanup());
+    await waitFor(() => expect(native.requestConfirmEx).toHaveBeenCalledTimes(1));
+    const message = native.requestConfirmEx.mock.calls[0]?.[0].message;
+    expect(message).toContain(i18n.t().batchConfirm(1, true));
+    expect(message).toContain(visible.name);
+    expect(message).not.toContain(demo.name);
+    expect(native.analyze).not.toHaveBeenCalled();
+    expect(native.fullCleanup).not.toHaveBeenCalled();
+    native.requestConfirmEx.mockResolvedValue({ ok: true, checked: false });
+    act(() => software().batchCleanup());
+    await waitFor(() => expect(software().showBatchSummary).toBe(true));
+    expect(native.analyze.mock.calls.map(([app]) => app.name)).toEqual([visible.name]);
+    expect(native.fullCleanup).toHaveBeenCalledExactlyOnceWith(visible, [], expect.objectContaining({
+      dry_run: false, skip_official_uninstall: false,
+    }), 51);
+    i18n.setLang("zh");
+  });
+
+  it("reconfirms when an ignored target disappears while the batch prompt is open", async () => {
+    const visible = { ...other, publisher: "Other publisher" };
+    native.listApps.mockResolvedValue(inventory(demo, visible));
+    native.analyze.mockResolvedValue({ app_name: visible.name, app_key: appKey(visible), items: [] });
+    let confirmFirst!: (reply: { ok: boolean; checked: boolean }) => void;
+    native.requestConfirmEx.mockImplementationOnce(() => new Promise(resolve => { confirmFirst = resolve; }));
+    await mount();
+    act(() => { software().toggleMulti(appKey(demo)); software().toggleMulti(appKey(visible)); });
+    act(() => software().batchCleanup());
+    expect(native.requestConfirmEx.mock.calls[0]?.[0].message).toContain(demo.name);
+    act(() => software().listIgnoreApp(demo));
+    await waitFor(() => expect([...software().multi]).toEqual([appKey(visible)]));
+    native.requestConfirmEx.mockResolvedValueOnce({ ok: true, checked: true });
+    await act(async () => confirmFirst({ ok: true, checked: true }));
+    await waitFor(() => expect(software().showBatchSummary).toBe(true));
+    const next = native.requestConfirmEx.mock.calls[1]?.[0];
+    expect(next.message).not.toContain(demo.name);
+    expect(next.message).toContain(visible.name);
+    expect(next.checkbox.defaultChecked).toBe(true);
+    expect(native.fullCleanup).toHaveBeenCalledExactlyOnceWith(visible, [], expect.objectContaining({
+      backup_enabled: true,
+    }), 51);
+  });
+
   it("wires list and drawer uninstall, force-clean, path and ignore actions", async () => {
     await mount();
     act(() => software().selectApp(demo));

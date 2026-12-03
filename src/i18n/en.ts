@@ -365,6 +365,7 @@ export const dict: EnDict = {
     tracesTechSummary: "Technical notes: why read-only, what is not covered",
     tracesNote: "Tile (UWP package layout), RADAR (structure not verifiable offline for Win10/11) and JumpList (AppID hashes cannot be attributed precisely; user history, not residue) are not included: they cannot be attributed precisely offline.",
     langToggle: "中文",
+    backendAppIgnored: "An app on the ignore list was skipped.",
     batchConfirm: (n: number, official?: boolean) =>
       `Process ${n} selected apps one at a time${official ? ", using their official uninstallers when available" : ""}. Only confirmed leftovers will be selected. If an app fails, the remaining apps stay untouched. Backup is optional and applies to the whole batch. Continue?`,
     cleanupConfirm: (n: number, official: boolean) =>

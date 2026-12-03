@@ -19,6 +19,10 @@ pub struct IgnoreList {
 static FILE_LOCK: Mutex<()> = Mutex::new(());
 
 fn ignore_path() -> PathBuf {
+    #[cfg(test)]
+    if let Some(path) = TEST_IGNORE_PATH.with(|path| path.borrow().clone()) {
+        return path;
+    }
     #[cfg(windows)]
     if let Some(pd) = crate::sysops::known_folder(&windows::Win32::UI::Shell::FOLDERID_ProgramData)
     {
@@ -28,6 +32,23 @@ fn ignore_path() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from(r"C:\ProgramData"));
     base.join("Remova").join("ignore.json")
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_IGNORE_PATH: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn with_test_ignore_path<T>(path: PathBuf, work: impl FnOnce() -> T) -> T {
+    struct Reset(Option<PathBuf>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            TEST_IGNORE_PATH.with(|path| path.replace(self.0.take()));
+        }
+    }
+    let _reset = Reset(TEST_IGNORE_PATH.with(|slot| slot.replace(Some(path))));
+    work()
 }
 
 /// Batch scans call `load()` once per analyzed app. The file is tiny, but the
@@ -226,6 +247,16 @@ pub fn is_app_ignored(
     is_name_ignored(list, name)
         || is_publisher_ignored(list, publisher)
         || (!install_location.trim().is_empty() && is_path_ignored(list, install_location))
+}
+
+pub(crate) fn require_visible_app(
+    list: &IgnoreList,
+    app: &crate::apps::InstalledApp,
+) -> Result<(), String> {
+    if is_app_ignored(list, &app.name, &app.publisher, &app.install_location) {
+        return Err("app is ignored".into());
+    }
+    Ok(())
 }
 
 /// True when a leftover path should be dropped from scan/orphan output.

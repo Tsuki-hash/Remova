@@ -25,6 +25,7 @@ export type BatchCallbacks = {
   onSetBatching: (v: boolean) => void;
   onDoneKeys: (keys: string[]) => void;
   cancelRef: { current: boolean };
+  canProcessApp?: (app: InstalledApp) => boolean;
   runCleanup: typeof api.fullCleanup;
 };
 
@@ -66,6 +67,12 @@ export async function runBatchCleanup(
       let receipt = reviewReceipts.get(key);
       const runOfficial = useOfficial && receipt === undefined;
       let officialDone = receipt !== undefined;
+      const skipIfIgnored = () => {
+        if (cb.canProcessApp?.(app) !== false) return false;
+        results.push({ key, name: app.name, status: "skipped", skipReason: "protected", detail: L.backendAppIgnored, officialDone });
+        return true;
+      };
+      if (skipIfIgnored()) continue;
       cb.onIndex(i + 1);
       cb.onCurrent(app.name);
       toast.info(L.toastBatchProgress(i + 1, queue.length, prettyAppName(app.name, app.source)));
@@ -95,6 +102,7 @@ export async function runBatchCleanup(
         }, 250);
         let r: ScanResult;
         try {
+          if (skipIfIgnored()) continue;
           r = receipt === undefined ? await api.analyze(app, scanId) : await api.analyze(app, scanId, receipt);
         } finally {
           clearInterval(cancelPoll);
@@ -109,6 +117,7 @@ export async function runBatchCleanup(
           results.push({ key, name: app.name, status: "skipped", skipReason: "cancelled", detail: L.batchCancelled, officialDone });
           break;
         }
+        if (skipIfIgnored()) continue;
         const items = r.items.filter(defaultSelectable);
  // do not skip the whole app when there are no default-selectable leftovers.
  // Official uninstall still runs (batchUseOfficial); residual delete is a no-op.

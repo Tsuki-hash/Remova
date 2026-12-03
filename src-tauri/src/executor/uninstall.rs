@@ -462,6 +462,19 @@ fn run_official_uninstall_unchecked(
             uninstall_review: None,
         };
     }
+    if let Err(message) = crate::ignore::load_checked()
+        .and_then(|list| crate::ignore::require_visible_app(&list, &scanned.app))
+    {
+        return OfficialUninstallResult {
+            ok: false,
+            message,
+            had_command: true,
+            reboot_initiated: false,
+            reboot_gate_persisted: true,
+            review_record_failed: false,
+            uninstall_review: None,
+        };
+    }
     let cmd = build_uninstall_command(
         &scanned.app.uninstall_string,
         &scanned.app.quiet_uninstall_string,

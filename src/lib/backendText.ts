@@ -60,6 +60,7 @@ export function backendText(raw: string, context: "cleanup" | "scan" | "idle" = 
     "uninstall registration could not be verified": L.backendUninstallUnverified,
     "uninstall requires reboot before verification": L.backendUninstallRebootBeforeVerify,
     "app is not from the latest scan": L.backendAppStale,
+    "app is ignored": L.backendAppIgnored,
     "analysis must run before cleanup": L.backendAnalysisRequired,
     "cleanup object no longer matches the scan; scan again": L.backendCleanupObjectChanged,
     "orphan directory now has an installed owner; scan again": L.backendOrphanOwnerChanged,

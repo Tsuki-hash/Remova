@@ -5,6 +5,7 @@ import type {
   ScanResult,
 } from "../../types";
 import { appKey } from "../../lib/appKey";
+import { isAppIgnored } from "../../lib/ignoreApps";
 
 export type AppCoreState = {
   apps: InstalledApp[];
@@ -139,9 +140,17 @@ export function appCoreReducer(state: AppCoreState, action: AppCoreAction): AppC
     case "uninstallingKey/set":
       return { ...state, uninstallingKey: action.value };
     case "ignorePub/set":
-      return { ...state, ignorePub: action.value };
-    case "ignoreName/set":
-      return { ...state, ignoreName: action.value };
+    case "ignoreName/set": {
+      const ignorePub = action.type === "ignorePub/set" ? action.value : state.ignorePub;
+      const ignoreName = action.type === "ignoreName/set" ? action.value : state.ignoreName;
+      const multi = new Set(state.multi);
+      if (multi.size) {
+        for (const app of state.apps) {
+          if (isAppIgnored(app, ignorePub, ignoreName)) multi.delete(appKey(app));
+        }
+      }
+      return { ...state, ignorePub, ignoreName, multi };
+    }
     case "preview/close":
       return {
         ...state,

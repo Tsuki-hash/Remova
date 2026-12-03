@@ -828,6 +828,11 @@ fn run_full_cleanup_with_preflight(
         Ok(ignore) => ignore,
         Err(e) => return ignore_read_abort(app, opts.dry_run, e),
     };
+    if !source.is_scoped_scan() {
+        if let Err(error) = crate::ignore::require_visible_app(&ignore, app) {
+            return ignore_read_abort(app, opts.dry_run, error);
+        }
+    }
     if opts.dry_run {
         if let Some(id) = opts.uninstall_review {
             if let Err(error) = super::uninstall_review::verify(app, id) {
@@ -943,6 +948,25 @@ fn run_full_cleanup_with_preflight(
             restore_point_msg,
             vec!["cleanup cancelled before the official uninstaller".into()],
         );
+    }
+
+    if !source.is_scoped_scan() {
+        // The backup can run long enough for the user's ignore rules to change.
+        if let Err(error) = crate::ignore::load_checked()
+            .and_then(|list| crate::ignore::require_visible_app(&list, app))
+        {
+            return aborted_report(
+                app,
+                backup_dir,
+                backup_verified,
+                false,
+                error.clone(),
+                false,
+                restore_point_ok,
+                restore_point_msg,
+                vec![error],
+            );
+        }
     }
 
     let mut uninstall_ok = false;
@@ -1444,6 +1468,79 @@ mod tests {
                     .collect::<Vec<_>>()
             );
         }
+    }
+
+    #[test]
+    fn ignored_apps_cannot_reach_the_official_uninstaller_with_empty_residue() {
+        let temp = crate::test_support::TempDir::new("ignored-uninstall");
+        let ignored = crate::apps::InstalledApp {
+            name: "Private Editor".into(),
+            publisher: "Private Publisher".into(),
+            source: "HKLM64".into(),
+            version: String::new(),
+            install_location: String::new(),
+            uninstall_string: String::new(),
+            quiet_uninstall_string: String::new(),
+            registry_key: String::new(),
+            estimated_size_kb: 0,
+            install_date: String::new(),
+            display_icon: String::new(),
+        };
+        let visible = crate::apps::InstalledApp {
+            name: "Other Editor".into(),
+            publisher: "Other Publisher".into(),
+            ..ignored.clone()
+        };
+        let opts = FullCleanupOptions {
+            dry_run: false,
+            skip_official_uninstall: false,
+            backup_enabled: false,
+            restore_point: false,
+            cleanup_source: None,
+            scope_revision: None,
+            uninstall_review: None,
+        };
+        crate::ignore::with_test_ignore_path(temp.path().join("ignore.json"), || {
+            for by_publisher in [false, true] {
+                crate::ignore::save(&crate::ignore::IgnoreList::default()).unwrap();
+                if by_publisher {
+                    crate::ignore::add_publisher(&ignored.publisher).unwrap();
+                } else {
+                    crate::ignore::add_name(&ignored.name).unwrap();
+                }
+                let refused = run_full_cleanup_with_preflight(
+                    &ignored,
+                    &[],
+                    &opts,
+                    None,
+                    || {},
+                    |_, _| panic!("ignored app reached the official uninstall callback"),
+                );
+                assert!(refused.aborted);
+                assert_eq!(refused.uninstall_message, "app is ignored");
+                assert_eq!(refused.deleted, 0);
+                let report = run_full_cleanup_with_preflight(
+                    &visible,
+                    &[],
+                    &opts,
+                    None,
+                    || {},
+                    |app, _| {
+                        assert_eq!(app.name, visible.name);
+                        super::super::OfficialUninstallResult {
+                            ok: true,
+                            message: "fixture".into(),
+                            had_command: true,
+                            reboot_initiated: false,
+                            reboot_gate_persisted: true,
+                            review_record_failed: false,
+                            uninstall_review: None,
+                        }
+                    },
+                );
+                assert!(report.uninstall_ok && !report.aborted);
+            }
+        });
     }
 
     #[test]

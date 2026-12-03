@@ -1196,6 +1196,12 @@ async fn analyze_associations(
         } else {
             resolve_analysis_app(app, scan_id, crate::sysops::is_elevated_for_gate())?
         };
+        if let Err(error) =
+            ignore::load_checked().and_then(|list| ignore::require_visible_app(&list, &app))
+        {
+            release_scan_reservation(scan_id);
+            return Err(error);
+        }
         let work = || {
             let mut result = scanner::analyze_associations(
                 &app.name,

@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from "react";
 import type { InstalledApp } from "../types";
 import { appKey } from "../lib/appKey";
+import { isAppIgnored } from "../lib/ignoreApps";
 import { recommendScore, LARGE_APP_KB } from "../lib/decision";
 import type { CategoryId, SortCol, SortSoftware } from "../lib/categories";
 
@@ -43,11 +44,7 @@ export function useAppFilter({
         return latest ? [latest] : [];
       });
     })();
-    list = list.filter(
-      (a) =>
-        !ignorePub.some((p) => p && a.publisher?.toLowerCase() === p.toLowerCase()) &&
-        !ignoreName.some((n) => n && a.name?.toLowerCase() === n.toLowerCase()),
-    );
+    list = list.filter(app => !isAppIgnored(app, ignorePub, ignoreName));
     if (category === "desktop") {
       list = list.filter((a) => a.source !== "Store");
     } else if (category === "store") {
