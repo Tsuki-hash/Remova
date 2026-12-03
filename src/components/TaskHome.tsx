@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { currentLang, t } from "../i18n";
 import type { HistoryEntry } from "../types";
+import { useHistoryRevision } from "../hooks/useMoreHistory";
 import { ToolGlyph, type ToolIconName } from "./ToolIcons";
 import "./TaskHome.css";
 
@@ -16,6 +17,7 @@ export function TaskHome({ onSoftware, onSpace, onRadar, onOrphans, onHistory, o
   onIdle: () => void;
 }) {
   const L = t();
+  const historyRevision = useHistoryRevision();
   const [history, setHistory] = useState<HistoryEntry | null | undefined>(undefined);
   const [historyIssue, setHistoryIssue] = useState(false);
   useEffect(() => {
@@ -32,7 +34,7 @@ export function TaskHome({ onSoftware, onSpace, onRadar, onOrphans, onHistory, o
       }
     });
     return () => { current = false; };
-  }, []);
+  }, [historyRevision]);
 
   const actions: [ToolIconName, string, string, () => void][] = [
     ["apps", L.homeUninstall, L.homeUninstallHint, onSoftware],

@@ -12,12 +12,23 @@ function historyResult(result: HistoryEntry[] | HistoryRead): HistoryRead {
 
 // A native history write outlives the toolbox that initiated it.
 let pendingWrite: Promise<void> | null = null;
+let historyRevision = 0;
 const listeners = new Set<() => void>();
 const isWriting = () => pendingWrite !== null;
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 };
+const getHistoryRevision = () => historyRevision;
+
+export function useHistoryRevision() {
+  return useSyncExternalStore(subscribe, getHistoryRevision);
+}
+
+function notifyHistoryChanged() {
+  ++historyRevision;
+  listeners.forEach(notify => notify());
+}
 function beginWrite() {
   let release!: () => void;
   pendingWrite = new Promise<void>(resolve => { release = resolve; });
@@ -87,6 +98,7 @@ export function useMoreHistory(onError: (msg: string) => void) {
       const sequence = ++loadSequence.current;
       try {
         const removed = await api.deleteHistory([id]);
+        if (removed > 0) notifyHistoryChanged();
         if (sequence !== loadSequence.current) return;
         const h = historyResult(await api.history(true));
         if (sequence !== loadSequence.current) return;
@@ -118,6 +130,7 @@ export function useMoreHistory(onError: (msg: string) => void) {
     const sequence = ++loadSequence.current;
     try {
       await api.clearHistory();
+      notifyHistoryChanged();
       if (sequence !== loadSequence.current) return;
       setHistory([]);
       setHistoryCorruptRows(0);

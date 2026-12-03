@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import { renderHook, act, cleanup, render, screen } from "@testing-library/react";
+import { renderHook, act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useMoreHistory } from "../hooks/useMoreHistory";
 import { HistoryPanel } from "../components/HistoryPanel";
+import { TaskHome } from "../components/TaskHome";
 import { setLang, t } from "../i18n";
 
 vi.mock("../lib/api", () => ({
@@ -24,6 +25,71 @@ const { api } = await import("../lib/api");
 const { requestConfirm } = await import("../lib/confirm");
 const { toast } = await import("../lib/toast");
 afterEach(() => { cleanup(); setLang("zh"); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+const demoEntry = { id: "first", app_name: "First completed cleanup", deleted: 1, failed: 0, skipped: 0,
+  aborted: false, dry_run: false, backup_dir: "", created_at: "1700000000" };
+
+it.each(["delete", "clear", "failed-clear", "late-read"] as const)("refreshes the mounted home across a history write (%s)", async action => {
+  const noop = () => {};
+  const { result, unmount } = renderHook(() => useMoreHistory(noop));
+  let entries = [demoEntry];
+  vi.mocked(requestConfirm).mockResolvedValue(true);
+  vi.mocked(api.history).mockImplementation(async () => ({ entries, corrupt_rows: 0 }));
+  let finish!: () => void;
+  vi.mocked(api.deleteHistory).mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => { entries = []; resolve(1); };
+  }));
+  vi.mocked(api.clearHistory).mockImplementationOnce(() => new Promise<void>((resolve, reject) => {
+    finish = () => {
+      if (action === "failed-clear") reject(new Error("write failed"));
+      else { entries = []; resolve(); }
+    };
+  }));
+  const deleteRow = action === "delete" || action === "late-read";
+  let write!: Promise<void>;
+  await act(async () => {
+    write = deleteRow ? result.current.deleteHistory(demoEntry.id) : result.current.clearHistory();
+  });
+  unmount();
+  let lateRead!: (result: Awaited<ReturnType<typeof api.history>>) => void;
+  if (action === "late-read") {
+    vi.mocked(api.history).mockImplementationOnce(() => new Promise(resolve => { lateRead = resolve; }));
+  }
+  render(<TaskHome onSoftware={noop} onSpace={noop} onRadar={noop} onOrphans={noop} onHistory={noop} onPending={noop} onIdle={noop} />);
+  if (action === "late-read") await waitFor(() => expect(lateRead).toBeTypeOf("function"));
+  else await screen.findByText(demoEntry.app_name);
+  await act(async () => { finish(); await write; });
+  if (action === "failed-clear") {
+    expect(screen.getByText(demoEntry.app_name)).toBeTruthy();
+  } else {
+    await screen.findByText(t().homeNoCleanup);
+    if (action === "late-read") await act(async () => lateRead({ entries: [demoEntry], corrupt_rows: 0 }));
+    expect(screen.queryByText(demoEntry.app_name)).toBeNull();
+  }
+  vi.mocked(api.deleteHistory).mockReset();
+  vi.mocked(api.clearHistory).mockReset();
+});
+
+it.each([
+  ["zh", 2, 0], ["zh", 2, 1], ["zh", 1, 0], ["en", 2, 0], ["en", 2, 1], ["en", 1, 0],
+] as const)("keeps keyboard focus after deleting a history row (%s/%s/%s)", (lang, count, index) => {
+  setLang(lang);
+  const rows = [demoEntry, { ...demoEntry, id: "second", app_name: "Second completed cleanup" }].slice(0, count);
+  const target = rows[index]!;
+  const after = rows.filter(row => row !== target);
+  const props = { histQ: "", setHistQ: vi.fn(), onDelete: vi.fn(), onClearAll: vi.fn(), onClose: vi.fn() };
+  const view = render(<HistoryPanel {...props} history={rows} />);
+  const deleteButton = (app: string) => within(screen.getByText(app).closest('[role="listitem"]') as HTMLElement)
+    .getByRole("button", { name: t().deleteHistory });
+  const opener = deleteButton(target.app_name);
+  opener.focus();
+  fireEvent.click(opener);
+  expect(props.onDelete).toHaveBeenCalledWith(target.id);
+  view.rerender(<HistoryPanel {...props} history={after} mutating />);
+  view.rerender(<HistoryPanel {...props} history={after} />);
+  const next = after[0] ? deleteButton(after[0].app_name) : screen.getByRole("textbox", { name: t().historySearch });
+  expect(document.activeElement).toBe(next);
+});
 
 describe("useMoreHistory", () => {
   it("serializes confirmed history writes and releases the controls after refreshing", async () => {

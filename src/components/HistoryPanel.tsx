@@ -1,4 +1,5 @@
 import { historyDate } from "../lib/format";
+import { useLayoutEffect, useMemo, useRef } from "react";
 import { BackButton } from "./ui/BackButton";
 import { t } from "../i18n";
 import { VirtualList } from "./ui/VirtualList";
@@ -60,7 +61,25 @@ export function HistoryPanel({
   const L = t();
   const empty = history.length === 0 && corruptRows === 0;
   const q = histQ.trim().toLowerCase();
-  const rows = history.filter((h) => !q || h.app_name.toLowerCase().includes(q));
+  const rows = useMemo(() => history.filter(h => !q || h.app_name.toLowerCase().includes(q)), [history, q]);
+  const search = useRef<HTMLInputElement>(null);
+  const viewport = useRef<HTMLDivElement>(null);
+  const deleteButtons = useRef(new Map<string, HTMLButtonElement>());
+  const deletionFocus = useRef<{
+    id: string; index: number; opener: HTMLButtonElement; history: HistoryRow[];
+  } | null>(null);
+
+  useLayoutEffect(() => {
+    const request = deletionFocus.current;
+    if (!request || loading || mutating || history === request.history) return;
+    deletionFocus.current = null;
+    if (history.some(row => row.id === request.id)) return;
+    const doc = request.opener.ownerDocument;
+    if (doc.activeElement !== doc.body && doc.activeElement !== request.opener) return;
+    const adjacent = rows[request.index] ?? rows.at(-1);
+    const button = adjacent ? deleteButtons.current.get(adjacent.id) : undefined;
+    (button ?? viewport.current ?? search.current)?.focus();
+  }, [history, loading, mutating, rows]);
 
   const groups: { day: string; items: HistoryRow[] }[] = [];
   for (const h of rows) {
@@ -84,6 +103,7 @@ export function HistoryPanel({
       <div className="remova-tool-heading">
         <h2>{L.historyTitle}</h2>
         <input
+          ref={search}
           style={{ ...css.input, maxWidth: 220, height: 32, marginLeft: "auto" }}
           aria-label={L.historySearch}
           placeholder={L.historySearch}
@@ -117,6 +137,7 @@ export function HistoryPanel({
           <span>{loadError}</span>
           <button style={css.btnGhost} onClick={onReload}>{L.manageReload}</button>
         </div> : <VirtualList
+        viewportRef={viewport}
         items={units}
         height={280}
         estimateSize={72}
@@ -174,9 +195,18 @@ export function HistoryPanel({
                 </div>
               </div>
               <button
+                ref={button => {
+                  if (button) deleteButtons.current.set(u.h.id, button);
+                  else deleteButtons.current.delete(u.h.id);
+                }}
                 style={{ ...css.btnGhost, height: 26, padding: "0 8px", color: "var(--danger-text)" }}
                 disabled={mutating}
-                onClick={() => onDelete(u.h.id)}
+                onClick={({ currentTarget }) => {
+                  deletionFocus.current = currentTarget.ownerDocument.activeElement === currentTarget
+                    ? { id: u.h.id, index: rows.indexOf(u.h), opener: currentTarget, history }
+                    : null;
+                  onDelete(u.h.id);
+                }}
               >
                 {L.deleteHistory}
               </button>
