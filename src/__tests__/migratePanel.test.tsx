@@ -104,6 +104,29 @@ it("renders plan rejections in the user's language", async () => {
   expect(screen.getByText("made_up_code")).toBeTruthy();
 });
 
+it.each(["zh", "en"] as const)("waits for the current path and retries status in %s", async language => {
+  setLang(language);
+  const L = t();
+  let finishOld!: (state: Awaited<ReturnType<typeof api.migrateStatus>>) => void;
+  vi.mocked(api.migrateStatus)
+    .mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve; }))
+    .mockRejectedValueOnce(new Error("status could not be read"))
+    .mockResolvedValueOnce("recovery_pending");
+  render(<MigratePanel initialSource={"C:\\old"} initialTarget={"D:\\target"} onClose={vi.fn()} />);
+  expect(screen.getByRole("status").textContent).toBe(L.migrateStatusChecking);
+  expect(screen.queryByRole("button", { name: L.migrateStart })).toBeNull();
+  await waitFor(() => expect(api.migrateStatus).toHaveBeenCalledOnce());
+  fireEvent.change(screen.getByLabelText(L.migrateSource), { target: { value: "C:\\current" } });
+  expect((await screen.findByRole("alert")).textContent).toContain(L.migrateStatusUnavailable);
+  await act(async () => finishOld("cutover"));
+  expect(screen.queryByRole("button", { name: L.migrateFinish })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: L.retry }));
+  expect(await screen.findByRole("button", { name: L.migrateRecover })).toBeTruthy();
+  expect(api.migrateStatus).toHaveBeenLastCalledWith("C:\\current", "D:\\target");
+  expect(api.beginMigrateCopy).not.toHaveBeenCalled();
+  expect(api.migratePlan).not.toHaveBeenCalled();
+});
+
 it.each(["zh", "en"] as const)("localizes cutover refusals in %s", async language => {
   setLang(language);
   const L = t();
@@ -112,10 +135,12 @@ it.each(["zh", "en"] as const)("localizes cutover refusals in %s", async languag
   vi.mocked(api.migrateCutover)
     .mockResolvedValueOnce({ ...refusal, error: "target_efs_unsupported" })
     .mockResolvedValueOnce({ ...refusal, error: "source_directory_streams_unsupported" })
+    .mockResolvedValueOnce({ ...refusal, error: "migration_compressed_unsupported" })
+    .mockResolvedValueOnce({ ...refusal, error: "migration_case_sensitive_unsupported" })
     .mockResolvedValueOnce({ ...refusal, error: "admission refused: migration_volume_unsupported" });
   render(<MigratePanel onClose={vi.fn()} initialSource="C:\\src" initialTarget="D:\\dst" />);
 
-  for (const detail of [L.migrateRejTargetEfs, L.migrateRejDirectoryStreams, L.migrateRejVolumeType]) {
+  for (const detail of [L.migrateRejTargetEfs, L.migrateRejDirectoryStreams, L.migrateRejCompression, L.migrateRejCaseSensitive, L.migrateRejVolumeType]) {
     fireEvent.click(await screen.findByRole("button", { name: L.migrateCutover }));
     await waitFor(() => expect(toast.error).toHaveBeenLastCalledWith(L.migrateCutoverFailed, { detail }));
     await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: L.migrateCutover }).disabled).toBe(false));
@@ -384,7 +409,7 @@ it("releases an unstarted copy when the plan wins the race with a failed cancel 
   render(<MigratePanel onClose={vi.fn()} />);
   type();
   const L = t();
-  fireEvent.click(screen.getByRole("button", { name: L.migrateStart }));
+  fireEvent.click(await screen.findByRole("button", { name: L.migrateStart }));
   fireEvent.click(await screen.findByRole("button", { name: L.migrateCancelCopy }));
   await act(async () => {
     complete({ source: "C:\\src", target: "D:\\dst", ok: true, rejections: [], source_kb: 1,
@@ -444,8 +469,9 @@ it("reopens the same copy with its own cancel action until it settles", async ()
   vi.mocked(api.migrateCopy).mockResolvedValueOnce({
     files: 1, source_kb: 1, files_capped: false, reparse_skipped: [],
   });
-  expect(document.activeElement).toBe(screen.getByRole("button", { name: t().migrateStart }));
-  fireEvent.click(screen.getByRole("button", { name: t().migrateStart }));
+  const start = await screen.findByRole("button", { name: t().migrateStart });
+  await waitFor(() => expect(document.activeElement).toBe(start));
+  fireEvent.click(start);
   await waitFor(() => expect(api.migrateCopy).toHaveBeenLastCalledWith(42));
   expect(api.beginMigrateCopy).toHaveBeenLastCalledWith("C:\\different-source", "D:\\different-target");
   await waitFor(() => expect(source).toHaveProperty("disabled", false));

@@ -39,6 +39,9 @@ const REJECTION_TEXT: Record<string, string> = {
   target_efs_unsupported: "migrateRejTargetEfs",
   source_child_reparse: "migrateRejSourceChildReparse",
   migration_volume_unsupported: "migrateRejVolumeType",
+  migration_compressed_unsupported: "migrateRejCompression",
+  migration_case_sensitive_unsupported: "migrateRejCaseSensitive",
+  migration_directory_mode_unavailable: "migrateRejDirectoryMode",
 };
 
 const CLEANUP_PENDING_PREFIX = "migrate:cleanup_pending:";
@@ -99,10 +102,13 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "" }
   const target = operation?.target ?? targetInput;
   const [plan, setPlan] = useState<MigrationPlan | null>(null);
   const [state, setState] = useState<MigrationState | null>(null);
+  const [statusFailed, setStatusFailed] = useState(false);
   const [actionFocus, setActionFocus] = useState<HTMLButtonElement | null>(null);
   const primaryAction = useRef<HTMLButtonElement>(null);
   const cancellingFocus = useRef<HTMLButtonElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
+  const retryStatus = useRef<HTMLButtonElement>(null);
+  const hasPaths = !!source.trim() && !!target.trim();
   const busy = operation !== null;
   const reopenedDuringOperation = useRef(busy);
   // Monotonic id for status probes: the probe runs on the blocking pool shared
@@ -114,6 +120,7 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "" }
     if (activeMigration) return;
     ++statusGen.current;
     setState(null);
+    setStatusFailed(false);
     setPlan(null);
     setPath(value);
   };
@@ -121,21 +128,25 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "" }
   const refreshState = useCallback(async (src: string, dst: string, fallback: MigrationState | null = null) => {
     if (!src.trim() || !dst.trim()) return;
     const gen = ++statusGen.current;
+    setStatusFailed(false);
     try {
       const next = await api.migrateStatus(src, dst);
       if (gen === statusGen.current) setState(next);
     } catch {
-      if (gen === statusGen.current) setState(fallback);
+      if (gen === statusGen.current) {
+        setState(fallback);
+        setStatusFailed(fallback === null);
+      }
     }
   }, []);
 
   useEffect(() => {
     // Debounce: every keystroke used to fire a status IPC (each one a
     // spawn_blocking + filesystem probe).
-    if (busy || reopenedDuringOperation.current) return;
+    if (activeMigration || reopenedDuringOperation.current) return;
     const timer = setTimeout(() => void refreshState(source, target), 300);
     return () => clearTimeout(timer);
-  }, [busy, source, target, refreshState]);
+  }, [source, target, refreshState]);
 
   useEffect(() => {
     if (!busy && reopenedDuringOperation.current) {
@@ -145,7 +156,7 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "" }
   }, [busy, source, target, refreshState]);
 
   useLayoutEffect(() => {
-    if (busy) return;
+    if (busy || (hasPaths && state === null && !statusFailed)) return;
     const opener = cancellingFocus.current ?? actionFocus;
     cancellingFocus.current = null;
     if (!opener) return;
@@ -156,10 +167,12 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "" }
       opener.focus();
     } else if (primaryAction.current && !primaryAction.current.disabled) {
       primaryAction.current.focus();
+    } else if (retryStatus.current) {
+      retryStatus.current.focus();
     } else {
       title.current?.focus();
     }
-  }, [actionFocus, busy]);
+  }, [actionFocus, busy, hasPaths, state, statusFailed]);
 
   const withBusy = async (opener: HTMLButtonElement, work: () => Promise<void>) => {
     if (activeMigration) return;
@@ -358,7 +371,7 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "" }
           placeholder={"D:\\Moved\\SomeApp"} />
       </label>
 
-      {!recoveryPending && (() => {
+      {state !== null && !recoveryPending && (() => {
         const steps = [L.stepPlan, L.stepCopy, L.stepCutover, L.stepFinish];
         // The current step is the action the user takes NEXT: after a copy
         // the cutover is next; after a cutover the finish is next.
@@ -393,17 +406,27 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "" }
         );
       })()}
 
+      {hasPaths && state === null && !busy && (
+        statusFailed
+          ? <div role="alert">
+              {L.migrateStatusUnavailable}{" "}
+              <button type="button" ref={retryStatus} style={css.btnGhost} onClick={() => void refreshState(source, target)}>
+                {L.retry}
+              </button>
+            </div>
+          : <div role="status">{L.migrateStatusChecking}</div>
+      )}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 6, justifyContent: "flex-end" }}>
-        <button
+        {(!hasPaths || state !== null || busy) && <button
           ref={primaryAction}
           type="button"
           style={{ ...css.btn, height: 34 }}
-          disabled={busy || !source.trim() || !target.trim() || state === "finished" || state === "inconsistent"}
+          disabled={busy || !hasPaths || state === null || state === "finished" || state === "inconsistent"}
           onClick={({ currentTarget }) => {
             if (recoveryPending) void withBusy(currentTarget, runRollback);
             else if (state === "copied") void withBusy(currentTarget, runCutover);
             else if (state === "cutover" || cleanupPending) void withBusy(currentTarget, runFinish);
-            else void withBusy(currentTarget, startMigration);
+            else if (state === "idle" || state === "absent" || copyPending) void withBusy(currentTarget, startMigration);
           }}
         >
           {busy
@@ -415,7 +438,7 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "" }
                 : cleanupPending
                   ? L.migrateRetryCleanup
                   : state === "cutover" ? L.migrateFinish : copyPending ? L.migrateResumeCopy : L.migrateStart}
-        </button>
+        </button>}
         {state === "cutover" && (
           <button type="button" style={{ ...css.btnGhost, height: 34 }} disabled={busy} onClick={({ currentTarget }) => void withBusy(currentTarget, runRollback)}>
             {L.migrateRollback}

@@ -16,6 +16,29 @@ use windows::Win32::Storage::FileSystem::{
     FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_STREAM_INFO,
 };
 
+pub(super) fn is_compressed(metadata: &std::fs::Metadata) -> bool {
+    use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_COMPRESSED;
+    metadata.file_attributes() & FILE_ATTRIBUTE_COMPRESSED.0 != 0
+}
+
+pub(super) fn case_sensitive(handle: std::os::windows::io::RawHandle) -> io::Result<bool> {
+    use windows::Win32::Storage::FileSystem::FileCaseSensitiveInfo;
+    // FILE_CASE_SENSITIVE_INFO contains a single ULONG flags field.
+    let mut flags = 0u32;
+    match unsafe {
+        GetFileInformationByHandleEx(
+            HANDLE(handle),
+            FileCaseSensitiveInfo,
+            std::ptr::from_mut(&mut flags).cast(),
+            std::mem::size_of_val(&flags) as u32,
+        )
+    } {
+        Ok(()) => Ok(flags != 0),
+        Err(error) if error.code() == ERROR_INVALID_PARAMETER.to_hresult() => Ok(false),
+        Err(error) => Err(io::Error::other(error)),
+    }
+}
+
 pub(super) fn open(path: &Path) -> io::Result<File> {
     let file = OpenOptions::new()
         .read(true)
@@ -133,8 +156,13 @@ pub(super) fn copy_directory_attributes(
 }
 
 pub(super) fn equal(left: File, right: File) -> io::Result<bool> {
-    if left.metadata()?.file_attributes() & STABLE_ATTRIBUTES
-        != right.metadata()?.file_attributes() & STABLE_ATTRIBUTES
+    let left_metadata = left.metadata()?;
+    let right_metadata = right.metadata()?;
+    if left_metadata.file_attributes() & STABLE_ATTRIBUTES
+        != right_metadata.file_attributes() & STABLE_ATTRIBUTES
+        || is_compressed(&left_metadata) != is_compressed(&right_metadata)
+        || (left_metadata.is_dir()
+            && case_sensitive(left.as_raw_handle())? != case_sensitive(right.as_raw_handle())?)
     {
         return Ok(false);
     }

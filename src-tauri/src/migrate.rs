@@ -573,7 +573,24 @@ fn source_encrypted(metadata: &std::fs::Metadata) -> bool {
 }
 
 #[cfg(windows)]
+fn check_automatic_attributes(
+    metadata: &std::fs::Metadata,
+    handle: std::os::windows::io::RawHandle,
+) -> Result<(), &'static str> {
+    if streams::is_compressed(metadata) {
+        return Err("migration_compressed_unsupported");
+    }
+    if metadata.is_dir()
+        && streams::case_sensitive(handle).map_err(|_| "migration_directory_mode_unavailable")?
+    {
+        return Err("migration_case_sensitive_unsupported");
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
 fn check_source_directory(directory: &crate::fsutil::DirPin) -> Result<(), &'static str> {
+    use std::os::windows::io::AsRawHandle;
     let metadata = crate::fsutil::pin_metadata(directory).map_err(|_| "source_unreadable")?;
     if !meta_is_directory(&metadata) || meta_is_reparse(&metadata) {
         return Err("source_unreadable");
@@ -581,6 +598,7 @@ fn check_source_directory(directory: &crate::fsutil::DirPin) -> Result<(), &'sta
     if source_encrypted(&metadata) {
         return Err("source_efs_unsupported");
     }
+    check_automatic_attributes(&metadata, directory.as_raw_handle())?;
     directory.check_data_streams().map_err(|error| {
         if error.kind() == std::io::ErrorKind::InvalidData {
             "source_directory_streams_unsupported"
@@ -607,6 +625,7 @@ impl CopyEstimate {
         depth: usize,
     ) -> Result<(), &'static str> {
         use crate::fsutil;
+        use std::os::windows::io::AsRawHandle;
         use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 
         check_source_directory(source)?;
@@ -644,10 +663,15 @@ impl CopyEstimate {
                 }
                 _ => None,
             };
+            if let Some(child) = &target_child {
+                let metadata = fsutil::pin_metadata(child).map_err(|_| "target_space_unknown")?;
+                check_automatic_attributes(&metadata, child.as_raw_handle())?;
+            }
             let allocation = if metadata.is_dir() {
                 self.scan(&source_child, target_child.as_ref(), depth + 1)?;
                 self.unit
             } else {
+                check_automatic_attributes(&metadata, source_child.as_raw_handle())?;
                 if source_child
                     .file_link_count()
                     .map_err(|_| "source_unreadable")?
@@ -673,6 +697,7 @@ impl CopyEstimate {
 #[cfg(windows)]
 fn copy_space(source: &Path, target: &Path, resume: bool) -> Result<(u64, u64, u64), &'static str> {
     use crate::fsutil;
+    use std::os::windows::io::AsRawHandle;
     if copy_cancelled() {
         return Err(CANCELLED);
     }
@@ -687,9 +712,11 @@ fn copy_space(source: &Path, target: &Path, resume: bool) -> Result<(u64, u64, u
         Err(_) => return Err("target_space_unknown"),
     };
     let target_root = target_pins.last().ok_or("target_space_unknown")?;
-    if source_encrypted(&fsutil::pin_metadata(target_root).map_err(|_| "target_space_unknown")?) {
+    let metadata = fsutil::pin_metadata(target_root).map_err(|_| "target_space_unknown")?;
+    if source_encrypted(&metadata) {
         return Err("target_efs_unsupported");
     }
+    check_automatic_attributes(&metadata, target_root.as_raw_handle())?;
     let unit = fsutil::local_allocation_unit(target).ok_or("target_space_unknown")?;
     let mut estimate = CopyEstimate {
         unit,
@@ -847,14 +874,18 @@ fn copy_new_file_cancellable(
     cancelled: &impl Fn(i64) -> bool,
 ) -> Result<(), String> {
     use crate::restore::publish;
+    use std::os::windows::io::AsRawHandle;
     use windows::Win32::Storage::FileSystem::{FILE_WRITE_ATTRIBUTES, FILE_WRITE_EA, READ_CONTROL};
 
     let result = (|| -> std::io::Result<()> {
         let _source_pins = crate::fsutil::pin_local_scan_path(source)?;
         let source = streams::open(source)?;
-        if source_encrypted(&source.metadata()?) {
+        let source_metadata = source.metadata()?;
+        if source_encrypted(&source_metadata) {
             return Err(std::io::Error::other("source_efs_unsupported"));
         }
+        check_automatic_attributes(&source_metadata, source.as_raw_handle())
+            .map_err(std::io::Error::other)?;
         let temporary = crate::fsutil::atomic_tmp_path(destination);
         let file = publish::create_temporary_file(
             parent,
@@ -866,9 +897,12 @@ fn copy_new_file_cancellable(
         if !security::objects_equal(&source, &file)? {
             return Err(std::io::Error::other("migrate:file_permissions_differ"));
         }
-        if source_encrypted(&file.metadata()?) {
+        let target_metadata = file.metadata()?;
+        if source_encrypted(&target_metadata) {
             return Err(std::io::Error::other("target_efs_unsupported"));
         }
+        check_automatic_attributes(&target_metadata, file.as_raw_handle())
+            .map_err(std::io::Error::other)?;
         publish::check_temporary_publication(&file).map_err(migration_publication_error)?;
         streams::copy(source, &file, cancelled)?;
         if copy_cancelled() {
@@ -922,8 +956,13 @@ fn copy_tree(
     let target_pin = crate::fsutil::pin_target_readonly(to).map_err(|err| err.to_string())?;
     #[cfg(windows)]
     {
+        use std::os::windows::io::AsRawHandle;
         let source = streams::open(from).map_err(|err| err.to_string())?;
         let target = streams::open(to).map_err(|err| err.to_string())?;
+        for folder in [&source, &target] {
+            let metadata = folder.metadata().map_err(|err| err.to_string())?;
+            check_automatic_attributes(&metadata, folder.as_raw_handle())?;
+        }
         if !security::objects_equal(&source, &target).map_err(|err| err.to_string())? {
             return Err(format!(
                 "migrate:directory_permissions_differ: {}",
@@ -978,6 +1017,7 @@ fn copy_tree(
                                 | "target_publication_unsupported"
                                 | "source_efs_unsupported"
                                 | "target_efs_unsupported"
+                                | "migration_compressed_unsupported"
                         ) {
                             err
                         } else {
@@ -1558,6 +1598,9 @@ fn cutover_verification_error(error: std::io::Error) -> String {
             | "target_efs_unsupported"
             | "target_not_enough_space"
             | "target_space_unknown"
+            | "migration_compressed_unsupported"
+            | "migration_case_sensitive_unsupported"
+            | "migration_directory_mode_unavailable"
     ) || reason.starts_with("migrate:")
     {
         return reason;
@@ -2669,6 +2712,121 @@ mod tests {
             assert!(source.join("a.txt").is_file());
             assert!(std::fs::read_dir(&target)
                 .map_or(!target.exists(), |mut entries| entries.next().is_none()));
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn migration_refuses_compression_before_copy_and_cutover() {
+        fn compress(path: &Path) {
+            let result = std::process::Command::new(crate::regops::sys_tool("compact.exe"))
+                .args(["/C", "/F", "/Q"])
+                .arg(path)
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{result:?}");
+            assert!(streams::is_compressed(&path.metadata().unwrap()));
+        }
+        let (reason, bytes) = ("migration_compressed_unsupported", b"hello".as_slice());
+        for location in ["root", "directory", "file", "target parent", "target"] {
+            let tmp = crate::test_support::TempDir::new("migrate-compression");
+            let source = seed_source(tmp.path());
+            let parent = tmp.subdir("destination");
+            let target = parent.join("target");
+            match location {
+                "root" => compress(&source),
+                "directory" => compress(&source.join("sub")),
+                "file" => compress(&source.join("a.txt")),
+                "target" => {
+                    std::fs::create_dir(&target).unwrap();
+                    compress(&target);
+                }
+                _ => compress(&parent),
+            }
+            let (from, to) = (source.to_str().unwrap(), target.to_str().unwrap());
+            assert_eq!(copy_space(&source, &target, false).unwrap_err(), reason);
+            assert_eq!(copy_phase(from, to).err().unwrap(), reason);
+            assert_eq!(std::fs::read(source.join("a.txt")).unwrap(), bytes);
+            assert!(!target.join("a.txt").exists());
+        }
+        let tmp = crate::test_support::TempDir::new("migrate-compression-late");
+        let source = seed_source(tmp.path());
+        let target = tmp.join("target");
+        let (from, to) = (source.to_str().unwrap(), target.to_str().unwrap());
+        copy_phase(from, to).unwrap();
+        let late = source.join("new");
+        std::fs::create_dir(&late).unwrap();
+        compress(&late);
+        std::fs::write(late.join("incoming"), bytes).unwrap();
+        assert!(streams::is_compressed(
+            &late.join("incoming").metadata().unwrap()
+        ));
+        assert_eq!(cutover(from, to).error.as_deref(), Some(reason));
+        assert!(!is_reparse(&source));
+        assert!(!backup_path(&source).exists());
+        assert!(!target.join("new").exists());
+        assert_eq!(std::fs::read(late.join("incoming")).unwrap(), bytes);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn migration_refuses_case_sensitive_roots_and_late_children() {
+        fn case_sensitive(path: &Path) -> bool {
+            let result = std::process::Command::new(crate::regops::sys_tool("fsutil.exe"))
+                .args(["file", "SetCaseSensitiveInfo"])
+                .arg(path)
+                .arg("enable")
+                .output()
+                .unwrap();
+            if !result.status.success() {
+                eprintln!("case-sensitive directory fixture unavailable: {result:?}");
+            }
+            result.status.success()
+        }
+        let reason = "migration_case_sensitive_unsupported";
+        let tmp = crate::test_support::TempDir::new("migrate-sensitive-root");
+        let source = tmp.subdir("source");
+        if !case_sensitive(&source) {
+            return; // Windows can restrict this feature to accounts with specific privileges.
+        }
+        let destination = tmp.join("target");
+        std::fs::write(source.join("item"), b"source").unwrap();
+        assert_eq!(
+            copy_space(&source, &destination, false).unwrap_err(),
+            reason
+        );
+        assert_eq!(
+            copy_phase(source.to_str().unwrap(), destination.to_str().unwrap())
+                .err()
+                .unwrap(),
+            reason
+        );
+        assert!(!source.join("ITEM").exists());
+        assert!(!destination.exists());
+
+        for upper in [
+            None,
+            Some(b"source".as_slice()),
+            Some(b"distinct".as_slice()),
+        ] {
+            let tmp = crate::test_support::TempDir::new("migrate-sensitive-late");
+            let source = seed_source(tmp.path());
+            let target = tmp.join("target");
+            let (from, to) = (source.to_str().unwrap(), target.to_str().unwrap());
+            copy_phase(from, to).unwrap();
+            let late = source.join("new");
+            std::fs::create_dir(&late).unwrap();
+            assert!(case_sensitive(&late));
+            std::fs::write(late.join("item"), b"source").unwrap();
+            if let Some(contents) = upper {
+                std::fs::write(late.join("ITEM"), contents).unwrap();
+            }
+            assert_eq!(cutover(from, to).error.as_deref(), Some(reason));
+            assert!(!is_reparse(&source));
+            assert!(!backup_path(&source).exists());
+            assert!(!target.join("new").exists());
+            assert_eq!(std::fs::read(late.join("item")).unwrap(), b"source");
+            assert_eq!(std::fs::read(late.join("ITEM")).ok().as_deref(), upper);
         }
     }
 
