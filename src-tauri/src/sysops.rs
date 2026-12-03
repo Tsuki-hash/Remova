@@ -315,9 +315,34 @@ fn elevate_error_token(code: isize) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsStr;
+
     /// Creating a restore point requires explicit local opt-in.
-    fn allow_sys_mutation() -> bool {
-        std::env::var_os("REMOVA_TEST_ALLOW_SYS_MUTATION").is_some()
+    fn with_restore_point_opt_in<T>(
+        value: Option<&OsStr>,
+        create: impl FnOnce() -> T,
+    ) -> Result<T, &'static str> {
+        if value != Some(OsStr::new("1")) {
+            return Err("REMOVA_TEST_ALLOW_SYS_MUTATION=1 is required");
+        }
+        Ok(create())
+    }
+
+    #[test]
+    fn restore_point_system_write_requires_exact_opt_in() {
+        for (value, want) in [
+            (None, false),
+            (Some(""), false),
+            (Some("0"), false),
+            (Some("false"), false),
+            (Some(" 1"), false),
+            (Some("1"), true),
+        ] {
+            let mut calls = 0;
+            let result = with_restore_point_opt_in(value.map(OsStr::new), || calls += 1);
+            assert_eq!(result.is_ok(), want);
+            assert_eq!(calls, usize::from(want));
+        }
     }
 
     #[test]
@@ -335,11 +360,12 @@ mod tests {
     #[test]
     #[ignore = "real-system side effects; opt in with REMOVA_TEST_ALLOW_SYS_MUTATION=1 and --ignored"]
     fn restore_point_nonfatal() {
-        if !allow_sys_mutation() {
-            panic!("REMOVA_TEST_ALLOW_SYS_MUTATION=1 is required; refusing silent pass");
-        }
         // Non-fatal helper: must return a flag + message, never panic.
-        let (ok, msg) = super::create_restore_point("Remova test");
+        let (ok, msg) = with_restore_point_opt_in(
+            std::env::var_os("REMOVA_TEST_ALLOW_SYS_MUTATION").as_deref(),
+            || super::create_restore_point("Remova test"),
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
         assert!(!msg.is_empty() || ok, "restore point should report status");
     }
 

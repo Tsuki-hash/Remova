@@ -82,15 +82,20 @@ cargo test service_image_string_reads_real_image_paths -- --ignored
 cargo test manage::tests::startup_folder_approved_fixture_matches_complete_filenames -- --exact
 # Disposable EFS-capable NTFS environment:
 cargo test --locked migrate::tests::encrypted_migration_sources_and_destinations_keep_plaintext_unpublished -- --ignored --exact
-#   real-system side effects; opt in with REMOVA_TEST_ALLOW_SYS_MUTATION=1:
-cargo test restore_point_nonfatal -- --ignored
-# Writes temporary entries to the real HKCU Run key and may trigger security
-# software startup prompts. Run explicitly on a disposable Windows test machine.
+# Optional manual tests on a disposable Windows machine.
+# The first attempts to create an actual restore point named Remova test.
+# The second writes temporary values to HKCU Run and may trigger security software.
+$previousMutationOptIn = $env:REMOVA_TEST_ALLOW_SYS_MUTATION
 $env:REMOVA_TEST_ALLOW_SYS_MUTATION = "1"
 try {
+  cargo test sysops::tests::restore_point_nonfatal -- --ignored --exact
   cargo test rename_value_refuses_existing_destination_without_changing_either -- --ignored
 } finally {
-  Remove-Item Env:REMOVA_TEST_ALLOW_SYS_MUTATION
+  if ($null -eq $previousMutationOptIn) {
+    Remove-Item Env:REMOVA_TEST_ALLOW_SYS_MUTATION
+  } else {
+    $env:REMOVA_TEST_ALLOW_SYS_MUTATION = $previousMutationOptIn
+  }
 }
 
 # Full app (repository root)
