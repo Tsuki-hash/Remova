@@ -14,6 +14,7 @@ $destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFrom
 if (Test-Path -LiteralPath $destination) { throw 'Choose a new release staging directory.' }
 $build = Get-Content -LiteralPath $BuildEvidence -Raw | ConvertFrom-Json -AsHashtable
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+. (Join-Path $PSScriptRoot 'candidate-checkout.ps1')
 $pins = [Collections.Generic.List[IO.FileStream]]::new()
 Push-Location $root
 try {
@@ -21,8 +22,7 @@ try {
     if ($LASTEXITCODE -or $build.schema_version -ne 2 -or $build.commit -cne $commit) {
         throw 'The build record must refer to this checkout commit.'
     }
-    $dirty = git status --porcelain --untracked-files=no
-    if ($LASTEXITCODE -or $dirty) { throw 'Stage the candidate from the clean build checkout.' }
+    Assert-CandidateCheckout
     $config = Get-Content -LiteralPath 'src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json
     if ($config.version -cne $version -or $config.plugins.updater.pubkey) {
         throw 'This procedure requires the matching unsigned/manual-download configuration.'
@@ -55,7 +55,6 @@ try {
     & "$PSScriptRoot/package-portable.ps1"
     & "$PSScriptRoot/smoke-portable.ps1"
     if ($LASTEXITCODE) { throw 'Portable package smoke failed.' }
-    & "$PSScriptRoot/make-checksums.ps1"
     node "$PSScriptRoot/make-sbom.mjs"
     if ($LASTEXITCODE) { throw 'SBOM generation failed.' }
     & "$PSScriptRoot/extract-release-notes.ps1" -Tag $Tag -CheckDownloadNotes -Unsigned
@@ -63,10 +62,11 @@ try {
 
     $attachments = (New-Item -ItemType Directory -Path (Join-Path $destination 'attachments') -Force).FullName
     $bundle = 'src-tauri/target/release/bundle'
-    $names = @("nsis/Remova_${version}_x64-setup.exe", "msi/Remova_${version}_x64_zh-CN.msi", "portable/Remova_${version}_x64-portable.zip", 'SHA256SUMS.txt', 'SBOM.cdx.json')
+    $names = @("nsis/Remova_${version}_x64-setup.exe", "msi/Remova_${version}_x64_zh-CN.msi", "portable/Remova_${version}_x64-portable.zip", 'SBOM.cdx.json')
     foreach ($name in $names) {
         Copy-Item -LiteralPath (Join-Path $bundle $name) -Destination $attachments
     }
+    & "$PSScriptRoot/make-checksums.ps1" -BundleRoot $attachments -Version $version -Flat
     $reference = & "$PSScriptRoot/acceptance/get-package-exe-reference.ps1" -Artifacts $attachments -CandidateVersion $version -SevenZip $SevenZip -WixDark $WixDark
     $actual = $reference | ConvertFrom-Json -AsHashtable
     if ($actual.portable.executable_sha256 -cne $build.outputs_sha256['remova.exe'] -or

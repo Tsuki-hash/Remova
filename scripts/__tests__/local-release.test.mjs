@@ -37,7 +37,9 @@ test("local staging binds all build outputs and verifies the staged payload", { 
   put("src-tauri/windows/installer.nsi", "fixture");
   put("src-tauri/windows/installer-hooks.nsh", "fixture");
   put("src-tauri/windows/installer.wxs", "fixture");
-  copyFileSync(join(scripts, "stage-local-release.ps1"), put("scripts/stage-local-release.ps1", ""));
+  for (const script of ["stage-local-release", "candidate-checkout", "make-checksums"]) {
+    copyFileSync(join(scripts, `${script}.ps1`), put(`scripts/${script}.ps1`, ""));
+  }
   put("scripts/package-portable.ps1", String.raw`
 $release = Join-Path $PSScriptRoot '../src-tauri/target/release'
 $zip = Join-Path $release 'bundle/portable/Remova_1.5.1_x64-portable.zip'
@@ -51,7 +53,7 @@ Copy-Item -LiteralPath (Join-Path $release 'remova.exe') -Destination $zip
 if ($env:TEST_LOCAL_RELEASE_WRONG_ZIP) { [IO.File]::WriteAllText($zip, 'different executable') }
 $global:LASTEXITCODE = 0
 `);
-  for (const name of ["smoke-portable", "make-checksums", "extract-release-notes"]) {
+  for (const name of ["smoke-portable", "extract-release-notes"]) {
     put(`scripts/${name}.ps1`, "$global:LASTEXITCODE = 0");
   }
   put("scripts/make-sbom.mjs", "");
@@ -71,6 +73,7 @@ $result | ConvertTo-Json -Depth 3
     return [name, sha(name)];
   }));
   put("src-tauri/target/release/bundle/SHA256SUMS.txt", "fixture");
+  put("src-tauri/target/release/bundle/nsis/Remova_1.5.0_x64-setup.exe", "older bundle");
   put("src-tauri/target/release/bundle/SBOM.cdx.json", "{}");
   git(["init", "-q"]);
   git(["add", "."]);
@@ -105,6 +108,10 @@ $result | ConvertTo-Json -Depth 3
     if (succeeds) {
       const staged = JSON.parse(readFileSync(join(root, name, "build-inputs.json"), "utf8").replace(/^\uFEFF/, ""));
       assert.deepEqual(staged.outputs_sha256, expected);
+      const attachments = join(root, name, "attachments");
+      const manifest = readFileSync(join(attachments, "SHA256SUMS.txt"), "utf8").trim().split(/\r?\n/);
+      const expectedNames = ["Remova_1.5.1_x64-setup.exe", "Remova_1.5.1_x64_zh-CN.msi", "Remova_1.5.1_x64-portable.zip"];
+      assert.deepEqual(manifest.sort(), expectedNames.map(file => `${sha(readFileSync(join(attachments, file)))}  ${file}`).sort());
     } else assert.match(result.stderr, /build record|inventory|build input changed|build outputs/i);
   }
 });

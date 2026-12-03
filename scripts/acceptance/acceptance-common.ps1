@@ -58,11 +58,13 @@ function Get-AcceptanceArtifacts([string]$Directory, [string]$Version) {
     $manifest = Join-Path $Directory 'SHA256SUMS.txt'
     $entries = @{}
     foreach ($line in Get-Content -LiteralPath $manifest) {
-        if ($line -match '^\s*([0-9a-fA-F]{64})\s+\*?(.+?)\s*$') {
-            $digest, $name = $Matches[1], $Matches[2]
-            if ($entries.ContainsKey($name)) { throw "Duplicate checksum entry for $name." }
-            $entries[$name] = $digest.ToLowerInvariant()
-        }
+        if ($line -notmatch '^([0-9a-fA-F]{64})\s+\*?([^/\\]+)$') { throw 'Invalid package checksum.' }
+        $digest, $name = $Matches[1], $Matches[2]
+        if ($entries.ContainsKey($name)) { throw "Duplicate checksum entry for $name." }
+        $entries[$name] = $digest.ToLowerInvariant()
+    }
+    if (@(Compare-Object @($entries.Keys) @($names.Values) -CaseSensitive).Count) {
+        throw 'The checksum file must contain the three packages for the candidate version.'
     }
     $artifacts = [ordered]@{}
     $checks = foreach ($channel in $names.Keys) {

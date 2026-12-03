@@ -5,6 +5,7 @@ param([Parameter(Mandatory)][string]$EvidenceFile)
 $ErrorActionPreference = 'Stop'
 $evidence = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($EvidenceFile)
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+. (Join-Path $PSScriptRoot 'candidate-checkout.ps1')
 
 function Invoke-BuildTool([string]$Tool, [string[]]$Arguments) {
     $result = & $Tool @Arguments
@@ -15,9 +16,7 @@ function Invoke-BuildTool([string]$Tool, [string[]]$Arguments) {
 Push-Location $root
 try {
     $commit = Invoke-BuildTool git @('rev-parse', 'HEAD')
-    if (Invoke-BuildTool git @('status', '--porcelain', '--untracked-files=no')) {
-        throw 'Build the candidate from a clean checkout of the target commit.'
-    }
+    Assert-CandidateCheckout
     $inputs = [ordered]@{}
     foreach ($file in 'package-lock.json', 'src-tauri/Cargo.lock', 'src-tauri/tauri.conf.json', 'src-tauri/windows/installer.nsi', 'src-tauri/windows/installer-hooks.nsh', 'src-tauri/windows/installer.wxs') {
         $inputs[$file] = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -36,6 +35,7 @@ try {
         tauri = Invoke-BuildTool npm @('exec', '--offline', '--', 'tauri', '--version')
     }
     Invoke-BuildTool npm @('exec', '--offline', '--', 'tauri', 'build', '--', '--locked')
+    Assert-CandidateCheckout
     foreach ($file in $inputs.Keys) {
         if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ine $inputs[$file]) {
             throw "The build changed $file. Updated inputs must be committed before packaging."
