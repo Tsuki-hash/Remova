@@ -134,7 +134,7 @@ Regenerate from the repository root after installing the locked dependencies wit
 - phf_macros 0.13.1 (pkg:cargo/phf_macros@0.13.1) — MIT. [`LICENSE`](#text-0ab4d106b6faac07fb6a051815fd1b4d862d730895e2d7d7358c2f13565e7a38).
 - phf_shared 0.13.1 (pkg:cargo/phf_shared@0.13.1) — MIT. [`LICENSE`](#text-0ab4d106b6faac07fb6a051815fd1b4d862d730895e2d7d7358c2f13565e7a38).
 - phf 0.13.1 (pkg:cargo/phf@0.13.1) — MIT. [`LICENSE`](#text-0ab4d106b6faac07fb6a051815fd1b4d862d730895e2d7d7358c2f13565e7a38).
-- pin-project-lite 0.2.17 (pkg:cargo/pin-project-lite@0.2.17) — Apache-2.0 OR MIT. [`LICENSE-APACHE`](#text-0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594), [`LICENSE-MIT`](#text-23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3).
+- pin-project-lite 0.2.19 (pkg:cargo/pin-project-lite@0.2.19) — Apache-2.0 OR MIT. [`LICENSE-APACHE`](#text-0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594), [`LICENSE-MIT`](#text-23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3).
 - plist 1.10.1 (pkg:cargo/plist@1.10.1) — MIT. [`LICENCE`](#text-5b0ae40d1a35f7ae6591a28e44771240e6a88cb03a66c9189a45b9681639b466).
 - png 0.17.16 (pkg:cargo/png@0.17.16) — MIT OR Apache-2.0. [`LICENSE-APACHE`](#text-a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2), [`LICENSE-MIT`](#text-eaf40297c75da471f7cda1f3458e8d91b4b2ec866e609527a13acfa93b638652).
 - png 0.18.1 (pkg:cargo/png@0.18.1) — MIT OR Apache-2.0. [`LICENSE-APACHE`](#text-a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2), [`LICENSE-MIT`](#text-eaf40297c75da471f7cda1f3458e8d91b4b2ec866e609527a13acfa93b638652).
