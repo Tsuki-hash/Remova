@@ -2,6 +2,8 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useSizeEstimate } from "../hooks/useSizeEstimate";
+import { useAppFilter } from "../hooks/useAppFilter";
+import { LARGE_APP_KB } from "../lib/decision";
 import type { InstalledApp } from "../types";
 
 const native = vi.hoisted(() => ({ beginSizeEstimate: vi.fn(), cancelSizeEstimate: vi.fn(), estimateDirSizeKb: vi.fn() }));
@@ -16,6 +18,30 @@ beforeEach(() => {
   native.estimateDirSizeKb.mockImplementation(() => new Promise<Size>(resolve => complete.push(resolve)));
 });
 afterEach(cleanup);
+
+it("uses the same trimmed install path for estimating, displaying and filtering sizes", async () => {
+  const unpadded = { ...apps[0]! };
+  const padded = { ...unpadded, install_location: `  ${unpadded.install_location}  ` };
+  const noop = () => {};
+  const list = [padded];
+  const ignore: string[] = [];
+  const kb = LARGE_APP_KB + 16_384;
+  native.estimateDirSizeKb.mockResolvedValue({ kb, capped: true });
+  const { result } = renderHook(() => {
+    const sizes = useSizeEstimate(list, false);
+    const { filtered } = useAppFilter({
+      apps: list, copilotList: null, deferredQ: "", category: "large", sortCol: null, sortDesc: false,
+      sizeOf: sizes.sizeOf, ignorePub: ignore, ignoreName: ignore, setSortCol: noop, setSortDesc: noop,
+    });
+    return { sizes, filtered };
+  });
+  await waitFor(() => expect(result.current.filtered).toEqual([padded]));
+  expect(native.estimateDirSizeKb).toHaveBeenCalledWith(unpadded.install_location);
+  expect(result.current.sizes.sizeOf(padded)).toBe(kb);
+  expect(result.current.sizes.formatAppSize(padded)).toMatch(/^>=/);
+  expect(result.current.sizes.formatAppSize(padded)).toBe(result.current.sizes.formatAppSize(unpadded));
+  expect(result.current.sizes.sizeOf({ ...padded, estimated_size_kb: 99 })).toBe(99);
+});
 
 it("changed app version at the same path invalidates a completed estimate", async () => {
   native.estimateDirSizeKb.mockResolvedValue({ kb: 10, capped: false });

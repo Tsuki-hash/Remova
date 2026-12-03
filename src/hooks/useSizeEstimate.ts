@@ -7,6 +7,8 @@ import type { InstalledApp } from "../types";
 type SizeEntry = { kb: number; capped: boolean };
 
 /** Auto-estimate missing install sizes after list load. */
+const sizeEstimatePath = (app: InstalledApp) => app.install_location?.trim() ?? "";
+
 export function useSizeEstimate(apps: InstalledApp[], loading: boolean) {
   const [estimating, setEstimating] = useState(false);
   const [sizeMap, setSizeMap] = useState<Record<string, SizeEntry>>({});
@@ -23,9 +25,10 @@ export function useSizeEstimate(apps: InstalledApp[], loading: boolean) {
   const sizeOf = useCallback(
     (a: InstalledApp): number => {
       if (a.estimated_size_kb > 0) return a.estimated_size_kb;
+      const path = sizeEstimatePath(a);
       return (
-        sizeMap[a.install_location]?.kb ??
-        sizeCache.current.get(a.install_location)?.kb ??
+        sizeMap[path]?.kb ??
+        sizeCache.current.get(path)?.kb ??
         0
       );
     },
@@ -35,9 +38,10 @@ export function useSizeEstimate(apps: InstalledApp[], loading: boolean) {
   const formatAppSize = useCallback(
     (a: InstalledApp): string => {
       if (a.estimated_size_kb > 0) return formatSize(a.estimated_size_kb);
+      const path = sizeEstimatePath(a);
       const est =
-        sizeMap[a.install_location] ??
-        sizeCache.current.get(a.install_location) ??
+        sizeMap[path] ??
+        sizeCache.current.get(path) ??
         null;
       if (est && est.kb > 0) {
  // file-cap walk is a floor — never show it as a complete size.
@@ -51,7 +55,7 @@ export function useSizeEstimate(apps: InstalledApp[], loading: boolean) {
   useEffect(() => {
     const groups = new Map<string, string[]>();
     for (const a of apps) {
-      const path = a.install_location?.trim();
+      const path = sizeEstimatePath(a);
       if (!path) continue;
       const group = groups.get(path) ?? [];
       group.push(JSON.stringify([a.source, a.registry_key, a.name, a.version,
@@ -73,8 +77,9 @@ export function useSizeEstimate(apps: InstalledApp[], loading: boolean) {
     const pending = [
       ...new Set(
         apps
-          .filter((a) => !(a.estimated_size_kb > 0) && a.install_location?.trim())
-          .map((a) => a.install_location.trim()),
+          .filter(a => !(a.estimated_size_kb > 0))
+          .map(sizeEstimatePath)
+          .filter(Boolean),
       ),
     ].filter((p) => !sizeCache.current.has(p) && !sizeSkipped.current.has(p));
     if (pending.length === 0) {
