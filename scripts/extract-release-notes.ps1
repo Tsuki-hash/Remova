@@ -16,7 +16,7 @@ if ($Tag -notmatch '^v?([0-9]+\.[0-9]+\.[0-9]+)$') {
 $ver = $Matches[1]
 
 $lines = @(Get-Content "CHANGELOG.md")
-# QA-14: accept an optional `v` prefix so a `## [v1.2.1]` heading cannot pass
+# Accept an optional `v` prefix so a `## [v1.2.1]` heading cannot pass
 # check-versions (v?-tolerant) yet fail notes extraction (exact-match).
 $headPattern = '^## \[v?' + [regex]::Escape($ver) + '\]'
 $start = -1

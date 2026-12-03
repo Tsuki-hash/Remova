@@ -2,7 +2,7 @@
 # Usage: pwsh -NoProfile -File scripts/package-portable.ps1
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
-# QA-13: same candidate resolution as smoke-app.ps1 — Cargo may emit either case.
+# Match the executable lookup in smoke-app.ps1 because Cargo may emit either case.
 $exeCandidates = @(
   (Join-Path $root "src-tauri\target\release\remova.exe"),
   (Join-Path $root "src-tauri\target\release\Remova.exe")
@@ -27,7 +27,7 @@ foreach ($doc in @('LICENSE', 'THIRD-PARTY-NOTICES.md')) {
     }
     Copy-Item -LiteralPath $src -Destination (Join-Path $stage $doc)
 }
-# D-N1: portable runtime notes (WebView2 + backups + no installer)
+# Include portable runtime and backup instructions.
 @"
 Remova $ver portable (x64)
 - Double-click Remova.exe (no install). Prefer NSIS/MSI for Start menu entry.
@@ -39,6 +39,6 @@ Remova $ver portable (x64)
 $zip = Join-Path $outDir "Remova_${ver}_x64-portable.zip"
 if (Test-Path $zip) { Remove-Item $zip -Force }
 Compress-Archive -Path "$stage\*" -DestinationPath $zip
-# Clean stage after zip to avoid leftover unversioned trees (D-N1).
+# Remove the temporary package contents after creating the ZIP.
 Remove-Item $stage -Recurse -Force
 Write-Host "Wrote $zip"
