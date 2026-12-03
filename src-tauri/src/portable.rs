@@ -32,8 +32,7 @@ pub struct PortableScanResult {
 fn owner_roots(roots: &[String]) -> std::collections::HashSet<String> {
     roots
         .iter()
-        .map(|root| root.trim().trim_end_matches('\\').to_lowercase())
-        .filter(|root| !root.is_empty())
+        .filter_map(|root| crate::fsutil::path_key(Path::new(root)))
         .collect()
 }
 
@@ -74,7 +73,9 @@ fn candidates_from_rules(
         if !crate::fsutil::is_local_drive_path(&exe) {
             continue;
         }
-        let key = exe.to_lowercase();
+        let Some(key) = crate::fsutil::path_key(Path::new(&exe)) else {
+            continue;
+        };
         if candidates.contains_key(&key)
             || claimed_by_install(&key, &roots)
             || !Path::new(&exe).is_file()
@@ -162,6 +163,60 @@ mod tests {
                 assert!(result.candidates.is_empty());
                 assert_eq!(result.incomplete, partial || firewall_partial);
             }
+        }
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn mixed_separators_match_install_owners_and_deduplicate_rules() {
+        let fixture = crate::test_support::TempDir::new("portable-slashes");
+        let owned_dir = fixture.subdir("Installed");
+        let owned = owned_dir.join("tool.exe");
+        let portable = fixture.join("portable.exe");
+        for file in [&owned, &portable] {
+            std::fs::write(file, []).unwrap();
+        }
+        let owned_slashes = owned.to_string_lossy().replace('\\', "/");
+        let portable_slashes = portable.to_string_lossy().replace('\\', "/");
+        let rules = || {
+            vec![
+                (
+                    "1".into(),
+                    format!("v2.0|App={}|Name=installed|", owned.display()),
+                ),
+                (
+                    "2".into(),
+                    format!("v2.0|App={owned_slashes}|Name=installed|"),
+                ),
+                (
+                    "3".into(),
+                    format!("v2.0|App={portable_slashes}|Name=portable|"),
+                ),
+                (
+                    "4".into(),
+                    format!("v2.0|App={}|Name=portable|", portable.display()),
+                ),
+            ]
+        };
+        for root in [
+            owned_dir.to_string_lossy().into_owned(),
+            owned_dir.to_string_lossy().replace('\\', "/") + "/",
+        ] {
+            let app: crate::apps::InstalledApp = serde_json::from_value(serde_json::json!({
+                "name": "", "version": "1", "publisher": "", "install_location": root,
+                "uninstall_string": "", "quiet_uninstall_string": "", "source": "HKCU",
+                "registry_key": "fixture", "estimated_size_kb": 0, "install_date": "", "display_icon": ""
+            })).unwrap();
+            let _source = crate::apps::inventory_test_support::use_source(move || {
+                (
+                    vec![app.clone()],
+                    crate::scan_contract::ScanCompleteness::complete(),
+                )
+            });
+            let inventory = crate::apps::scan_install_owners();
+            let result = candidates_from_rules(rules(), &inventory, false);
+            assert_eq!(result.candidates.len(), 1);
+            assert_eq!(result.candidates[0].exe_path, portable_slashes);
         }
     }
 

@@ -56,30 +56,21 @@ pub struct CliRoots {
 
 pub fn roots_from_env() -> CliRoots {
     let var = |k: &str| std::env::var_os(k).map(PathBuf::from);
-    // Every root is resolved per machine: env override → the user's npmrc →
-    // the manager's documented default. No absolute path is baked in.
-    let npmrc = npmrc_path();
+    // npm resolves prefix from the environment, then user config, then global
+    // config, then the platform default.
     let explicit_config = var("NPM_CONFIG_USERCONFIG").is_some_and(|p| !p.as_os_str().is_empty());
-    let config = npmrc.as_deref().map(crate::fsutil::read_local_scan_text);
-    let config_failed = config.as_ref().is_some_and(|result| match result {
-        Err(e) => explicit_config || e.kind() != std::io::ErrorKind::NotFound,
-        Ok(_) => false,
-    });
+    let config = read_npm_config(npmrc_path().as_deref(), explicit_config);
+    let user = config.as_ref().map(|raw| raw.as_deref()).map_err(|_| ());
     let value = |key| {
-        config
-            .as_ref()
-            .and_then(|result| result.as_ref().ok())
+        user.ok()
+            .flatten()
             .map_or(Ok(None), |raw| npmrc_value(raw, key))
     };
-    let prefix = value("prefix");
-    let npm_prefix = npm_prefix_from(
+    let npm_prefix = resolve_npm_prefix(
         var("npm_config_prefix"),
-        prefix.as_ref().ok().cloned().flatten(),
-        if config_failed || prefix.is_err() {
-            None
-        } else {
-            var("APPDATA")
-        },
+        user,
+        var("NPM_CONFIG_GLOBALCONFIG"),
+        var("APPDATA"),
     );
     let pnpm_home = var("PNPM_HOME")
         .filter(|p| !p.as_os_str().is_empty())
@@ -96,16 +87,40 @@ pub fn roots_from_env() -> CliRoots {
     }
 }
 
-/// npm's documented Windows default when neither env nor npmrc overrides it.
-fn npm_prefix_from(
+fn read_npm_config(path: Option<&Path>, explicit: bool) -> Result<Option<String>, ()> {
+    let Some(path) = path else { return Ok(None) };
+    match crate::fsutil::read_local_scan_text(path) {
+        Ok(contents) => Ok(Some(contents)),
+        Err(error) if !explicit && error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(()),
+    }
+}
+
+fn resolve_npm_prefix(
     env_prefix: Option<PathBuf>,
-    npmrc_prefix: Option<PathBuf>,
+    user_config: Result<Option<&str>, ()>,
+    env_global_config: Option<PathBuf>,
     appdata: Option<PathBuf>,
 ) -> Option<PathBuf> {
-    env_prefix
-        .filter(|p| !p.as_os_str().is_empty())
-        .or(npmrc_prefix)
-        .or_else(|| appdata.map(|appdata| appdata.join("npm")))
+    if let Some(path) = env_prefix.filter(|p| !p.as_os_str().is_empty()) {
+        return Some(path);
+    }
+    let user = user_config.ok()?.unwrap_or_default();
+    if let Some(path) = npmrc_value(user, "prefix").ok()? {
+        return Some(path);
+    }
+    let configured_global = match env_global_config.filter(|p| !p.as_os_str().is_empty()) {
+        Some(path) => Some(path),
+        None => npmrc_value(user, "globalconfig").ok()?,
+    };
+    let explicit = configured_global.is_some();
+    let default_prefix = appdata.map(|appdata| appdata.join("npm"));
+    let global_path =
+        configured_global.or_else(|| default_prefix.as_ref().map(|p| p.join("etc").join("npmrc")));
+    let config = read_npm_config(global_path.as_deref(), explicit).ok()?;
+    npmrc_value(config.as_deref().unwrap_or_default(), "prefix")
+        .ok()?
+        .or(default_prefix)
 }
 
 pub(crate) fn npmrc_path() -> Option<PathBuf> {
@@ -1116,35 +1131,67 @@ mod tests {
     #[test]
     fn npm_prefix_resolves_per_machine_not_from_a_constant() {
         let env = PathBuf::from(r"C:\env-prefix");
-        let npmrc = PathBuf::from(r"D:\custom-prefix");
-        let appdata = PathBuf::from(r"C:\Users\someone\AppData\Roaming");
-        // Env wins; then the user's npmrc; then npm's documented default.
+        let tmp = crate::test_support::TempDir::new("npm-prefix-order");
+        let appdata = tmp.subdir("Roaming");
+        let default = appdata.join("npm");
+        std::fs::create_dir_all(default.join("etc")).unwrap();
+        let explicit_path = tmp.join("other-global.ini");
+        let global = tmp.subdir("global");
+        let alternate = tmp.subdir("alternate");
+        let user = tmp.subdir("user");
+        std::fs::write(
+            default.join("etc/npmrc"),
+            format!("prefix={}", global.display()),
+        )
+        .unwrap();
+        std::fs::write(&explicit_path, format!("prefix={}", alternate.display())).unwrap();
+        let user_prefix = format!("prefix={}", user.display());
+        let user_global = format!("globalconfig={}", explicit_path.display());
         assert_eq!(
-            npm_prefix_from(
+            resolve_npm_prefix(
                 Some(env.clone()),
-                Some(npmrc.clone()),
-                Some(appdata.clone())
+                Err(()),
+                Some(explicit_path.clone()),
+                Some(appdata.clone()),
             ),
             Some(env)
         );
         assert_eq!(
-            npm_prefix_from(None, Some(npmrc.clone()), Some(appdata.clone())),
-            Some(npmrc)
-        );
-        assert_eq!(
-            npm_prefix_from(None, None, Some(appdata.clone())),
-            Some(appdata.join("npm"))
-        );
-        assert_eq!(npm_prefix_from(None, None, None), None);
-        // An empty env value must not mask the npmrc/default fallback.
-        assert_eq!(
-            npm_prefix_from(
-                Some(PathBuf::new()),
-                Some(PathBuf::from(r"D:\rc-prefix")),
-                None
+            resolve_npm_prefix(
+                None,
+                Ok(Some(&user_prefix)),
+                Some(explicit_path.clone()),
+                Some(appdata.clone())
             ),
-            Some(PathBuf::from(r"D:\rc-prefix"))
+            Some(user)
         );
+        assert_eq!(
+            resolve_npm_prefix(
+                None,
+                Ok(None),
+                Some(explicit_path.clone()),
+                Some(appdata.clone())
+            ),
+            Some(alternate.clone())
+        );
+        assert_eq!(
+            resolve_npm_prefix(None, Ok(Some(&user_global)), None, Some(appdata.clone())),
+            Some(alternate)
+        );
+        assert_eq!(
+            resolve_npm_prefix(Some(PathBuf::new()), Ok(None), None, Some(appdata.clone())),
+            Some(global)
+        );
+        std::fs::remove_file(default.join("etc/npmrc")).unwrap();
+        assert_eq!(
+            resolve_npm_prefix(None, Ok(None), None, Some(appdata.clone())),
+            Some(default)
+        );
+        assert_eq!(
+            resolve_npm_prefix(None, Ok(None), Some(tmp.join("missing")), Some(appdata)),
+            None
+        );
+        assert_eq!(resolve_npm_prefix(None, Ok(None), None, None), None);
     }
 
     #[test]
