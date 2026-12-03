@@ -110,7 +110,7 @@ it("returns from a migration candidate to the open disk check before the toolbox
   const path = "C:\\Apps\\Editor";
   vi.mocked(api.spaceTriage).mockResolvedValue({
     entries: [{ path, class: "migrate_candidate", reason: "large_app_under_program_files", size_kb: 800000, size_capped: false }],
-    omitted: 0,
+    truncated: false,
   });
   render(<Toolbox sidebar />);
   fireEvent.click(screen.getByRole("button", { name: L.diskOverviewTitle }));

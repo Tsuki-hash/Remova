@@ -7,6 +7,10 @@ import { BrokenInstallsPanel } from "../components/BrokenInstallsPanel";
 import { setLang, t } from "../i18n";
 import type { BrokenInstall } from "../types";
 
+const complete = (items: BrokenInstall[]) => ({
+  items,
+  completeness: { status: "complete", roots_scanned: 4, failed_roots: [] },
+});
 const row: BrokenInstall = {
   guid: "{11111111-1111-1111-1111-111111111111}",
   reason: "broken_install_missing_dir",
@@ -53,7 +57,7 @@ const panel = () =>
   render(<BrokenInstallsPanel onClose={vi.fn()} onError={vi.fn()} />);
 
 it("lists a broken MSI record with its missing path and GUID", async () => {
-  brokenInstalls.mockResolvedValue([row]);
+  brokenInstalls.mockResolvedValue(complete([row]));
   panel();
   await screen.findByText("Broken App");
   const L = t();
@@ -63,13 +67,13 @@ it("lists a broken MSI record with its missing path and GUID", async () => {
 });
 
 it("says so when there is nothing to repair", async () => {
-  brokenInstalls.mockResolvedValue([]);
+  brokenInstalls.mockResolvedValue(complete([]));
   panel();
   await screen.findByText(t().brokenInstallsEmpty);
 });
 
 it("re-runs the vendor uninstaller and rescans afterwards", async () => {
-  brokenInstalls.mockResolvedValueOnce([row]).mockResolvedValueOnce([]);
+  brokenInstalls.mockResolvedValueOnce(complete([row])).mockResolvedValueOnce(complete([]));
   officialUninstall.mockResolvedValue({ ok: true, message: "done", had_command: true });
   panel();
   await screen.findByText("Broken App");
@@ -81,7 +85,7 @@ it("re-runs the vendor uninstaller and rescans afterwards", async () => {
 
 it("removes a broken record only after confirmation and reports the backup", async () => {
   const { toast } = await import("../lib/toast");
-  brokenInstalls.mockResolvedValueOnce([row]).mockResolvedValueOnce([]);
+  brokenInstalls.mockResolvedValueOnce(complete([row])).mockResolvedValueOnce(complete([]));
   cleanupBrokenInstall.mockResolvedValue({
     removed: [row.app.registry_key],
     failed: [],
@@ -103,7 +107,7 @@ it("removes a broken record only after confirmation and reports the backup", asy
 
 it("offers an elevated restart when removal is refused for admin rights", async () => {
   const { toast } = await import("../lib/toast");
-  brokenInstalls.mockResolvedValue([row]);
+  brokenInstalls.mockResolvedValue(complete([row]));
   cleanupBrokenInstall.mockRejectedValue(
     "administrator privileges are required for machine-wide records",
   );
@@ -123,7 +127,7 @@ it("keeps standard privileges when the elevation prompt is declined", async () =
   requestConfirmEx
     .mockResolvedValueOnce({ ok: true, checked: false })
     .mockResolvedValueOnce({ ok: false, checked: false });
-  brokenInstalls.mockResolvedValue([row]);
+  brokenInstalls.mockResolvedValue(complete([row]));
   cleanupBrokenInstall.mockRejectedValue(
     "administrator privileges are required for machine-wide records",
   );
@@ -136,7 +140,7 @@ it("keeps standard privileges when the elevation prompt is declined", async () =
 
 it("reports other removal failures without the elevation prompt", async () => {
   const { toast } = await import("../lib/toast");
-  brokenInstalls.mockResolvedValue([row]);
+  brokenInstalls.mockResolvedValue(complete([row]));
   cleanupBrokenInstall.mockRejectedValue("boom");
   panel();
   await screen.findByText("Broken App");

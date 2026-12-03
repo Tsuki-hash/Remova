@@ -786,6 +786,7 @@ export const dict = {
     scanIncompleteNotice: "扫描未完整完成，结果可能不全",
     scanFailedRoots: (roots: string) => `未能读取的位置：${roots}`,
     scanOmitted: (n: number) => `还有 ${n} 项未显示（受单次扫描上限限制）`,
+    triageTruncated: "已达到单次扫描上限，部分目录未显示。",
     orphanOmitted: (n: number) => `还有 ${n} 个候选目录未显示（受单次扫描上限限制）`,
     // the size-estimation phase is the longest one for a large cache and
     // reports no per-item progress, so show a placeholder rather than a frozen list.

@@ -29,6 +29,12 @@ pub struct ScanCompleteness {
     pub failed_roots: Vec<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InventoryScan<T> {
+    pub items: Vec<T>,
+    pub completeness: ScanCompleteness,
+}
+
 impl ScanCompleteness {
     pub fn complete() -> Self {
         Self {

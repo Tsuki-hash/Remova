@@ -101,6 +101,8 @@ export type InstalledAppsSnapshot = {
   completeness: ScanCompleteness;
 };
 
+export type InventoryScan<T> = { items: T[]; completeness: ScanCompleteness };
+
 /** Orphan/idle scans used to truncate at their cap with no signal. */
 export type OrphanScanResult = {
   items: CleanupItem[];
@@ -109,7 +111,7 @@ export type OrphanScanResult = {
   completeness: ScanCompleteness;
   cleanup_allowed?: boolean;
 };
-export type IdleScanResult = { items: IdleApp[]; omitted: number };
+export type IdleScanResult = InventoryScan<IdleApp> & { omitted: number };
 
 /** An MSI product whose install directory is gone but whose record remains. */
 export type BrokenInstall = {
@@ -176,7 +178,7 @@ export type TriageEntry = {
   size_kb: number | null;
   size_capped: boolean;
 };
-export type TriageScanResult = { entries: TriageEntry[]; omitted: number };
+export type TriageScanResult = { entries: TriageEntry[]; truncated: boolean };
 
 /** Disk-space overview: regenerable-layout cleanup (invariant 7, no backup). */
 export type RegenerableItem = {

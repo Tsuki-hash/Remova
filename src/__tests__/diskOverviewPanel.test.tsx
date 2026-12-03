@@ -7,7 +7,7 @@ import { DiskOverviewPanel } from "../components/DiskOverviewPanel";
 import { api } from "../lib/api";
 import { requestConfirmEx } from "../lib/confirm";
 import { toast } from "../lib/toast";
-import { t, formatSize } from "../i18n";
+import { t, formatSize, setLang } from "../i18n";
 
 vi.mock("../lib/confirm", () => ({
   requestConfirmEx: vi.fn(async () => ({ ok: true, checked: false })),
@@ -33,6 +33,7 @@ vi.mock("../lib/api", () => ({
 
 afterEach(() => {
   cleanup();
+  setLang("zh");
   // mockReset (not clearAllMocks): standing implementations and once queues
   // survive clearAllMocks — a mockRejected left by a retry test would push
   // every later test into the error state. Every test here sets the mocks it
@@ -98,7 +99,7 @@ function mockLoads() {
         size_capped: false,
       },
     ],
-    omitted: 0,
+    truncated: false,
   });
   vi.mocked(api.regenerableLayouts).mockResolvedValue({
     items: [
@@ -137,6 +138,20 @@ it("renders the volume shape, dead junctions and degraded roots", async () => {
   expect(screen.getByRole("note").textContent).toContain("c:\\Program Files\\Docker");
   expect(screen.getByText(L.diskOverviewDegraded("F:\\Gone"))).toBeTruthy();
   expect(screen.getByText(L.diskOverviewJunctionPartial)).toBeTruthy();
+});
+
+it.each(["zh", "en"] as const)("reports a truncated overview without an omitted count in %s", async language => {
+  setLang(language);
+  const L = t();
+  mockLoads();
+  vi.mocked(api.spaceTriage).mockResolvedValueOnce({
+    entries: [{ path: "C:\\Program Files\\Editor", class: "migrate_candidate", reason: "program_body", size_kb: 120, size_capped: false }],
+    truncated: true,
+  });
+  render(<DiskOverviewPanel onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("tab", { name: L.diskOverviewTabCleanup }));
+  expect(await screen.findByText(L.triageTruncated)).toBeTruthy();
+  expect(screen.queryByText(L.scanOmitted(1))).toBeNull();
 });
 
 it("reuses all pending disk reads when the tool is repeatedly closed and reopened", async () => {
@@ -184,7 +199,7 @@ it("shows volume usage while other scans are still pending and avoids a false em
   fireEvent.click(screen.getByRole("tab", { name: L.diskOverviewTabCleanup }));
   expect(screen.getByRole("status").textContent).toContain(L.diskOverviewStepDirectories);
   expect(screen.queryByText(L.diskOverviewEmpty)).toBeNull();
-  await act(async () => finishTriage({ entries: [], omitted: 0 }));
+  await act(async () => finishTriage({ entries: [], truncated: false }));
   expect(screen.getByRole("progressbar")).toHaveProperty("value", 3);
   expect(screen.getByText(L.diskOverviewEmpty)).toBeTruthy();
   await act(async () => finishJunction({ entries: [], omitted: 0, degraded_roots: [] }));

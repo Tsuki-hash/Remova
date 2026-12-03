@@ -1,5 +1,5 @@
 import { BackButton } from "./ui/BackButton";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { t, formatSize } from "../i18n";
 import { cssStyles as css } from "../styles";
@@ -7,7 +7,9 @@ import { formatError } from "../lib/format";
 import { backendErrorText } from "../lib/backendText";
 import { ScanCompletenessNotice } from "./ScanCompletenessNotice";
 import { LocalItemIcon } from "./AppIcon";
-import type { MsiConsistencyReport, ProductFamily, ScanCompleteness } from "../types";
+import type { InventoryScan, MsiConsistencyReport, ProductFamily, ScanCompleteness } from "../types";
+import { normalizeScan } from "../lib/scopedScan";
+import { useRequestSeq } from "../hooks/useRequestSeq";
 
 /** The source label shown per vector row (localized via colSource). */
 function sourceLabel(source: string): string {
@@ -23,38 +25,43 @@ function sourceLabel(source: string): string {
  */
 export function VectorsPanel({ onClose }: { onClose: () => void }) {
   const L = t();
-  const [families, setFamilies] = useState<ProductFamily[] | null>(null);
+  const [result, setResult] = useState<InventoryScan<ProductFamily> | null>(null);
+  const families = result?.items;
   const [loadError, setLoadError] = useState<string | null>(null);
+  const { next, isCurrent, invalidate } = useRequestSeq();
 
+  const load = useCallback(async () => {
+    const request = next();
+    setResult(null);
+    setLoadError(null);
+    try {
+      const response = normalizeScan(await api.installVectors());
+      if (isCurrent(request)) setResult(response);
+    } catch (e) {
+      if (isCurrent(request)) setLoadError(formatError(e));
+    }
+  }, [next, isCurrent]);
   useEffect(() => {
-    let alive = true;
-    void (async () => {
-      try {
-        const families = await api.installVectors();
-        if (!alive) return;
-        setFamilies(families);
-      } catch (e) {
-        if (alive) setLoadError(formatError(e));
-      }
-    })();
-    return () => {
-      alive = false;
-    };
-  }, []);
+    void load();
+    return invalidate;
+  }, [load, invalidate]);
 
   return (
     <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }} aria-label={L.vectorsTitle}>
       <div className="remova-tool-heading">
         <h2>{L.vectorsTitle}</h2>
         <span style={css.muted}>{L.toolReadOnly}</span>
-        <BackButton onClick={onClose} style={{ marginLeft: "auto" }} />
+        <button type="button" style={{ ...css.btnGhost, marginLeft: "auto" }}
+          disabled={!result && !loadError} onClick={() => void load()}>{L.manageReload}</button>
+        <BackButton onClick={onClose} />
       </div>
 
       {loadError && (
         <div role="alert" style={{ color: "var(--danger-text)", marginBottom: 8 }}>{loadError}</div>
       )}
       {!families && !loadError && <p style={css.muted}>{L.loadingGeneric}</p>}
-      {families && families.length === 0 && <p style={css.muted}>{L.vectorsEmpty}</p>}
+      {result && <ScanCompletenessNotice completeness={result.completeness} />}
+      {result?.completeness.status === "complete" && families?.length === 0 && <p style={css.muted}>{L.vectorsEmpty}</p>}
       {families && families.length > 0 && (
         <p style={{ ...css.muted, fontSize: 12 }}>{L.vectorsFamilies(families.length)}</p>
       )}

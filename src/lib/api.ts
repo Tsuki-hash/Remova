@@ -46,6 +46,7 @@ import type {
   IdleScanResult,
   IgnoreSuggestion,
   InstalledApp,
+  InventoryScan,
   InstalledAppsSnapshot,
   LockingProcess,
   ManageItem,
@@ -135,6 +136,8 @@ function invoke<T>(command: string, args?: Record<string, unknown>, readOnly = f
 
 export type PendingUninstallReview = { id: number; name: string; version: string };
 export type PendingUninstallReviewStatus = "awaiting_restart" | "installed" | "removed" | "unverified";
+type BrokenInstallInventory = InventoryScan<BrokenInstall> | BrokenInstall[];
+type ProductFamilyInventory = InventoryScan<ProductFamily> | ProductFamily[];
 
 export const api = {
   onlineUpdateSupported: () => invoke<boolean>("online_update_supported"),
@@ -170,7 +173,7 @@ export const api = {
   orphanScan: (scanId?: number, extended?: boolean) =>
     invoke<OrphanScanResult | CleanupItem[]>("scan_orphan_leftovers", { scanId, extended }),
   /** broken MSI install records (read-only). */
-  brokenInstalls: () => invoke<BrokenInstall[]>("scan_broken_installs"),
+  brokenInstalls: () => invoke<BrokenInstallInventory>("scan_broken_installs"),
   /** export then remove a broken record (server re-verifies the record). */
   cleanupBrokenInstall: (appName: string, registryKey: string, guid: string) =>
     invoke<BrokenCleanupReport>("cleanup_broken_install", { appName, registryKey, guid }),
@@ -217,7 +220,7 @@ export const api = {
   pendingMigrations: () => invoke<{ entries: { source: string; target: string; state: MigrationState; manual_only?: boolean }[]; incomplete: boolean }>("list_pending_migrations"),
   /** orphaned ConsentStore entries (read-only, evaluation-gated). */
   consentOrphans: () => invoke<TraceScanResult>("scan_consent_orphans"),
-  installVectors: () => invoke<ProductFamily[]>("scan_install_vectors"),
+  installVectors: () => invoke<ProductFamilyInventory>("scan_install_vectors"),
   msiConsistency: () => invoke<MsiConsistencyReport>("scan_msi_consistency"),
   cliResidue: () => invoke<CliResidueReport>("scan_cli_residue"),
   shellAssocOrphans: () => invoke<ShellAssocScanResult>("scan_shell_assoc_orphans"),

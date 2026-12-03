@@ -13,7 +13,7 @@ export const LEGACY_SCAN: ScanCompleteness = {
   failed_roots: ["legacy_payload"],
 };
 
-function normalizeScan<T>(raw: { items: T[]; omitted: number; completeness?: ScanCompleteness } | T[] | null | undefined) {
+export function normalizeScan<T>(raw: { items: T[]; omitted?: number; completeness?: ScanCompleteness } | T[] | null | undefined) {
   if (Array.isArray(raw)) return { items: raw, omitted: 0, completeness: LEGACY_SCAN };
   return {
     items: raw?.items ?? [],

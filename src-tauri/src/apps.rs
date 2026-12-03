@@ -375,13 +375,8 @@ pub(crate) fn filter_visible_apps(out: &mut Vec<InstalledApp>, ignore: &crate::i
     });
 }
 
-/// Named inventory, including products hidden from the app list.
-/// This read-only scan must not expand or replace uninstall authorization.
-pub(crate) fn scan_installed_inventory() -> Vec<InstalledApp> {
-    scan_installed_inventory_with_completeness().0
-}
-
-/// Inventory plus the completeness of this call.
+/// Named inventory and source coverage, including products hidden from the app
+/// list. This read-only scan does not update uninstall authorization.
 pub(crate) fn scan_installed_inventory_with_completeness() -> (Vec<InstalledApp>, ScanCompleteness)
 {
     let inventory = scan_install_owners();
@@ -994,8 +989,12 @@ pub struct BrokenInstall {
 pub const BROKEN_INSTALL_MISSING_DIR: &str = "broken_install_missing_dir";
 
 /// Scan the installed inventory for broken MSI uninstall records.
-pub fn scan_broken_installs() -> Vec<BrokenInstall> {
-    scan_broken_installs_from(&scan_installed_inventory())
+pub fn scan_broken_installs() -> crate::scan_contract::InventoryScan<BrokenInstall> {
+    let (installed, completeness) = scan_installed_inventory_with_completeness();
+    crate::scan_contract::InventoryScan {
+        items: scan_broken_installs_from(&installed),
+        completeness,
+    }
 }
 
 fn scan_broken_installs_from(apps: &[InstalledApp]) -> Vec<BrokenInstall> {
@@ -1123,6 +1122,7 @@ pub fn cleanup_broken_install(
         return Err(crate::executor::reboot::PENDING_MESSAGE.to_string());
     }
     let target = scan_broken_installs()
+        .items
         .into_iter()
         .find(|b| broken_record_matches(b, app_name, registry_key, guid))
         .ok_or_else(|| "broken install record no longer present".to_string())?;

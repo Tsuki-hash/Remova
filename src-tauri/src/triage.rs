@@ -42,7 +42,7 @@ pub struct TriageEntry {
 pub struct TriageScanResult {
     pub entries: Vec<TriageEntry>,
     #[serde(default)]
-    pub omitted: u32,
+    pub truncated: bool,
 }
 
 /// The roots classification anchors on, resolved once per scan and passed in
@@ -149,20 +149,20 @@ fn push_entry(
     seen: &mut HashSet<String>,
     path: &Path,
     roots: &TriageRoots,
-) {
-    if out.len() >= ENTRY_CAP {
-        return;
-    }
+) -> bool {
     // The fixed layout list and the anchor enumeration describe overlapping
     // directories (Package Cache, Temp, CrashDumps, D3DSCache appear in both),
     // so every path is listed once. Windows paths are case-insensitive.
+    let Some((class, reason)) = classify(path, roots) else {
+        return false;
+    };
     let key = path.to_string_lossy().to_lowercase();
     if !seen.insert(key) {
-        return;
+        return false;
     }
-    let Some((class, reason)) = classify(path, roots) else {
-        return;
-    };
+    if out.len() >= ENTRY_CAP {
+        return true;
+    }
     let (size_kb, size_capped) = if class == TriageClass::ShowOnly {
         (
             std::fs::metadata(path)
@@ -181,12 +181,16 @@ fn push_entry(
         size_kb,
         size_capped,
     });
+    false
 }
 
 /// Enumerate the anchored roots' direct children plus the swap files, classify
 /// each, size with the bounded walker, and sort biggest-first.
 pub fn scan_space_triage() -> TriageScanResult {
-    let roots = roots_from_env();
+    scan_space_triage_in(&roots_from_env())
+}
+
+fn scan_space_triage_in(roots: &TriageRoots) -> TriageScanResult {
     let mut entries: Vec<TriageEntry> = Vec::new();
     // Fixed layouts first so the delete tier is always represented.
     let win = &roots.windows;
@@ -203,18 +207,13 @@ pub fn scan_space_triage() -> TriageScanResult {
         roots.local_app_data.join("CrashDumps"),
         roots.local_app_data.join("D3DSCache"),
     ];
-    let mut omitted: u32 = 0;
     let mut seen: HashSet<String> = HashSet::new();
     for path in fixed {
         if path.as_os_str().is_empty() {
             continue;
         }
         if path.try_exists().unwrap_or(false) {
-            if entries.len() >= ENTRY_CAP {
-                omitted += 1;
-            } else {
-                push_entry(&mut entries, &mut seen, &path, &roots);
-            }
+            push_entry(&mut entries, &mut seen, &path, roots);
         }
     }
     // Swap files on the system drive root.
@@ -222,10 +221,8 @@ pub fn scan_space_triage() -> TriageScanResult {
     if let Some(drive) = drive_root {
         for name in ["hiberfil.sys", "pagefile.sys", "swapfile.sys"] {
             let p = drive.join(name);
-            if entries.len() >= ENTRY_CAP {
-                omitted += 1;
-            } else if p.try_exists().unwrap_or(false) {
-                push_entry(&mut entries, &mut seen, &p, &roots);
+            if p.try_exists().unwrap_or(false) {
+                push_entry(&mut entries, &mut seen, &p, roots);
             }
         }
     }
@@ -238,7 +235,8 @@ pub fn scan_space_triage() -> TriageScanResult {
         Some(&roots.roaming_app_data),
         Some(&roots.user_profile),
     ];
-    for anchor in anchors.into_iter().flatten() {
+    let mut truncated = false;
+    'anchors: for anchor in anchors.into_iter().flatten() {
         if anchor.as_os_str().is_empty() {
             continue;
         }
@@ -246,19 +244,18 @@ pub fn scan_space_triage() -> TriageScanResult {
             continue;
         };
         for e in read.flatten() {
-            if entries.len() >= ENTRY_CAP {
-                omitted += 1;
-                break;
-            }
             let p = e.path();
             // Only directories classify here; files under profile roots (ntuser.dat…) stay out.
-            if e.metadata().map(|m| m.is_dir()).unwrap_or(false) {
-                push_entry(&mut entries, &mut seen, &p, &roots);
+            if e.file_type().is_ok_and(|kind| kind.is_dir())
+                && push_entry(&mut entries, &mut seen, &p, roots)
+            {
+                truncated = true;
+                break 'anchors;
             }
         }
     }
     entries.sort_by_key(|e| std::cmp::Reverse(e.size_kb.unwrap_or(0)));
-    TriageScanResult { entries, omitted }
+    TriageScanResult { entries, truncated }
 }
 
 #[cfg(test)]
@@ -366,6 +363,40 @@ mod tests {
 
     /// The fixed layout list and the anchor enumeration overlap (Package
     /// Cache, Temp, CrashDumps, D3DSCache): each path is triaged once.
+    #[test]
+    fn triage_reports_truncation_only_for_an_extra_eligible_directory() {
+        let temp = crate::test_support::TempDir::new("triage-cutoff");
+        let r = TriageRoots {
+            windows: temp.join("Windows"),
+            program_files: temp.subdir("Apps"),
+            program_data: temp.join("ProgramData"),
+            local_app_data: temp.subdir("Local"),
+            roaming_app_data: temp.join("Roaming"),
+            user_profile: temp.join("User"),
+            program_files_x86: Some(temp.subdir("Apps32")),
+        };
+        std::fs::create_dir(r.local_app_data.join("Temp")).unwrap(); // also a fixed layout
+        for n in 0..ENTRY_CAP - 1 {
+            std::fs::create_dir(r.program_files.join(format!("App-{n:03}"))).unwrap();
+        }
+        std::fs::write(r.program_files.join("readme"), b"ignored loose file").unwrap();
+        let exact = scan_space_triage_in(&r);
+        assert_eq!(exact.entries.len(), ENTRY_CAP);
+        assert!(!exact.truncated);
+        for n in 0..30 {
+            std::fs::create_dir(
+                r.program_files_x86
+                    .as_ref()
+                    .unwrap()
+                    .join(format!("Tool-{n}")),
+            )
+            .unwrap();
+        }
+        let capped = scan_space_triage_in(&r);
+        assert_eq!(capped.entries, exact.entries);
+        assert!(capped.truncated);
+    }
+
     #[test]
     fn a_triage_path_is_listed_once_regardless_of_case() {
         let r = roots();

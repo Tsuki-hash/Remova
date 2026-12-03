@@ -1488,7 +1488,8 @@ async fn scan_orphan_leftovers(
 /// vector (per-machine / per-user / Store). Read-only; grouping never merges
 /// authorization identities.
 #[tauri::command]
-async fn scan_install_vectors() -> Result<Vec<vectors::ProductFamily>, String> {
+async fn scan_install_vectors(
+) -> Result<scan_contract::InventoryScan<vectors::ProductFamily>, String> {
     tauri::async_runtime::spawn_blocking(vectors::scan_install_vectors)
         .await
         .map_err(|e| e.to_string())
@@ -1568,11 +1569,12 @@ async fn find_project_consumers(
 /// Broken MSI install records: the directory is gone but the Uninstall entry
 /// remains, so Programs & Features can no longer remove the product (§9.7).
 #[tauri::command]
-async fn scan_broken_installs() -> Result<Vec<apps::BrokenInstall>, String> {
+async fn scan_broken_installs() -> Result<scan_contract::InventoryScan<apps::BrokenInstall>, String>
+{
     tauri::async_runtime::spawn_blocking(|| {
         let rows = apps::scan_broken_installs();
         #[cfg(windows)]
-        icon::remember_additional_icon_apps(rows.iter().map(|row| row.app.clone()));
+        icon::remember_additional_icon_apps(rows.items.iter().map(|row| row.app.clone()));
         rows
     })
     .await
@@ -1912,20 +1914,7 @@ async fn rank_idle_apps(scan_id: Option<u32>) -> Result<idle::IdleScanResult, St
     tauri::async_runtime::spawn_blocking(move || {
         scan_task::run_scoped(id, "idle", || {
             scan_task::checkpoint("registry", 0);
-            let mut installed = apps::scan_installed_inventory();
-            // HKCU entries are user-writable; an elevated idle pass must not use
-            // their InstallLocation as a filesystem probe target.
-            if crate::sysops::is_elevated_for_gate() {
-                installed.retain(|a| !a.source.to_ascii_uppercase().starts_with("HKCU"));
-            }
-            if scan_task::cancelled() {
-                return idle::IdleScanResult {
-                    items: Vec::new(),
-                    omitted: 0,
-                };
-            }
-            apps::filter_visible_apps(&mut installed, &ignore::load());
-            let result = idle::rank_idle_apps(&installed);
+            let result = idle::rank_installed_idle_apps(crate::sysops::is_elevated_for_gate());
             #[cfg(windows)]
             icon::remember_additional_icon_apps(result.items.iter().map(|row| row.app.clone()));
             result

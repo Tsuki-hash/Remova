@@ -7,10 +7,11 @@ import { t, formatSize } from "../i18n";
 import { cssStyles as css } from "../styles";
 import { formatError } from "../lib/format";
 import { backendText } from "../lib/backendText";
-import type { IdleApp } from "../types";
+import type { IdleScanResult } from "../types";
 import { useAssociationScan, scanCancelled } from "../hooks/useAssociationScan";
 import { useRequestSeq } from "../hooks/useRequestSeq";
 import { ScanProgressBar } from "./ScanProgressBar";
+import { ScanCompletenessNotice } from "./ScanCompletenessNotice";
 import { normalizeIdleScan } from "../lib/scopedScan";
 
 /** Idle software radar — read-only ranking; jump back to the software list to uninstall. */
@@ -24,8 +25,8 @@ export function IdleRadarPanel({
   onError: (msg: string) => void;
 }) {
   const L = t();
-  const [rows, setRows] = useState<IdleApp[] | null>(null);
-  const [omitted, setOmitted] = useState(0);
+  const [result, setResult] = useState<IdleScanResult | null>(null);
+  const rows = result?.items;
   const [busy, setBusy] = useState(false);
   const { runReadOnly, cancel, progress } = useAssociationScan();
   const { next: nextRound, isCurrent: isCurrentRound, invalidate: invalidateRound } = useRequestSeq();
@@ -33,19 +34,22 @@ export function IdleRadarPanel({
   const load = async () => {
     const round = nextRound();
     setBusy(true);
-    setRows(null);
-    setOmitted(0);
+    setResult(null);
     try {
-      const { items, omitted } = normalizeIdleScan(
+      const next = normalizeIdleScan(
         await runReadOnly(
           (id: number) => api.rankIdleApps(id),
           (r) => normalizeIdleScan(r).items.length,
         ),
       );
-      setRows(items);
-      setOmitted(omitted);
+      if (isCurrentRound(round)) setResult(next);
     } catch (e) {
-      if (isCurrentRound(round) && !scanCancelled(e)) onError(formatError(e));
+      if (!isCurrentRound(round)) return;
+      const cancelled = scanCancelled(e);
+      setResult({ items: [], omitted: 0, completeness: {
+        status: cancelled ? "cancelled" : "failed", roots_scanned: 0, failed_roots: [],
+      } });
+      if (!cancelled) onError(formatError(e));
     } finally {
       if (isCurrentRound(round)) setBusy(false);
     }
@@ -74,9 +78,10 @@ export function IdleRadarPanel({
         </div>
       </div>
       <ScanProgressBar progress={progress} onCancel={cancel} stages={["preparing", "registry", "files"]} />
-      {omitted > 0 && (
+      {result && <ScanCompletenessNotice completeness={result.completeness} />}
+      {result && result.omitted > 0 && (
         <div style={{ ...css.muted, marginTop: 6, fontSize: 12 }} role="status">
-          {L.scanOmitted(omitted)}
+          {L.scanOmitted(result.omitted)}
         </div>
       )}
       <VirtualList
@@ -85,7 +90,7 @@ export function IdleRadarPanel({
         estimateSize={72}
         listRole
         ariaLabel={L.idleTitle}
-        empty={rows === null ? undefined : <div style={css.muted}>{L.idleEmpty}</div>}
+        empty={result?.completeness.status === "complete" ? <div style={css.muted}>{L.idleEmpty}</div> : undefined}
         keyOf={(r) => r.app.registry_key || r.app.name}
         renderItem={(r) => (
           <div

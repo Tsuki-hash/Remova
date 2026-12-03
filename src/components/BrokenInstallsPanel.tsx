@@ -9,7 +9,9 @@ import { backendErrorText } from "../lib/backendText";
 import { needsAdminRights, offerElevatedRestart } from "../lib/elevate";
 import { toast } from "../lib/toast";
 import { requestConfirmEx } from "../lib/confirm";
-import type { BrokenInstall } from "../types";
+import type { BrokenInstall, InventoryScan } from "../types";
+import { normalizeScan } from "../lib/scopedScan";
+import { ScanCompletenessNotice } from "./ScanCompletenessNotice";
 
 /**
  * M1 (SOP §9.7): an MSI product whose install directory was deleted by hand
@@ -24,7 +26,8 @@ export function BrokenInstallsPanel({
   onError: (msg: string) => void;
 }) {
   const L = t();
-  const [rows, setRows] = useState<BrokenInstall[] | null>(null);
+  const [result, setResult] = useState<InventoryScan<BrokenInstall> | null>(null);
+  const rows = result?.items;
   // A failed load must end the loading state and stay visible. Reporting only
   // through the parent left the panel on "loading" forever.
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -35,11 +38,11 @@ export function BrokenInstallsPanel({
     setBusy(true);
     setLoadError(null);
     try {
-      setRows(await api.brokenInstalls());
+      setResult(normalizeScan(await api.brokenInstalls()));
     } catch (e) {
       const msg = formatError(e);
       setLoadError(msg);
-      setRows([]);
+      setResult(null);
       onError(msg);
     } finally {
       setBusy(false);
@@ -63,9 +66,9 @@ export function BrokenInstallsPanel({
         toast.error(L.brokenInstallsFailed(backendErrorText(result.message)));
         // The record may still be gone even when the uninstaller exits non-zero
         // (1605/1603); a rescan tells the truth.
-        const next = await api.brokenInstalls();
-        setRows(next);
-        if (next.some((r) => r.guid === row.guid)) {
+        const next = normalizeScan(await api.brokenInstalls());
+        setResult(next);
+        if (next.items.some((r) => r.guid === row.guid)) {
           toast.info(L.brokenInstallsStillBroken);
         }
       }
@@ -129,6 +132,7 @@ export function BrokenInstallsPanel({
           <BackButton onClick={onClose} />
         </div>
       </div>
+      {result && <ScanCompletenessNotice completeness={result.completeness} />}
       {loadError ? (
         <div role="alert" style={{ ...css.muted, padding: "10px 0", color: "var(--danger)" }}>
           {loadError}{" "}
@@ -136,10 +140,10 @@ export function BrokenInstallsPanel({
             {L.manageReload}
           </button>
         </div>
-      ) : rows === null ? (
+      ) : !rows ? (
         <div role="status" style={{ ...css.muted, padding: "10px 0" }}>{L.loadingGeneric}</div>
       ) : rows.length === 0 ? (
-        <div style={{ ...css.muted, padding: "10px 0" }}>{L.brokenInstallsEmpty}</div>
+        result.completeness.status === "complete" && <div style={{ ...css.muted, padding: "10px 0" }}>{L.brokenInstallsEmpty}</div>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 10 }}>
           {rows.map((row) => (

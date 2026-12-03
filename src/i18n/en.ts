@@ -801,6 +801,7 @@ export const dict: EnDict = {
     scanIncompleteNotice: "scan incomplete — results may be missing",
     scanFailedRoots: (roots: string) => `could not read: ${roots}`,
     scanOmitted: (n: number) => `${n} more item(s) not shown (per-scan limit)`,
+    triageTruncated: "The scan reached its limit. Some folders are not shown.",
     orphanOmitted: (n: number) => `${n} more candidate folder(s) not shown (per-scan limit)`,
     // the size-estimation phase is the longest one for a large cache and
     // reports no per-item progress, so show a placeholder rather than a frozen list.

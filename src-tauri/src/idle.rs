@@ -141,18 +141,39 @@ pub struct IdleScanResult {
     pub items: Vec<IdleApp>,
     #[serde(default)]
     pub omitted: u32,
+    pub completeness: crate::scan_contract::ScanCompleteness,
+}
+
+pub(crate) fn rank_installed_idle_apps(elevated: bool) -> IdleScanResult {
+    let (mut installed, completeness) = crate::apps::scan_installed_inventory_with_completeness();
+    // An elevated pass must not probe paths from user-writable registrations.
+    if elevated {
+        installed.retain(|app| !app.source.to_ascii_uppercase().starts_with("HKCU"));
+    }
+    crate::apps::filter_visible_apps(&mut installed, &crate::ignore::load());
+    rank_idle_apps(&installed, completeness)
 }
 
 /// Rank idle candidates. Soft evidence only — caller must confirm before uninstall.
-pub fn rank_idle_apps(installed: &[InstalledApp]) -> IdleScanResult {
+fn rank_idle_apps(
+    installed: &[InstalledApp],
+    mut completeness: crate::scan_contract::ScanCompleteness,
+) -> IdleScanResult {
+    use crate::scan_contract::ScanStatus;
     let mut out: Vec<IdleApp> = Vec::new();
     let mut size_budget = IDLE_SIZE_TOTAL;
+    if crate::scan_task::cancelled() {
+        completeness.status = ScanStatus::Cancelled;
+        return IdleScanResult {
+            items: out,
+            omitted: 0,
+            completeness,
+        };
+    }
     for app in installed {
         if !crate::scan_task::checkpoint("files", out.len()) {
-            return IdleScanResult {
-                items: out,
-                omitted: 0,
-            };
+            completeness.status = ScanStatus::Cancelled;
+            break;
         }
         if app.name.trim().is_empty() {
             continue;
@@ -188,10 +209,8 @@ pub fn rank_idle_apps(installed: &[InstalledApp]) -> IdleScanResult {
         }
         let (size_kb, capped) = size_kb_of(app, &mut size_budget);
         if crate::scan_task::cancelled() {
-            return IdleScanResult {
-                items: out,
-                omitted: 0,
-            };
+            completeness.status = ScanStatus::Cancelled;
+            break;
         }
         if capped {
             evidence.push(IdleEvidence {
@@ -217,6 +236,7 @@ pub fn rank_idle_apps(installed: &[InstalledApp]) -> IdleScanResult {
     IdleScanResult {
         items: out,
         omitted,
+        completeness,
     }
 }
 
@@ -270,14 +290,14 @@ mod tests {
     fn rank_skips_small_and_recent() {
         let small = app("Small", "20200101", "", 10);
         let recent = app("Recent", "29991231", "", 5_000_000);
-        let ranked = rank_idle_apps(&[small, recent]).items;
+        let ranked = rank_idle_apps(&[small, recent], Default::default()).items;
         assert!(ranked.is_empty());
     }
 
     #[test]
     fn rank_includes_old_and_large() {
         let old = app("Old", "20190101", "", 2_000_000);
-        let ranked = rank_idle_apps(&[old]).items;
+        let ranked = rank_idle_apps(&[old], Default::default()).items;
         assert_eq!(ranked.len(), 1);
         assert!(ranked[0].idle_days >= IDLE_MIN_DAYS);
         assert!(ranked[0].score > 0);
@@ -303,7 +323,7 @@ mod tests {
             .set_times(std::fs::FileTimes::new().set_modified(old))
             .unwrap();
         let candidate = app("PartialSize", "20100101", &dir.to_string_lossy(), 0);
-        let ranked = rank_idle_apps(&[candidate]).items;
+        let ranked = rank_idle_apps(&[candidate], Default::default()).items;
         assert_eq!(ranked.len(), 1);
         assert!(ranked[0]
             .evidence
@@ -357,7 +377,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("recent.bin"), b"x").unwrap();
         let old = app("Active", "20150101", &dir.to_string_lossy(), 2_000_000);
-        let ranked = rank_idle_apps(&[old]).items;
+        let ranked = rank_idle_apps(&[old], Default::default()).items;
         assert!(
             ranked.is_empty(),
             "recent dir mtime must cancel install-age idle (got {:?})",

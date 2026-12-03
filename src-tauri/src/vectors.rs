@@ -79,13 +79,39 @@ pub fn group_families(apps: &[InstalledApp]) -> Vec<ProductFamily> {
     families
 }
 
-pub fn scan_install_vectors() -> Vec<ProductFamily> {
-    group_families(&crate::apps::scan_installed_inventory())
+pub fn scan_install_vectors() -> crate::scan_contract::InventoryScan<ProductFamily> {
+    let (apps, completeness) = crate::apps::scan_installed_inventory_with_completeness();
+    crate::scan_contract::InventoryScan {
+        items: group_families(&apps),
+        completeness,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn derived_install_scans_preserve_registry_coverage() {
+        use crate::scan_contract::ScanCompleteness;
+        for expected in [
+            ScanCompleteness::complete(),
+            ScanCompleteness::partial(3, vec!["HKCU".into()]),
+            ScanCompleteness::failed("HKLM64".into()),
+        ] {
+            let state = expected.clone();
+            let _inventory = crate::apps::inventory_test_support::use_source(move || {
+                (Vec::new(), state.clone())
+            });
+            let broken = crate::apps::scan_broken_installs();
+            let vectors = scan_install_vectors();
+            let idle = crate::idle::rank_installed_idle_apps(false);
+            assert!(broken.items.is_empty() && vectors.items.is_empty() && idle.items.is_empty());
+            assert_eq!(broken.completeness, expected);
+            assert_eq!(vectors.completeness, expected);
+            assert_eq!(idle.completeness, expected);
+        }
+    }
 
     fn app(name: &str, source: &str, key: &str, version: &str, loc: &str) -> InstalledApp {
         InstalledApp {

@@ -691,9 +691,9 @@ export function DiskOverviewPanel({
                   );
                 })}
               </div>
-              {triage && triage.omitted > 0 && (
+              {triage?.truncated && (
                 <div style={{ ...css.muted, fontSize: 12, marginTop: 4 }}>
-                  {L.scanOmitted(triage.omitted)}
+                  {L.triageTruncated}
                 </div>
               )}
               {!focused && <details style={{ marginTop: 6 }}>
