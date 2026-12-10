@@ -305,6 +305,63 @@ it("rejoins a pending DISM analysis across four panel openings and can retry", a
   expect(api.analyzeComponentStore).toHaveBeenCalledTimes(2);
 });
 
+/**
+ * A second analysis that fails must not leave the previous verdict and sizes
+ * on screen as if they were the current answer, and the native reason has to
+ * survive instead of collapsing into a generic invoke failure.
+ */
+it.each([
+  ["zh", "dism:timeout", "diskOverviewDismTimeout"],
+  ["en", "dism:output_limit", "diskOverviewDismOutputLimit"],
+] as const)("drops the stale verdict and keeps the native reason after a failed re-analysis (%s)", async (lang, token, key) => {
+  setLang(lang);
+  mockLoads();
+  vi.mocked(api.analyzeComponentStore)
+    .mockResolvedValueOnce({ cleanup_recommended: true, explorer_size_bytes: 12_900_000_000, actual_size_bytes: 8_450_000_000 })
+    .mockRejectedValueOnce(token);
+  render(<DiskOverviewPanel onClose={vi.fn()} />);
+  const L = t();
+  fireEvent.click(await screen.findByRole("tab", { name: L.diskOverviewTabComponents }));
+  fireEvent.click(screen.getByRole("button", { name: L.diskOverviewAnalyze }));
+  await waitFor(() => expect(screen.getByRole("status").textContent).toContain(L.diskOverviewRecommendedYes));
+
+  fireEvent.click(screen.getByRole("button", { name: L.diskOverviewAnalyze }));
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain(L[key]);
+  // The previous answer is gone, not merely annotated.
+  expect(screen.queryByText(L.diskOverviewRecommendedYes)).toBeNull();
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(toast.error).toHaveBeenCalledWith(L[key]);
+
+  // A later success replaces the failure state.
+  vi.mocked(api.analyzeComponentStore).mockResolvedValueOnce({
+    cleanup_recommended: false, explorer_size_bytes: null, actual_size_bytes: null,
+  });
+  fireEvent.click(screen.getByRole("button", { name: L.diskOverviewAnalyze }));
+  await waitFor(() => expect(screen.getByRole("status").textContent).toContain(L.diskOverviewRecommendedNo));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("clears the previous verdict as soon as a new analysis starts", async () => {
+  mockLoads();
+  let finish!: (value: { cleanup_recommended: boolean; explorer_size_bytes: null; actual_size_bytes: null }) => void;
+  vi.mocked(api.analyzeComponentStore)
+    .mockResolvedValueOnce({ cleanup_recommended: true, explorer_size_bytes: null, actual_size_bytes: null })
+    .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  render(<DiskOverviewPanel onClose={vi.fn()} />);
+  const L = t();
+  fireEvent.click(await screen.findByRole("tab", { name: L.diskOverviewTabComponents }));
+  fireEvent.click(screen.getByRole("button", { name: L.diskOverviewAnalyze }));
+  await waitFor(() => expect(screen.getByRole("status").textContent).toContain(L.diskOverviewRecommendedYes));
+
+  fireEvent.click(screen.getByRole("button", { name: L.diskOverviewAnalyze }));
+  await waitFor(() => expect(api.analyzeComponentStore).toHaveBeenCalledTimes(2));
+  // In flight: the old verdict must already be gone.
+  expect(screen.queryByText(L.diskOverviewRecommendedYes)).toBeNull();
+  await act(async () => finish({ cleanup_recommended: false, explorer_size_bytes: null, actual_size_bytes: null }));
+  expect(screen.getByRole("status").textContent).toContain(L.diskOverviewRecommendedNo);
+});
+
 it("renders the triage rows with class labels and sizes", async () => {
   mockLoads();
   render(<DiskOverviewPanel onClose={vi.fn()} />);

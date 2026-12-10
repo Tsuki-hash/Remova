@@ -213,6 +213,8 @@ export function DiskOverviewPanel({
   const [dismChecking, setDismChecking] = useState(false);
   const [dismBusy, setDismBusy] = useState(() => Boolean(scanComponentStore.pending()));
   const [dism, setDism] = useState<ComponentStoreAnalysis | null>(null);
+  /** Reason the latest analysis failed; keeps the result area honest. */
+  const [dismError, setDismError] = useState<string | null>(null);
   const { next: nextDism, isCurrent: isCurrentDism, invalidate: invalidateDism } = useRequestSeq();
 
   const cacheScan = { ...regenScan, label: L.diskOverviewStepCaches };
@@ -240,6 +242,12 @@ export function DiskOverviewPanel({
         setDismBusy(true);
         request = scanComponentStore();
       }
+      // A new analysis supersedes the previous answer: while it runs and if it
+      // fails, the old sizes and verdict must not read as the current result.
+      if (isCurrentDism(id)) {
+        setDism(null);
+        setDismError(null);
+      }
       const result = await request;
       if (isCurrentDism(id)) setDism(result);
     } catch (e) {
@@ -248,9 +256,16 @@ export function DiskOverviewPanel({
       if (needsAdminRights(e)) {
         await offerElevatedRestart(strings.diskOverviewElevateHint);
       } else {
-        const msg = formatError(e);
-        toast.error(msg === "dism:timeout" ? strings.diskOverviewDismTimeout
-          : msg === "dism:output_limit" ? strings.diskOverviewDismOutputLimit : msg);
+        // Native tokens are matched before the generic formatter, which would
+        // otherwise turn them into a generic invoke failure.
+        const raw = typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
+        const msg = raw === "dism:timeout" ? strings.diskOverviewDismTimeout
+          : raw === "dism:output_limit" ? strings.diskOverviewDismOutputLimit
+          : formatError(e);
+        // The failure stays in the result area; a toast alone disappears and
+        // leaves the page looking like it still holds a valid analysis.
+        setDismError(strings.diskOverviewDismFailed(msg));
+        toast.error(msg);
       }
     } finally {
       if (isCurrentDism(id)) {
@@ -745,6 +760,11 @@ export function DiskOverviewPanel({
                 dism.cleanup_recommended === null ? L.diskOverviewRecommendedUnknown
                   : dism.cleanup_recommended ? L.diskOverviewRecommendedYes : L.diskOverviewRecommendedNo,
               )}
+            </div>
+          )}
+          {dismError && (
+            <div role="alert" style={{ ...css.muted, marginBottom: 6, color: "var(--danger)" }}>
+              {dismError}
             </div>
           )}
           <p className="remova-tool-note">{L.diskOverviewWindowsCleanupGuide}</p>
