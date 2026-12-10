@@ -36,6 +36,14 @@ try {
     }
     Invoke-BuildTool npm @('exec', '--offline', '--', 'tauri', 'build', '--', '--locked')
     Assert-CandidateCheckout
+    # A shared checkout can be switched to another clean commit while the build
+    # runs; the six input digests above would not notice a commit that only
+    # changed ordinary sources. Re-read HEAD before anything is recorded, so the
+    # evidence can never describe the build of a different commit.
+    $headAfter = Invoke-BuildTool git @('rev-parse', 'HEAD')
+    if ($headAfter -ine $commit) {
+        throw "The checkout moved to $headAfter while building $commit. Build from an isolated worktree and record that commit."
+    }
     foreach ($file in $inputs.Keys) {
         if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ine $inputs[$file]) {
             throw "The build changed $file. Updated inputs must be committed before packaging."
@@ -52,6 +60,11 @@ try {
     foreach ($name in "remova.exe", "bundle/nsis/Remova_${version}_x64-setup.exe", "bundle/msi/Remova_${version}_x64_zh-CN.msi") {
         $file = Join-Path 'src-tauri/target/release' $name
         $outputs[$name] = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+    # One more read right before the record is written: the tool probes above
+    # are the last chance for a concurrent switch to slip in.
+    if ((Invoke-BuildTool git @('rev-parse', 'HEAD')) -ine $commit) {
+        throw "The checkout moved away from $commit before the build record was written."
     }
     [ordered]@{ schema_version = 2; commit = $commit; tools = $tools; inputs_sha256 = $inputs; outputs_sha256 = $outputs } |
         ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $evidence -Encoding utf8
