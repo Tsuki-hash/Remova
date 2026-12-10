@@ -109,6 +109,176 @@ fn uninstall_exe_is_absolute(exe: &str) -> bool {
     absolute && !exe.starts_with(r"\\") && !exe.starts_with("//")
 }
 
+/// Why an elevated launch of a third-party uninstaller image was refused.
+#[derive(Debug, PartialEq, Eq)]
+enum ElevatedImageTrust {
+    Trusted,
+    /// The image is not a local-volume file with a reparse-free prefix chain.
+    UntrustedLocation,
+    /// A standard account can write the image or the directory holding it, so
+    /// it can be swapped between the scan and this launch.
+    WritableByStandardAccount,
+    /// The security descriptor could not be read; fail closed.
+    Unverifiable,
+}
+
+impl ElevatedImageTrust {
+    fn message(&self) -> &'static str {
+        match self {
+            Self::Trusted => "",
+            Self::UntrustedLocation => {
+                "elevated uninstall image is not on a local volume without reparse points; refused"
+            }
+            Self::WritableByStandardAccount => {
+                "elevated uninstall image is writable by a standard account; refused"
+            }
+            Self::Unverifiable => {
+                "elevated uninstall image permissions could not be verified; refused"
+            }
+        }
+    }
+}
+
+/// Access bits that let a standard account replace the image or its directory:
+/// FILE_WRITE_DATA (FILE_ADD_FILE on a directory), FILE_APPEND_DATA
+/// (FILE_ADD_SUBDIRECTORY), FILE_WRITE_EA, FILE_WRITE_ATTRIBUTES, DELETE,
+/// WRITE_DAC, WRITE_OWNER and FILE_DELETE_CHILD. The generic rights are
+/// included because an ACE may store them unmapped: GENERIC_WRITE and
+/// GENERIC_ALL both grant the write bits above.
+const STANDARD_ACCOUNT_WRITE_MASK: u32 = 0x0000_0002
+    | 0x0000_0004
+    | 0x0000_0010
+    | 0x0000_0100
+    | 0x0001_0000
+    | 0x0004_0000
+    | 0x0008_0000
+    | 0x0040_0000
+    | 0x4000_0000
+    | 0x1000_0000;
+
+/// SIDs whose write access to an elevated launch target is expected: SYSTEM,
+/// the local Administrators group, and the service identities that own Windows
+/// components. Everything else counts as standard-account writable.
+#[cfg(windows)]
+fn sid_is_privileged(sid: &str) -> bool {
+    matches!(
+        sid,
+        "S-1-5-18"
+            | "S-1-5-32-544"
+            | "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
+    )
+}
+
+/// True when any allow ACE that applies to this object grants a non-privileged
+/// SID one of the write bits in `mask`.
+#[cfg(windows)]
+fn object_grants_standard_write(path: &std::path::Path, mask: u32) -> Result<bool, String> {
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{LocalFree, HLOCAL};
+    use windows::Win32::Security::Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT};
+    use windows::Win32::Security::{
+        GetAce, ACL, DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
+    };
+    let wide = crate::fsutil::wide_path_for_security(path);
+    unsafe {
+        let mut dacl: *mut ACL = std::ptr::null_mut();
+        let mut descriptor = PSECURITY_DESCRIPTOR::default();
+        GetNamedSecurityInfoW(
+            PCWSTR(wide.as_ptr()),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            None,
+            None,
+            Some(&mut dacl),
+            None,
+            &mut descriptor,
+        )
+        .ok()
+        .map_err(|_| "security descriptor unavailable".to_string())?;
+        let mut writable = false;
+        if dacl.is_null() {
+            // A NULL DACL grants everyone full control. Not a clean slate.
+            let _ = LocalFree(HLOCAL(descriptor.0.cast()));
+            return Ok(true);
+        }
+        for index in 0..(*dacl).AceCount {
+            let mut ace: *mut core::ffi::c_void = std::ptr::null_mut();
+            if GetAce(dacl, index.into(), &mut ace).is_err() {
+                let _ = LocalFree(HLOCAL(descriptor.0.cast()));
+                return Err("access control entry unreadable".into());
+            }
+            let header = &*(ace as *const windows::Win32::Security::ACE_HEADER);
+            // An inherit-only entry does not apply to this object. An allow
+            // entry that does apply is judged; deny entries are irrelevant to
+            // "who may write" and unknown shapes are not guessed.
+            if header.AceFlags & 0x08 != 0 || header.AceType != 0 {
+                continue;
+            }
+            let allow = &*(ace as *const windows::Win32::Security::ACCESS_ALLOWED_ACE);
+            let sid = PSID(std::ptr::addr_of!(allow.SidStart).cast_mut().cast());
+            let privileged =
+                crate::sysops::sid_to_string(sid).is_some_and(|text| sid_is_privileged(&text));
+            if !privileged && allow.Mask & mask != 0 {
+                writable = true;
+                break;
+            }
+        }
+        let _ = LocalFree(HLOCAL(descriptor.0.cast()));
+        Ok(writable)
+    }
+}
+
+/// Injectable core of the elevated-launch trust decision, so the allow, refuse
+/// and unverifiable outcomes are testable without touching a real ACL.
+fn elevated_image_trust_with(
+    exe: &str,
+    local_volume: impl FnOnce(&str) -> bool,
+    standard_writable: impl Fn(&std::path::Path, u32) -> Result<bool, String>,
+) -> ElevatedImageTrust {
+    if !local_volume(exe) {
+        return ElevatedImageTrust::UntrustedLocation;
+    }
+    let path = std::path::Path::new(exe);
+    // The image itself, plus every directory that could replace it. The drive
+    // root is the last real ancestor; `ancestors()` ends with an empty path,
+    // which is not an object and must not be queried.
+    for target in std::iter::once(path)
+        .chain(path.ancestors().skip(1))
+        .filter(|target| !target.as_os_str().is_empty())
+    {
+        match standard_writable(target, STANDARD_ACCOUNT_WRITE_MASK) {
+            Ok(true) => return ElevatedImageTrust::WritableByStandardAccount,
+            Ok(false) => {}
+            Err(_) => return ElevatedImageTrust::Unverifiable,
+        }
+    }
+    ElevatedImageTrust::Trusted
+}
+
+/// An elevated Remova runs a machine-registered uninstall string as
+/// administrator. The registry record proves where the vendor said the
+/// uninstaller lives; it says nothing about whether a standard account can
+/// still rewrite that file or its directory. Verify the object itself before
+/// handing it an elevated token.
+#[cfg(windows)]
+fn elevated_image_trust(exe: &str) -> ElevatedImageTrust {
+    elevated_image_trust_with(
+        exe,
+        crate::fsutil::is_local_drive_path,
+        object_grants_standard_write,
+    )
+}
+
+/// Windows' own uninstall paths (MSI, Store, and the System32 tools bare names
+/// are pinned to) are launched through System32 and are not third-party images.
+fn is_system_uninstall_image(exe: &str) -> bool {
+    let system32 = crate::regops::system32_dir();
+    !system32.is_empty()
+        && exe.len() > system32.len()
+        && exe[..system32.len()].eq_ignore_ascii_case(&system32)
+        && exe.as_bytes()[system32.len()] == b'\\'
+}
+
 /// `CommandLineToArgvW`-compatible splitting: honours doubled quotes (`""` → one
 /// literal quote) and backslash-before-quote escapes (`\"`), which a naive quote toggle dropped.
 fn split_win_args(s: &str) -> Vec<String> {
@@ -462,6 +632,41 @@ fn run_official_uninstall_unchecked(
             uninstall_review: None,
         };
     }
+    // An elevated token must not be handed to a third-party image a standard
+    // account can still rewrite. The registry record proves where the vendor
+    // said the uninstaller lives; it says nothing about who can write that
+    // file or its directory. Windows' own uninstall paths run from System32
+    // and keep working, and a non-elevated launch is unaffected.
+    //
+    // The same command is resolved again below; when it cannot be resolved
+    // into a launchable image at all, this gate has nothing to judge and the
+    // existing refusal below reports it.
+    #[cfg(windows)]
+    if elevated {
+        if let Some(argv) = build_uninstall_command(
+            &scanned.app.uninstall_string,
+            &scanned.app.quiet_uninstall_string,
+            true,
+        )
+        .as_ref()
+        .and_then(|argv| argv.first())
+        .map(|exe| resolve_uninstall_exe(exe))
+        .filter(|exe| uninstall_exe_is_absolute(exe) && !is_system_uninstall_image(exe))
+        {
+            let trust = elevated_image_trust(&argv);
+            if trust != ElevatedImageTrust::Trusted {
+                return OfficialUninstallResult {
+                    ok: false,
+                    message: trust.message().to_string(),
+                    had_command: true,
+                    reboot_initiated: false,
+                    reboot_gate_persisted: true,
+                    review_record_failed: false,
+                    uninstall_review: None,
+                };
+            }
+        }
+    }
     if let Err(message) = crate::ignore::load_checked()
         .and_then(|list| crate::ignore::require_visible_app(&list, &scanned.app))
     {
@@ -604,6 +809,114 @@ fn run_official_uninstall_unchecked(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The elevated-launch gate has to allow a protected image, refuse one a
+    /// standard account can rewrite, and fail closed when the permissions
+    /// cannot be read at all. It must also refuse a location that is not a
+    /// local volume, before any file is touched.
+    #[test]
+    fn elevated_image_trust_allows_protected_and_refuses_writable_paths() {
+        use std::cell::RefCell;
+        let image = r"C:\Program Files\Vendor\unins000.exe";
+        let always = |_: &std::path::Path, _: u32| Ok(false);
+        assert_eq!(
+            elevated_image_trust_with(image, |_| true, always),
+            ElevatedImageTrust::Trusted
+        );
+        assert_eq!(
+            elevated_image_trust_with(image, |_| false, always),
+            ElevatedImageTrust::UntrustedLocation
+        );
+
+        // A writable parent directory is enough to swap the image.
+        let parent = std::path::Path::new(image).parent().unwrap();
+        assert_eq!(
+            elevated_image_trust_with(image, |_| true, |path, _| Ok(path == parent)),
+            ElevatedImageTrust::WritableByStandardAccount
+        );
+        // The image itself is checked before any ancestor.
+        assert_eq!(
+            elevated_image_trust_with(
+                image,
+                |_| true,
+                |path, _| { Ok(path == std::path::Path::new(image)) }
+            ),
+            ElevatedImageTrust::WritableByStandardAccount
+        );
+        // An unreadable descriptor must not become an allow.
+        assert_eq!(
+            elevated_image_trust_with(image, |_| true, |_, _| Err("denied".into())),
+            ElevatedImageTrust::Unverifiable
+        );
+
+        // The whole chain up to the drive root is inspected, and every target
+        // is asked with the write mask. The empty trailing ancestor is not an
+        // object and must never reach the permission query.
+        let seen = RefCell::new(Vec::new());
+        let trust = elevated_image_trust_with(
+            image,
+            |_| true,
+            |path, mask| {
+                seen.borrow_mut()
+                    .push((path.to_string_lossy().into_owned(), mask));
+                Ok(false)
+            },
+        );
+        assert_eq!(trust, ElevatedImageTrust::Trusted);
+        let seen = seen.into_inner();
+        assert_eq!(seen.first().unwrap().0, image);
+        assert!(seen
+            .iter()
+            .all(|(_, mask)| *mask == STANDARD_ACCOUNT_WRITE_MASK));
+        assert!(seen
+            .iter()
+            .any(|(path, _)| path.eq_ignore_ascii_case(r"C:\Program Files")));
+        assert!(seen
+            .iter()
+            .any(|(path, _)| path.eq_ignore_ascii_case(r"C:\")));
+        assert!(
+            seen.iter().all(|(path, _)| !path.is_empty()),
+            "an empty path would make the real permission query fail closed on every image: {seen:?}"
+        );
+    }
+
+    /// The generic rights matter: an ACE may store GENERIC_WRITE or
+    /// GENERIC_ALL unmapped, and both grant the write bits that let a standard
+    /// account swap the image.
+    #[test]
+    fn generic_write_and_all_count_as_standard_account_write() {
+        const GENERIC_WRITE: u32 = 0x4000_0000;
+        const GENERIC_ALL: u32 = 0x1000_0000;
+        for right in [GENERIC_WRITE, GENERIC_ALL] {
+            assert_ne!(
+                right & STANDARD_ACCOUNT_WRITE_MASK,
+                0,
+                "{right:#x} must be covered by the write mask"
+            );
+        }
+    }
+
+    /// Windows' own uninstall tools stay launchable: MSI and Store commands
+    /// resolve to System32 and must not be treated as third-party images.
+    #[cfg(windows)]
+    #[test]
+    fn system32_images_are_not_third_party_uninstallers() {
+        assert!(is_system_uninstall_image(&crate::regops::sys_tool(
+            "msiexec.exe"
+        )));
+        assert!(is_system_uninstall_image(&crate::regops::sys_tool(
+            r"WindowsPowerShell\v1.0\powershell.exe"
+        )));
+        assert!(!is_system_uninstall_image(
+            r"C:\Program Files\Vendor\unins000.exe"
+        ));
+        // A sibling directory that merely shares the System32 prefix text.
+        let system32 = crate::regops::system32_dir();
+        assert!(!is_system_uninstall_image(&format!(
+            r"{system32}x\evil.exe"
+        )));
+        assert!(!is_system_uninstall_image("msiexec.exe"));
+    }
 
     #[test]
     fn exit_codes_classify_per_the_msi_table() {
