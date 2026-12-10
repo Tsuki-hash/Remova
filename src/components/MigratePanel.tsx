@@ -88,18 +88,31 @@ function migrationErrorText(L: ReturnType<typeof t>, raw: string): string {
  * offered whenever the cutover is in place. Only-move: the source tree
  * survives as `<source>.bak` until Finish verifies it away.
  */
-export function MigratePanel({ onClose, initialSource = "", initialTarget = "" }: {
+export function MigratePanel({ onClose, initialSource = "", initialTarget = "", explicit = false }: {
   onClose: () => void;
   initialSource?: string;
   initialTarget?: string;
+  /** The user picked this exact pending task, so another running migration must not take the panel over. */
+  explicit?: boolean;
 }) {
   const L = t();
   const operation = useSyncExternalStore(subscribeMigration, getActiveMigration);
   const handoff = initialSource !== "" || initialTarget !== "";
   const [sourceInput, setSource] = useState(() => handoff ? initialSource : operation?.source ?? "");
   const [targetInput, setTarget] = useState(() => handoff ? initialTarget : operation?.target ?? "");
-  const source = operation?.source ?? sourceInput;
-  const target = operation?.target ?? targetInput;
+  // An explicitly picked pair keeps its own context: the running task must not
+  // take over the paths, and its cancel control must not sit under a row the
+  // user opened for something else. Reopening the tool without an explicit
+  // pick still follows the running migration.
+  const [followActive, setFollowActive] = useState(false);
+  useEffect(() => { setFollowActive(false); }, [initialSource, initialTarget]);
+  // Compared against the pair on screen, not the props: once the user starts
+  // their own migration the running operation is that pair and must be followed.
+  const handedOver = explicit && !followActive &&
+    (operation === null || operation.source !== sourceInput || operation.target !== targetInput);
+  const waiting = handedOver && operation !== null;
+  const source = handedOver ? sourceInput : operation?.source ?? sourceInput;
+  const target = handedOver ? targetInput : operation?.target ?? targetInput;
   const [plan, setPlan] = useState<MigrationPlan | null>(null);
   const [state, setState] = useState<MigrationState | null>(null);
   const [statusFailed, setStatusFailed] = useState(false);
@@ -108,8 +121,18 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "" }
   const cancellingFocus = useRef<HTMLButtonElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const retryStatus = useRef<HTMLButtonElement>(null);
+  const statusChecking = useRef<HTMLDivElement>(null);
+  // Set when the retry control is activated with the keyboard on it: the
+  // control leaves the page while the probe runs, so focus has to be handed
+  // on instead of dropping back to the document.
+  const retryFocusPending = useRef(false);
+  const handedFocus = useRef<HTMLElement | null>(null);
   const hasPaths = !!source.trim() && !!target.trim();
-  const busy = operation !== null;
+  const busy = operation !== null && !waiting;
+  // While a hand-off waits behind the running migration, nothing on screen may
+  // belong to the running task: its phase, its copy id and its cancel control
+  // stay out of this view.
+  const shownOperation = handedOver ? null : operation;
   const reopenedDuringOperation = useRef(busy);
   // Monotonic id for status probes: the probe runs on the blocking pool shared
   // with every scan, so a slow answer for an older path pair can arrive after
@@ -142,18 +165,60 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "" }
 
   useEffect(() => {
     // Debounce: every keystroke used to fire a status IPC (each one a
-    // spawn_blocking + filesystem probe).
-    if (activeMigration || reopenedDuringOperation.current) return;
+    // spawn_blocking + filesystem probe). A hand-off behind the running
+    // migration probes its own pair read-only, so the user sees B's state.
+    if ((activeMigration && !handedOver) || reopenedDuringOperation.current) return;
     const timer = setTimeout(() => void refreshState(source, target), 300);
     return () => clearTimeout(timer);
-  }, [source, target, refreshState]);
+  }, [source, target, handedOver, waiting, refreshState]);
 
   useEffect(() => {
+    if (waiting) return;
     if (!busy && reopenedDuringOperation.current) {
       reopenedDuringOperation.current = false;
       void refreshState(source, target);
     }
-  }, [busy, source, target, refreshState]);
+  }, [busy, waiting, source, target, refreshState]);
+
+  // The pair that waited behind the running migration may have changed while
+  // it waited, so its state is read again once the running task is over.
+  const wasWaiting = useRef(waiting);
+  useEffect(() => {
+    if (wasWaiting.current && !waiting) void refreshState(source, target);
+    wasWaiting.current = waiting;
+  }, [waiting, source, target, refreshState]);
+
+  useLayoutEffect(() => {
+    // The retry control leaves the page while its probe runs. Focus is handed
+    // to the status line meanwhile, then to the next step of this flow: the
+    // primary action on success, the retry control on failure. Focus the user
+    // moved elsewhere (typing a path, for instance) is never taken back.
+    if (!retryFocusPending.current) return;
+    const doc = document;
+    const active = doc.activeElement;
+    // React reuses the node for the status line and the failure box, so the
+    // element that was handed focus is tracked instead of compared by role.
+    const lost = active === doc.body || active === retryStatus.current || active === handedFocus.current;
+    if (!lost) {
+      retryFocusPending.current = false;
+      return;
+    }
+    if (hasPaths && state === null && !statusFailed && !busy) {
+      const node = statusChecking.current ?? title.current;
+      handedFocus.current = node;
+      node?.focus();
+      return;
+    }
+    retryFocusPending.current = false;
+    handedFocus.current = null;
+    if (primaryAction.current && !primaryAction.current.disabled) {
+      primaryAction.current.focus();
+    } else if (retryStatus.current) {
+      retryStatus.current.focus();
+    } else {
+      title.current?.focus();
+    }
+  }, [state, statusFailed, busy, hasPaths]);
 
   useLayoutEffect(() => {
     if (busy || (hasPaths && state === null && !statusFailed)) return;
@@ -360,13 +425,13 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "" }
 
       <label style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 6 }}>
         <span style={{ ...css.muted, fontSize: 12, minWidth: 96 }}>{L.migrateSource}</span>
-        <input style={{ ...css.input, height: 30 }} value={source} disabled={busy}
+        <input style={{ ...css.input, height: 30 }} value={source} disabled={busy || waiting}
           onChange={(e) => editPath(setSource, e.target.value)}
           placeholder={"C:\\Users\\me\\AppData\\Local\\SomeApp"} />
       </label>
       <label style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 6 }}>
         <span style={{ ...css.muted, fontSize: 12, minWidth: 96 }}>{L.migrateTarget}</span>
-        <input style={{ ...css.input, height: 30 }} value={target} disabled={busy}
+        <input style={{ ...css.input, height: 30 }} value={target} disabled={busy || waiting}
           onChange={(e) => editPath(setTarget, e.target.value)}
           placeholder={"D:\\Moved\\SomeApp"} />
       </label>
@@ -375,7 +440,7 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "" }
         const steps = [L.stepPlan, L.stepCopy, L.stepCutover, L.stepFinish];
         // The current step is the action the user takes NEXT: after a copy
         // the cutover is next; after a cutover the finish is next.
-        const idx = operation?.phase === "planning" ? 0 : operation?.phase === "copying" || copyPending ? 1 : state === "cutover" || cleanupPending ? 3 : state === "copied" ? 2 : state === "finished" ? 4 : 0;
+        const idx = shownOperation?.phase === "planning" ? 0 : shownOperation?.phase === "copying" || copyPending ? 1 : state === "cutover" || cleanupPending ? 3 : state === "copied" ? 2 : state === "finished" ? 4 : 0;
         return (
           <ol aria-label={L.migrateTitle} style={{ display: "flex", gap: 6, flexWrap: "wrap", listStyle: "none", margin: "8px 0", padding: 0 }}>
             {steps.map((label, i) => {
@@ -410,18 +475,23 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "" }
         statusFailed
           ? <div role="alert">
               {L.migrateStatusUnavailable}{" "}
-              <button type="button" ref={retryStatus} style={css.btnGhost} onClick={() => void refreshState(source, target)}>
+              <button type="button" ref={retryStatus} style={css.btnGhost} onClick={(event) => {
+                // Only a keyboard activation starts the focus hand-off: a
+                // pointer click has its own focus and must not be overridden.
+                if (event.detail === 0) retryFocusPending.current = true;
+                void refreshState(source, target);
+              }}>
                 {L.retry}
               </button>
             </div>
-          : <div role="status">{L.migrateStatusChecking}</div>
+          : <div role="status" ref={statusChecking} tabIndex={-1}>{L.migrateStatusChecking}</div>
       )}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 6, justifyContent: "flex-end" }}>
         {(!hasPaths || state !== null || busy) && <button
           ref={primaryAction}
           type="button"
           style={{ ...css.btn, height: 34 }}
-          disabled={busy || !hasPaths || state === null || state === "finished" || state === "inconsistent"}
+          disabled={busy || waiting || !hasPaths || state === null || state === "finished" || state === "inconsistent"}
           onClick={({ currentTarget }) => {
             if (recoveryPending) void withBusy(currentTarget, runRollback);
             else if (state === "copied") void withBusy(currentTarget, runCutover);
@@ -440,24 +510,43 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "" }
                   : state === "cutover" ? L.migrateFinish : copyPending ? L.migrateResumeCopy : L.migrateStart}
         </button>}
         {state === "cutover" && (
-          <button type="button" style={{ ...css.btnGhost, height: 34 }} disabled={busy} onClick={({ currentTarget }) => void withBusy(currentTarget, runRollback)}>
+          <button type="button" style={{ ...css.btnGhost, height: 34 }} disabled={busy || waiting} onClick={({ currentTarget }) => void withBusy(currentTarget, runRollback)}>
             {L.migrateRollback}
           </button>
         )}
         {state === "cutover" && (
           <span style={{ ...css.muted, fontSize: 12 }}>{L.migrateFinishLater}</span>
         )}
-        {operation?.copyId != null && (
-          <button type="button" style={{ ...css.btnGhost, height: 30 }} disabled={operation.cancelRequested}
+        {shownOperation?.copyId != null && (
+          <button type="button" style={{ ...css.btnGhost, height: 30 }} disabled={shownOperation.cancelRequested}
             onClick={({ currentTarget }) => cancelCopy(currentTarget)}>
             {L.migrateCancelCopy}
           </button>
         )}
       </div>
 
-      {operation && operation.phase !== "action" && (
-        <p role="status" style={css.muted}>{operation.cancelRequested ? L.migrateCancelling :
-          operation.phase === "planning" ? L.migrateCheckingPlan : L.migrateCopying}</p>
+      {waiting && operation && (
+        <div role="status" style={{ ...css.muted, fontSize: 12, marginTop: 6 }}>
+          {L.migrateAnotherRunning(operation.source, operation.target)}
+          <button type="button" style={{ ...css.btnGhost, height: 28, marginLeft: 8 }} onClick={() => {
+            // Switch the panel to the running pair and keep it there after the
+            // operation settles, so the user reads one coherent migration.
+            setFollowActive(true);
+            setSource(operation.source);
+            setTarget(operation.target);
+            ++statusGen.current;
+            setState(null);
+            setStatusFailed(false);
+            setPlan(null);
+          }}>
+            {L.migrateShowRunning}
+          </button>
+        </div>
+      )}
+
+      {shownOperation && shownOperation.phase !== "action" && (
+        <p role="status" style={css.muted}>{shownOperation.cancelRequested ? L.migrateCancelling :
+          shownOperation.phase === "planning" ? L.migrateCheckingPlan : L.migrateCopying}</p>
       )}
 
       {state === "inconsistent" && (

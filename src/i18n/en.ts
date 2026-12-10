@@ -262,6 +262,8 @@ export const dict: EnDict = {
     migrateCheckingPlan: "Checking the source and destination…",
     migrateCopying: "Copying files…",
     migrateCancelling: "Cancelling migration…",
+    migrateAnotherRunning: (source: string, target: string) => `Another migration is in progress (${source} → ${target}). This one can be operated here once that migration ends.`,
+    migrateShowRunning: "Show the running migration",
     migrateFinishLater: "Finishing can wait; the backup is kept until you confirm",
     stepPlan: "Plan",
     stepCopy: "Copy",

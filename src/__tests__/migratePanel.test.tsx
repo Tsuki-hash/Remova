@@ -591,3 +591,176 @@ it("shows remaining old files after an interrupted finish and retries without of
   expect(toast.success).toHaveBeenCalledWith(L.migrateFinishDone);
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
 });
+
+const running = { source: "C:\\running", target: "D:\\running" };
+const picked = { source: "C:\\picked", target: "D:\\picked" };
+
+/**
+ * Starts a copy on the running pair and leaves it in flight. The panel-level
+ * operation outlives the component, so every caller must settle it again.
+ */
+async function startRunningCopy() {
+  vi.mocked(api.migrateStatus).mockImplementation(async (source: string) => source === running.source ? "idle" : "cutover");
+  vi.mocked(api.migratePlan).mockResolvedValue({
+    source: running.source, target: running.target, ok: true, rejections: [],
+    source_kb: 1, source_kb_capped: false, file_count: 1, target_free_kb: 1000, free_space_known: true,
+  });
+  let release!: () => void;
+  vi.mocked(api.migrateCopy).mockImplementation(
+    () => new Promise((_resolve, reject) => { release = () => reject(new Error("migrate:cancelled")); }),
+  );
+  const panel = render(<MigratePanel onClose={vi.fn()} initialSource={running.source} initialTarget={running.target} />);
+  fireEvent.click(await screen.findByRole("button", { name: t().migrateStart }));
+  await screen.findByRole("button", { name: t().migrateCancelCopy });
+  panel.unmount();
+  return async () => {
+    await act(async () => { release(); });
+    // Let the finished operation clear before the next test mounts a panel.
+    await waitFor(() => expect(screen.queryByRole("button", { name: t().migrateCancelCopy })).toBeNull());
+  };
+}
+
+it.each(["zh", "en"] as const)(
+  "an explicitly picked migration keeps its own paths and never shows the running task's controls (%s)",
+  async language => {
+    setLang(language);
+    const L = t();
+    const settle = await startRunningCopy();
+    try {
+      // The user picks another pending migration while the first one is copying.
+      const second = render(
+        <MigratePanel onClose={vi.fn()} initialSource={picked.source} initialTarget={picked.target} explicit />,
+      );
+      expect(screen.getByLabelText(L.migrateSource)).toHaveProperty("value", picked.source);
+      expect(screen.getByLabelText(L.migrateTarget)).toHaveProperty("value", picked.target);
+      // Nothing of the running task leaks into this view: no cancel control, no
+      // copy status, and every action stays disabled until that task ends.
+      expect(screen.queryByRole("button", { name: L.migrateCancelCopy })).toBeNull();
+      expect(screen.queryByText(L.migrateCopying)).toBeNull();
+      expect(screen.queryByRole("button", { name: L.migrateWorking })).toBeNull();
+      const status = screen.getAllByRole("status").map(node => node.textContent).join("\n");
+      expect(status).toContain(L.migrateAnotherRunning(running.source, running.target));
+      // The picked pair is probed, not the running one.
+      await waitFor(() => expect(api.migrateStatus).toHaveBeenLastCalledWith(picked.source, picked.target));
+      await waitFor(() => expect(screen.getByRole("button", { name: L.migrateFinish })).toHaveProperty("disabled", true));
+      expect(api.beginMigrateCopy).toHaveBeenCalledExactlyOnceWith(running.source, running.target);
+      expect(api.cancelMigrateCopy).not.toHaveBeenCalled();
+
+      // Once the running task settles, the picked pair becomes operable and
+      // keeps its own paths — it is not replaced by the finished pair.
+      await settle();
+      await waitFor(() => expect(screen.getByRole("button", { name: L.migrateFinish })).toHaveProperty("disabled", false));
+      expect(screen.getByLabelText(L.migrateSource)).toHaveProperty("value", picked.source);
+      expect(screen.getByLabelText(L.migrateTarget)).toHaveProperty("value", picked.target);
+      expect(screen.queryByRole("button", { name: L.migrateCancelCopy })).toBeNull();
+      expect(screen.queryByText(L.migrateAnotherRunning(running.source, running.target))).toBeNull();
+      second.unmount();
+    } finally {
+      await settle();
+    }
+  },
+);
+
+it.each(["zh", "en"] as const)(
+  "the waiting notice can switch the panel to the running migration (%s)",
+  async language => {
+    setLang(language);
+    const L = t();
+    const settle = await startRunningCopy();
+    try {
+      const second = render(
+        <MigratePanel onClose={vi.fn()} initialSource={picked.source} initialTarget={picked.target} explicit />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: L.migrateShowRunning }));
+      expect(screen.getByLabelText(L.migrateSource)).toHaveProperty("value", running.source);
+      expect(screen.getByLabelText(L.migrateTarget)).toHaveProperty("value", running.target);
+      expect(screen.getByRole("button", { name: L.migrateCancelCopy })).toBeTruthy();
+      expect(screen.queryByText(L.migrateAnotherRunning(running.source, running.target))).toBeNull();
+      await settle();
+      // The panel stays on the pair the user switched to after it settles.
+      await waitFor(() => expect(screen.getByLabelText(L.migrateSource)).toHaveProperty("value", running.source));
+      expect(screen.getByLabelText(L.migrateTarget)).toHaveProperty("value", running.target);
+      second.unmount();
+    } finally {
+      await settle();
+    }
+  },
+);
+
+it("reopening the tool without an explicit pick still follows the running migration", async () => {
+  const L = t();
+  const settle = await startRunningCopy();
+  try {
+    const second = render(<MigratePanel onClose={vi.fn()} />);
+    expect(screen.getByLabelText(L.migrateSource)).toHaveProperty("value", running.source);
+    expect(screen.getByRole("button", { name: L.migrateCancelCopy })).toBeTruthy();
+    expect(screen.queryByText(L.migrateAnotherRunning(running.source, running.target))).toBeNull();
+    await settle();
+    second.unmount();
+  } finally {
+    await settle();
+  }
+});
+
+it.each(["zh", "en"] as const)("retrying the status keeps keyboard focus in the flow (%s)", async language => {
+  setLang(language);
+  const L = t();
+  let finish!: (state: MigrationState) => void;
+  vi.mocked(api.migrateStatus)
+    .mockRejectedValueOnce(new Error("status could not be read"))
+    .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  render(<MigratePanel onClose={vi.fn()} initialSource={"C:\\src"} initialTarget={"D:\\dst"} />);
+  const retry = await screen.findByRole("button", { name: L.retry });
+  retry.focus();
+  // A keyboard activation (detail 0) hands focus on; a pointer click does not.
+  fireEvent.click(retry, { detail: 0 });
+  const checking = screen.getByRole("status");
+  expect(checking.textContent).toBe(L.migrateStatusChecking);
+  expect(document.activeElement).toBe(checking);
+  await act(async () => { finish("cutover"); });
+  const next = await screen.findByRole("button", { name: L.migrateFinish });
+  expect(document.activeElement).toBe(next);
+});
+
+it("a failed retry returns focus to the retry control", async () => {
+  const L = t();
+  vi.mocked(api.migrateStatus)
+    .mockRejectedValueOnce(new Error("status could not be read"))
+    .mockRejectedValueOnce(new Error("still unavailable"));
+  render(<MigratePanel onClose={vi.fn()} initialSource={"C:\\src"} initialTarget={"D:\\dst"} />);
+  const retry = await screen.findByRole("button", { name: L.retry });
+  retry.focus();
+  fireEvent.click(retry, { detail: 0 });
+  expect(await screen.findByRole("button", { name: L.retry })).toBe(document.activeElement);
+});
+
+it("a pointer retry leaves focus where the pointer put it", async () => {
+  const L = t();
+  vi.mocked(api.migrateStatus)
+    .mockRejectedValueOnce(new Error("status could not be read"))
+    .mockResolvedValueOnce("cutover");
+  render(<MigratePanel onClose={vi.fn()} initialSource={"C:\\src"} initialTarget={"D:\\dst"} />);
+  const retry = await screen.findByRole("button", { name: L.retry });
+  const source = screen.getByLabelText(L.migrateSource);
+  source.focus();
+  fireEvent.click(retry, { detail: 1 });
+  await screen.findByRole("button", { name: L.migrateFinish });
+  expect(document.activeElement).toBe(source);
+});
+
+it("a retry answer that lands after the user moved on does not take focus back", async () => {
+  const L = t();
+  let finish!: (state: MigrationState) => void;
+  vi.mocked(api.migrateStatus)
+    .mockRejectedValueOnce(new Error("status could not be read"))
+    .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  render(<MigratePanel onClose={vi.fn()} initialSource={"C:\\src"} initialTarget={"D:\\dst"} />);
+  const retry = await screen.findByRole("button", { name: L.retry });
+  retry.focus();
+  fireEvent.click(retry, { detail: 0 });
+  const source = screen.getByLabelText(L.migrateSource);
+  source.focus();
+  await act(async () => { finish("cutover"); });
+  expect(await screen.findByRole("button", { name: L.migrateFinish })).toBeTruthy();
+  expect(document.activeElement).toBe(source);
+});

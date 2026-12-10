@@ -103,6 +103,9 @@ export function MorePage({
   const [migrateSeed, setMigrateSeed] = useState("");
   const [migrateTarget, setMigrateTarget] = useState("");
   const [migrateFromOverview, setMigrateFromOverview] = useState(false);
+  // True when the user picked one specific pair (pending row or triage row).
+  // A migration running on another pair must then not take the panel over.
+  const [migrateExplicit, setMigrateExplicit] = useState(false);
   useEffect(() => {
     if (settingsOnly) return;
     let alive = true;
@@ -154,6 +157,7 @@ export function MorePage({
     if (tool === "migrate") {
       setMigrateSeed(migration?.source ?? "");
       setMigrateTarget(migration?.target ?? "");
+      setMigrateExplicit(Boolean(migration));
     }
     openFromTrigger(tool, { opener: null });
     if (tool === "history") void loadHistory();
@@ -299,6 +303,7 @@ export function MorePage({
         setMigrateSeed("");
         setMigrateTarget("");
         setMigrateFromOverview(false);
+        setMigrateExplicit(false);
         tools.toggleTool("migrate");
       },
     },
@@ -536,6 +541,7 @@ export function MorePage({
               setMigrateSeed(path);
               setMigrateTarget("");
               setMigrateFromOverview(true);
+              setMigrateExplicit(true);
               tools.setOpenTool("migrate");
             }}
           />
@@ -549,7 +555,7 @@ export function MorePage({
           if (getConfirm()) return;
           setMigrateFromOverview(false);
           tools.setOpenTool("diskoverview");
-        } : returnToRoot} initialSource={migrateSeed} initialTarget={migrateTarget} />
+        } : returnToRoot} initialSource={migrateSeed} initialTarget={migrateTarget} explicit={migrateExplicit} />
       )}
       {openTool === "traces" && <TracesPanel onClose={returnToRoot} />}
       {openTool === "vectors" && <VectorsPanel onClose={returnToRoot} />}

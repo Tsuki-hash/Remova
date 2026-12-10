@@ -250,6 +250,8 @@ export const dict = {
     migrateCheckingPlan: "正在检查源目录和目标…",
     migrateCopying: "正在复制文件…",
     migrateCancelling: "正在取消迁移…",
+    migrateAnotherRunning: (source: string, target: string) => `另一条迁移正在进行（${source} → ${target}）。当前迁移结束后才能在这里操作这一条。`,
+    migrateShowRunning: "查看当前迁移",
     migrateFinishLater: "收尾可稍后进行，备份会保留到你确认删除",
     stepPlan: "计划",
     stepCopy: "复制",
