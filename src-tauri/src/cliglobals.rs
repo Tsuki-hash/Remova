@@ -175,15 +175,29 @@ fn npmrc_value_at(path: &Path, key: &str) -> Option<PathBuf> {
 
 fn npmrc_value(raw: &str, key: &str) -> Result<Option<PathBuf>, ()> {
     let mut found = Ok(None);
+    // npm's INI reader scopes a key to the section it sits in, and its
+    // environment layer lower-cases names before matching. A key inside
+    // `[section]` therefore never sets the top-level value, and an unknown
+    // spelling such as `PREFIX` is not the `prefix` npm reads.
+    let mut in_section = false;
     for line in raw.lines() {
         let line = line.trim().trim_start_matches('\u{feff}');
         if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
             continue;
         }
+        if line.starts_with('[') {
+            // A closed `[name]` header starts a section; an unterminated one is
+            // not a header to npm and is simply not a key.
+            in_section = line.ends_with(']');
+            continue;
+        }
+        if in_section {
+            continue;
+        }
         let Some((candidate, value)) = line.split_once('=') else {
             continue;
         };
-        if !candidate.trim().eq_ignore_ascii_case(key) {
+        if candidate.trim() != key {
             continue;
         }
         let value = npmrc_path_text(value);
@@ -1015,7 +1029,7 @@ mod tests {
         let npmrc = tmp.path().join(".npmrc");
         std::fs::write(
             &npmrc,
-            "cache=D:\\npm-cache\nPREFIX = \"D:\\nodejs-global\"\n",
+            "cache=D:\\npm-cache\nprefix = \"D:\\nodejs-global\"\n",
         )
         .unwrap();
         assert_eq!(
@@ -1085,6 +1099,48 @@ mod tests {
             Some(PathBuf::from(r"D:\real"))
         );
         assert_eq!(npmrc_value_at(&npmrc, "missing"), None);
+    }
+
+    /// npm scopes a key to the section it sits in and lower-cases names before
+    /// matching, so neither a section entry nor an unknown spelling sets the
+    /// top-level prefix. Reading them replaced the real global root with a
+    /// directory npm never uses, and the list was still reported complete.
+    #[test]
+    fn npmrc_section_and_unknown_case_keys_do_not_set_the_prefix() {
+        let tmp = crate::test_support::TempDir::new("cli-npmrc-scope");
+        let npmrc = tmp.path().join(".npmrc");
+
+        std::fs::write(&npmrc, "[vendor]\nprefix=D:\\wrong\n").unwrap();
+        assert_eq!(npmrc_value_at(&npmrc, "prefix"), None);
+
+        std::fs::write(&npmrc, "PREFIX=D:\\wrong\n").unwrap();
+        assert_eq!(npmrc_value_at(&npmrc, "prefix"), None);
+
+        // Every key after a section header belongs to that section, so a
+        // top-level-looking line further down is still scoped to it.
+        std::fs::write(&npmrc, "[vendor]\nprefix=D:\\wrong\nprefix=D:\\real\n").unwrap();
+        assert_eq!(npmrc_value_at(&npmrc, "prefix"), None);
+
+        // A top-level value before the section still wins over the section one.
+        std::fs::write(&npmrc, "prefix=D:\\real\n[vendor]\nprefix=D:\\wrong\n").unwrap();
+        assert_eq!(
+            npmrc_value_at(&npmrc, "prefix"),
+            Some(PathBuf::from(r"D:\real"))
+        );
+
+        // An unterminated header is not a section header.
+        std::fs::write(&npmrc, "[vendor\nprefix=D:\\real\n").unwrap();
+        assert_eq!(
+            npmrc_value_at(&npmrc, "prefix"),
+            Some(PathBuf::from(r"D:\real"))
+        );
+
+        // The exact spelling is still read, with the usual value handling.
+        std::fs::write(&npmrc, "  prefix  =  \"D:\\real\"  \n").unwrap();
+        assert_eq!(
+            npmrc_value_at(&npmrc, "prefix"),
+            Some(PathBuf::from(r"D:\real"))
+        );
     }
 
     #[test]
