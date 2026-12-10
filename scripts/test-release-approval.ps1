@@ -648,6 +648,16 @@ $reference | ConvertTo-Json -Depth 3
     $signedBody = '### 下载与校验' + ($releaseBody -split '### 下载与校验', 2)[1]
     Assert-ReleaseDownloadNotes -Body $signedBody -Version '1.4.1'
     Must-Refuse { Assert-ReleaseDownloadNotes -Body $signedBody -Version '1.4.1' -Unsigned } 'download verification instructions'
+
+    # The in-app update promise is only true for a build that embedded the
+    # updater public key, so it may only ship with the updater assets, and then
+    # it has to state the precondition. Both directions are refused.
+    $promise = '可在 Remova 中安装后续通过更新签名验证的版本'
+    $precondition = '该构建已嵌入更新公钥'
+    Assert-ReleaseUpdatePromise -Body "无承诺的正文" -UpdaterAssets $false
+    Assert-ReleaseUpdatePromise -Body "$promise，$precondition。" -UpdaterAssets $true
+    Must-Refuse { Assert-ReleaseUpdatePromise -Body $promise -UpdaterAssets $false } 'ships no updater assets'
+    Must-Refuse { Assert-ReleaseUpdatePromise -Body $promise -UpdaterAssets $true } 'embedded update public key'
     $metadataFixture = $releaseMetadata.Clone()
     $metadataFixture.body = "<!--$releaseBody-->"
     $metadataFixture | ConvertTo-Json | Set-Content -LiteralPath $metadataPath

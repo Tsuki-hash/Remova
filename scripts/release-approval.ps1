@@ -153,6 +153,7 @@ if ($PSCmdlet.ParameterSetName -eq 'Prepare') {
     }
     $unsigned = Test-UnsignedInstallers -BundleDir $BundleDir -Version $version
     Assert-ReleaseDownloadNotes -Body $metadata.body -Version $version -Unsigned:$unsigned
+    Assert-ReleaseUpdatePromise -Body $metadata.body -UpdaterAssets $includesUpdater
     $publication = [ordered]@{
         name = $metadata.name
         body_sha256 = ConvertTo-Sha256Hex ([Security.Cryptography.SHA256]::HashData(

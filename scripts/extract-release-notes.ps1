@@ -3,7 +3,7 @@
 # checkout; CHANGELOG.md is the single published source. An absent or empty section fails the job,
 # because otherwise the Release would silently fall back to GitHub-generated notes (a raw commit list).
 # Usage: pwsh -NoProfile -File scripts/extract-release-notes.ps1 [-Tag v1.1.1]
-param([string]$Tag = "", [switch]$CheckDownloadNotes, [switch]$Unsigned)
+param([string]$Tag = "", [switch]$CheckDownloadNotes, [switch]$Unsigned, [switch]$UpdaterAssets)
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
@@ -51,6 +51,7 @@ if (-not $text -or -not $rest.Trim()) {
 if ($CheckDownloadNotes) {
   . "$PSScriptRoot/release-notes-policy.ps1"
   Assert-ReleaseDownloadNotes -Body $text -Version $ver -Unsigned:$Unsigned
+  Assert-ReleaseUpdatePromise -Body $text -UpdaterAssets $UpdaterAssets.IsPresent
 }
 
 $outDir = ".release-notes"

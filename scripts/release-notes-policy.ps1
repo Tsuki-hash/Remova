@@ -12,6 +12,21 @@ function Test-UnsignedInstallers([string]$BundleDir, [string]$Version) {
     return $states[0] -eq 'NotSigned'
 }
 
+# The published promise that a current-user NSIS install can install later
+# signed releases inside Remova only holds when the build embedded the updater
+# public key, which is exactly when the release ships the updater assets. A
+# manual release must therefore not carry the promise, and a signed release
+# must state the precondition instead of implying it for every channel.
+function Assert-ReleaseUpdatePromise([string]$Body, [bool]$UpdaterAssets) {
+    if (!$Body.Contains('可在 Remova 中安装后续')) { return }
+    if (!$UpdaterAssets) {
+        throw 'Release notes promise in-app update installation, but this release ships no updater assets and embeds no update public key.'
+    }
+    if (!$Body.Contains('该构建已嵌入更新公钥')) {
+        throw 'Release notes must state that in-app updates require a build with the embedded update public key.'
+    }
+}
+
 function Assert-ReleaseDownloadNotes([string]$Body, [string]$Version, [switch]$Unsigned) {
     $lines = $Body -split '\r?\n'
     $expected = @(

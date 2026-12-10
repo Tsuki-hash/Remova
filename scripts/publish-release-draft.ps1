@@ -97,6 +97,10 @@ $publication = & "$PSScriptRoot/release-approval.ps1" -Tag $tag -Commit $commit 
 if (!(Test-PublicationMetadata $draft $publication)) { throw 'The draft metadata does not match the signed approval.' }
 $unsigned = Test-UnsignedInstallers -BundleDir $download -Version $version
 Assert-ReleaseDownloadNotes -Body $draft.body -Version $version -Unsigned:$unsigned
+$updaterAttachments = @(Get-ChildItem -LiteralPath $download -File | Where-Object {
+    $_.Name -ceq 'latest.json' -or $_.Name -like '*.sig'
+}).Count -gt 0
+Assert-ReleaseUpdatePromise -Body $draft.body -UpdaterAssets $updaterAttachments
 Assert-DownloadedAttachments $draft $download
 & "$PSScriptRoot/require-release-ci.ps1" -Repository $repository -Commit $commit
 $current = Get-Draft

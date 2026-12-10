@@ -327,9 +327,11 @@ jobs:
         shell: pwsh
         env:
           SIGNPATH_ENABLED: ${{ steps.signing-config.outputs.signpath-enabled }}
+          UPDATER_ENABLED: ${{ steps.signing-config.outputs.updater-enabled }}
         run: |
           if ($env:SIGNPATH_ENABLED -cnotin @('true', 'false')) { throw 'Unknown installer signing mode.' }
-          & scripts/extract-release-notes.ps1 -CheckDownloadNotes -Unsigned:($env:SIGNPATH_ENABLED -cne 'true')
+          if ($env:UPDATER_ENABLED -cnotin @('true', 'false')) { throw 'Unknown updater signing mode.' }
+          & scripts/extract-release-notes.ps1 -CheckDownloadNotes -Unsigned:($env:SIGNPATH_ENABLED -cne 'true') -UpdaterAssets:($env:UPDATER_ENABLED -ceq 'true')
 
       - name: generate artifact checksums
         shell: pwsh
