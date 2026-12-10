@@ -616,8 +616,16 @@ pub fn analyze_associations(
     } else {
         Some(PathBuf::from(install_location))
     };
+    // A registered install location can be a mapped network drive, which still
+    // has a drive-letter shape. The volume is classified before the first
+    // attribute read, so analysing a list cannot contact the share behind it.
+    // Registry and startup matching only compares strings and keeps working.
+    let install_readable = install
+        .as_ref()
+        .is_some_and(|p| crate::fsutil::is_local_drive_path(&p.to_string_lossy()));
     let exe_stems = install
         .as_ref()
+        .filter(|_| install_readable)
         .filter(|p| is_safe_fs(p) && p.is_dir())
         .map(|p| extract_exe_stems(p, &name_slugs))
         .unwrap_or_default();
@@ -640,7 +648,7 @@ pub fn analyze_associations(
 
     // 1. Install location
     phase!("files");
-    if let Some(root) = install.as_ref() {
+    if let Some(root) = install.as_ref().filter(|_| install_readable) {
         if is_safe_fs(root) && root.exists() {
             let is_dir = root.is_dir();
             items.push(CleanupItem {
@@ -1082,6 +1090,61 @@ pub(crate) mod reg_scans;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A registered install location on a mapped network drive still has a
+    /// drive-letter shape, so the safety check alone accepts it. The volume has
+    /// to be classified before the first attribute read, otherwise listing apps
+    /// can contact the share behind the mapping.
+    #[test]
+    fn install_location_volume_is_classified_before_any_attribute_read() {
+        let local = crate::test_support::TempDir::new("scanner-install-local");
+        let local_path = local.path().join("Vendor");
+        std::fs::create_dir_all(&local_path).unwrap();
+        let local_text = local_path.to_string_lossy().to_string();
+        assert!(
+            crate::fsutil::is_local_drive_path(&local_text),
+            "a real local directory must stay readable: {local_text}"
+        );
+
+        // Drive-letter shapes that are not provably local volumes.
+        for remote in [
+            r"\\server\share\Vendor",
+            r"\\?\D:\Users\Someone\Vendor",
+            r"Z:\Vendor",
+            r"relative\Vendor",
+        ] {
+            assert!(
+                !crate::fsutil::is_local_drive_path(remote),
+                "{remote} must not be treated as a local volume"
+            );
+        }
+    }
+
+    /// An install location that cannot be proven local contributes no file
+    /// attribute reads, while its registry and startup associations — which
+    /// only compare strings — still run.
+    #[test]
+    fn a_remote_install_location_is_not_probed_for_attributes() {
+        let r = analyze_associations(
+            "DemoApp",
+            r"\\server\share\Vendor\DemoApp",
+            "DemoVendor",
+            r"HKLM64\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{X}",
+            "registry",
+        );
+        assert!(
+            !r.items.iter().any(|i| i.path.contains("DemoApp")
+                && matches!(i.kind, ItemKind::File | ItemKind::Dir)
+                && i.reason == "Install location"),
+            "a remote install location must not become a filesystem item: {:?}",
+            r.items
+                .iter()
+                .map(|i| (i.path.clone(), i.reason.clone()))
+                .collect::<Vec<_>>()
+        );
+        // The registry association is unaffected.
+        assert!(r.items.iter().any(|i| i.path.contains("Uninstall")));
+    }
 
     #[test]
     fn slugify_keeps_cjk_tokens() {

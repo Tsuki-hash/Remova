@@ -509,7 +509,16 @@ fn scrub_cloud_text(text: &str) -> &str {
 
 /// Opt-in only: recognize standard local roots, mask the user profile
 /// component, and withhold network, device, and unfamiliar local paths.
-fn cloud_path(path: &str, allowed: bool) -> Option<String> {
+///
+/// `local_volume` decides whether the drive letter really is a local volume.
+/// The settings promise that network paths are never shared, and a mapped
+/// network drive has a drive letter, so the outbound boundary checks the volume
+/// itself instead of trusting the shape of the path.
+fn cloud_path_with(
+    path: &str,
+    allowed: bool,
+    local_volume: impl FnOnce(&str) -> bool,
+) -> Option<String> {
     if !allowed {
         return None;
     }
@@ -543,7 +552,16 @@ fn cloud_path(path: &str, allowed: bool) -> Option<String> {
     {
         return None;
     }
+    // A path that does not exist locally still has to be withheld when its
+    // volume cannot be proven local; only a local volume may be sent.
+    if !local_volume(path) {
+        return None;
+    }
     Some(format!("{}{}", &path[..3], parts.join("\\")))
+}
+
+fn cloud_path(path: &str, allowed: bool) -> Option<String> {
+    cloud_path_with(path, allowed, crate::fsutil::is_local_drive_path)
 }
 
 fn fnv1a64(s: &str) -> u64 {

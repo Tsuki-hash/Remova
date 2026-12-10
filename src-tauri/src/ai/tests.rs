@@ -578,6 +578,36 @@ fn opt_in_paths_are_limited_to_recognized_local_folders() {
     assert_eq!(scrub_cloud_text(r"See another\relative"), "[path]");
 }
 
+/// A mapped network drive has a drive letter, so the shape check alone would
+/// let it through. The outbound boundary classifies the volume itself: a
+/// mapped or unclassifiable drive is omitted, while a local volume keeps both
+/// the path and the user-profile masking.
+#[test]
+fn mapped_and_unknown_volumes_are_withheld_from_outbound_paths() {
+    let path = r"D:\Program Files\Vendor";
+    // A local volume still shares, with the profile component masked.
+    assert_eq!(
+        cloud_path_with(r"E:\Users\Someone\AppData\Local\Product", true, |_| true).unwrap(),
+        r"E:\Users\*\AppData\Local\Product"
+    );
+    assert_eq!(
+        cloud_path_with(path, true, |_| true).unwrap(),
+        r"D:\Program Files\Vendor"
+    );
+    // A mapped network drive is dropped even though the path looks local.
+    assert!(cloud_path_with(path, true, |_| false).is_none());
+    // The volume is asked about the normalized path it will actually send.
+    let mut asked = Vec::new();
+    let sent = cloud_path_with(r"E:/Users/Someone/Cache", true, |candidate| {
+        asked.push(candidate.to_string());
+        true
+    });
+    assert_eq!(sent.unwrap(), r"E:\Users\*\Cache");
+    assert_eq!(asked, [r"E:\Users\Someone\Cache"]);
+    // Turning sharing off still wins over any volume answer.
+    assert!(cloud_path_with(path, false, |_| true).is_none());
+}
+
 #[test]
 fn provider_presets() {
     assert!(provider_preset("anthropic").0.contains("anthropic"));
