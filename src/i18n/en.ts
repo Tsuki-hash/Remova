@@ -149,6 +149,7 @@ export const dict: EnDict = {
     diskOverviewAnalyzing: "Analyzing (takes a minute or two)…",
     diskOverviewDismTimeout: "Component store analysis timed out. Try again later.",
     diskOverviewDismOutputLimit: "Component store analysis produced too much output. Try again later.",
+    diskOverviewDismFailed: (reason: string) => `This component store analysis failed: ${reason}The sizes and recommendation above are no longer current; analyze again.`,
     diskOverviewWinSxsResult: (actual: string, explorer: string, verdict: string) =>
       `Actual ${actual} · Explorer shows ${explorer}; ${verdict}`,
     diskOverviewRecommendedYes: "DISM says component cleanup would pay off",
@@ -588,6 +589,9 @@ export const dict: EnDict = {
     brokenInstallsMissingDir: "Install directory is missing",
     brokenInstallsGuid: "Uninstall ID",
     brokenInstallsRerun: "Run uninstaller again",
+    brokenInstallsRerunConfirm: (name: string) =>
+      `Run the uninstaller for "${name}" again?\n\nThe uninstaller may start silently, without the Windows installer confirmation dialog. The install directory is checked again for still being missing before anything runs.`,
+    brokenInstallsRerunStale: "The latest scan could not confirm this record; the install directory may be back. Rescan before acting.",
     brokenInstallsRemove: "Remove broken record",
     brokenInstallsRemoveConfirm: (name: string) =>
       `Remove the uninstall record for "${name}"?\n\nIts registry keys are exported to a safety backup first.`,

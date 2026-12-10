@@ -54,10 +54,28 @@ export function BrokenInstallsPanel({
   }, [scan]);
 
   const rerun = async (row: BrokenInstall) => {
-    if (busy) return;
+    if (busy || !rows) return;
+    // The rows on screen may predate a restore of the install directory, and
+    // the MSI path runs with /qn — no Windows confirmation appears afterwards.
+    // State the app and the silent start, then re-check the record itself.
+    const { ok } = await requestConfirmEx({
+      title: L.brokenInstallsRerun,
+      message: L.brokenInstallsRerunConfirm(row.app.name),
+      confirmLabel: L.brokenInstallsRerun,
+      danger: true,
+    });
+    if (!ok || busy) return;
     setRunning(row.guid);
     setBusy(true);
     try {
+      const latest = normalizeScan(await api.brokenInstalls());
+      setResult(latest);
+      // A scan that cannot confirm the record no longer proves the directory is
+      // missing, so the entry stays closed until a clean scan says otherwise.
+      if (!latest.items.some((r) => r.guid === row.guid)) {
+        toast.info(L.brokenInstallsRerunStale);
+        return;
+      }
       const result = await api.officialUninstall(row.app);
       if (result.ok) {
         toast.success(L.brokenInstallsRerunOk);
@@ -74,6 +92,10 @@ export function BrokenInstallsPanel({
       }
     } catch (e) {
       onError(formatError(e));
+      // The rows are now older than the last failed read; drop them so no
+      // action can start from evidence the backend could not refresh.
+      setResult(null);
+      setLoadError(formatError(e));
     } finally {
       setRunning(null);
       setBusy(false);

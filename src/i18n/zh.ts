@@ -137,6 +137,7 @@ export const dict = {
     diskOverviewAnalyzing: "正在分析（约需 1–2 分钟）…",
     diskOverviewDismTimeout: "组件存储分析超时，请稍后重试。",
     diskOverviewDismOutputLimit: "组件存储分析输出过多，请稍后重试。",
+    diskOverviewDismFailed: (reason: string) => `本次组件存储分析失败：${reason}上方的容量和建议已不是当前结果，请重新分析。`,
     diskOverviewWinSxsResult: (actual: string, explorer: string, verdict: string) =>
       `实际 ${actual} · 资源管理器显示 ${explorer}；${verdict}`,
     diskOverviewRecommendedYes: "DISM 认为组件清理有收益",
@@ -591,6 +592,9 @@ export const dict = {
     brokenInstallsMissingDir: "安装目录不存在",
     brokenInstallsGuid: "卸载标识",
     brokenInstallsRerun: "重新运行卸载器",
+    brokenInstallsRerunConfirm: (name: string) =>
+      `重新运行「${name}」的卸载器？\n\n卸载器可能静默开始卸载，不会再弹出 Windows 安装程序的确认界面。确认前会重新核对安装目录是否仍然缺失。`,
+    brokenInstallsRerunStale: "最新扫描未能确认该记录，安装目录可能已恢复。请重新扫描后再操作。",
     brokenInstallsRemove: "删除损坏记录",
     brokenInstallsRemoveConfirm: (name: string) =>
       `删除「${name}」的卸载记录？\n\n会先把相关注册表键导出到安全备份，再删除记录。`,
