@@ -1,0 +1,95 @@
+// @vitest-environment jsdom
+// A cleanup that finishes while the home page is on screen has to show the new
+// record. The native command appends the history entry before it answers, so
+// the IPC wrapper announces the write once the command resolves — for every
+// entry point, because orphan, single, batch and forced cleanups all use it.
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { setLang } from "../i18n";
+
+const invoke = vi.fn();
+vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
+
+const { api } = await import("../lib/api");
+const { TaskHome } = await import("../components/TaskHome");
+
+const previous = { id: "first", app_name: "First completed cleanup", deleted: 1, failed: 0, skipped: 0,
+  aborted: false, dry_run: false, backup_dir: "", created_at: "1700000000" };
+const appended = { ...previous, id: "cleanup", app_name: "Orphan leftovers", created_at: "1700000100" };
+const report = { app_name: "Orphan", deleted: 1, failed: 0, skipped: 0, aborted: false,
+  dry_run: false, restore_point_ok: false, restore_point_msg: "", errors: [], item_details: [] };
+
+const noop = () => {};
+const home = () => render(
+  <TaskHome onSoftware={noop} onSpace={noop} onRadar={noop} onOrphans={noop}
+    onHistory={noop} onPending={noop} onIdle={noop} />,
+);
+
+let entries = [previous];
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  setLang("zh");
+  entries = [previous];
+  invoke.mockImplementation(async (command: string) => {
+    if (command === "list_cleanup_history") return { entries, corrupt_rows: 0 };
+    return undefined;
+  });
+});
+
+afterEach(() => cleanup());
+
+it.each(["zh", "en"] as const)("shows the new record when a cleanup finishes on the home page (%s)", async lang => {
+  setLang(lang);
+  home();
+  await screen.findByText(previous.app_name);
+
+  // The native command appends the record before it answers, so the history
+  // file already holds it while the promise is still pending.
+  let finish!: (value: unknown) => void;
+  invoke.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const cleanupPromise = api.fullCleanup(
+    {} as never,
+    [],
+    { dry_run: false, skip_official_uninstall: true, backup_enabled: false },
+  );
+  // Home stays mounted and keeps showing the previous record meanwhile.
+  expect(screen.getByText(previous.app_name)).toBeTruthy();
+
+  await act(async () => {
+    entries = [appended, previous];
+    finish(report);
+    await cleanupPromise;
+  });
+
+  await screen.findByText(appended.app_name);
+  expect(invoke.mock.calls.filter(([command]) => command === "list_cleanup_history").length).toBe(2);
+});
+
+it("does not announce a history write when the cleanup command fails", async () => {
+  home();
+  await screen.findByText(previous.app_name);
+  const reads = invoke.mock.calls.filter(([command]) => command === "list_cleanup_history").length;
+
+  invoke.mockImplementationOnce(async () => { throw new Error("cleanup refused"); });
+  await expect(api.fullCleanup(
+    {} as never,
+    [],
+    { dry_run: false, skip_official_uninstall: true, backup_enabled: false },
+  )).rejects.toThrow("cleanup refused");
+
+  // No new record was written, so the mounted page must not re-read.
+  expect(invoke.mock.calls.filter(([command]) => command === "list_cleanup_history").length).toBe(reads);
+});
+
+it("still reports the native write failure through the report", async () => {
+  home();
+  await screen.findByText(previous.app_name);
+  invoke.mockImplementationOnce(async () => ({ ...report, history_save_failed: true }));
+  const result = await api.fullCleanup(
+    {} as never,
+    [],
+    { dry_run: false, skip_official_uninstall: true, backup_enabled: false },
+  );
+  expect(result.history_save_failed).toBe(true);
+});

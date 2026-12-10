@@ -2,6 +2,7 @@
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { currentLang } from "../i18n";
 import { trackNativeCall } from "./nativeActivity";
+import { notifyHistoryChanged } from "./historyRevision";
 import type { BackupSession } from "./backupSession";
 import type {
   AiConfigView,
@@ -164,8 +165,15 @@ export const api = {
   ) => invoke<CleanupReport>("run_cleanup_dry_run", { app, items, cleanupSource: options?.cleanup_source,
     ...(options?.scope_revision !== undefined && { scopeRevision: options.scope_revision }),
     ...(options?.uninstall_review !== undefined && { uninstallReview: options.uninstall_review }) }),
-  fullCleanup: (app: InstalledApp, items: CleanupItem[], options: FullCleanupOptions, operationId?: number) =>
-    invoke<FullCleanupReport>("run_full_cleanup", { app, items, options, ...(operationId !== undefined && { operationId }) }),
+  fullCleanup: async (app: InstalledApp, items: CleanupItem[], options: FullCleanupOptions, operationId?: number) => {
+    const report = await invoke<FullCleanupReport>("run_full_cleanup", { app, items, options, ...(operationId !== undefined && { operationId }) });
+    // The native command appends the history record before it answers, so the
+    // write is already on disk here. Announce it once, for every entry point
+    // (orphan, single, batch and forced cleanups all use this command), so a
+    // page left open during the cleanup stops showing the previous record.
+    notifyHistoryChanged();
+    return report;
+  },
   officialUninstall: (app: InstalledApp) =>
     invoke<OfficialUninstallResult>("run_official_uninstall", { app }),
   verifyLeftovers: (items: CleanupItem[]) =>

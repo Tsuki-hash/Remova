@@ -4,6 +4,11 @@ import { formatError } from "../lib/format";
 import { requestConfirm } from "../lib/confirm";
 import { toast } from "../lib/toast";
 import { t } from "../i18n";
+import {
+  getHistoryRevision,
+  notifyHistoryChanged,
+  subscribeHistoryRevision,
+} from "../lib/historyRevision";
 import type { HistoryEntry, HistoryRead } from "../types";
 
 function historyResult(result: HistoryEntry[] | HistoryRead): HistoryRead {
@@ -12,23 +17,17 @@ function historyResult(result: HistoryEntry[] | HistoryRead): HistoryRead {
 
 // A native history write outlives the toolbox that initiated it.
 let pendingWrite: Promise<void> | null = null;
-let historyRevision = 0;
 const listeners = new Set<() => void>();
 const isWriting = () => pendingWrite !== null;
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 };
-const getHistoryRevision = () => historyRevision;
 
 export function useHistoryRevision() {
-  return useSyncExternalStore(subscribe, getHistoryRevision);
+  return useSyncExternalStore(subscribeHistoryRevision, getHistoryRevision);
 }
 
-function notifyHistoryChanged() {
-  ++historyRevision;
-  listeners.forEach(notify => notify());
-}
 function beginWrite() {
   let release!: () => void;
   pendingWrite = new Promise<void>(resolve => { release = resolve; });
