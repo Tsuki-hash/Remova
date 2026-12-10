@@ -959,33 +959,66 @@ pub fn set_task_enabled(task_name: &str, enabled: bool) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    /// Fixture bodies are static text written into a temp directory. `%~dp0`
+    /// resolves to the directory the batch file lives in, so no path is ever
+    /// interpolated into a command line. Windows PowerShell 5.1 cold start on a
+    /// hosted runner can outlast a fixture's own deadline, which made these
+    /// assertions fail for reasons unrelated to `query_text`.
+    #[cfg(windows)]
+    const OEM_BATCH: &str = "@echo off\r\ntype \"%~dp0oem.bin\"\r\n";
+    #[cfg(windows)]
+    const FAIL_BATCH: &str = "@echo off\r\nexit 7\r\n";
+    #[cfg(windows)]
+    const LARGE_BATCH: &str = "@echo off\r\ntype \"%~dp0large.bin\"\r\n";
+    /// Announces a real start, then stays alive for roughly 13 seconds using
+    /// only `cmd` builtins. No external program is spawned, so killing the
+    /// child leaves no orphan holding the output pipes.
+    #[cfg(windows)]
+    const SLOW_BATCH: &str = "@echo off\r\ncopy /y nul \"%~dp0started.txt\" >nul\r\nfor /L %%i in (1,1,20000000) do @rem\r\n";
+
+    /// A `cmd.exe` launcher for a fixture batch, addressed by absolute path so
+    /// the child's working directory can never select another file.
+    #[cfg(windows)]
+    fn batch_command(batch: &std::path::Path) -> std::process::Command {
+        let mut command = std::process::Command::new("cmd.exe");
+        command.arg("/c").arg(batch);
+        command
+    }
+
+    #[cfg(windows)]
+    fn fixture_batch(dir: &std::path::Path, name: &str, body: &str) -> std::process::Command {
+        let batch = dir.join(name);
+        std::fs::write(&batch, body).expect("write fixture batch");
+        batch_command(&batch)
+    }
+
     #[cfg(windows)]
     #[test]
-    fn queries_preserve_oem_output_and_release_cancelled_scan_slots() {
-        use std::time::{Duration, Instant};
-        let command = |script: &str| {
-            let mut command = std::process::Command::new(format!(
-                r"{}\WindowsPowerShell\v1.0\powershell.exe",
-                crate::regops::system32_dir()
-            ));
-            command.args(["-NoProfile", "-NonInteractive", "-Command", script]);
-            command
-        };
-        let bytes = [0xd6, 0xd0, 0xce, 0xc4];
+    fn queries_preserve_oem_output_and_report_bounded_outcomes() {
+        use std::time::Duration;
+        let dir = crate::test_support::TempDir::new("manage-query");
+        let bytes = [0xd6u8, 0xd0, 0xce, 0xc4];
+        std::fs::write(dir.join("oem.bin"), bytes).expect("write OEM bytes");
+        std::fs::write(dir.join("large.bin"), vec![b'x'; 2000]).expect("write oversized output");
+
         let text = super::query_text(
-            command("[Console]::OpenStandardOutput().Write([byte[]](214,208,206,196),0,4)"),
+            fixture_batch(&dir, "oem.bat", OEM_BATCH),
             Duration::from_secs(10),
             100,
         )
         .unwrap();
         assert_eq!(text, super::decode_console_bytes(&bytes));
         assert_eq!(
-            super::query_text(command("exit 7"), Duration::from_secs(10), 100),
+            super::query_text(
+                fixture_batch(&dir, "fail.bat", FAIL_BATCH),
+                Duration::from_secs(10),
+                100
+            ),
             Err("manage:query_failed".into())
         );
         assert_eq!(
             super::query_text(
-                command("[Console]::Write('x' * 2000)"),
+                fixture_batch(&dir, "large.bat", LARGE_BATCH),
                 Duration::from_secs(10),
                 16
             ),
@@ -993,16 +1026,27 @@ mod tests {
         );
         assert_eq!(
             super::query_text(
-                command("Start-Sleep -Seconds 30"),
-                Duration::from_millis(100),
+                fixture_batch(&dir, "slow.bat", SLOW_BATCH),
+                Duration::from_millis(200),
                 100
             ),
             Err("manage:query_timeout".into())
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cancelled_management_queries_release_their_scan_slots() {
+        use std::time::{Duration, Instant};
+        let dir = crate::test_support::TempDir::new("manage-cancel");
+        let batch = dir.join("slow.bat");
+        std::fs::write(&batch, SLOW_BATCH).expect("write fixture batch");
+        let marker = dir.join("started.txt");
         for _ in 0..8 {
+            let _ = std::fs::remove_file(&marker);
             let id = crate::scan_task::begin().unwrap();
             let (started, waiting) = std::sync::mpsc::channel();
-            let query = command("Start-Sleep -Seconds 30");
+            let query = batch_command(&batch);
             let worker = std::thread::spawn(move || {
                 crate::scan_task::run_scoped(id, "manage-tasks", || {
                     started.send(()).unwrap();
@@ -1010,6 +1054,16 @@ mod tests {
                 })
             });
             waiting.recv().unwrap();
+            // Cancel only once the child process itself is running, so the
+            // measurement below is cancellation propagation and not start-up.
+            let started_by = Instant::now() + Duration::from_secs(20);
+            while !marker.exists() {
+                assert!(
+                    Instant::now() < started_by,
+                    "the fixture child never announced itself"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
             let before = Instant::now();
             crate::scan_task::cancel(id).unwrap();
             assert_eq!(worker.join().unwrap(), Err("scan:cancelled".into()));
