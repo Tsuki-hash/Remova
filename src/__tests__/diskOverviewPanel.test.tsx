@@ -154,6 +154,19 @@ it.each(["zh", "en"] as const)("reports a truncated overview without an omitted 
   expect(screen.queryByText(L.scanOmitted(1))).toBeNull();
 });
 
+it.each(["zh", "en"] as const)("reports an unfinished scan separately from an empty result in %s", async language => {
+  setLang(language);
+  const L = t();
+  mockLoads();
+  vi.mocked(api.spaceTriage).mockResolvedValueOnce({ entries: [], truncated: false, anchor_budget_exhausted: true });
+  vi.mocked(api.regenerableLayouts).mockResolvedValueOnce({ items: [], omitted: 0 });
+  render(<DiskOverviewPanel onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("tab", { name: L.diskOverviewTabCleanup }));
+  expect(await screen.findByText(L.triageAnchorBudgetExhausted)).toBeTruthy();
+  expect(screen.queryByText(L.diskOverviewEmpty)).toBeNull();
+  expect(screen.queryByText(L.triageTruncated)).toBeNull();
+});
+
 it("reuses all pending disk reads when the tool is repeatedly closed and reopened", async () => {
   mockLoads();
   let finish!: () => void;

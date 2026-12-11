@@ -51,7 +51,7 @@ it("returning to history waits for an outstanding write before showing current r
   const clearButton = () => screen.getByRole<HTMLButtonElement>("button", { name: L.clearHistory });
   click(L.history);
   await screen.findByText(row.app_name);
-  click(L.deleteHistory);
+  fireEvent.click(screen.getByRole("button", { name: name => name.startsWith(L.deleteHistoryFor(row.app_name, "")) }));
   await waitFor(() => expect(api.deleteHistory).toHaveBeenCalledOnce());
   expect(clearButton().disabled).toBe(true);
   click(L.navHome);

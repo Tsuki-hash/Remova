@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { t } from "../../i18n";
+import { cssStyles as css } from "../../styles";
 import { dialogLayer, useDialogFocus } from "../../lib/useDialogFocus";
 import {
   getConfirm,
@@ -11,12 +12,39 @@ import {
 
 type HoldInput = { pointerId: number } | { key: string };
 
+function preventRepeatedActivation(event: KeyboardEvent<HTMLButtonElement>) {
+  // Focus moves between steps, so a held Enter must not activate both.
+  if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
+}
+
+function actionButtonStyle(danger: boolean, disabled: boolean): CSSProperties {
+  return {
+    height: 36,
+    padding: "0 16px",
+    borderRadius: 8,
+    border: "1px solid transparent",
+    fontWeight: 600,
+    fontSize: 13,
+    cursor: disabled ? "not-allowed" : "pointer",
+    position: "relative",
+    overflow: "hidden",
+    opacity: disabled ? 0.45 : 1,
+    // --danger-text doubles as the AA-safe button background: light #B91C1C
+    // with surface text ≈5.9:1, dark #F87171 with dark text ≈7.1:1.
+    background: danger ? "var(--danger-text)" : "var(--accent)",
+    color: danger ? "var(--surface)" : "var(--accent-ink)",
+    minWidth: 108,
+    whiteSpace: "nowrap" as const,
+  };
+}
+
 function HoldButton({
   label,
   holdLabel,
   holdMs,
   danger,
   disabled,
+  alternative,
   onDone,
 }: {
   label: string;
@@ -24,6 +52,7 @@ function HoldButton({
   holdMs: number;
   danger?: boolean;
   disabled?: boolean;
+  alternative?: ReactNode;
   onDone: () => void;
 }) {
   const [progress, setProgress] = useState(0);
@@ -81,89 +110,72 @@ function HoldButton({
   }, [hold, holdMs, onDone, cancelHold]);
 
   const buttonLabel = holdMs > 0 ? holdLabel ?? (hold ? t().confirmHoldHint : t().confirmHoldStart) : label;
-  const base: CSSProperties = {
-    height: 36,
-    padding: "0 16px",
-    borderRadius: 8,
-    border: "1px solid transparent",
-    fontWeight: 600,
-    fontSize: 13,
-    cursor: disabled ? "not-allowed" : "pointer",
-    position: "relative",
-    overflow: "hidden",
-    opacity: disabled ? 0.45 : 1,
-    // --danger-text doubles as the AA-safe button background: light #B91C1C
-    // with surface text ≈5.9:1, dark #F87171 with dark text ≈7.1:1.
-    background: danger ? "var(--danger-text)" : "var(--accent)",
-    color: danger ? "var(--surface)" : "var(--accent-ink)",
-    minWidth: 108,
-    whiteSpace: "nowrap" as const,
-  };
+  const base = actionButtonStyle(Boolean(danger), Boolean(disabled));
 
   return (
     <>
-      {/* a keyboard tap of Enter/Space used to be silently inert on a
-          hold-to-confirm button. Announce the keyboard path up front and say so
-          when an early release aborts the hold. */}
       {holdMs > 0 && (
         <span role="status" style={{ fontSize: 12, color: "var(--muted)", lineHeight: 1.5, flexBasis: "100%", textAlign: "right" }}>
           {keyAborted ? t().confirmHoldKeyboardAborted : t().confirmHoldKeyboard}
         </span>
       )}
+      {alternative}
       <button
-      type="button"
-      style={base}
-      disabled={disabled}
-      aria-keyshortcuts="Enter Space"
-      onPointerDown={(e) => {
-        if (holdMs > 0 && !disabled && e.isPrimary && e.button === 0) {
-          startHold({ pointerId: e.pointerId });
-        }
-      }}
-      onPointerUp={endPointerHold}
-      onPointerMove={(e) => {
-        if ((e.buttons & 1) === 0) endPointerHold(e);
-      }}
-      onPointerLeave={endPointerHold}
-      // A cancelled pointer or a focus change means the user is no longer
-      // deliberately holding this button; finishing the countdown anyway would
-      // turn "press and hold" into "press once, walk away".
-      onPointerCancel={endPointerHold}
-      onLostPointerCapture={endPointerHold}
-      onBlur={cancelHold}
-      onKeyDown={(e) => {
-        if (holdMs > 0 && !disabled && (e.key === "Enter" || e.key === " ")) {
-          e.preventDefault();
-          if (!e.repeat) startHold({ key: e.key });
-        }
-      }}
-      onKeyUp={(e) => {
-        const input = activeHold.current;
-        if (!input || !("key" in input) || input.key !== e.key) return;
-        // Releasing before the bar fills is a real, reportable outcome — never a
-        // silent no-op the user has to guess at.
-        setKeyAborted(true);
-        cancelHold();
-      }}
-      onClick={() => {
-        if (holdMs <= 0 && !disabled) onDone();
-      }}
-    >
-      {progress > 0 && (
-        <span
-          style={{
-            position: "absolute",
-            left: 0,
-            top: 0,
-            bottom: 0,
-            width: `${progress * 100}%`,
-            background: "rgba(0,0,0,.18)",
-            pointerEvents: "none",
-          }}
-        />
-      )}
-      <span style={{ position: "relative" }}>{buttonLabel}</span>
-    </button>
+        type="button"
+        style={base}
+        disabled={disabled}
+        aria-keyshortcuts={holdMs > 0 ? "Enter Space" : undefined}
+        onPointerDown={(event) => {
+          if (holdMs > 0 && !disabled && event.isPrimary && event.button === 0) {
+            startHold({ pointerId: event.pointerId });
+          }
+        }}
+        onPointerUp={endPointerHold}
+        onPointerMove={(event) => {
+          if ((event.buttons & 1) === 0) endPointerHold(event);
+        }}
+        onPointerLeave={endPointerHold}
+        // A cancelled pointer or a focus change means the user is no longer
+        // deliberately holding this button; finishing the countdown anyway would
+        // turn "press and hold" into "press once, walk away".
+        onPointerCancel={endPointerHold}
+        onLostPointerCapture={endPointerHold}
+        onBlur={cancelHold}
+        onKeyDown={(event) => {
+          if (holdMs > 0 && !disabled && (event.key === "Enter" || event.key === " ")) {
+            event.preventDefault();
+            if (!event.repeat) startHold({ key: event.key });
+          }
+        }}
+        onKeyUp={(event) => {
+          const input = activeHold.current;
+          if (!input || !("key" in input) || input.key !== event.key) return;
+          // Releasing before the bar fills is a real, reportable outcome — never a
+          // silent no-op the user has to guess at.
+          setKeyAborted(true);
+          cancelHold();
+        }}
+        onClick={() => {
+          // This hold button ignores clicks; the separate two-step control
+          // handles standard activation.
+          if (holdMs <= 0 && !disabled) onDone();
+        }}
+      >
+        {progress > 0 && (
+          <span
+            style={{
+              position: "absolute",
+              left: 0,
+              top: 0,
+              bottom: 0,
+              width: `${progress * 100}%`,
+              background: "rgba(0,0,0,.18)",
+              pointerEvents: "none",
+            }}
+          />
+        )}
+        <span style={{ position: "relative" }}>{buttonLabel}</span>
+      </button>
     </>
   );
 }
@@ -171,11 +183,20 @@ function HoldButton({
 function ConfirmBody({ opts }: { opts: NonNullable<ReturnType<typeof getConfirm>> }) {
   const L = t();
   const descriptionId = useId();
+  const finalHintId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
   useDialogFocus(true, dialogRef, dialogLayer.confirm, () => settleConfirm(false, opts.id));
   const holdMs = opts.danger && (opts.holdMs ?? 600) > 0 ? (opts.holdMs ?? 600) : 0;
   const [checked, setChecked] = useState(getConfirmChecked());
+  const [step, setStep] = useState<"hold" | "final" | "back">("hold");
+  const twoStepRef = useRef<HTMLButtonElement>(null);
+  const finalRef = useRef<HTMLButtonElement>(null);
   const confirm = useCallback(() => settleConfirm(true, opts.id), [opts.id]);
+  const label = opts.confirmLabel || L.confirmOk;
+  useLayoutEffect(() => {
+    if (step === "final") finalRef.current?.focus();
+    if (step === "back") twoStepRef.current?.focus();
+  }, [step]);
   return (
     <div
       role="dialog"
@@ -229,9 +250,9 @@ function ConfirmBody({ opts }: { opts: NonNullable<ReturnType<typeof getConfirm>
           <input
             type="checkbox"
             checked={checked}
-            onChange={(e) => {
-              setChecked(e.target.checked);
-              setConfirmChecked(e.target.checked, opts.id);
+            onChange={(event) => {
+              setChecked(event.target.checked);
+              setConfirmChecked(event.target.checked, opts.id);
             }}
             style={{ marginTop: 2, accentColor: "var(--accent)" }}
           />
@@ -252,27 +273,55 @@ function ConfirmBody({ opts }: { opts: NonNullable<ReturnType<typeof getConfirm>
       >
         <button
           type="button"
-          style={{
-            height: 36,
-            padding: "0 14px",
-            borderRadius: 8,
-            border: "1px solid var(--border)",
-            background: "transparent",
-            color: "var(--fg)",
-            fontSize: 13,
-            cursor: "pointer",
-          }}
+          style={css.btnGhost}
           onClick={() => settleConfirm(false, opts.id)}
         >
           {opts.cancelLabel || L.cancel}
         </button>
-        <HoldButton
-          label={opts.confirmLabel || L.confirmOk}
-          holdLabel={opts.holdLabel}
-          holdMs={holdMs}
-          danger={opts.danger}
-          onDone={confirm}
-        />
+        {step === "final" ? (
+          <>
+            <span id={finalHintId} role="status" style={{ fontSize: 12, color: "var(--muted)", lineHeight: 1.5, flexBasis: "100%", textAlign: "right" }}>
+              {L.confirmTwoStepArmed}
+            </span>
+            <button type="button" style={css.btnGhost} onClick={() => setStep("back")} onKeyDown={preventRepeatedActivation}>
+              {L.confirmTwoStepBack}
+            </button>
+            <button
+              type="button"
+              ref={finalRef}
+              style={actionButtonStyle(true, false)}
+              aria-describedby={finalHintId}
+              onClick={(event) => {
+                // A rapid double-click on the entry must not spill into confirmation.
+                if (event.detail <= 1) confirm();
+              }}
+              onKeyDown={preventRepeatedActivation}
+            >
+              {label}
+            </button>
+          </>
+        ) : (
+          <>
+            <HoldButton
+              label={label}
+              holdLabel={opts.holdLabel}
+              holdMs={holdMs}
+              danger={opts.danger}
+              onDone={confirm}
+              alternative={holdMs > 0 && (
+                <button
+                  type="button"
+                  ref={twoStepRef}
+                  style={css.btnGhost}
+                  onClick={() => setStep("final")}
+                  onKeyDown={preventRepeatedActivation}
+                >
+                  {L.confirmTwoStepStart}
+                </button>
+              )}
+            />
+          </>
+        )}
       </div>
     </div>
   );
@@ -294,8 +343,8 @@ export function ConfirmHost() {
         padding: 16,
         backdropFilter: "blur(2px)",
       }}
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) settleConfirm(false, opts.id);
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) settleConfirm(false, opts.id);
       }}
     >
       <ConfirmBody key={opts.id} opts={opts} />

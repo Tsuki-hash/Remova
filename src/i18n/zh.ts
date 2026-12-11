@@ -73,6 +73,9 @@ export const dict = {
     // silently inert. Say out loud what the keyboard path is and when it aborts.
     confirmHoldKeyboard: "键盘操作：按住 Enter 或空格键不要松开即可确认。",
     confirmHoldKeyboardAborted: "已取消：需要持续按住直到进度条走完。",
+    confirmTwoStepStart: "使用两步确认",
+    confirmTwoStepArmed: "已进入最终确认。再次激活确认按钮才会执行操作。",
+    confirmTwoStepBack: "返回上一步",
     toastAnalyzeDone: (secs: string, count: number) => `分析完成：${count} 项 · ${secs}s`,
     toastForceCleanEmpty: "未找到可安全清理的残留项",
     toastBatchProgress: (i: number, n: number, name: string) => `[${i}/${n}] ${name}`,
@@ -448,6 +451,7 @@ export const dict = {
     reportNextDelayed: "部分项目等待重启后删除；请在重启后重新扫描核对。",
     batchCancel: "取消批量",
     batchCancelHint: "将在当前应用的下一个安全停点停止",
+    batchProgressLabel: "批量卸载进度",
     batchDone: "批量完成",
     batchStoppedAfterFailure: "有软件处理失败。请先检查结果，再开始处理剩余软件。",
     batchCancelled: "已取消批量",
@@ -793,6 +797,7 @@ export const dict = {
     scanFailedRoots: (roots: string) => `未能读取的位置：${roots}`,
     scanOmitted: (n: number) => `还有 ${n} 项未显示（受单次扫描上限限制）`,
     triageTruncated: "已达到单次扫描上限，部分目录未显示。",
+    triageAnchorBudgetExhausted: "已达到顶层条目检查上限，可能还有目录未经检查。",
     orphanOmitted: (n: number) => `还有 ${n} 个候选目录未显示（受单次扫描上限限制）`,
     // the size-estimation phase is the longest one for a large cache and
     // reports no per-item progress, so show a placeholder rather than a frozen list.
@@ -811,6 +816,9 @@ export const dict = {
     vectorsEmpty: "没有可显示的安装记录",
     vectorsFamilies: (n: number) => `共 ${n} 个产品名，每个名字下面是各自独立的安装来源`,
     vectorsVectorCount: (n: number) => `${n} 个安装向量`,
+    vectorsPreviousPage: "上一页",
+    vectorsNextPage: "下一页",
+    vectorsPage: (page: number, total: number) => `第 ${page}/${total} 页`,
     vectorsNoLocation: "（无安装路径记录）",
     vectorsPerUser: "用户级",
     msiTitle: "MSI 一致性诊断",
@@ -997,6 +1005,7 @@ export const dict = {
     deleteSession: "删除",
     deleteSessionConfirm: (name: string) => `将永久删除备份会话「${name}」。继续？`,
     deleteHistory: "删除",
+    deleteHistoryFor: (name: string, when: string) => `删除 ${name} 的历史记录${when ? `（${when}）` : ""}`,
     deleteHistoryConfirm: (name: string) =>
       `将永久删除「${name}」的这条清理记录。不会删除备份文件。继续？`,
     clearHistory: "清空",

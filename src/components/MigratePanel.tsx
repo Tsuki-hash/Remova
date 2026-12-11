@@ -163,11 +163,19 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
     }
   }, []);
 
-  useEffect(() => {
-    // Debounce: every keystroke used to fire a status IPC (each one a
-    // spawn_blocking + filesystem probe). A hand-off behind the running
-    // migration probes its own pair read-only, so the user sees B's state.
+  const wasWaiting = useRef(waiting);
+  useLayoutEffect(() => {
+    const needsFreshStatus = wasWaiting.current && !waiting;
+    wasWaiting.current = waiting;
     if ((activeMigration && !handedOver) || reopenedDuringOperation.current) return;
+    if (needsFreshStatus) {
+      // The other operation may have changed this pair. Do not expose actions
+      // from the old probe while checking it again.
+      setState(null);
+      void refreshState(source, target);
+      return;
+    }
+    // Edits are debounced; a waiting hand-off can still inspect its own pair.
     const timer = setTimeout(() => void refreshState(source, target), 300);
     return () => clearTimeout(timer);
   }, [source, target, handedOver, waiting, refreshState]);
@@ -179,14 +187,6 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
       void refreshState(source, target);
     }
   }, [busy, waiting, source, target, refreshState]);
-
-  // The pair that waited behind the running migration may have changed while
-  // it waited, so its state is read again once the running task is over.
-  const wasWaiting = useRef(waiting);
-  useEffect(() => {
-    if (wasWaiting.current && !waiting) void refreshState(source, target);
-    wasWaiting.current = waiting;
-  }, [waiting, source, target, refreshState]);
 
   useLayoutEffect(() => {
     // The retry control leaves the page while its probe runs. Focus is handed

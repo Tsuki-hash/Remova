@@ -68,9 +68,11 @@ describe("BatchSummaryPanel", () => {
     expect(screen.queryByText("重试失败项")).toBeNull();
   });
 
-  it("renders progress for the running app", () => {
+  it.each(["zh", "en"] as const)("names progress for the running batch in %s", lang => {
+    setLang(lang);
     render(<BatchProgress index={2} total={5} current="Beta" />);
-    expect(screen.getByText(/2\/5/)).toBeTruthy();
-    expect(screen.getByRole("progressbar")).toBeTruthy();
+    expect(screen.getByText("2/5 · Beta")).toBeTruthy();
+    const bar = screen.getByRole("progressbar", { name: t().batchProgressLabel, value: { min: 0, max: 5, now: 2, text: "2/5" } });
+    expect(bar).toBeTruthy();
   });
 });

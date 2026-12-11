@@ -143,6 +143,7 @@ export function HistoryPanel({
         estimateSize={72}
         rowGap={6}
         listRole
+        ariaLabel={L.historyTitle}
         empty={<div style={css.muted}>{histQ ? L.emptySearch : corruptRows > 0 ? L.historyUnreadable : L.noHistory}</div>}
         keyOf={(u) =>
           u.kind === "header" ? `day-${u.day}` : u.h.id || `${u.h.app_name}-${u.h.created_at || u.idx}`
@@ -200,6 +201,7 @@ export function HistoryPanel({
                   else deleteButtons.current.delete(u.h.id);
                 }}
                 style={{ ...css.btnGhost, height: 26, padding: "0 8px", color: "var(--danger-text)" }}
+                aria-label={L.deleteHistoryFor(u.h.app_name, formatWhen(u.h.created_at))}
                 disabled={mutating}
                 onClick={({ currentTarget }) => {
                   deletionFocus.current = currentTarget.ownerDocument.activeElement === currentTarget

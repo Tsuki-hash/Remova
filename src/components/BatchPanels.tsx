@@ -34,6 +34,7 @@ export function BatchProgress({
       </div>
       <div
         role="progressbar"
+        aria-label={L.batchProgressLabel}
         aria-valuemin={0}
         aria-valuemax={Math.max(total, 1)}
         aria-valuenow={index}

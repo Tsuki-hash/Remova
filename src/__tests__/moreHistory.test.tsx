@@ -80,7 +80,7 @@ it.each([
   const props = { histQ: "", setHistQ: vi.fn(), onDelete: vi.fn(), onClearAll: vi.fn(), onClose: vi.fn() };
   const view = render(<HistoryPanel {...props} history={rows} />);
   const deleteButton = (app: string) => within(screen.getByText(app).closest('[role="listitem"]') as HTMLElement)
-    .getByRole("button", { name: t().deleteHistory });
+    .getByRole("button", { name: name => name.startsWith(t().deleteHistoryFor(app, "")) });
   const opener = deleteButton(target.app_name);
   opener.focus();
   fireEvent.click(opener);

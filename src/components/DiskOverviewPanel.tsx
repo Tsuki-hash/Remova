@@ -587,8 +587,11 @@ export function DiskOverviewPanel({
         <div id={focused ? undefined : "disk-overview-panel-cleanup"} role={focused ? undefined : "tabpanel"}
           aria-labelledby={focused ? undefined : "disk-overview-tab-cleanup"}>
           {rows.length > 0 && <p className="remova-tool-note">{focused ? L.regenHint : L.triageHint}</p>}
+          {triage?.anchor_budget_exhausted && (
+            <p role="status" style={css.muted}>{L.triageAnchorBudgetExhausted}</p>
+          )}
           {rows.length === 0 ? (
-            !cleanupPending && !triageScan.error && !regenScan.error &&
+            !cleanupPending && !triageScan.error && !regenScan.error && !triage?.anchor_budget_exhausted &&
               <p role={focused ? "status" : undefined} style={css.muted}>{focused ? L.diskRadarCacheUnavailable : L.diskOverviewEmpty}</p>
           ) : (
             <>

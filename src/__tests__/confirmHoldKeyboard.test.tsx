@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-// the dangerous confirm is a 600 ms hold, which is silently inert for a
-// keyboard user who taps Enter/Space. The keyboard path must work and must say
-// what happened when the hold is released early.
+// the dangerous confirm is a 600 ms hold. A keyboard tap is announced as an
+// aborted hold, while standard-activation inputs get an explicit two-step path.
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ConfirmHost } from "../components/ui/ConfirmHost";
@@ -45,6 +44,85 @@ it("a keyboard tap is not a silent no-op — it reports the aborted hold", async
   } finally { vi.useRealTimers(); }
 });
 
+it.each(["zh", "en"] as const)("can confirm through two distinct standard button activations (%s)", async (language) => {
+  setLang(language);
+  const L = t();
+  render(<><button>Open</button><ConfirmHost /></>);
+  const opener = screen.getByRole("button", { name: "Open" });
+  opener.focus();
+  let answer!: ReturnType<typeof requestConfirmEx>;
+  act(() => {
+    answer = requestConfirmEx({
+      title: "Cleanup", danger: true, confirmLabel: L.confirmCleanupCount(2),
+      checkbox: { label: "Backup", defaultChecked: true },
+    });
+  });
+  const entry = screen.getByRole("button", { name: L.confirmTwoStepStart });
+  const done = vi.fn();
+  void answer.then(done);
+
+  entry.focus();
+  act(() => entry.click());
+  const final = screen.getByRole("button", { name: L.confirmCleanupCount(2), description: L.confirmTwoStepArmed });
+  expect(final).not.toBe(entry);
+  expect(document.activeElement).toBe(final);
+  expect(screen.queryByRole("button", { name: L.confirmHoldStart })).toBeNull();
+  await Promise.resolve();
+  expect(done).not.toHaveBeenCalled();
+
+  // Repeated Enter on the newly focused native button must not generate a click.
+  expect(fireEvent.keyDown(final, { key: "Enter", repeat: true })).toBe(false);
+  expect(fireEvent.keyDown(final, { key: " ", repeat: true })).toBe(false);
+  fireEvent.click(final, { detail: 2 });
+  expect(getConfirm()).not.toBeNull();
+  act(() => final.click());
+  await expect(answer).resolves.toEqual({ ok: true, checked: true });
+  expect(done).toHaveBeenCalledTimes(1);
+  expect(document.activeElement).toBe(opener);
+});
+
+it("returns focus to the two-step entry without settling when going back", async () => {
+  render(<ConfirmHost />);
+  const answer = danger();
+  const L = t();
+  fireEvent.click(screen.getByRole("button", { name: L.confirmTwoStepStart }));
+  fireEvent.click(screen.getByRole("button", { name: L.confirmTwoStepBack }));
+  const entry = screen.getByRole("button", { name: L.confirmTwoStepStart });
+  expect(document.activeElement).toBe(entry);
+  expect(fireEvent.keyDown(entry, { key: "Enter", repeat: true })).toBe(false);
+  expect(screen.getByRole("button", { name: L.confirmHoldStart })).toBeTruthy();
+  expect(getConfirm()).not.toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: L.cancel }));
+  await expect(answer).resolves.toEqual({ ok: false, checked: false });
+});
+
+it.each(["cancel", "escape"] as const)("discards the final step on %s", async (method) => {
+  render(<ConfirmHost />);
+  const answer = danger();
+  const L = t();
+  fireEvent.click(screen.getByRole("button", { name: L.confirmTwoStepStart }));
+  const final = screen.getByRole("button", { name: L.confirmOk });
+  if (method === "cancel") fireEvent.click(screen.getByRole("button", { name: L.cancel }));
+  else fireEvent.keyDown(final, { key: "Escape" });
+  await expect(answer).resolves.toEqual({ ok: false, checked: false });
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("does not carry the final step into a replacement request", async () => {
+  render(<ConfirmHost />);
+  const first = danger();
+  const L = t();
+  fireEvent.click(screen.getByRole("button", { name: L.confirmTwoStepStart }));
+  const final = screen.getByRole("button", { name: L.confirmOk });
+  const second = danger();
+  await expect(first).resolves.toEqual({ ok: false, checked: false });
+  fireEvent.click(final);
+  expect(screen.queryByRole("button", { name: L.confirmOk })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: L.confirmTwoStepStart }));
+  fireEvent.click(screen.getByRole("button", { name: L.confirmOk }));
+  await expect(second).resolves.toEqual({ ok: true, checked: false });
+});
+
 it.each([
   ["zh", "按住以确认 1 个高风险项"],
   ["en", "Hold to confirm 1 high-risk item"],
@@ -56,7 +134,12 @@ it.each([
     answer = requestConfirmEx({ title: "Cleanup", danger: true, holdLabel: t().holdToConfirmCleanupCount(1) });
   });
   const button = screen.getByRole("button", { name: label });
-  fireEvent.click(button);
+  // A pointer press/release is an attempted hold, so it must keep the
+  // original hold action visible rather than enter the assistive-input path.
+  fireEvent.pointerDown(button, { button: 0, isPrimary: true, pointerId: 1 });
+  fireEvent.pointerUp(button, { button: 0, isPrimary: true, pointerId: 1 });
+  fireEvent.click(button, { detail: 1 });
+  expect(screen.queryByRole("button", { name: t().confirmOk })).toBeNull();
   expect(getConfirm()).not.toBeNull();
   fireEvent.keyDown(button, { key: "Enter" });
   expect(screen.getByRole("button", { name: label })).toBe(button);

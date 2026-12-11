@@ -178,7 +178,7 @@ export type TriageEntry = {
   size_kb: number | null;
   size_capped: boolean;
 };
-export type TriageScanResult = { entries: TriageEntry[]; truncated: boolean };
+export type TriageScanResult = { entries: TriageEntry[]; truncated: boolean; anchor_budget_exhausted?: boolean };
 
 /** Disk-space overview: regenerable-layout cleanup (invariant 7, no backup). */
 export type RegenerableItem = {
@@ -535,7 +535,7 @@ export type DirChildrenResult = {
 };
 
 export type HistoryEntry = {
-  /** Runtime row id (content hash); not persisted on disk. */
+  /** Persistent record ID, or a snapshot-bound ID for legacy rows. */
   id: string;
   app_name: string;
   deleted: number;

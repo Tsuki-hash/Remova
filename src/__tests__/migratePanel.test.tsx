@@ -646,10 +646,22 @@ it.each(["zh", "en"] as const)(
       expect(api.beginMigrateCopy).toHaveBeenCalledExactlyOnceWith(running.source, running.target);
       expect(api.cancelMigrateCopy).not.toHaveBeenCalled();
 
-      // Once the running task settles, the picked pair becomes operable and
-      // keeps its own paths — it is not replaced by the finished pair.
+      // The waiting result was read while another task could change this pair.
+      // Do not reuse it even briefly, or schedule a second deferred probe.
+      let resolveStatus!: (state: MigrationState) => void;
+      const refreshed = new Promise<MigrationState>(resolve => { resolveStatus = resolve; });
+      const statusMock = vi.mocked(api.migrateStatus);
+      const reads = () => statusMock.mock.calls.filter(([source]) => source === picked.source).length;
+      const previousReads = reads();
+      statusMock.mockImplementation((source) => source === picked.source ? refreshed : Promise.resolve("idle"));
       await settle();
-      await waitFor(() => expect(screen.getByRole("button", { name: L.migrateFinish })).toHaveProperty("disabled", false));
+      expect(screen.getByText(L.migrateStatusChecking)).toBeTruthy();
+      expect(screen.queryByRole("button", { name: L.migrateFinish })).toBeNull();
+      expect(screen.queryByRole("button", { name: L.migrateRollback })).toBeNull();
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 350)); });
+      expect(reads()).toBe(previousReads + 1);
+      await act(async () => { resolveStatus("copied"); });
+      expect(screen.getByRole("button", { name: L.migrateCutover })).toHaveProperty("disabled", false);
       expect(screen.getByLabelText(L.migrateSource)).toHaveProperty("value", picked.source);
       expect(screen.getByLabelText(L.migrateTarget)).toHaveProperty("value", picked.target);
       expect(screen.queryByRole("button", { name: L.migrateCancelCopy })).toBeNull();

@@ -11,10 +11,45 @@ import type { InventoryScan, MsiConsistencyReport, ProductFamily, ScanCompletene
 import { normalizeScan } from "../lib/scopedScan";
 import { useRequestSeq } from "../hooks/useRequestSeq";
 
-/** The source label shown per vector row (localized via colSource). */
-function sourceLabel(source: string): string {
-  return source;
-  return source;
+const FAMILIES_PER_PAGE = 100;
+
+function VectorFamily({ family }: { family: ProductFamily }) {
+  const L = t();
+  const [open, setOpen] = useState(false);
+  return (
+    <details style={{ marginTop: 6, borderTop: "1px solid var(--border)", paddingTop: 6 }}
+      onToggle={event => setOpen(event.currentTarget.open)}>
+      <summary style={{ cursor: "pointer", fontWeight: 600 }}>
+        {family.family}{" "}
+        <span style={css.muted}>{L.vectorsVectorCount(family.vectors.length)}</span>
+      </summary>
+      {open && family.vectors.map((v) => (
+        <div
+          key={v.vector_id}
+          style={{
+            display: "flex",
+            gap: 10,
+            padding: "6px 8px",
+            borderBottom: "1px solid var(--border)",
+            fontSize: 12,
+            alignItems: "center",
+            flexWrap: "wrap",
+          }}
+        >
+          {v.install_location && <LocalItemIcon path={v.install_location} kind="dir" />}
+          <span style={{ ...css.mono, flexShrink: 0 }}>{v.source}</span>
+          <span>{v.version}</span>
+          <span className="ell" style={{ ...css.muted, flex: 1, minWidth: 120 }} title={v.install_location}>
+            {v.install_location || L.vectorsNoLocation}
+          </span>
+          {v.estimated_size_kb > 0 && (
+            <span style={{ ...css.mono, color: "var(--muted)" }}>{formatSize(v.estimated_size_kb)}</span>
+          )}
+          {v.per_user && <span style={{ ...css.muted, fontSize: 11 }}>{L.vectorsPerUser}</span>}
+        </div>
+      ))}
+    </details>
+  );
 }
 
 /**
@@ -27,12 +62,15 @@ export function VectorsPanel({ onClose }: { onClose: () => void }) {
   const L = t();
   const [result, setResult] = useState<InventoryScan<ProductFamily> | null>(null);
   const families = result?.items;
+  const [page, setPage] = useState(0);
+  const pageCount = Math.ceil((families?.length ?? 0) / FAMILIES_PER_PAGE);
   const [loadError, setLoadError] = useState<string | null>(null);
   const { next, isCurrent, invalidate } = useRequestSeq();
 
   const load = useCallback(async () => {
     const request = next();
     setResult(null);
+    setPage(0);
     setLoadError(null);
     try {
       const response = normalizeScan(await api.installVectors());
@@ -66,38 +104,17 @@ export function VectorsPanel({ onClose }: { onClose: () => void }) {
         <p style={{ ...css.muted, fontSize: 12 }}>{L.vectorsFamilies(families.length)}</p>
       )}
 
-      {(families ?? []).map((family) => (
-        <details key={family.family} style={{ marginTop: 6, borderTop: "1px solid var(--border)", paddingTop: 6 }}>
-          <summary style={{ cursor: "pointer", fontWeight: 600 }}>
-            {family.family}{" "}
-            <span style={css.muted}>{L.vectorsVectorCount(family.vectors.length)}</span>
-          </summary>
-          {family.vectors.map((v) => (
-            <div
-              key={v.vector_id}
-              style={{
-                display: "flex",
-                gap: 10,
-                padding: "6px 8px",
-                borderBottom: "1px solid var(--border)",
-                fontSize: 12,
-                alignItems: "center",
-                flexWrap: "wrap",
-              }}
-            >
-              {v.install_location && <LocalItemIcon path={v.install_location} kind="dir" />}
-              <span style={{ ...css.mono, flexShrink: 0 }}>{sourceLabel(v.source)}</span>
-              <span>{v.version}</span>
-              <span className="ell" style={{ ...css.muted, flex: 1, minWidth: 120 }} title={v.install_location}>
-                {v.install_location || L.vectorsNoLocation}
-              </span>
-              {v.estimated_size_kb > 0 && (
-                <span style={{ ...css.mono, color: "var(--muted)" }}>{formatSize(v.estimated_size_kb)}</span>
-              )}
-              {v.per_user && <span style={{ ...css.muted, fontSize: 11 }}>{L.vectorsPerUser}</span>}
-            </div>
-          ))}
-        </details>
+      {pageCount > 1 && (
+        <nav aria-label={L.vectorsTitle} style={css.toolbar}>
+          <button type="button" style={{ ...css.btnGhost, opacity: page === 0 ? 0.5 : 1 }} aria-disabled={page === 0}
+            onClick={() => setPage(p => Math.max(0, p - 1))}>{L.vectorsPreviousPage}</button>
+          <span role="status" style={css.muted}>{L.vectorsPage(page + 1, pageCount)}</span>
+          <button type="button" style={{ ...css.btnGhost, opacity: page + 1 >= pageCount ? 0.5 : 1 }} aria-disabled={page + 1 >= pageCount}
+            onClick={() => setPage(p => Math.min(pageCount - 1, p + 1))}>{L.vectorsNextPage}</button>
+        </nav>
+      )}
+      {families?.slice(page * FAMILIES_PER_PAGE, (page + 1) * FAMILIES_PER_PAGE).map(family => (
+        <VectorFamily key={family.family} family={family} />
       ))}
     </section>
   );

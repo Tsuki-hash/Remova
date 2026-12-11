@@ -84,6 +84,9 @@ export const dict: EnDict = {
     // silently inert. Say out loud what the keyboard path is and when it aborts.
     confirmHoldKeyboard: "Keyboard: press and hold Enter or Space to confirm.",
     confirmHoldKeyboardAborted: "Cancelled: keep holding until the bar fills.",
+    confirmTwoStepStart: "Use two-step confirmation",
+    confirmTwoStepArmed: "Final confirmation is ready. Activate the confirmation button once more to continue.",
+    confirmTwoStepBack: "Back",
     toastAnalyzeDone: (secs: string, count: number) =>
       `Analyze done: ${count} items · ${secs}s`,
     toastForceCleanEmpty: "No safe leftovers found to clean",
@@ -445,6 +448,7 @@ export const dict: EnDict = {
     reportNextDelayed: "Some items await deletion on reboot. Scan again after restarting to verify.",
     batchCancel: "Cancel batch",
     batchCancelHint: "Stops at the current app's next safe checkpoint",
+    batchProgressLabel: "Batch uninstall progress",
     batchDone: "Batch finished",
     batchStoppedAfterFailure: "An app failed. Review the result before starting the remaining apps.",
     batchCancelled: "Batch cancelled",
@@ -808,6 +812,7 @@ export const dict: EnDict = {
     scanFailedRoots: (roots: string) => `could not read: ${roots}`,
     scanOmitted: (n: number) => `${n} more item(s) not shown (per-scan limit)`,
     triageTruncated: "The scan reached its limit. Some folders are not shown.",
+    triageAnchorBudgetExhausted: "The scan stopped checking top-level entries at its limit. Other folders may not have been checked.",
     orphanOmitted: (n: number) => `${n} more candidate folder(s) not shown (per-scan limit)`,
     // the size-estimation phase is the longest one for a large cache and
     // reports no per-item progress, so show a placeholder rather than a frozen list.
@@ -826,6 +831,9 @@ export const dict: EnDict = {
     vectorsEmpty: "No installation records to show",
     vectorsFamilies: (n: number) => `${n} product name(s); each expands into its independent install vectors`,
     vectorsVectorCount: (n: number) => `${n} vector(s)`,
+    vectorsPreviousPage: "Previous page",
+    vectorsNextPage: "Next page",
+    vectorsPage: (page: number, total: number) => `Page ${page} of ${total}`,
     vectorsNoLocation: "(no install location recorded)",
     vectorsPerUser: "per-user",
     msiTitle: "MSI consistency diagnostics",
@@ -1011,6 +1019,7 @@ export const dict: EnDict = {
     deleteSession: "Delete",
     deleteSessionConfirm: (name: string) => `Permanently delete backup session "${name}"?`,
     deleteHistory: "Delete",
+    deleteHistoryFor: (name: string, when: string) => `Delete history for ${name}${when ? ` (${when})` : ""}`,
     deleteHistoryConfirm: (name: string) =>
       `Permanently delete the cleanup record for "${name}"? Backup files are kept. Continue?`,
     clearHistory: "Clear all",
