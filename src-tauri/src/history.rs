@@ -1,14 +1,16 @@
 //! Local cleanup history jsonl.
 
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashSet, VecDeque};
 use std::fs;
-use std::io::{self, BufRead, BufReader, BufWriter, Read, Seek, Write};
+use std::hash::{BuildHasher, RandomState};
+use std::io::{self, BufRead, BufReader, BufWriter, Cursor, Read, Seek, Write};
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HistoryEntry {
-    /// Runtime row id (`H{hash}-{nth}`). Empty on disk; filled by [`load`] for the UI/API.
+    /// New records persist their ID; legacy records use a snapshot-bound ID.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub id: String,
     pub app_name: String,
@@ -82,26 +84,29 @@ fn history_path() -> PathBuf {
 
 /// Serializes append / rewrite so concurrent cleanup cannot drop or duplicate rows.
 static FILE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static HISTORY_ID_SEED: LazyLock<RandomState> = LazyLock::new(RandomState::new);
+
+#[cfg(windows)]
+fn new_history_id() -> Result<String, String> {
+    let id = unsafe { windows::Win32::System::Com::CoCreateGuid() }
+        .map_err(|e| format!("could not create history id: {e}"))?;
+    Ok(format!("R{:032x}", id.to_u128()))
+}
+
+#[cfg(not(windows))]
+fn new_history_id() -> Result<String, String> {
+    let seed = RandomState::new();
+    Ok(format!(
+        "R{:016x}{:016x}",
+        seed.hash_one(0u8),
+        seed.hash_one(1u8)
+    ))
+}
 
 /// a poisoned mutex still holds `()` — recover instead of running
 /// subsequent reads/writes with no lock at all.
 fn lock_file() -> std::sync::MutexGuard<'static, ()> {
     FILE_LOCK.lock().unwrap_or_else(|p| p.into_inner())
-}
-
-/// Content hash of a raw jsonl line (shared by identical rows).
-fn line_hash(line: &str) -> String {
-    format!("H{:016x}", crate::fsutil::fnv1a64(line))
-}
-
-/// Stable row id in file order: content hash + occurrence index among identical
-/// lines (computed streaming — no whole-file parse).
-fn next_line_id(seen: &mut HashMap<String, usize>, line: &str) -> String {
-    let h = line_hash(line);
-    let nth = seen.entry(h.clone()).or_insert(0);
-    let id = format!("{h}-{nth}");
-    *nth += 1;
-    id
 }
 
 fn history_line(raw: &[u8]) -> &[u8] {
@@ -110,8 +115,8 @@ fn history_line(raw: &[u8]) -> &[u8] {
 }
 
 struct HistoryReader {
-    reader: BufReader<fs::File>,
-    bytes: usize,
+    reader: Cursor<Vec<u8>>,
+    version: u64,
     rows: usize,
 }
 
@@ -120,32 +125,43 @@ impl HistoryReader {
         if file.metadata()?.len() > HISTORY_MAX_BYTES as u64 {
             return Err(io::Error::other("history exceeds the retained size limit"));
         }
+        let mut bytes = Vec::new();
+        file.take((HISTORY_MAX_BYTES + 1) as u64)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() > HISTORY_MAX_BYTES {
+            return Err(io::Error::other("history exceeds the retained size limit"));
+        }
+        // Indexes of identical legacy rows are only meaningful in this snapshot.
+        let version = HISTORY_ID_SEED.hash_one(&bytes);
         Ok(Self {
-            reader: BufReader::new(file),
-            bytes: 0,
+            reader: Cursor::new(bytes),
+            version,
             rows: 0,
         })
     }
 
     fn next_line(&mut self, raw: &mut Vec<u8>) -> io::Result<bool> {
         raw.clear();
-        let limit = HISTORY_MAX_BYTES - self.bytes + 1;
-        let count = self
-            .reader
-            .by_ref()
-            .take(limit as u64)
-            .read_until(b'\n', raw)?;
-        if count == 0 {
+        if self.reader.read_until(b'\n', raw)? == 0 {
             return Ok(false);
         }
-        self.bytes += count;
         self.rows += 1;
-        if self.bytes > HISTORY_MAX_BYTES || self.rows > HISTORY_MAX_ROWS {
-            return Err(io::Error::other(
-                "history exceeds the retained size or row limit",
-            ));
+        if self.rows > HISTORY_MAX_ROWS {
+            return Err(io::Error::other("history exceeds the retained row limit"));
         }
         Ok(true)
+    }
+
+    fn entry(&self, line: &[u8]) -> Option<HistoryEntry> {
+        let mut entry: HistoryEntry = serde_json::from_str(std::str::from_utf8(line).ok()?).ok()?;
+        if !entry
+            .id
+            .strip_prefix('R')
+            .is_some_and(|id| id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        {
+            entry.id = format!("H{:016x}-{}", self.version, self.rows);
+        }
+        Some(entry)
     }
 }
 
@@ -282,7 +298,7 @@ pub fn append(
         return Ok(());
     }
     let entry = HistoryEntry {
-        id: String::new(),
+        id: new_history_id()?,
         app_name: app_name.into(),
         deleted,
         failed,
@@ -375,12 +391,11 @@ fn read_history(limit: usize) -> Result<(Vec<HistoryEntry>, usize), String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((vec![], 0)),
         Err(e) => return Err(format!("history read failed: {e}")),
     };
-    // Keep only the newest rows and count each valid ID in file order, the
-    // same way delete_by_ids does. Malformed bytes have no addressable ID.
+    // Keep only the newest readable rows. Malformed bytes have no addressable ID.
     let mut reader = HistoryReader::open(file).map_err(|e| format!("history read failed: {e}"))?;
     let mut raw = Vec::new();
     let mut ring = VecDeque::new();
-    let mut seen: HashMap<String, usize> = HashMap::new();
+    let mut seen = HashSet::new();
     let mut corrupt = 0usize;
     while reader
         .next_line(&mut raw)
@@ -390,13 +405,10 @@ fn read_history(limit: usize) -> Result<(Vec<HistoryEntry>, usize), String> {
         if line.iter().all(|byte| byte.is_ascii_whitespace()) {
             continue;
         }
-        let entry = std::str::from_utf8(line).ok().and_then(|text| {
-            let id = next_line_id(&mut seen, text);
-            let mut entry: HistoryEntry = serde_json::from_str(text).ok()?;
-            entry.id = id;
-            Some(entry)
-        });
-        if let Some(entry) = entry {
+        if let Some(entry) = reader
+            .entry(line)
+            .filter(|entry| seen.insert(entry.id.clone()))
+        {
             if ring.len() == limit {
                 ring.pop_front();
             }
@@ -408,9 +420,8 @@ fn read_history(limit: usize) -> Result<(Vec<HistoryEntry>, usize), String> {
     Ok((ring.into_iter().rev().collect(), corrupt))
 }
 
-/// Delete rows by runtime ids returned from [`load`] (`H{hash}-{nth}`). Ids are
-/// `H{hash}-{nth}`, so identical rows are addressed one-by-one and only the
-/// selected occurrences go. Streams a full rewrite — one line in memory at a time.
+/// Delete records identified by [`load`]. Legacy IDs expire when the snapshot
+/// changes, so an old selection cannot shift to a different occurrence.
 pub fn delete_by_ids(ids: &[String]) -> Result<usize, String> {
     let mut drop_ids: HashSet<String> = HashSet::new();
     for id in ids {
@@ -433,7 +444,7 @@ pub fn delete_by_ids(ids: &[String]) -> Result<usize, String> {
     let mut reader = HistoryReader::open(file).map_err(|e| format!("history read failed: {e}"))?;
     let (tmp, out) = crate::fsutil::create_atomic_tmp(&p).map_err(|e| e.to_string())?;
     let mut w = BufWriter::new(out);
-    let mut seen: HashMap<String, usize> = HashMap::new();
+    let mut seen = HashSet::new();
     let mut removed = 0usize;
     // stream raw lines — a non-UTF-8 row (torn append) must pass
     // through untouched, not vanish along with unrelated rows.
@@ -448,13 +459,16 @@ pub fn delete_by_ids(ids: &[String]) -> Result<usize, String> {
                 return Err(error.to_string());
             }
         }
-        let selected = std::str::from_utf8(history_line(&raw))
-            .ok()
-            .filter(|text| !text.bytes().all(|b| b.is_ascii_whitespace()))
-            .is_some_and(|text| drop_ids.contains(&next_line_id(&mut seen, text)));
-        if selected {
-            removed += 1;
-            continue;
+        if let Some(entry) = reader.entry(history_line(&raw)) {
+            if drop_ids.contains(&entry.id) {
+                if !seen.insert(entry.id) {
+                    drop(w);
+                    let _ = fs::remove_file(&tmp);
+                    return Err("history id matches multiple records".into());
+                }
+                removed += 1;
+                continue;
+            }
         }
         // Keep untouched records byte-for-byte, including malformed rows and
         // their original LF/CRLF boundaries.
@@ -580,8 +594,6 @@ mod tests {
         assert!(crate::commands::history_cmd::export_history_csv().is_err());
     }
 
-    use std::collections::HashMap;
-
     #[test]
     fn oversized_history_is_kept_when_reading_or_deleting_rows() {
         let dir = crate::test_support::TempDir::new("bounded-history");
@@ -589,7 +601,7 @@ mod tests {
         let path = super::history_path();
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let row = row("fixture");
-        let id = format!("{}-0", super::line_hash(&row));
+        let id = "H0000000000000000-1".to_string();
         for bytes in [
             format!("{row}\n{}", " ".repeat(super::HISTORY_MAX_BYTES)),
             format!("{row}\n").repeat(super::HISTORY_MAX_ROWS + 1),
@@ -703,21 +715,24 @@ mod tests {
     }
 
     #[test]
-    fn next_line_id_counts_occurrences_in_file_order() {
-        let mut seen = HashMap::new();
-        let a0 = super::next_line_id(&mut seen, "{\"app_name\":\"a\"}");
-        let a1 = super::next_line_id(&mut seen, "{\"app_name\":\"a\"}");
-        let a2 = super::next_line_id(&mut seen, "{\"app_name\":\"a\"}");
-        let b0 = super::next_line_id(&mut seen, "{\"app_name\":\"b\"}");
-        assert_ne!(a0, a1, "identical rows must get distinct ids");
-        assert_ne!(a0, a2);
-        assert_ne!(a0, b0, "distinct rows never collide on the same nth");
-        assert!(a0.starts_with('H') && a0.ends_with("-0"));
-        assert!(a1.ends_with("-1"));
-        assert!(a2.ends_with("-2"));
-        // A fresh map restarts the occurrence counter (delete pass == load pass).
-        let mut fresh = HashMap::new();
-        assert_eq!(super::next_line_id(&mut fresh, "{\"app_name\":\"a\"}"), a0);
+    fn compaction_does_not_reassign_an_evicted_legacy_id() {
+        let dir = crate::test_support::TempDir::new("history-stale-compaction");
+        dir.subdir("Remova");
+        let _dir = super::use_history_dir(dir.path());
+        let duplicate = row("Duplicate");
+        let contents = format!("{duplicate}\n").repeat(super::HISTORY_MAX_ROWS);
+        std::fs::write(super::history_path(), contents).unwrap();
+        let before = super::load_checked(super::HISTORY_MAX_ROWS).unwrap();
+        let stale = &before.last().unwrap().id;
+        super::append("New", 1, 0, 0, 0, false, false, "").unwrap();
+        assert_eq!(
+            super::delete_by_ids(std::slice::from_ref(stale)).unwrap(),
+            0
+        );
+        assert_eq!(
+            super::load_checked(super::HISTORY_MAX_ROWS).unwrap().len(),
+            super::HISTORY_MAX_ROWS
+        );
     }
 
     #[test]
@@ -822,12 +837,18 @@ mod tests {
         super::append("B", 2, 0, 0, 0, false, false, r"C:\b").unwrap();
         let rows = super::load(10);
         assert_eq!(rows.len(), 3);
-        assert_ne!(rows[0].id, rows[1].id, "identical rows need distinct ids");
+        assert_ne!(rows[1].id, rows[2].id, "identical rows need distinct ids");
         assert_eq!(rows[0].app_name, "B"); // newest first
 
-        let removed = super::delete_by_ids(&[rows[2].id.clone()]).unwrap();
+        let removed = super::delete_by_ids(std::slice::from_ref(&rows[2].id)).unwrap();
         assert_eq!(removed, 1);
-        assert_eq!(super::load(10).len(), 2);
+        assert_eq!(
+            super::delete_by_ids(std::slice::from_ref(&rows[2].id)).unwrap(),
+            0
+        );
+        let after = super::load(10);
+        assert_eq!(after.len(), 2);
+        assert_eq!(after[1].id, rows[1].id);
 
         super::clear_all().unwrap();
         assert!(super::load(10).is_empty());
@@ -837,18 +858,19 @@ mod tests {
     fn deletes_the_selected_occurrence_in_mixed_lf_and_crlf_history() {
         let tmp = crate::test_support::TempDir::new("history_mixed_endings");
         let _dir = super::use_history_dir(tmp.path());
-        super::append("First", 1, 0, 0, 0, false, false, "").unwrap();
+        tmp.subdir("Remova");
         let path = super::history_path();
-        let sample = std::fs::read_to_string(&path).unwrap();
-        let row = sample.strip_suffix('\n').unwrap();
+        let row = row("First");
         let unrelated = row.replace("First", "Other");
         std::fs::write(&path, format!("{row}\r\n{row}\n{unrelated}")).unwrap();
 
         let listed = super::load_checked(3).unwrap();
         assert_eq!(listed.len(), 3);
-        assert!(listed[1].id.ends_with("-1"));
-        assert!(listed[2].id.ends_with("-0"));
-        assert_eq!(super::delete_by_ids(&[listed[2].id.clone()]).unwrap(), 1);
+        assert_ne!(listed[1].id, listed[2].id);
+        assert!(listed[2].id.starts_with('H'));
+        let selected = std::slice::from_ref(&listed[2].id);
+        assert_eq!(super::delete_by_ids(selected).unwrap(), 1);
+        assert_eq!(super::delete_by_ids(selected).unwrap(), 0);
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
             format!("{row}\n{unrelated}")

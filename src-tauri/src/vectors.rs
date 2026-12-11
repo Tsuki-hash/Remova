@@ -8,6 +8,8 @@
 //! per-user records are never folded into per-machine ones (the existing
 //! `dedup_same_products` rule still holds).
 
+use std::collections::HashMap;
+
 use crate::apps::InstalledApp;
 use serde::{Deserialize, Serialize};
 
@@ -58,24 +60,22 @@ fn vector_of(app: &InstalledApp) -> InstallationVector {
 /// Group the inventory into product families by lowercased name. Pure, so the
 /// grouping (and its per-user flag) is testable without a real inventory.
 pub fn group_families(apps: &[InstalledApp]) -> Vec<ProductFamily> {
-    let mut families: Vec<ProductFamily> = Vec::new();
+    let mut grouped: HashMap<String, Vec<InstallationVector>> = HashMap::new();
     for app in apps {
         let family_key = app.name.trim().to_lowercase();
         if family_key.is_empty() {
             continue;
         }
-        match families.iter_mut().find(|f| f.family == family_key) {
-            Some(family) => family.vectors.push(vector_of(app)),
-            None => families.push(ProductFamily {
-                family: family_key,
-                vectors: vec![vector_of(app)],
-            }),
-        }
+        grouped.entry(family_key).or_default().push(vector_of(app));
     }
+    let mut families: Vec<ProductFamily> = grouped
+        .into_iter()
+        .map(|(family, mut vectors)| {
+            vectors.sort_by(|a, b| a.vector_id.cmp(&b.vector_id));
+            ProductFamily { family, vectors }
+        })
+        .collect();
     families.sort_by(|a, b| a.family.cmp(&b.family));
-    for family in &mut families {
-        family.vectors.sort_by(|a, b| a.vector_id.cmp(&b.vector_id));
-    }
     families
 }
 
@@ -172,9 +172,20 @@ mod tests {
     fn blank_names_are_skipped_and_families_sort() {
         let families = group_families(&[
             app("Zeta", "Store", r"Store\z", "1", ""),
-            app("", "HKLM64", r"HKLM64\...\X", "1", ""),
+            app(" alpha ", "HKLM64", "same-key", "1", ""),
+            app("ALPHA", "HKCU", "same-key", "2", ""),
+            app("  ", "HKLM64", r"HKLM64\...\X", "1", ""),
         ]);
-        assert_eq!(families.len(), 1);
-        assert_eq!(families[0].family, "zeta");
+        assert_eq!(families.len(), 2);
+        assert_eq!(families[0].family, "alpha");
+        assert_eq!(families[1].family, "zeta");
+        assert_eq!(
+            families[0]
+                .vectors
+                .iter()
+                .map(|v| v.vector_id.as_str())
+                .collect::<Vec<_>>(),
+            ["HKCU|same-key", "HKLM64|same-key"]
+        );
     }
 }

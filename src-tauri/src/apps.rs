@@ -391,9 +391,15 @@ pub(crate) struct InstallInventory {
 }
 
 pub(crate) fn scan_install_owners() -> InstallInventory {
+    let (apps, completeness) = scan_install_registrations();
+    finish_inventory(apps, completeness)
+}
+
+/// Read the source rows before app-list filtering or product merging.
+pub(crate) fn scan_install_registrations() -> (Vec<InstalledApp>, ScanCompleteness) {
     #[cfg(test)]
-    if let Some(inventory) = inventory_test_support::read() {
-        return inventory;
+    if let Some(registrations) = inventory_test_support::read() {
+        return registrations;
     }
     #[cfg(windows)]
     {
@@ -418,7 +424,7 @@ pub(crate) fn scan_install_owners() -> InstallInventory {
             ),
         ];
         let roots = sources.map(|source| (source.0, Some(source)));
-        collect_inventory(
+        collect_registrations(
             roots.into_iter().chain([(STORE_INVENTORY_ROOT, None)]),
             |source, out| {
                 if let Some((alias, hive, sub, access)) = source {
@@ -432,12 +438,7 @@ pub(crate) fn scan_install_owners() -> InstallInventory {
         )
     }
     #[cfg(not(windows))]
-    InstallInventory {
-        apps: Vec::new(),
-        install_roots: Vec::new(),
-        completeness: ScanCompleteness::complete(),
-        registration_aliases: HashMap::new(),
-    }
+    (Vec::new(), ScanCompleteness::complete())
 }
 
 /// Per-request inventory fixtures also follow blocking IPC workers. They never
@@ -481,28 +482,28 @@ pub(crate) mod inventory_test_support {
         Fixture(Arc::new(Mutex::new(Box::new(source)))).enter()
     }
 
-    pub(super) fn read() -> Option<InstallInventory> {
+    pub(super) fn read() -> Option<(Vec<InstalledApp>, ScanCompleteness)> {
         let fixture = current()?;
-        let (apps, completeness) = fixture.0.lock().unwrap().as_mut()();
-        Some(finish_inventory(apps, completeness))
+        let result = fixture.0.lock().unwrap().as_mut()();
+        Some(result)
     }
 }
 
 #[cfg(any(windows, test))]
-fn collect_inventory<T>(
+fn collect_registrations<T>(
     sources: impl IntoIterator<Item = (&'static str, T)>,
     mut collect: impl FnMut(T, &mut Vec<InstalledApp>) -> bool,
-) -> InstallInventory {
+) -> (Vec<InstalledApp>, ScanCompleteness) {
     let mut out = Vec::new();
     let mut failed_roots = Vec::new();
     let mut roots_scanned = 0;
     for (alias, source) in sources {
         if crate::scan_task::cancelled() {
-            return finish_inventory(out, ScanCompleteness::cancelled(roots_scanned));
+            return (out, ScanCompleteness::cancelled(roots_scanned));
         }
         let complete = collect(source, &mut out);
         if crate::scan_task::cancelled() {
-            return finish_inventory(out, ScanCompleteness::cancelled(roots_scanned));
+            return (out, ScanCompleteness::cancelled(roots_scanned));
         }
         if complete {
             roots_scanned += 1;
@@ -515,7 +516,7 @@ fn collect_inventory<T>(
         (false, 0) => ScanStatus::Failed,
         (false, _) => ScanStatus::Partial,
     };
-    finish_inventory(
+    (
         out,
         ScanCompleteness {
             status,
@@ -525,7 +526,15 @@ fn collect_inventory<T>(
     )
 }
 
-#[cfg(any(windows, test))]
+#[cfg(test)]
+fn collect_inventory<T>(
+    sources: impl IntoIterator<Item = (&'static str, T)>,
+    collect: impl FnMut(T, &mut Vec<InstalledApp>) -> bool,
+) -> InstallInventory {
+    let (apps, completeness) = collect_registrations(sources, collect);
+    finish_inventory(apps, completeness)
+}
+
 fn finish_inventory(
     mut apps: Vec<InstalledApp>,
     completeness: ScanCompleteness,

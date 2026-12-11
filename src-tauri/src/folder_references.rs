@@ -137,11 +137,23 @@ fn inspect(path: &str, checked: &mut Vec<Source>) -> Result<FolderReferences, St
     if !fsutil::local_scan_is_dir(Path::new(path)) {
         return Err("folder:unavailable".into());
     }
+    inspect_sources(
+        &root,
+        checked,
+        &[Source::Installation, Source::Service, Source::Shortcut],
+    )
+}
+
+fn inspect_sources(
+    root: &str,
+    checked: &mut Vec<Source>,
+    sources: &[Source],
+) -> Result<FolderReferences, String> {
     let mut references = Vec::new();
     let mut incomplete = Vec::new();
     let mut omitted = 0;
     const MAX_PER_SOURCE: usize = 100;
-    for source in [Source::Installation, Source::Service, Source::Shortcut] {
+    for &source in sources {
         if !scan_task::checkpoint("folder-references", references.len()) {
             return Err("scan:cancelled".into());
         }
@@ -150,8 +162,8 @@ fn inspect(path: &str, checked: &mut Vec<Source>) -> Result<FolderReferences, St
             let Some(target_key) = key(&target) else {
                 return;
             };
-            let related = contains(&root, &target_key)
-                || matches!(source, Source::Installation) && contains(&target_key, &root);
+            let related = contains(root, &target_key)
+                || matches!(source, Source::Installation) && contains(&target_key, root);
             if !related {
                 return;
             }
@@ -168,16 +180,28 @@ fn inspect(path: &str, checked: &mut Vec<Source>) -> Result<FolderReferences, St
         };
         let complete = match source {
             Source::Installation => {
-                let inventory = apps::scan_install_owners();
-                for app in inventory.apps {
+                let (registrations, completeness) = apps::scan_install_registrations();
+                for app in registrations {
+                    if scan_task::cancelled() {
+                        return Err("scan:cancelled".into());
+                    }
+                    let name = if app.name.trim().is_empty() {
+                        app.registry_key
+                            .rsplit('\\')
+                            .next()
+                            .unwrap_or_default()
+                            .to_owned()
+                    } else {
+                        app.name
+                    };
                     add(
-                        app.name,
+                        name,
                         app.registry_key,
                         app.install_location,
                         Some(app.source),
                     );
                 }
-                inventory.completeness.status == crate::scan_contract::ScanStatus::Complete
+                completeness.status == crate::scan_contract::ScanStatus::Complete
             }
             Source::Service => services(&mut add),
             Source::Shortcut => shortcuts(&mut add),
@@ -330,6 +354,74 @@ mod tests {
             serde_json::to_value(result).unwrap(),
             serde_json::json!({ "checked": [] })
         );
+    }
+
+    #[test]
+    fn installation_references_include_merged_and_unnamed_registrations() {
+        use crate::scan_contract::{ScanCompleteness, ScanStatus};
+        let guid = "{11111111-1111-1111-1111-111111111111}";
+        let primary = apps::InstalledApp {
+            name: "Editor".into(),
+            version: "1".into(),
+            publisher: "Vendor".into(),
+            install_location: r"C:\Primary".into(),
+            uninstall_string: String::new(),
+            quiet_uninstall_string: String::new(),
+            source: "HKLM64".into(),
+            registry_key: format!(r"HKLM64\Uninstall\{guid}"),
+            estimated_size_kb: 0,
+            install_date: String::new(),
+            display_icon: String::new(),
+        };
+        let alternate = apps::InstalledApp {
+            install_location: r"D:\Apps\Alternate".into(),
+            source: "HKLM32".into(),
+            registry_key: format!(r"HKLM32\Uninstall\{guid}"),
+            ..primary.clone()
+        };
+        let unnamed = apps::InstalledApp {
+            name: "  ".into(),
+            install_location: r"D:\Apps\Component".into(),
+            source: "HKCU".into(),
+            registry_key: r"HKCU\Uninstall\Component".into(),
+            ..primary.clone()
+        };
+        let expected = serde_json::json!([
+            { "source": "installation", "name": "Editor", "app_source": "HKLM32",
+              "location": alternate.registry_key, "target": alternate.install_location },
+            { "source": "installation", "name": "Component", "app_source": "HKCU",
+              "location": unnamed.registry_key, "target": unnamed.install_location }
+        ]);
+        for status in [ScanStatus::Complete, ScanStatus::Partial] {
+            let rows = vec![primary.clone(), alternate.clone(), unnamed.clone()];
+            let _fixture = apps::inventory_test_support::use_source(move || {
+                (
+                    rows.clone(),
+                    ScanCompleteness {
+                        status,
+                        ..ScanCompleteness::complete()
+                    },
+                )
+            });
+            assert_eq!(apps::scan_install_owners().apps.len(), 1);
+            let mut checked = Vec::new();
+            let result = inspect_sources(
+                &key(r"d:\apps").unwrap(),
+                &mut checked,
+                &[Source::Installation],
+            )
+            .unwrap();
+            let result = serde_json::to_value(result).unwrap();
+            assert_eq!(result["references"], expected);
+            assert_eq!(result["omitted"], 0);
+            if status == ScanStatus::Complete {
+                assert_eq!(result["incomplete"], serde_json::json!([]));
+                assert!(matches!(checked.as_slice(), [Source::Installation]));
+            } else {
+                assert_eq!(result["incomplete"], serde_json::json!(["installation"]));
+                assert!(checked.is_empty());
+            }
+        }
     }
 
     #[test]

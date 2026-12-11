@@ -10,6 +10,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 const ENTRY_CAP: usize = 120;
+const ANCHOR_VISIT_CAP: usize = 4096;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -43,6 +44,8 @@ pub struct TriageScanResult {
     pub entries: Vec<TriageEntry>,
     #[serde(default)]
     pub truncated: bool,
+    #[serde(default)]
+    pub anchor_budget_exhausted: bool,
 }
 
 /// The roots classification anchors on, resolved once per scan and passed in
@@ -187,10 +190,10 @@ fn push_entry(
 /// Enumerate the anchored roots' direct children plus the swap files, classify
 /// each, size with the bounded walker, and sort biggest-first.
 pub fn scan_space_triage() -> TriageScanResult {
-    scan_space_triage_in(&roots_from_env())
+    scan_space_triage_in(&roots_from_env(), ANCHOR_VISIT_CAP)
 }
 
-fn scan_space_triage_in(roots: &TriageRoots) -> TriageScanResult {
+fn scan_space_triage_in(roots: &TriageRoots, visit_cap: usize) -> TriageScanResult {
     let mut entries: Vec<TriageEntry> = Vec::new();
     // Fixed layouts first so the delete tier is always represented.
     let win = &roots.windows;
@@ -236,6 +239,8 @@ fn scan_space_triage_in(roots: &TriageRoots) -> TriageScanResult {
         Some(&roots.user_profile),
     ];
     let mut truncated = false;
+    let mut anchor_budget_exhausted = false;
+    let mut visited = 0usize;
     'anchors: for anchor in anchors.into_iter().flatten() {
         if anchor.as_os_str().is_empty() {
             continue;
@@ -243,7 +248,14 @@ fn scan_space_triage_in(roots: &TriageRoots) -> TriageScanResult {
         let Ok(read) = std::fs::read_dir(anchor) else {
             continue;
         };
-        for e in read.flatten() {
+        for item in read {
+            // One lookahead distinguishes an exact fit from unexamined entries.
+            if visited == visit_cap {
+                anchor_budget_exhausted = true;
+                break 'anchors;
+            }
+            visited += 1;
+            let Ok(e) = item else { continue };
             let p = e.path();
             // Only directories classify here; files under profile roots (ntuser.dat…) stay out.
             if e.file_type().is_ok_and(|kind| kind.is_dir())
@@ -255,7 +267,11 @@ fn scan_space_triage_in(roots: &TriageRoots) -> TriageScanResult {
         }
     }
     entries.sort_by_key(|e| std::cmp::Reverse(e.size_kb.unwrap_or(0)));
-    TriageScanResult { entries, truncated }
+    TriageScanResult {
+        entries,
+        truncated,
+        anchor_budget_exhausted,
+    }
 }
 
 #[cfg(test)]
@@ -380,7 +396,7 @@ mod tests {
             std::fs::create_dir(r.program_files.join(format!("App-{n:03}"))).unwrap();
         }
         std::fs::write(r.program_files.join("readme"), b"ignored loose file").unwrap();
-        let exact = scan_space_triage_in(&r);
+        let exact = scan_space_triage_in(&r, ANCHOR_VISIT_CAP);
         assert_eq!(exact.entries.len(), ENTRY_CAP);
         assert!(!exact.truncated);
         for n in 0..30 {
@@ -392,9 +408,35 @@ mod tests {
             )
             .unwrap();
         }
-        let capped = scan_space_triage_in(&r);
+        let capped = scan_space_triage_in(&r, ANCHOR_VISIT_CAP);
         assert_eq!(capped.entries, exact.entries);
         assert!(capped.truncated);
+    }
+
+    #[test]
+    fn anchor_budget_counts_loose_files_across_roots() {
+        let temp = crate::test_support::TempDir::new("triage-anchor-budget");
+        let r = TriageRoots {
+            windows: temp.join("Windows"),
+            program_files: temp.subdir("Apps"),
+            program_files_x86: Some(temp.subdir("Apps32")),
+            program_data: temp.join("ProgramData"),
+            local_app_data: temp.join("Local"),
+            roaming_app_data: temp.join("Roaming"),
+            user_profile: temp.subdir("User"),
+        };
+        std::fs::write(r.program_files.join("readme"), b"").unwrap();
+        std::fs::write(r.program_files_x86.as_ref().unwrap().join("readme"), b"").unwrap();
+        let exact = scan_space_triage_in(&r, 2);
+        assert!(exact.entries.is_empty());
+        assert!(!exact.truncated && !exact.anchor_budget_exhausted);
+
+        for i in 0..10 {
+            std::fs::create_dir(r.user_profile.join(format!("plain-{i}"))).unwrap();
+        }
+        let capped = scan_space_triage_in(&r, 2);
+        assert!(capped.entries.is_empty());
+        assert!(!capped.truncated && capped.anchor_budget_exhausted);
     }
 
     #[test]

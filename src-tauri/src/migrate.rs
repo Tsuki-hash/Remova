@@ -3434,6 +3434,63 @@ mod tests {
         );
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn migration_preserves_new_file_times_but_does_not_sync_existing_times() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use std::time::{Duration, UNIX_EPOCH};
+        use windows::Win32::Storage::FileSystem::{
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_WRITE_ATTRIBUTES,
+        };
+
+        let tmp = crate::test_support::TempDir::new("migration-timestamps");
+        let source = seed_source(tmp.path());
+        let target = tmp.join("target");
+        let src = source.to_str().unwrap();
+        let dst = target.to_str().unwrap();
+        let old = UNIX_EPOCH + Duration::from_secs(1_600_000_000);
+        let changed = old + Duration::from_secs(3_600);
+        let modified = |p: &Path| std::fs::metadata(p).unwrap().modified().unwrap();
+        let first = source.join("a.txt");
+        let untouched = source.join("sub").join("b.txt");
+        set_file_modified(&first, old);
+        let untouched_time = modified(&untouched);
+        copy_phase(src, dst).unwrap();
+        assert_eq!(modified(&target.join("a.txt")), old);
+
+        set_file_modified(&first, changed);
+        let late = source.join("late");
+        std::fs::create_dir(&late).unwrap();
+        std::fs::write(late.join("new.txt"), b"new").unwrap();
+        set_file_modified(&late.join("new.txt"), changed);
+        std::fs::OpenOptions::new()
+            .access_mode(FILE_WRITE_ATTRIBUTES.0)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0)
+            .open(&late)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+
+        let switched = cutover(src, dst);
+        assert!(switched.ok, "{switched:?}");
+        assert_eq!(modified(&target.join("a.txt")), old);
+        assert_eq!(modified(&target.join("sub").join("b.txt")), untouched_time);
+        assert_eq!(modified(&target.join("late").join("new.txt")), changed);
+        assert_ne!(modified(&target.join("late")), old);
+        assert_eq!(std::fs::read(target.join("a.txt")).unwrap(), b"hello");
+
+        let rolled_back = rollback(src, dst);
+        assert!(rolled_back.ok, "{rolled_back:?}");
+        assert!(!is_reparse(&source));
+        assert_eq!(modified(&first), changed);
+        assert_eq!(modified(&source.join("late")), old);
+        assert_eq!(modified(&target.join("a.txt")), old);
+        assert_eq!(
+            std::fs::read(source.join("late").join("new.txt")).unwrap(),
+            b"new"
+        );
+    }
+
     /// Set a file's modification time on Windows (used to separate a
     /// pre-cutover tamper from a legitimate post-cutover write).
     fn set_file_modified(path: &std::path::Path, when: std::time::SystemTime) {

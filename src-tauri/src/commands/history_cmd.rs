@@ -12,7 +12,7 @@ pub fn list_cleanup_history(all: Option<bool>) -> Result<history::HistoryRead, S
     })
 }
 
-/// Delete rows by runtime ids from `list_cleanup_history`. Returns removed count.
+/// Delete rows by IDs from `list_cleanup_history`. Returns removed count.
 #[tauri::command]
 pub async fn delete_cleanup_history(ids: Vec<String>) -> Result<usize, String> {
     tauri::async_runtime::spawn_blocking(move || history::delete_by_ids(&ids))
