@@ -82,22 +82,6 @@ cargo test service_image_string_reads_real_image_paths -- --ignored
 cargo test manage::tests::startup_folder_approved_fixture_matches_complete_filenames -- --exact
 # Disposable EFS-capable NTFS environment:
 cargo test --locked migrate::tests::encrypted_migration_sources_and_destinations_keep_plaintext_unpublished -- --ignored --exact
-# Optional manual tests on a disposable Windows machine.
-# The first attempts to create an actual restore point named Remova test.
-# The second writes temporary values to HKCU Run and may trigger security software.
-$previousMutationOptIn = $env:REMOVA_TEST_ALLOW_SYS_MUTATION
-$env:REMOVA_TEST_ALLOW_SYS_MUTATION = "1"
-try {
-  cargo test sysops::tests::restore_point_nonfatal -- --ignored --exact
-  cargo test rename_value_refuses_existing_destination_without_changing_either -- --ignored
-} finally {
-  if ($null -eq $previousMutationOptIn) {
-    Remove-Item Env:REMOVA_TEST_ALLOW_SYS_MUTATION
-  } else {
-    $env:REMOVA_TEST_ALLOW_SYS_MUTATION = $previousMutationOptIn
-  }
-}
-
 # Full app (repository root)
 cd ..
 npx tauri dev
@@ -106,6 +90,30 @@ npm run smoke:dist      # after a build (npm run build or tauri build)
 npm run smoke:app
 npm run smoke:launch
 npm run smoke:portable  # after package:portable
+```
+
+## Optional system-writing tests
+
+Run this block only on a disposable Windows test machine. The first test may
+create a real system restore point named `Remova test`; the second writes and
+removes temporary values in the real `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
+key and may trigger security software. Run from the repository root:
+
+```powershell
+Push-Location src-tauri
+$previousMutationOptIn = $env:REMOVA_TEST_ALLOW_SYS_MUTATION
+try {
+  $env:REMOVA_TEST_ALLOW_SYS_MUTATION = "1"
+  cargo test sysops::tests::restore_point_nonfatal -- --ignored --exact
+  cargo test rename_value_refuses_existing_destination_without_changing_either -- --ignored
+} finally {
+  if ($null -eq $previousMutationOptIn) {
+    Remove-Item Env:REMOVA_TEST_ALLOW_SYS_MUTATION
+  } else {
+    $env:REMOVA_TEST_ALLOW_SYS_MUTATION = $previousMutationOptIn
+  }
+  Pop-Location
+}
 ```
 
 ## Conventions

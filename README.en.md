@@ -169,7 +169,7 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for conventions.
 
 ## Safety
 
-- Real deletes require UI confirmation and pass `safety` checks.
+- Real deletes require UI confirmation and pass `safety` checks. If you cannot press and hold, choose **Use two-step confirmation**, then confirm the specific action.
 - Analysis and cleanup use the latest server-side scan identity and paths. Same-name HKCU and HKLM entries are never merged; an elevated process refuses to analyze, uninstall or clean HKCU apps.
 - Prefer **dry-run** before cleaning.
 - Backups are best-effort and **not** a system backup substitute; the backup tree uses a private DACL (SYSTEM / Administrators / current user).
