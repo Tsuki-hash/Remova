@@ -428,12 +428,27 @@ fn candidates_in(prompt: &str) -> Vec<serde_json::Value> {
     serde_json::from_str(json).unwrap()
 }
 
+// Request tests exercise the real volume check. Only the system drive is
+// guaranteed to exist on a Windows runner with no additional disks.
+fn local_test_drive() -> String {
+    #[cfg(windows)]
+    {
+        let system = crate::regops::system32_dir();
+        assert!(crate::fsutil::is_local_drive_path(&system));
+        system[..2].to_owned()
+    }
+    #[cfg(not(windows))]
+    "C:".to_owned()
+}
+
 #[test]
 fn real_explain_requests_omit_paths_by_default_and_gate_opt_in_paths() {
+    let drive = local_test_drive();
+    let allowed = format!("{drive}/Users/ProfilePrivate/AppData/Local/AllowedProduct");
     let paths = [
         r"D:\CustomProfiles\ElsewherePrivate\LocalCache",
         r"\\PrivateServer\PrivateShare\NetworkCache",
-        r"E:/Users/ProfilePrivate/AppData/Local/AllowedProduct",
+        allowed.as_str(),
     ];
     let inputs: Vec<_> = paths
         .iter()
@@ -490,7 +505,7 @@ fn real_explain_requests_omit_paths_by_default_and_gate_opt_in_paths() {
         if share {
             assert_eq!(
                 payload[2]["path"],
-                r"E:\Users\*\AppData\Local\AllowedProduct"
+                format!(r"{drive}\Users\*\AppData\Local\AllowedProduct")
             );
         } else {
             assert!(!prompt.contains("AllowedProduct"));
@@ -501,6 +516,7 @@ fn real_explain_requests_omit_paths_by_default_and_gate_opt_in_paths() {
 
 #[test]
 fn real_report_and_intent_requests_keep_default_paths_local() {
+    let drive = local_test_drive();
     let input = ReportBriefInput {
         app_name: "Report privacy fixture".into(),
         deleted: 0,
@@ -508,8 +524,8 @@ fn real_report_and_intent_requests_keep_default_paths_local() {
         skipped: 0,
         aborted: false,
         restore_point_ok: false,
-        backup_dir: r"C:\Users\ReportPrivate\secret\backup".into(),
-        top_failed: vec![r"C:\Users\ReportPrivate\secret\failed.bin".into()],
+        backup_dir: format!(r"{drive}\Users\ReportPrivate\secret\backup"),
+        top_failed: vec![format!(r"{drive}\Users\ReportPrivate\secret\failed.bin")],
     };
     let mut cfg = privacy_fixture_config();
     let (report, requests) = capture_ai_request(&mut cfg, 200, false, "ok", |cfg| {
@@ -534,7 +550,7 @@ fn real_report_and_intent_requests_keep_default_paths_local() {
     });
     assert!(report.is_ok());
     let prompt = captured_user_message(&requests);
-    assert!(prompt.contains(r"C:\Users\*\secret\failed.bin"));
+    assert!(prompt.contains(&format!(r"{drive}\Users\*\secret\failed.bin")));
     assert!(!prompt.contains("ReportPrivate"));
 
     let names = vec![
@@ -554,15 +570,17 @@ fn real_report_and_intent_requests_keep_default_paths_local() {
 
 #[test]
 fn opt_in_paths_are_limited_to_recognized_local_folders() {
+    // Exercise path syntax independently of the host's drive letters.
+    let local = |path: &str, allowed| cloud_path_with(path, allowed, |_| true);
     assert_eq!(
-        cloud_path(r"E:/Users/İ/AppData/Local/厂商", true).unwrap(),
+        local(r"E:/Users/İ/AppData/Local/厂商", true).unwrap(),
         r"E:\Users\*\AppData\Local\厂商"
     );
     assert_eq!(
-        cloud_path(r"D:\Program Files\Vendor", true).unwrap(),
+        local(r"D:\Program Files\Vendor", true).unwrap(),
         r"D:\Program Files\Vendor"
     );
-    assert!(cloud_path(r"D:\Program Files\Vendor", false).is_none());
+    assert!(local(r"D:\Program Files\Vendor", false).is_none());
     for path in [
         r"D:\ProfileRoot\Someone\Cache",
         r"\\server\share\Someone\Cache",
@@ -571,7 +589,7 @@ fn opt_in_paths_are_limited_to_recognized_local_folders() {
         r".\Someone\Cache",
         r"D:\ProgramData\file:stream",
     ] {
-        assert!(cloud_path(path, true).is_none(), "{path}");
+        assert!(local(path, true).is_none(), "{path}");
     }
     assert_eq!(scrub_cloud_text("Matches Acme"), "Matches Acme");
     assert_eq!(scrub_cloud_text("Look at C:relative"), "[path]");
