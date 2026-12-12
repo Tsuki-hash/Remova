@@ -110,7 +110,8 @@ test("candidate build refuses to record evidence after the checkout moved", wind
     put("package-lock.json", "lock");
     put("src-tauri/Cargo.lock", "lock");
     put("src-tauri/tauri.conf.json", JSON.stringify({ version: "1.5.1" }));
-    for (const file of ["installer.nsi", "installer-hooks.nsh", "installer.wxs"]) {
+    put("src-tauri/build.rs", "fixture");
+    for (const file of ["installer.nsi", "installer-hooks.nsh", "installer.wxs", "install_guard.rs"]) {
       put(`src-tauri/windows/${file}`, "fixture");
     }
     put("src/label.txt", "first");

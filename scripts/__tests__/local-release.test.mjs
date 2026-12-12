@@ -11,6 +11,17 @@ const scripts = fileURLToPath(new URL("../", import.meta.url));
 const hasPwsh = spawnSync("pwsh", ["-NoProfile", "-Command", "$PSVersionTable.PSVersion.Major"]).status === 0;
 const sha = data => createHash("sha256").update(data).digest("hex");
 
+test("manual tag builds withhold stored updater credentials during preparation and signing", () => {
+  const workflow = readFileSync(join(scripts, "../.github/workflows/release.yml"), "utf8");
+  for (const key of ["TAURI_UPDATER_PUBLIC_KEY", "TAURI_SIGNING_PRIVATE_KEY", "TAURI_SIGNING_PRIVATE_KEY_PASSWORD"]) {
+    const source = key === "TAURI_UPDATER_PUBLIC_KEY" ? "vars" : "secrets";
+    const settings = workflow.split(/\r?\n/).map(line => line.trim()).filter(line => line.startsWith(key + ":"));
+    assert.deepEqual(settings, ["vars.UPDATER_ENABLED", "steps.signing-config.outputs.updater-enabled"].map(
+      enabled => key + ": ${{ " + enabled + " == 'true' && " + source + "." + key + " || '' }}",
+    ));
+  }
+});
+
 test("local staging binds all build outputs and verifies the staged payload", { skip: !hasPwsh }, t => {
   const base = realpathSync(tmpdir());
   const root = mkdtempSync(join(base, "remova-local-release-"));
@@ -37,6 +48,8 @@ test("local staging binds all build outputs and verifies the staged payload", { 
   put("src-tauri/windows/installer.nsi", "fixture");
   put("src-tauri/windows/installer-hooks.nsh", "fixture");
   put("src-tauri/windows/installer.wxs", "fixture");
+  put("src-tauri/build.rs", "fixture");
+  put("src-tauri/windows/install_guard.rs", "fixture");
   for (const script of ["stage-local-release", "candidate-checkout", "make-checksums"]) {
     copyFileSync(join(scripts, `${script}.ps1`), put(`scripts/${script}.ps1`, ""));
   }
@@ -78,7 +91,8 @@ $result | ConvertTo-Json -Depth 3
   git(["init", "-q"]);
   git(["add", "."]);
   git(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Create fixture"]);
-  const inputs = ["package-lock.json", "src-tauri/Cargo.lock", "src-tauri/tauri.conf.json", "src-tauri/windows/installer.nsi", "src-tauri/windows/installer-hooks.nsh", "src-tauri/windows/installer.wxs"];
+  const inputs = ["package-lock.json", "src-tauri/Cargo.lock", "src-tauri/tauri.conf.json", "src-tauri/build.rs",
+    "src-tauri/windows/installer.nsi", "src-tauri/windows/installer-hooks.nsh", "src-tauri/windows/installer.wxs", "src-tauri/windows/install_guard.rs"];
   const record = { schema_version: 2, commit: git(["rev-parse", "HEAD"]),
     inputs_sha256: Object.fromEntries(inputs.map(name => [name, sha(readFileSync(join(checkout, name)))])),
     outputs_sha256: expected };
@@ -89,6 +103,7 @@ $result | ConvertTo-Json -Depth 3
     ["missing-output", r => { delete r.outputs_sha256[outputs[1]]; }, {}, false],
     ["extra-output", r => { r.outputs_sha256.extra = sha("extra"); }, {}, false],
     ["wrong-input", r => { r.inputs_sha256[inputs[0]] = sha("other lock"); }, {}, false],
+    ["wrong-guard", r => { r.inputs_sha256["src-tauri/windows/install_guard.rs"] = sha("other guard"); }, {}, false],
     ["wrong-zip", () => {}, { TEST_LOCAL_RELEASE_WRONG_ZIP: "1" }, false],
     ...outputs.map((name, index) => [`swapped-output-${index}`, () => {
       put(`src-tauri/target/release/${name}`, "different build with the same version");

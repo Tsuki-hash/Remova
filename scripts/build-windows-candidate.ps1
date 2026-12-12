@@ -18,7 +18,8 @@ try {
     $commit = Invoke-BuildTool git @('rev-parse', 'HEAD')
     Assert-CandidateCheckout
     $inputs = [ordered]@{}
-    foreach ($file in 'package-lock.json', 'src-tauri/Cargo.lock', 'src-tauri/tauri.conf.json', 'src-tauri/windows/installer.nsi', 'src-tauri/windows/installer-hooks.nsh', 'src-tauri/windows/installer.wxs') {
+    foreach ($file in 'package-lock.json', 'src-tauri/Cargo.lock', 'src-tauri/tauri.conf.json', 'src-tauri/build.rs',
+        'src-tauri/windows/installer.nsi', 'src-tauri/windows/installer-hooks.nsh', 'src-tauri/windows/installer.wxs', 'src-tauri/windows/install_guard.rs') {
         $inputs[$file] = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
     }
     & (Join-Path $PSScriptRoot 'check-windows-build-tools.ps1')
@@ -37,7 +38,7 @@ try {
     Invoke-BuildTool npm @('exec', '--offline', '--', 'tauri', 'build', '--', '--locked')
     Assert-CandidateCheckout
     # A shared checkout can be switched to another clean commit while the build
-    # runs; the six input digests above would not notice a commit that only
+    # runs; the input digests above would not notice a commit that only
     # changed ordinary sources. Re-read HEAD before anything is recorded, so the
     # evidence can never describe the build of a different commit.
     $headAfter = Invoke-BuildTool git @('rev-parse', 'HEAD')
