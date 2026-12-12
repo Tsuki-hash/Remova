@@ -908,19 +908,41 @@ mod tests {
         let image = parent.join("uninstall.exe");
         std::fs::write(&image, b"inert").unwrap();
         let sid = crate::sysops::current_user_sid().unwrap();
-        let set_acl = |path: &Path, rights: &str| {
-            let result = std::process::Command::new(crate::regops::sys_tool("icacls.exe"))
-                .arg(path)
-                .args([
-                    "/inheritance:r",
-                    "/grant:r",
-                    "*S-1-5-18:F",
-                    "*S-1-5-32-544:F",
-                ])
-                .arg(format!("*{sid}:{rights}"))
-                .output()
+        let set_acl = |path: &Path, extra: u32| {
+            use windows::core::PCWSTR;
+            use windows::Win32::Foundation::{LocalFree, HLOCAL};
+            use windows::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
+            use windows::Win32::Security::{
+                SetFileSecurityW, DACL_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION,
+                PSECURITY_DESCRIPTOR,
+            };
+
+            // Replace the whole DACL, including any explicit grants on the
+            // runner. Keep the test principal separate from the token owner.
+            let sddl = format!(
+                "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FRFX;;;{sid})(A;;0x{:x};;;S-1-5-21-1-2-3-1001)",
+                0x0012_0089 | extra
+            );
+            let wide: Vec<u16> = sddl.encode_utf16().chain(Some(0)).collect();
+            let target = crate::fsutil::wide_path_for_security(path);
+            let mut sd = PSECURITY_DESCRIPTOR::default();
+            unsafe {
+                ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    PCWSTR(wide.as_ptr()),
+                    1,
+                    &mut sd,
+                    None,
+                )
                 .unwrap();
-            assert!(result.status.success(), "{result:?}");
+                let result = SetFileSecurityW(
+                    PCWSTR(target.as_ptr()),
+                    DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                    sd,
+                )
+                .ok();
+                let _ = LocalFree(HLOCAL(sd.0.cast()));
+                result.unwrap();
+            }
         };
         let starts = Cell::new(0);
         let check = || {
@@ -942,19 +964,22 @@ mod tests {
             }
             trust
         };
-        set_acl(&image, "RX");
-        set_acl(&parent, "RX");
+        set_acl(&image, 0);
+        set_acl(&parent, 0);
         let protected = check();
-        set_acl(&parent, "(RX,DC)");
+        set_acl(&parent, 0x40); // FILE_DELETE_CHILD
         let deletable = check();
-        set_acl(&parent, "(RX,AD)");
-        assert!(!object_grants_standard_write(&parent, ROOT_REPLACEMENT_MASK).unwrap());
-        set_acl(&parent, "RX");
-        set_acl(&image, "F");
+        set_acl(&parent, 0x04); // FILE_ADD_SUBDIRECTORY
+        let root_writable = object_grants_standard_write(&parent, ROOT_REPLACEMENT_MASK).unwrap();
+        set_acl(&parent, 0);
+        set_acl(&image, 0x02); // FILE_WRITE_DATA
         let writable = check();
-        set_acl(&parent, "F");
+        // Restore caller access before cleanup, including on a standard token.
+        crate::backup::apply_private_acl(&parent).unwrap();
+        crate::backup::apply_private_acl(&image).unwrap();
         std::fs::remove_file(&image).unwrap();
         let missing = check();
+        assert!(!root_writable);
         assert_eq!(protected, ElevatedImageTrust::Trusted);
         assert_eq!(deletable, ElevatedImageTrust::WritableByStandardAccount);
         assert_eq!(writable, ElevatedImageTrust::WritableByStandardAccount);

@@ -132,7 +132,7 @@ pub(crate) fn lock_backup_env() -> crate::test_support::EnvLock {
 }
 
 #[cfg(test)]
-fn apply_private_acl(path: &Path) -> std::io::Result<()> {
+pub(crate) fn apply_private_acl(path: &Path) -> std::io::Result<()> {
     let sid = current_user_sid_for_acl()?;
     apply_private_acl_with_sid(path, &sid)
 }
