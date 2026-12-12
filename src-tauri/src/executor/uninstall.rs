@@ -152,9 +152,14 @@ const STANDARD_ACCOUNT_WRITE_MASK: u32 = 0x0000_0002
     | 0x0001_0000
     | 0x0004_0000
     | 0x0008_0000
-    | 0x0040_0000
+    | 0x0000_0040
     | 0x4000_0000
     | 0x1000_0000;
+
+// Creating a sibling at a volume root cannot replace an existing child.
+// Windows normally grants Authenticated Users FILE_ADD_SUBDIRECTORY there.
+// Retain FILE_DELETE_CHILD and rights that permit changing the root ACL.
+const ROOT_REPLACEMENT_MASK: u32 = 0x0000_0040 | 0x0004_0000 | 0x0008_0000 | 0x1000_0000;
 
 /// SIDs whose write access to an elevated launch target is expected: SYSTEM,
 /// the local Administrators group, and the service identities that own Windows
@@ -246,7 +251,12 @@ fn elevated_image_trust_with(
         .chain(path.ancestors().skip(1))
         .filter(|target| !target.as_os_str().is_empty())
     {
-        match standard_writable(target, STANDARD_ACCOUNT_WRITE_MASK) {
+        let mask = if target.parent().is_none() {
+            ROOT_REPLACEMENT_MASK
+        } else {
+            STANDARD_ACCOUNT_WRITE_MASK
+        };
+        match standard_writable(target, mask) {
             Ok(true) => return ElevatedImageTrust::WritableByStandardAccount,
             Ok(false) => {}
             Err(_) => return ElevatedImageTrust::Unverifiable,
@@ -275,7 +285,9 @@ fn is_system_uninstall_image(exe: &str) -> bool {
     let system32 = crate::regops::system32_dir();
     !system32.is_empty()
         && exe.len() > system32.len()
-        && exe[..system32.len()].eq_ignore_ascii_case(&system32)
+        && exe
+            .get(..system32.len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(&system32))
         && exe.as_bytes()[system32.len()] == b'\\'
 }
 
@@ -865,9 +877,12 @@ mod tests {
         assert_eq!(trust, ElevatedImageTrust::Trusted);
         let seen = seen.into_inner();
         assert_eq!(seen.first().unwrap().0, image);
-        assert!(seen
-            .iter()
-            .all(|(_, mask)| *mask == STANDARD_ACCOUNT_WRITE_MASK));
+        assert!(seen.iter().all(|(path, mask)| *mask
+            == if path == r"C:\" {
+                ROOT_REPLACEMENT_MASK
+            } else {
+                STANDARD_ACCOUNT_WRITE_MASK
+            }));
         assert!(seen
             .iter()
             .any(|(path, _)| path.eq_ignore_ascii_case(r"C:\Program Files")));
@@ -878,6 +893,73 @@ mod tests {
             seen.iter().all(|(path, _)| !path.is_empty()),
             "an empty path would make the real permission query fail closed on every image: {seen:?}"
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn elevated_uninstall_checks_real_file_and_parent_acls_before_launch() {
+        use std::cell::Cell;
+        use std::path::Path;
+
+        // Only the inert files in this fixture are modified. Make a fresh
+        // protected descriptor for each case, without inheriting TEMP rights.
+        let temp = crate::test_support::TempDir::new("uninstall-acl");
+        let parent = temp.subdir("Vendor");
+        let image = parent.join("uninstall.exe");
+        std::fs::write(&image, b"inert").unwrap();
+        let sid = crate::sysops::current_user_sid().unwrap();
+        let set_acl = |path: &Path, rights: &str| {
+            let result = std::process::Command::new(crate::regops::sys_tool("icacls.exe"))
+                .arg(path)
+                .args([
+                    "/inheritance:r",
+                    "/grant:r",
+                    "*S-1-5-18:F",
+                    "*S-1-5-32-544:F",
+                ])
+                .arg(format!("*{sid}:{rights}"))
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{result:?}");
+        };
+        let starts = Cell::new(0);
+        let check = || {
+            let trust = elevated_image_trust_with(
+                image.to_str().unwrap(),
+                crate::fsutil::is_local_drive_path,
+                |target, mask| {
+                    // The test owns only this subtree. Model its ancestors as
+                    // protected, without changing permissions outside it.
+                    if target.starts_with(&parent) {
+                        object_grants_standard_write(target, mask)
+                    } else {
+                        Ok(false)
+                    }
+                },
+            );
+            if trust == ElevatedImageTrust::Trusted {
+                starts.set(starts.get() + 1);
+            }
+            trust
+        };
+        set_acl(&image, "RX");
+        set_acl(&parent, "RX");
+        let protected = check();
+        set_acl(&parent, "(RX,DC)");
+        let deletable = check();
+        set_acl(&parent, "(RX,AD)");
+        assert!(!object_grants_standard_write(&parent, ROOT_REPLACEMENT_MASK).unwrap());
+        set_acl(&parent, "RX");
+        set_acl(&image, "F");
+        let writable = check();
+        set_acl(&parent, "F");
+        std::fs::remove_file(&image).unwrap();
+        let missing = check();
+        assert_eq!(protected, ElevatedImageTrust::Trusted);
+        assert_eq!(deletable, ElevatedImageTrust::WritableByStandardAccount);
+        assert_eq!(writable, ElevatedImageTrust::WritableByStandardAccount);
+        assert_eq!(missing, ElevatedImageTrust::Unverifiable);
+        assert_eq!(starts.get(), 1);
     }
 
     /// The generic rights matter: an ACE may store GENERIC_WRITE or
