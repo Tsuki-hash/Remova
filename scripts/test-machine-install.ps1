@@ -38,17 +38,54 @@ function New-MachinePackages([string]$Repo, [string]$Stage, [string]$Product) {
         $doc.Save("$prefix.wxs")
         & "$tools/candle.exe" -nologo -arch x64 -out "$prefix.wixobj" "$prefix.wxs" | Out-Host
         if ($LASTEXITCODE) { throw 'Machine fixture compilation failed.' }
-        & "$tools/light.exe" -nologo -sval -ext WixUIExtension -ext WixUtilExtension -loc "$render/locale.wxl" -out "$prefix.msi" "$prefix.wixobj" | Out-Host
+        & "$tools/light.exe" -nologo -sval -cultures:zh-cn -ext WixUIExtension -ext WixUtilExtension -loc "$render/locale.wxl" -out "$prefix.msi" "$prefix.wixobj" | Out-Host
         if ($LASTEXITCODE) { throw 'Machine fixture linking failed.' }
     }
 }
 
-function Invoke-MachineSetup([string]$Verb, [string]$Msi, [string]$Log, [string]$InstallDir) {
+function Test-MachineDirectoryGuard([string]$Msi, [string]$UserFolder, [string]$Stage) {
+    $installer = New-Object -ComObject WindowsInstaller.Installer
+    $installer.UILevel = 2
+    $separate = Join-Path $Stage 'separate-machine'
+    foreach ($mode in 'silent', 'wizard') {
+        foreach ($target in $UserFolder, ($UserFolder.ToUpperInvariant() + '\'), $separate) {
+            # Use only the locally generated product. The restricted session skips custom actions.
+            $session = $installer.OpenPackage($Msi, 0)
+            try {
+                if ($mode -eq 'silent') { $session.Property('INSTALLDIR') = $target }
+                foreach ($action in 'AppSearch', 'CostInitialize', 'FileCost', 'CostFinalize') {
+                    if ($session.DoAction($action) -ne 1) { throw "Directory fixture failed at $action." }
+                }
+                if ($session.Property('REMOVA_USER_DIR').TrimEnd('\') -ine $UserFolder) {
+                    throw 'The machine installer missed the current-user registration.'
+                }
+                # The wizard applies its choice after costing, via SetTargetPath.
+                if ($mode -eq 'wizard') { $session.TargetPath('INSTALLDIR') = $target }
+                $code = $session.DoAction('CheckInstallDirectory')
+                if ($code -ne 1) { throw "Directory action failed ($code) in $mode." }
+                if (($session.Property('RemovaDirConflict') -ceq '1') -ne ($target -ine $separate)) {
+                    throw "Incorrect $mode decision for $target."
+                }
+            } finally {
+                [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($session)
+            }
+        }
+    }
+    Write-Host 'Verified wizard and silent directory decisions for the user folder, its alias and a separate target.'
+}
+
+function Invoke-MachineSetup([string]$Verb, [string]$Msi, [string]$Log, [string]$InstallDir, [switch]$ExpectConflict) {
     $arguments = @($Verb, ('"{0}"' -f $Msi), '/qn', '/norestart')
     if ($Log) { $arguments += @('/l*v', ('"{0}"' -f $Log)) }
     if ($InstallDir) { $arguments += ('INSTALLDIR="{0}"' -f $InstallDir) }
     $p = Start-Process -FilePath "$env:SystemRoot/System32/msiexec.exe" -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
     try {
+        if ($ExpectConflict) {
+            if ($p.ExitCode -ne 1603 -or !(Select-String -LiteralPath $Log -SimpleMatch 'RejectSharedDirectory' -Quiet)) {
+                throw "Shared installation directory was not rejected by the MSI guard ($($p.ExitCode))."
+            }
+            return
+        }
         if ($p.ExitCode -ne 0) { throw "Machine installation $Verb failed with exit code $($p.ExitCode)." }
     } finally { $p.Dispose() }
 }

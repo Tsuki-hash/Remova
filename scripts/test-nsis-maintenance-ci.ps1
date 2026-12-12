@@ -133,6 +133,12 @@ try {
             throw 'Same-account NSIS files and registration do not agree.'
         }
         $ownHash = (Get-FileHash -LiteralPath $ownExe).Hash
+        Test-MachineDirectoryGuard $seedMsi $userFolder $stage
+        Invoke-MachineSetup /i $seedMsi (Join-Path $stage 'same-directory.log') $userFolder -ExpectConflict
+        if ((Get-FileHash -LiteralPath $ownExe).Hash -cne $ownHash -or
+            (Get-Item -LiteralPath (Join-Path $userVendorKey $product)).GetValue('') -ine $userFolder) {
+            throw 'Refused machine setup changed the user installation.'
+        }
         Invoke-MachineSetup /i $seedMsi
         $installedMsi = $seedMsi
         if ((Read-MachineInstall $product '1.0.0') -cne $before) { throw 'User directory changed the MSI default.' }

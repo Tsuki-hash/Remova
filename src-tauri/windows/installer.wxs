@@ -77,6 +77,20 @@
                             Key="Software\\{{manufacturer}}\\{{product_name}}\MSI" Name="InstallDir" Type="raw" />
         </Property>
 
+        <!-- Compare only after Windows Installer has resolved the final UI or
+             command-line target, before any earlier MSI can be removed. -->
+        <Property Id="REMOVA_USER_DIR" Secure="yes">
+            <RegistrySearch Id="CurrentUserInstallDir" Root="HKCU" Win64="$(var.Win64)"
+                            Key="Software\\{{manufacturer}}\\{{product_name}}" Type="raw" />
+        </Property>
+        <Binary Id="InstallGuard" SourceFile="{{main_binary_path}}.guard.dll" />
+        <CustomAction Id="CheckInstallDirectory" BinaryKey="InstallGuard" DllEntry="CheckInstallDirectory" Execute="immediate" Return="check" />
+        <CustomAction Id="RejectSharedDirectory" Error="无法确认此目录与当前用户安装版相互独立。请为全机安装选择其他目录。" />
+        <InstallExecuteSequence>
+            <Custom Action="CheckInstallDirectory" After="InstallValidate">NOT (Installed AND REMOVE~="ALL")</Custom>
+            <Custom Action="RejectSharedDirectory" After="CheckInstallDirectory">RemovaDirConflict</Custom>
+        </InstallExecuteSequence>
+
         <!-- launch app checkbox -->
         <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="!(loc.LaunchApp)" />
         <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1"/>
