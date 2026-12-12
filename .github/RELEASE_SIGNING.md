@@ -4,9 +4,11 @@ The repository configures application updates and Windows Authenticode independe
 
 | Release mode | Repository settings |
 |---|---|
-| Manual download, unsigned Windows installers | `ALLOW_UNSIGNED_RELEASE=true`, updater signing settings absent, and SignPath disabled. |
-| Manual download, Authenticode-signed Windows installers | `ALLOW_UNSIGNED_RELEASE=true`, updater signing settings absent, and SignPath enabled and configured. |
+| Manual download, unsigned Windows installers | `ALLOW_UNSIGNED_RELEASE=true`, `UPDATER_ENABLED=false`, and SignPath disabled. |
+| Manual download, Authenticode-signed Windows installers | `ALLOW_UNSIGNED_RELEASE=true`, `UPDATER_ENABLED=false`, and SignPath enabled and configured. |
 | Signed application updates | `UPDATER_ENABLED=true` and all three updater signing settings. SignPath is optional. |
+
+For manual downloads the tag workflow withholds the updater public key, signing key and password from both signing steps. The repository can retain those settings for a future signed release. Local manual builds must also leave those environment variables unset.
 
 The legacy `v1.4.0` tag supplies its own manual-download allowance. Later tags use the repository policy above. Authenticode identifies the Windows publisher. An updater signature authenticates an update downloaded by Remova. With no Authenticode signature, Windows can show publisher or SmartScreen warnings.
 
