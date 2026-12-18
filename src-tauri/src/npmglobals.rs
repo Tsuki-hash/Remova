@@ -415,6 +415,44 @@ mod tests {
         }
     }
 
+    /// Removal re-derives the root the same way the list does. When the
+    /// configuration cannot name one, nothing is removed from a guessed folder.
+    #[cfg(windows)]
+    #[test]
+    fn removal_refuses_while_the_root_cannot_be_resolved() {
+        use crate::test_support::{EnvLock, EnvVar, TempDir};
+        let _guard = EnvLock::new();
+        let tmp = TempDir::new("npm-removal-unresolved");
+        let _home = EnvVar::set("USERPROFILE", tmp.path());
+        let _roaming = EnvVar::set("APPDATA", tmp.subdir("roaming"));
+        let _no_override = EnvVar::set("npm_config_prefix", "");
+        let (prefix, nm) = seed(tmp.path(), "tool");
+        let config = tmp.join("user.ini");
+        let _named = EnvVar::set("NPM_CONFIG_USERCONFIG", &config);
+
+        // The named configuration is missing.
+        assert_eq!(
+            remove_npm_globals(&wanted("tool")),
+            Err("npm global folder not found".into())
+        );
+        // It holds a prefix npm would not read as a path.
+        std::fs::write(&config, "prefix\n").unwrap();
+        assert_eq!(
+            remove_npm_globals(&wanted("tool")),
+            Err("npm global folder not found".into())
+        );
+        intact(&prefix, &nm, "tool");
+
+        // Readable: the request is re-checked against the root it names, and a
+        // reference without a path is still refused.
+        std::fs::write(&config, format!("prefix={}", prefix.display())).unwrap();
+        assert_eq!(
+            remove_npm_globals(&wanted("tool")),
+            Err("npm:package_changed".into())
+        );
+        intact(&prefix, &nm, "tool");
+    }
+
     #[cfg(windows)]
     #[test]
     fn backup_admission_accounts_for_wrapping_and_every_package() {

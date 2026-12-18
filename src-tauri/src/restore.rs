@@ -1290,6 +1290,13 @@ pub fn delete_session_with_status(
 /// Applies to explicit removal and retention. A missing seal cannot authorize
 /// deleting any payload and a sealed session must pass its full preflight.
 fn remove_confirmed_session(path: &Path, expected: Option<SessionStatus>) -> Result<(), String> {
+    // A pending 1641 makes any deletion unsafe, exactly as it does for a
+    // restore. Both callers hold the write lock here, so this is the one gate
+    // for a manual delete and for the retention sweep: a shutdown that lands
+    // halfway through a multi-file removal would leave a backup in pieces.
+    if crate::executor::reboot::any_pending() {
+        return Err(crate::executor::reboot::PENDING_MESSAGE.to_string());
+    }
     match (session_status(path), expected) {
         (SessionStatus::Unsealed, None | Some(SessionStatus::Unsealed)) => {
             crate::fsutil::remove_empty_backup_session(path).map_err(|error| error.to_string())
@@ -2326,6 +2333,47 @@ mod tests {
             .find(|e| e.file_type().is_ok_and(|t| t.is_dir()))
             .expect("the directory payload is published")
             .path()
+    }
+
+    /// A backup leaves the Safety Vault by a manual delete or by the retention
+    /// sweep. Both go through one locked removal, and a pending 1641 used to
+    /// stop only a restore: the sweep still deleted an expired session.
+    #[cfg(windows)]
+    #[test]
+    fn a_pending_reboot_keeps_backup_sessions_from_both_removal_paths() {
+        crate::executor::reboot::reset_for_test();
+        let _env = crate::backup::lock_backup_env();
+        let root = crate::test_support::TempDir::new("restore-pending-removal");
+        let backups = root.subdir("backups");
+        let _override = crate::test_support::EnvVar::set("REMOVA_BACKUP_DIR", &backups);
+        let _store = crate::path_seal::TestStore::new(root.join("seals"));
+        let now = 1_800_000_000_u64;
+        let expired = format!("{}_expired", now - 8 * 24 * 3600);
+        let fresh = format!("{now}_fresh");
+        for name in [&expired, &fresh] {
+            let source = root.subdir(&format!("target-{name}"));
+            fs::write(source.join("payload"), b"backup bytes").unwrap();
+            back_up_fixture_directory(&source, &backups.join(name));
+        }
+        // A session that still validates is intact, payload and seal alike.
+        let intact = |name: &str| validate_session(&backups.join(name), || false).is_ok();
+        assert!(intact(&expired) && intact(&fresh));
+
+        crate::executor::reboot::mark_pending("source\u{0}key\u{0}App");
+        assert_eq!(
+            delete_session_with_status(&fresh, Some(SessionStatus::Verified)).unwrap_err(),
+            crate::executor::reboot::PENDING_MESSAGE
+        );
+        assert_eq!(prune_old_sessions_at(7, Some(now)), 0);
+        // Both sessions survive the wait whole.
+        assert!(intact(&expired) && intact(&fresh));
+
+        // The gate lifts with the restart, and both paths work again.
+        crate::executor::reboot::reset_for_test();
+        delete_session_with_status(&fresh, Some(SessionStatus::Verified)).unwrap();
+        assert!(!backups.join(&fresh).is_dir());
+        assert_eq!(prune_old_sessions_at(7, Some(now)), 1);
+        assert!(!backups.join(&expired).is_dir());
     }
 
     #[cfg(windows)]

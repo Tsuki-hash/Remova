@@ -47,11 +47,34 @@ pub struct CliGlobalScanResult {
 }
 
 /// Injectable roots so the layout walk is testable against fixtures.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CliRoots {
     pub npm_prefix: Option<PathBuf>,
+    /// Why the npm root could not be resolved. Set when a configuration this
+    /// machine names could not be read, or holds a prefix npm would not read
+    /// as a path. Not configuring a root is not a failure and leaves it unset.
+    pub npm_unresolved: Option<String>,
     pub pnpm_home: Option<PathBuf>,
     pub yarn_global: Option<PathBuf>,
+}
+
+/// Why the npm root could not be resolved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NpmRootFailure {
+    /// A configuration file this machine points at could not be read.
+    Unreadable(&'static str),
+    /// The configuration holds a prefix npm would not read as a path.
+    Unresolved,
+}
+
+impl NpmRootFailure {
+    /// The line the residue diagnostics show for a missing npm root.
+    fn note(self) -> String {
+        match self {
+            Self::Unreadable(file) => format!("npm: {file} unreadable"),
+            Self::Unresolved => "npm: prefix setting unreadable".into(),
+        }
+    }
 }
 
 pub fn roots_from_env() -> CliRoots {
@@ -59,68 +82,100 @@ pub fn roots_from_env() -> CliRoots {
     // npm resolves prefix from the environment, then user config, then global
     // config, then the platform default.
     let explicit_config = var("NPM_CONFIG_USERCONFIG").is_some_and(|p| !p.as_os_str().is_empty());
-    let config = read_npm_config(npmrc_path().as_deref(), explicit_config);
-    let user = config.as_ref().map(|raw| raw.as_deref()).map_err(|_| ());
-    let value = |key| {
-        user.ok()
-            .flatten()
-            .map_or(Ok(None), |raw| npmrc_value(raw, key))
+    let user = read_npm_config(npmrc_path().as_deref(), explicit_config, "user config");
+    // pnpm and yarn only borrow from the user configuration. When it could not
+    // be read they keep their platform defaults and are still scanned.
+    let user_path = |key: &str| match user.as_ref() {
+        Ok(raw) => match npmrc_value(raw.as_deref().unwrap_or_default(), key) {
+            Ok(NpmrcValue::Path(path)) => Some(path),
+            _ => None,
+        },
+        Err(_) => None,
     };
-    let npm_prefix = resolve_npm_prefix(
-        var("npm_config_prefix"),
-        user,
-        var("NPM_CONFIG_GLOBALCONFIG"),
-        var("APPDATA"),
-    );
     let pnpm_home = var("PNPM_HOME")
         .filter(|p| !p.as_os_str().is_empty())
-        .or_else(|| value("global-bin-dir").ok().flatten())
+        .or_else(|| user_path("global-bin-dir"))
         .or_else(|| var("LOCALAPPDATA").map(|local| local.join("pnpm")));
     let yarn_global = var("YARN_GLOBAL_FOLDER")
         .filter(|p| !p.as_os_str().is_empty())
         .or_else(yarnrc_global_folder)
         .or_else(|| var("LOCALAPPDATA").map(|local| local.join(r"Yarn\Data\global")));
+    let npm = resolve_npm_prefix(
+        var("npm_config_prefix"),
+        user.as_ref()
+            .map(|raw| raw.as_deref())
+            .map_err(|failure| *failure),
+        var("NPM_CONFIG_GLOBALCONFIG"),
+        var("APPDATA"),
+    );
+    // No root is handed on from a configuration that could not be read: the
+    // package list reports npm as not scanned, and removal refuses the same way.
+    let (npm_prefix, npm_unresolved) = match npm {
+        Ok(prefix) => (prefix, None),
+        Err(failure) => (None, Some(failure.note())),
+    };
     CliRoots {
         npm_prefix,
+        npm_unresolved,
         pnpm_home,
         yarn_global,
     }
 }
 
-fn read_npm_config(path: Option<&Path>, explicit: bool) -> Result<Option<String>, ()> {
-    let Some(path) = path else { return Ok(None) };
+fn read_npm_config(
+    path: Option<&Path>,
+    explicit: bool,
+    file: &'static str,
+) -> Result<Option<String>, NpmRootFailure> {
+    let Some(path) = path else {
+        return Ok(None);
+    };
     match crate::fsutil::read_local_scan_text(path) {
         Ok(contents) => Ok(Some(contents)),
+        // A file this machine never had is simply not configured.
         Err(error) if !explicit && error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(_) => Err(()),
+        Err(_) => Err(NpmRootFailure::Unreadable(file)),
     }
 }
 
 fn resolve_npm_prefix(
     env_prefix: Option<PathBuf>,
-    user_config: Result<Option<&str>, ()>,
+    user_config: Result<Option<&str>, NpmRootFailure>,
     env_global_config: Option<PathBuf>,
     appdata: Option<PathBuf>,
-) -> Option<PathBuf> {
+) -> Result<Option<PathBuf>, NpmRootFailure> {
     if let Some(path) = env_prefix.filter(|p| !p.as_os_str().is_empty()) {
-        return Some(path);
+        return Ok(Some(path));
     }
-    let user = user_config.ok()?.unwrap_or_default();
-    if let Some(path) = npmrc_value(user, "prefix").ok()? {
-        return Some(path);
+    let user = user_config?.unwrap_or_default();
+    let read =
+        |raw: &str, key: &str| npmrc_value(raw, key).map_err(|()| NpmRootFailure::Unresolved);
+    match read(user, "prefix")? {
+        NpmrcValue::Path(path) => return Ok(Some(path)),
+        NpmrcValue::NotAPath => return Err(NpmRootFailure::Unresolved),
+        NpmrcValue::Unset => {}
     }
+    // `globalconfig` only names the file read next. Without a path in it npm
+    // reads no global configuration, which is not a failure.
     let configured_global = match env_global_config.filter(|p| !p.as_os_str().is_empty()) {
         Some(path) => Some(path),
-        None => npmrc_value(user, "globalconfig").ok()?,
+        None => match read(user, "globalconfig")? {
+            NpmrcValue::Path(path) => Some(path),
+            _ => None,
+        },
     };
     let explicit = configured_global.is_some();
     let default_prefix = appdata.map(|appdata| appdata.join("npm"));
     let global_path =
         configured_global.or_else(|| default_prefix.as_ref().map(|p| p.join("etc").join("npmrc")));
-    let config = read_npm_config(global_path.as_deref(), explicit).ok()?;
-    npmrc_value(config.as_deref().unwrap_or_default(), "prefix")
-        .ok()?
-        .or(default_prefix)
+    let config = read_npm_config(global_path.as_deref(), explicit, "global config")?;
+    Ok(
+        match read(config.as_deref().unwrap_or_default(), "prefix")? {
+            NpmrcValue::Path(path) => Some(path),
+            NpmrcValue::NotAPath => return Err(NpmRootFailure::Unresolved),
+            NpmrcValue::Unset => default_prefix,
+        },
+    )
 }
 
 pub(crate) fn npmrc_path() -> Option<PathBuf> {
@@ -163,61 +218,162 @@ fn yarnrc_global_folder_at(path: &Path) -> Option<PathBuf> {
     found
 }
 
-/// Read one key from the user's `~/.npmrc`, with `%VAR%` / `${VAR}` expansion.
-/// npm applies ini last-wins semantics, so a repeated key resolves to its last
-/// value; a valueless line is skipped rather than ending the search.
 #[cfg(test)]
 fn npmrc_value_at(path: &Path, key: &str) -> Option<PathBuf> {
-    npmrc_value(&crate::fsutil::read_local_scan_text(path).ok()?, key)
-        .ok()
-        .flatten()
+    match npmrc_value(&crate::fsutil::read_local_scan_text(path).ok()?, key) {
+        Ok(NpmrcValue::Path(path)) => Some(path),
+        _ => None,
+    }
 }
 
-fn npmrc_value(raw: &str, key: &str) -> Result<Option<PathBuf>, ()> {
-    let mut found = Ok(None);
-    // npm's INI reader scopes a key to the section it sits in, and its
-    // environment layer lower-cases names before matching. A key inside
-    // `[section]` therefore never sets the top-level value, and an unknown
-    // spelling such as `PREFIX` is not the `prefix` npm reads.
-    let mut in_section = false;
-    for line in raw.lines() {
-        let line = line.trim().trim_start_matches('\u{feff}');
-        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+/// One key of an npmrc as npm's INI reader leaves it.
+#[derive(Debug, PartialEq, Eq)]
+enum NpmrcValue {
+    /// No assignment at the top level.
+    Unset,
+    Path(PathBuf),
+    /// Assigned, but to nothing npm reads as a path: an empty value, a bare
+    /// word, a list, a boolean, or a section of the same name. npm does not
+    /// resolve a prefix from such a file.
+    NotAPath,
+}
+
+/// Read one key from an npmrc text the way npm does, with `%VAR%` / `${VAR}`
+/// expansion. npm applies ini last-wins semantics, so a repeated key resolves
+/// to its last value. `Err` means a value could not be expanded within bounds.
+fn npmrc_value(raw: &str, key: &str) -> Result<NpmrcValue, ()> {
+    let mut found = NpmrcValue::Unset;
+    // npm scopes a key to the section it sits in, so only the lines before the
+    // first section header are top-level, and its environment layer lower-cases
+    // names before matching, so `PREFIX` is not the `prefix` npm reads.
+    let mut top_level = true;
+    for line in raw.split(['\r', '\n']) {
+        let bare = line.trim_start_matches('\u{feff}');
+        let text = bare.trim();
+        if text.is_empty() || text.starts_with(['#', ';']) {
             continue;
         }
-        if line.starts_with('[') {
-            // A closed `[name]` header starts a section; an unterminated one is
-            // not a header to npm and is simply not a key.
-            in_section = line.ends_with(']');
+        // A header is `[name]` alone on its line, from the first column. Any
+        // other line that starts with `[` is an ordinary key.
+        if let Some(name) = line.strip_prefix('[').and_then(section_name) {
+            let section = ini_name(name);
+            top_level = false;
+            // A section named like the key takes its place while the key holds
+            // no value, and a dotted section nests under that name.
+            let nests = first_dot(&section).is_some_and(|dot| &section[..dot] == key);
+            if nests || (section == key && !matches!(found, NpmrcValue::Path(_))) {
+                found = NpmrcValue::NotAPath;
+            }
             continue;
         }
-        if in_section {
+        if !top_level {
             continue;
         }
-        let Some((candidate, value)) = line.split_once('=') else {
+        let Some((name, value)) = ini_assignment(bare) else {
             continue;
         };
-        if candidate.trim() != key {
+        let listed = name.len() > 2 && name.ends_with("[]");
+        let name = if listed {
+            &name[..name.len() - 2]
+        } else {
+            name.as_str()
+        };
+        if name != key {
             continue;
         }
-        let value = npmrc_path_text(value);
-        if value.is_empty() {
-            continue;
-        }
-        found = expand_env_vars(&value, 128 * 1024)
-            .and_then(
-                |v| match v.strip_prefix("~/").or_else(|| v.strip_prefix(r"~\")) {
-                    Some(rest) => std::env::var_os("HOME")
-                        .filter(|home| !home.is_empty())
-                        .or_else(|| std::env::var_os("USERPROFILE"))
-                        .map(|home| PathBuf::from(home).join(rest)),
-                    None => Some(PathBuf::from(v)),
-                },
-            )
-            .map(Some)
-            .ok_or(());
+        found = match (listed, value) {
+            // `prefix[]=` is a list, and a line with no `=` sets the key to true.
+            (true, _) | (_, None) => NpmrcValue::NotAPath,
+            (false, Some(value)) => npmrc_assigned(&value),
+        };
     }
-    found
+    Ok(found)
+}
+
+/// What one assignment leaves the key as.
+fn npmrc_assigned(value: &str) -> NpmrcValue {
+    let value = npmrc_path_text(value);
+    // An empty prefix resolves to npm's working directory, and npm turns these
+    // three into literals before it ever looks for a path.
+    if value.is_empty() || matches!(value.as_str(), "true" | "false" | "null") {
+        return NpmrcValue::NotAPath;
+    }
+    expand_env_vars(&value, 128 * 1024)
+        .and_then(
+            |v| match v.strip_prefix("~/").or_else(|| v.strip_prefix(r"~\")) {
+                Some(rest) => std::env::var_os("HOME")
+                    .filter(|home| !home.is_empty())
+                    .or_else(|| std::env::var_os("USERPROFILE"))
+                    .map(|home| PathBuf::from(home).join(rest)),
+                None => Some(PathBuf::from(v)),
+            },
+        )
+        .map_or(NpmrcValue::NotAPath, NpmrcValue::Path)
+}
+
+/// A line npm reads as `key=value`, or as a key set to `true` without `=`.
+fn ini_assignment(line: &str) -> Option<(String, Option<String>)> {
+    let (key, value) = match line.split_once('=') {
+        Some((key, value)) => (key, Some(value)),
+        None => (line, None),
+    };
+    if key.is_empty() {
+        // `=value` matches nothing in npm's grammar.
+        return None;
+    }
+    Some((ini_name(key), value.map(str::to_owned)))
+}
+
+/// The name in a line that opens a section, if the line is one: the first `]`
+/// ends the name and only whitespace may follow it.
+fn section_name(after_bracket: &str) -> Option<&str> {
+    let (name, after) = after_bracket.split_once(']')?;
+    after.trim().is_empty().then_some(name)
+}
+
+/// Where npm splits a section name: the first dot no backslash precedes.
+fn first_dot(section: &str) -> Option<usize> {
+    section
+        .char_indices()
+        .find(|(index, ch)| *ch == '.' && (*index == 0 || !section[..*index].ends_with('\\')))
+        .map(|(index, _)| index)
+}
+
+/// npm's reading of an INI key or section name: trimmed, unquoted and cut at
+/// an unescaped `;` or `#`. A double-quoted name is JSON, so `"prefix"` is
+/// the `prefix` key.
+fn ini_name(raw: &str) -> String {
+    let text = raw.trim();
+    if let Some(inner) = text
+        .strip_prefix('\'')
+        .and_then(|rest| rest.strip_suffix('\''))
+    {
+        return serde_json::from_str(inner).unwrap_or_else(|_| inner.to_owned());
+    }
+    match text
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+    {
+        Some(_) => serde_json::from_str(text).unwrap_or_else(|_| text.to_owned()),
+        None => ini_unescaped(text),
+    }
+}
+
+/// An unquoted INI token: everything up to the first `;` or `#`, with `\;`,
+/// `\#` and `\\` unescaped and every other backslash kept.
+fn ini_unescaped(text: &str) -> String {
+    let mut value = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '#' | ';' => break,
+            '\\' if matches!(chars.peek(), Some('\\' | '#' | ';')) => {
+                value.push(chars.next().unwrap())
+            }
+            _ => value.push(ch),
+        }
+    }
+    value.trim_end().into()
 }
 
 // npm's INI reader treats unescaped # and ; as comments in unquoted values.
@@ -235,18 +391,7 @@ fn npmrc_path_text(raw: &str) -> String {
             return quoted.to_owned();
         }
     }
-    let mut value = String::new();
-    let mut chars = text.chars().peekable();
-    while let Some(ch) = chars.next() {
-        match ch {
-            '#' | ';' => break,
-            '\\' if matches!(chars.peek(), Some('\\' | '#' | ';')) => {
-                value.push(chars.next().unwrap())
-            }
-            _ => value.push(ch),
-        }
-    }
-    value.trim_end().into()
+    ini_unescaped(text)
 }
 
 /// npmrc values may use either Windows (`%APPDATA%`) or npm (`${HOME}`)
@@ -756,6 +901,59 @@ mod tests {
         assert!(rows.iter().any(|i| i.manager == "npm"
             && i.name == "shared"
             && i.version.as_deref() == Some("2")));
+        // The same package sits under both prefixes. For every way an npmrc can
+        // spell the choice, the list and the diagnostics follow the root npm
+        // takes, which is not always the last line that looks like one.
+        let version = |prefix: &Path| if prefix == new { "2" } else { "1" };
+        for (text, expected) in [
+            (
+                format!("prefix={}\n\"prefix\"={}\n", old.display(), new.display()),
+                &new,
+            ),
+            (
+                format!("prefix={}\n'prefix'={}\n", old.display(), new.display()),
+                &new,
+            ),
+            (
+                format!(
+                    "prefix={}\n  [vendor]\nprefix={}\n",
+                    old.display(),
+                    new.display()
+                ),
+                &new,
+            ),
+            (
+                format!(
+                    "prefix={}\n[vendor]\n[abc\nprefix={}\n",
+                    new.display(),
+                    old.display()
+                ),
+                // The open section keeps the later line, so the first one stands.
+                &new,
+            ),
+            (
+                format!("prefix={}\r\nprefix={}\r", old.display(), new.display()),
+                &new,
+            ),
+        ] {
+            std::fs::write(&config, &text).unwrap();
+            let scan = scan_cli_globals();
+            let listed: Vec<_> = scan.items.iter().filter(|i| i.manager == "npm").collect();
+            assert_eq!(listed.len(), 1, "{text:?}");
+            assert_eq!(
+                listed[0].version.as_deref(),
+                Some(version(expected)),
+                "{text:?}"
+            );
+            assert!(!scan.notes.iter().any(|n| n == "npm"), "{text:?}");
+            let residue = crate::cliresidue::scan_cli_residue();
+            let root = residue
+                .entries
+                .iter()
+                .find(|e| e.manager == "npm" && e.kind == "prefix_root")
+                .expect("the npm root the diagnostics examined");
+            assert_eq!(Path::new(&root.detail), expected, "{text:?}");
+        }
         std::fs::remove_file(&config).unwrap();
         let roots = roots_from_env();
         assert!(roots.npm_prefix.is_none());
@@ -814,6 +1012,7 @@ mod tests {
         }
         let roots = CliRoots {
             npm_prefix: Some(npm),
+            npm_unresolved: None,
             pnpm_home: Some(pnpm),
             yarn_global: Some(yarn),
         };
@@ -958,6 +1157,7 @@ mod tests {
 
         let out = scan_with(&CliRoots {
             npm_prefix: Some(root),
+            npm_unresolved: None,
             pnpm_home: None,
             yarn_global: None,
         });
@@ -984,6 +1184,7 @@ mod tests {
 
         let out = scan_with(&CliRoots {
             npm_prefix: None,
+            npm_unresolved: None,
             pnpm_home: Some(home),
             yarn_global: None,
         });
@@ -1012,6 +1213,7 @@ mod tests {
         }
         let out = scan_with(&CliRoots {
             npm_prefix: Some(npm),
+            npm_unresolved: None,
             pnpm_home: Some(pnpm),
             yarn_global: Some(yarn),
         });
@@ -1071,10 +1273,11 @@ mod tests {
         let _env = crate::backup::lock_backup_env();
         let tmp = crate::test_support::TempDir::new("npmrc-home-and-comments");
         let _home = crate::test_support::EnvVar::set("HOME", tmp.path());
+        let path = NpmrcValue::Path;
         for value in ["~/tools", r"~\tools ; note", "~/tools # note"] {
             assert_eq!(
                 npmrc_value(&format!("prefix={value}"), "prefix"),
-                Ok(Some(tmp.join("tools")))
+                Ok(path(tmp.join("tools")))
             );
         }
         for (value, expected) in [
@@ -1084,8 +1287,17 @@ mod tests {
         ] {
             assert_eq!(
                 npmrc_value(&format!("prefix={value}"), "prefix"),
-                Ok(Some(expected.into()))
+                Ok(path(expected.into()))
             );
+        }
+    }
+
+    /// The last assignment decides, even when it is empty: npm resolves an
+    /// empty prefix to its working directory, which no scan can name.
+    #[test]
+    fn npmrc_empty_last_value_is_not_a_path() {
+        for raw in ["prefix=\n", "prefix=\"\"\n", "prefix=D:\\one\nprefix=\n"] {
+            assert_eq!(npmrc_prefix(raw), Ok(NpmrcValue::NotAPath), "{raw:?}");
         }
     }
 
@@ -1203,14 +1415,16 @@ mod tests {
         std::fs::write(&explicit_path, format!("prefix={}", alternate.display())).unwrap();
         let user_prefix = format!("prefix={}", user.display());
         let user_global = format!("globalconfig={}", explicit_path.display());
+        let ok = |path: PathBuf| Ok(Some(path));
+        // The environment wins whatever became of the user configuration.
         assert_eq!(
             resolve_npm_prefix(
                 Some(env.clone()),
-                Err(()),
+                Err(NpmRootFailure::Unreadable("user config")),
                 Some(explicit_path.clone()),
                 Some(appdata.clone()),
             ),
-            Some(env)
+            ok(env)
         );
         assert_eq!(
             resolve_npm_prefix(
@@ -1219,7 +1433,7 @@ mod tests {
                 Some(explicit_path.clone()),
                 Some(appdata.clone())
             ),
-            Some(user)
+            ok(user)
         );
         assert_eq!(
             resolve_npm_prefix(
@@ -1228,26 +1442,324 @@ mod tests {
                 Some(explicit_path.clone()),
                 Some(appdata.clone())
             ),
-            Some(alternate.clone())
+            ok(alternate.clone())
         );
         assert_eq!(
             resolve_npm_prefix(None, Ok(Some(&user_global)), None, Some(appdata.clone())),
-            Some(alternate)
+            ok(alternate)
         );
         assert_eq!(
             resolve_npm_prefix(Some(PathBuf::new()), Ok(None), None, Some(appdata.clone())),
-            Some(global)
+            ok(global)
         );
         std::fs::remove_file(default.join("etc/npmrc")).unwrap();
+        // The platform default is not a named file: missing is simply unset.
         assert_eq!(
             resolve_npm_prefix(None, Ok(None), None, Some(appdata.clone())),
-            Some(default)
+            ok(default)
         );
         assert_eq!(
-            resolve_npm_prefix(None, Ok(None), Some(tmp.join("missing")), Some(appdata)),
-            None
+            resolve_npm_prefix(
+                None,
+                Ok(None),
+                Some(tmp.join("missing")),
+                Some(appdata.clone())
+            ),
+            Err(NpmRootFailure::Unreadable("global config"))
         );
-        assert_eq!(resolve_npm_prefix(None, Ok(None), None, None), None);
+        assert_eq!(resolve_npm_prefix(None, Ok(None), None, None), Ok(None));
+    }
+
+    /// A configuration this machine names must be readable before any root is
+    /// taken from it. Whatever went wrong, no directory is guessed in its place.
+    #[test]
+    fn an_unreadable_named_configuration_leaves_no_root_to_guess() {
+        let tmp = crate::test_support::TempDir::new("npm-prefix-unreadable");
+        let appdata = tmp.subdir("Roaming");
+        let global = tmp.subdir("global");
+        let configured = tmp.join("global.ini");
+        let resolve = |user: &str| {
+            resolve_npm_prefix(
+                None,
+                Ok(Some(user)),
+                Some(configured.clone()),
+                Some(appdata.clone()),
+            )
+        };
+        // Missing file.
+        assert_eq!(
+            resolve(""),
+            Err(NpmRootFailure::Unreadable("global config"))
+        );
+        // A directory where the file should be.
+        std::fs::create_dir(&configured).unwrap();
+        assert_eq!(
+            resolve(""),
+            Err(NpmRootFailure::Unreadable("global config"))
+        );
+        // A file over the scan limit.
+        std::fs::remove_dir(&configured).unwrap();
+        std::fs::write(&configured, vec![b'#'; 1_048_577]).unwrap();
+        assert_eq!(
+            resolve(""),
+            Err(NpmRootFailure::Unreadable("global config"))
+        );
+        assert_eq!(
+            resolve_npm_prefix(
+                None,
+                Err(NpmRootFailure::Unreadable("user config")),
+                Some(configured.clone()),
+                Some(appdata.clone()),
+            ),
+            Err(NpmRootFailure::Unreadable("user config"))
+        );
+        // Readable again: the root it names is the root that is used.
+        std::fs::write(&configured, format!("prefix={}", global.display())).unwrap();
+        assert_eq!(resolve(""), Ok(Some(global)));
+    }
+
+    /// npm cannot determine a prefix from a key that holds no path, so neither
+    /// can the inventory: the root stays unresolved instead of falling through
+    /// to the platform default or to an earlier value.
+    #[test]
+    fn a_prefix_npm_cannot_read_leaves_the_root_unresolved() {
+        let tmp = crate::test_support::TempDir::new("npm-prefix-unresolvable");
+        let appdata = tmp.subdir("Roaming");
+        let named = tmp.subdir("named");
+        let user_prefix = format!("prefix={}", named.display());
+        for user in [
+            "prefix\n".to_string(),
+            "prefix[]=C:\\one\n".to_string(),
+            "prefix=true\n".to_string(),
+            "[prefix]\nx=1\n".to_string(),
+            "[prefix.tools]\nx=1\n".to_string(),
+            format!("{user_prefix}\nprefix=\n"),
+            format!("{user_prefix}\nprefix\n"),
+            format!("{user_prefix}\n[prefix.tools]\nx=1\n"),
+        ] {
+            let roots = resolve_npm_prefix(None, Ok(Some(&user)), None, Some(appdata.clone()));
+            assert_eq!(roots, Err(NpmRootFailure::Unresolved), "{user:?}");
+        }
+        // A section of the same name borrows a value that is already there.
+        assert_eq!(
+            resolve_npm_prefix(
+                None,
+                Ok(Some(&format!("{user_prefix}\n[prefix]\nx=1\n"))),
+                None,
+                Some(appdata.clone())
+            ),
+            Ok(Some(named.clone()))
+        );
+        // `globalconfig` only names the next file: an empty or unusable value
+        // means no global configuration, so the platform default stands.
+        for user in [
+            "globalconfig=\n".to_string(),
+            "globalconfig\n".to_string(),
+            "[globalconfig.tools]\nx=1\n".to_string(),
+        ] {
+            assert_eq!(
+                resolve_npm_prefix(None, Ok(Some(&user)), None, Some(appdata.clone())),
+                Ok(Some(appdata.join("npm"))),
+                "{user:?}"
+            );
+        }
+    }
+
+    fn npmrc_prefix(raw: &str) -> Result<NpmrcValue, ()> {
+        npmrc_value(raw, "prefix")
+    }
+
+    /// npm decodes a key the way it decodes a value, so `"prefix"` and
+    /// `'prefix'` are the `prefix` key and its last assignment wins.
+    #[test]
+    fn npmrc_keys_are_decoded_like_values() {
+        let first = || NpmrcValue::Path(PathBuf::from(r"C:\one"));
+        let last = || NpmrcValue::Path(PathBuf::from(r"C:\two"));
+        for raw in [
+            "prefix=C:\\one\n\"prefix\"=C:\\two\n",
+            "prefix=C:\\one\n'prefix'=C:\\two\n",
+            "prefix=C:\\one\n\"prefix\" = \"C:\\two\"\n",
+            "prefix=C:\\one\n'prefix' = 'C:\\two'\n",
+        ] {
+            assert_eq!(npmrc_prefix(raw), Ok(last()), "{raw:?}");
+        }
+        for raw in [
+            "prefix=C:\\one\n\"pref\"ix\"=C:\\two\n",
+            "prefix=C:\\one\n\"prefix= C:\\two\n",
+            "prefix=C:\\one\n[pfx]refix=C:\\two\n",
+            "prefix=C:\\one\n=C:\\two\n",
+        ] {
+            // Keys npm does not read as `prefix` leave the first value in place.
+            assert_eq!(npmrc_prefix(raw), Ok(first()), "{raw:?}");
+        }
+    }
+
+    /// Only `[name]` alone on its line and from the first column opens a
+    /// section. An indented or unterminated `[` line is a key of its own, and
+    /// an open section stays open for every line that follows it.
+    #[test]
+    fn npmrc_section_headers_start_in_the_first_column() {
+        let first = || NpmrcValue::Path(PathBuf::from(r"C:\one"));
+        let last = || NpmrcValue::Path(PathBuf::from(r"C:\two"));
+        for raw in [
+            "prefix=C:\\one\n  [vendor]\nprefix=C:\\two\n",
+            "prefix=C:\\one\n\t[vendor]\nprefix=C:\\two\n",
+            "prefix=C:\\one\n[vendor] junk\nprefix=C:\\two\n",
+            "prefix=C:\\one\n[vendor]]\nprefix=C:\\two\n",
+            "prefix=C:\\one\n[vendor\nprefix=C:\\two\n",
+        ] {
+            assert_eq!(npmrc_prefix(raw), Ok(last()), "{raw:?}");
+        }
+        for raw in [
+            "prefix=C:\\one\n[vendor]\nprefix=C:\\two\n",
+            "prefix=C:\\one\n[vendor]\n[abc\nprefix=C:\\two\n",
+            "prefix=C:\\one\n[vendor]\n  [abc]\nprefix=C:\\two\n",
+            "prefix=C:\\one\n[vendor]   \nprefix=C:\\two\n",
+        ] {
+            assert_eq!(npmrc_prefix(raw), Ok(first()), "{raw:?}");
+        }
+        assert_eq!(
+            npmrc_prefix("[vendor]\nprefix=C:\\two\n"),
+            Ok(NpmrcValue::Unset)
+        );
+    }
+
+    /// npm splits an npmrc on any run of CR and LF, so the three line endings
+    /// give one answer.
+    #[test]
+    fn npmrc_lines_split_on_carriage_returns_alone() {
+        let last = || NpmrcValue::Path(PathBuf::from(r"C:\two"));
+        for raw in [
+            "prefix=C:\\one\nprefix=C:\\two\n",
+            "prefix=C:\\one\r\nprefix=C:\\two\r\n",
+            "prefix=C:\\one\rprefix=C:\\two\r",
+            "prefix=C:\\one\r\n\r\nprefix=C:\\two\n\r",
+            "prefix=C:\\one\nprefix=\rprefix=C:\\two\r",
+        ] {
+            assert_eq!(npmrc_prefix(raw), Ok(last()), "{raw:?}");
+        }
+    }
+
+    /// Opt-in: the npm installed here is the only authority on what an npmrc
+    /// means. Every shape the parser tells apart is read by both, and they
+    /// must name the same prefix. Run with `--ignored --nocapture`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "needs the real npm: run with --ignored --nocapture"]
+    fn npmrc_parser_agrees_with_the_installed_npm() {
+        use crate::test_support::{EnvLock, EnvVar, TempDir};
+        let _guard = EnvLock::new();
+        let tmp = TempDir::new("npmrc-versus-npm");
+        let _roaming = EnvVar::set("APPDATA", tmp.subdir("roaming"));
+        let first = tmp.subdir("first");
+        let second = tmp.subdir("second");
+        let (a, b) = (first.display().to_string(), second.display().to_string());
+        let config = tmp.join("user.ini");
+        let _named = EnvVar::set("NPM_CONFIG_USERCONFIG", &config);
+        let _no_override = EnvVar::set("npm_config_prefix", "");
+        let npm = |text: &str| {
+            std::fs::write(&config, text).unwrap();
+            let output = std::process::Command::new(crate::regops::sys_tool("cmd.exe"))
+                .args(["/d", "/c", "npm prefix --global --offline"])
+                .current_dir(tmp.path())
+                .output()
+                .expect("cmd.exe");
+            let answered = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            (output.status.success(), answered)
+        };
+        let (_, baseline) = npm("");
+        let path = |text: &String| Ok(NpmrcValue::Path(PathBuf::from(text)));
+        let no_path = || Ok(NpmrcValue::NotAPath);
+        for (label, text, expected) in [
+            ("last value", format!("prefix={a}\nprefix={b}\n"), path(&b)),
+            (
+                "double-quoted key",
+                format!("prefix={a}\n\"prefix\"={b}\n"),
+                path(&b),
+            ),
+            (
+                "single-quoted key",
+                format!("prefix={a}\n'prefix'={b}\n"),
+                path(&b),
+            ),
+            (
+                "indented header",
+                format!("prefix={a}\n  [vendor]\nprefix={b}\n"),
+                path(&b),
+            ),
+            (
+                "header with trailing text",
+                format!("prefix={a}\n[vendor] junk\nprefix={b}\n"),
+                path(&b),
+            ),
+            (
+                "unclosed header",
+                format!("prefix={a}\n[vendor\nprefix={b}\n"),
+                path(&b),
+            ),
+            (
+                "carriage returns",
+                format!("prefix={a}\rprefx={a}\r"),
+                path(&a),
+            ),
+            ("CRLF", format!("prefix={a}\r\nprefix={b}\r\n"), path(&b)),
+            (
+                "carriage returns alone",
+                format!("prefix={a}\rprefix={b}\r"),
+                path(&b),
+            ),
+            (
+                "section",
+                format!("prefix={a}\n[vendor]\nprefix={b}\n"),
+                path(&a),
+            ),
+            (
+                "unclosed header in a section",
+                format!("prefix={a}\n[vendor]\n[abc\nprefix={b}\n"),
+                path(&a),
+            ),
+            (
+                "section of the same name",
+                format!("prefix={a}\n[prefix]\nx=1\n"),
+                path(&a),
+            ),
+            ("bare key", format!("prefix={a}\nprefix\n"), no_path()),
+            ("list", format!("prefix={a}\nprefix[]={b}\n"), no_path()),
+            ("boolean", format!("prefix={a}\nprefix=true\n"), no_path()),
+            (
+                "empty section of the same name",
+                "[prefix]\nx=1\n".into(),
+                no_path(),
+            ),
+            (
+                "dotted section",
+                format!("prefix={a}\n[prefix.tools]\nx=1\n"),
+                no_path(),
+            ),
+            (
+                "empty last value",
+                format!("prefix={a}\nprefix=\n"),
+                no_path(),
+            ),
+            ("unset", "other=1\n".into(), Ok(NpmrcValue::Unset)),
+        ] {
+            assert_eq!(npmrc_value(&text, "prefix"), expected, "{label}");
+            let (ok, answered) = npm(&text);
+            let said = || format!("{label}: npm answered {answered:?}, success = {ok}");
+            match expected {
+                Ok(NpmrcValue::Path(ref prefix)) => {
+                    assert!(ok && Path::new(&answered) == prefix.as_path(), "{}", said())
+                }
+                Ok(NpmrcValue::NotAPath) => {
+                    assert!(!ok || Path::new(&answered) == tmp.path(), "{}", said())
+                }
+                _ => assert!(
+                    ok && Path::new(&answered) == Path::new(&baseline),
+                    "{} (an empty file names {baseline:?})",
+                    said()
+                ),
+            }
+        }
     }
 
     #[test]

@@ -376,6 +376,12 @@ pub fn scan_residue_with(roots: &crate::cliglobals::CliRoots) -> CliResidueRepor
     }
 
     // npm: prefix root, shims, empty scope dirs, PATH, npmrc keys.
+    // A root that could not be resolved leaves no npm evidence at all. The
+    // package list reports that source as not scanned; without the same word
+    // here the diagnostics looked complete over an empty branch.
+    if let Some(reason) = &roots.npm_unresolved {
+        failed_roots.push(reason.clone());
+    }
     if let Some(npm) = roots.npm_prefix.as_deref() {
         if let Ok(_npm_pins) = crate::fsutil::pin_local_scan_path(npm) {
             if !crate::fsutil::local_scan_is_dir(npm) {
@@ -766,6 +772,73 @@ mod tests {
         assert!(report.entries.iter().all(|e| e.kind != "npmrc_key"
             && e.kind != "shim_orphan"
             && e.kind != "empty_scope_dir"));
+    }
+
+    /// The diagnostics and the package list share the npm root resolution. A
+    /// configuration that cannot be read leaves the list without npm, so the
+    /// diagnostics must say so instead of looking complete over an empty branch.
+    #[cfg(windows)]
+    #[test]
+    fn an_unresolved_npm_root_is_reported_by_the_diagnostics_too() {
+        use crate::scan_contract::ScanStatus;
+        use crate::test_support::{EnvLock, EnvVar, TempDir};
+        let _guard = EnvLock::new();
+        let tmp = TempDir::new("residue-npm-unresolved");
+        let _home = EnvVar::set("USERPROFILE", tmp.path());
+        let _roaming = EnvVar::set("APPDATA", tmp.subdir("roaming"));
+        let _pnpm = EnvVar::set("PNPM_HOME", tmp.subdir("pnpm"));
+        std::fs::write(tmp.join("pnpm/tool.cmd"), b"@echo off").unwrap();
+        let _yarn = EnvVar::set("YARN_GLOBAL_FOLDER", tmp.subdir("yarn"));
+        let _no_override = EnvVar::set("npm_config_prefix", "");
+        let configured = tmp.join("global.ini");
+        let _named = EnvVar::set("NPM_CONFIG_GLOBALCONFIG", &configured);
+        let npm = tmp.subdir("npm");
+        std::fs::create_dir(npm.join("node_modules")).unwrap();
+
+        // A missing file, then a directory in its place.
+        for round in 0..2 {
+            let inventory = crate::cliglobals::scan_cli_globals();
+            let residue = scan_cli_residue();
+            assert_eq!(inventory.completeness.status, ScanStatus::Partial);
+            assert_eq!(inventory.completeness.failed_roots, ["npm"]);
+            assert_eq!(residue.completeness.status, ScanStatus::Partial);
+            assert_eq!(
+                residue.completeness.failed_roots,
+                ["npm: global config unreadable"]
+            );
+            assert!(residue.entries.iter().all(|entry| entry.manager != "npm"));
+            // The other managers keep their own results.
+            assert!(inventory
+                .items
+                .iter()
+                .any(|item| item.manager == "pnpm" && item.name == "tool"));
+            assert!(residue
+                .entries
+                .iter()
+                .any(|entry| entry.manager == "pnpm" && entry.kind == "prefix_root"));
+            if round == 0 {
+                std::fs::create_dir(&configured).unwrap();
+            }
+        }
+
+        // Readable again: both sides see the same root and are complete.
+        std::fs::remove_dir(&configured).unwrap();
+        std::fs::write(&configured, format!("prefix={}", npm.display())).unwrap();
+        let inventory = crate::cliglobals::scan_cli_globals();
+        let residue = scan_cli_residue();
+        assert_eq!(inventory.completeness.status, ScanStatus::Complete);
+        assert_eq!(
+            residue.completeness.status,
+            ScanStatus::Complete,
+            "{:?}",
+            residue.completeness.failed_roots
+        );
+        assert!(residue
+            .entries
+            .iter()
+            .any(|entry| entry.kind == "prefix_root"
+                && entry.manager == "npm"
+                && entry.detail == npm.to_string_lossy()));
     }
 
     #[cfg(windows)]
