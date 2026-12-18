@@ -43,6 +43,7 @@ test("local staging binds all build outputs and verifies the staged payload", { 
   };
   put(".gitignore", "src-tauri/target/\n.release-notes/\n");
   put("package-lock.json", "lock");
+  put("CHANGELOG.md", "## [1.5.1]\n\nfixture download instructions\n");
   put("src-tauri/Cargo.lock", "lock");
   put("src-tauri/tauri.conf.json", JSON.stringify({ version: "1.5.1", plugins: { updater: { pubkey: "" } } }));
   put("src-tauri/windows/installer.nsi", "fixture");
@@ -64,6 +65,13 @@ if ($env:TEST_LOCAL_RELEASE_PIN) {
 }
 Copy-Item -LiteralPath (Join-Path $release 'remova.exe') -Destination $zip
 if ($env:TEST_LOCAL_RELEASE_WRONG_ZIP) { [IO.File]::WriteAllText($zip, 'different executable') }
+if ($env:TEST_LOCAL_RELEASE_CHANGELOG) {
+    [IO.File]::AppendAllText((Join-Path $PSScriptRoot '../CHANGELOG.md'), 'uncommitted prose')
+}
+if ($env:TEST_LOCAL_RELEASE_SWITCH) {
+    & git -c user.name=Fixture -c user.email=fixture@example.invalid commit --allow-empty -qm 'Change fixture commit'
+    if ($LASTEXITCODE) { throw 'Fixture commit failed.' }
+}
 $global:LASTEXITCODE = 0
 `);
   for (const name of ["smoke-portable", "extract-release-notes"]) {
@@ -105,11 +113,15 @@ $result | ConvertTo-Json -Depth 3
     ["wrong-input", r => { r.inputs_sha256[inputs[0]] = sha("other lock"); }, {}, false],
     ["wrong-guard", r => { r.inputs_sha256["src-tauri/windows/install_guard.rs"] = sha("other guard"); }, {}, false],
     ["wrong-zip", () => {}, { TEST_LOCAL_RELEASE_WRONG_ZIP: "1" }, false],
+    ["changed-changelog", () => {}, { TEST_LOCAL_RELEASE_CHANGELOG: "1" }, false],
+    ["switched-commit", () => {}, { TEST_LOCAL_RELEASE_SWITCH: "1" }, false],
     ...outputs.map((name, index) => [`swapped-output-${index}`, () => {
       put(`src-tauri/target/release/${name}`, "different build with the same version");
     }, {}, false]),
   ];
   for (const [name, mutate, env, succeeds] of cases) {
+    git(["switch", "--detach", record.commit]);
+    put("CHANGELOG.md", "## [1.5.1]\n\nfixture download instructions\n");
     for (const output of outputs) put(`src-tauri/target/release/${output}`, output);
     const current = structuredClone(record);
     mutate(current);
@@ -127,6 +139,6 @@ $result | ConvertTo-Json -Depth 3
       const manifest = readFileSync(join(attachments, "SHA256SUMS.txt"), "utf8").trim().split(/\r?\n/);
       const expectedNames = ["Remova_1.5.1_x64-setup.exe", "Remova_1.5.1_x64_zh-CN.msi", "Remova_1.5.1_x64-portable.zip"];
       assert.deepEqual(manifest.sort(), expectedNames.map(file => `${sha(readFileSync(join(attachments, file)))}  ${file}`).sort());
-    } else assert.match(result.stderr, /build record|inventory|build input changed|build outputs/i);
+    } else assert.match(result.stderr, /build record|inventory|build input changed|build outputs|used by another process|checkout moved/i);
   }
 });

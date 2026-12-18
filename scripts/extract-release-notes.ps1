@@ -3,19 +3,30 @@
 # checkout; CHANGELOG.md is the single published source. An absent or empty section fails the job,
 # because otherwise the Release would silently fall back to GitHub-generated notes (a raw commit list).
 # Usage: pwsh -NoProfile -File scripts/extract-release-notes.ps1 [-Tag v1.1.1]
-param([string]$Tag = "", [switch]$CheckDownloadNotes, [switch]$Unsigned, [switch]$UpdaterAssets)
+param([string]$Tag = "", [switch]$CheckDownloadNotes, [switch]$Unsigned, [switch]$UpdaterAssets,
+  [ValidatePattern('^[a-fA-F0-9]{40}$')][string]$Commit)
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
+if ($Commit) {
+  $actualCommit = (git rev-parse HEAD).Trim()
+  if ($LASTEXITCODE -ne 0 -or $actualCommit -cne $Commit) {
+    Write-Error "release notes must be read from the verified commit $Commit, not $actualCommit"
+  }
+  $changelogText = git show "${Commit}:CHANGELOG.md"
+  if ($LASTEXITCODE -ne 0) { Write-Error "cannot read CHANGELOG.md from commit $Commit" }
+  $lines = @($changelogText -split '\r?\n')
+} else {
+  $lines = @(Get-Content "CHANGELOG.md")
+}
 if (-not $Tag) { $Tag = $env:GITHUB_REF_NAME }
 if ($Tag -notmatch '^v?([0-9]+\.[0-9]+\.[0-9]+)$') {
   Write-Error "cannot resolve a release tag from '$Tag' (expected vX.Y.Z or GITHUB_REF_NAME)"
 }
 $ver = $Matches[1]
 
-$lines = @(Get-Content "CHANGELOG.md")
 # Accept an optional `v` prefix so a `## [v1.2.1]` heading cannot pass
 # check-versions (v?-tolerant) yet fail notes extraction (exact-match).
 $headPattern = '^## \[v?' + [regex]::Escape($ver) + '\]'

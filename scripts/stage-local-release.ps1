@@ -16,9 +16,10 @@ $build = Get-Content -LiteralPath $BuildEvidence -Raw | ConvertFrom-Json -AsHash
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 . (Join-Path $PSScriptRoot 'candidate-checkout.ps1')
 $pins = [Collections.Generic.List[IO.FileStream]]::new()
+$staging = $null
 Push-Location $root
 try {
-    $commit = git rev-parse HEAD
+    $commit = (git rev-parse HEAD).Trim()
     if ($LASTEXITCODE -or $build.schema_version -ne 2 -or $build.commit -cne $commit) {
         throw 'The build record must refer to this checkout commit.'
     }
@@ -53,15 +54,23 @@ try {
             throw "The candidate output does not match the build record: $file."
         }
     }
+    # Keep the inputs used during staging fixed, including the published prose.
+    $stagingInputs = [ordered]@{}
+    foreach ($file in @($expectedInputs) + @('CHANGELOG.md')) {
+        $pin = [IO.File]::Open((Join-Path $root $file), 'Open', 'Read', 'Read')
+        $pins.Add($pin)
+        $stagingInputs[$file] = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($pin)).ToLowerInvariant()
+    }
     & "$PSScriptRoot/package-portable.ps1"
     & "$PSScriptRoot/smoke-portable.ps1"
     if ($LASTEXITCODE) { throw 'Portable package smoke failed.' }
     node "$PSScriptRoot/make-sbom.mjs"
     if ($LASTEXITCODE) { throw 'SBOM generation failed.' }
-    & "$PSScriptRoot/extract-release-notes.ps1" -Tag $Tag -CheckDownloadNotes -Unsigned
+    & "$PSScriptRoot/extract-release-notes.ps1" -Tag $Tag -CheckDownloadNotes -Unsigned -Commit $commit
     if ($LASTEXITCODE) { throw 'Release notes validation failed.' }
 
-    $attachments = (New-Item -ItemType Directory -Path (Join-Path $destination 'attachments') -Force).FullName
+    $staging = "$destination.partial-$([guid]::NewGuid().ToString('N'))"
+    $attachments = (New-Item -ItemType Directory -Path (Join-Path $staging 'attachments') -Force).FullName
     $bundle = 'src-tauri/target/release/bundle'
     $names = @("nsis/Remova_${version}_x64-setup.exe", "msi/Remova_${version}_x64_zh-CN.msi", "portable/Remova_${version}_x64-portable.zip", 'SBOM.cdx.json')
     foreach ($name in $names) {
@@ -75,14 +84,25 @@ try {
         $actual.msi.package_sha256 -cne $build.outputs_sha256["bundle/msi/Remova_${version}_x64_zh-CN.msi"]) {
         throw 'The staged attachments differ from the locked build outputs.'
     }
-    $reference | Set-Content -LiteralPath (Join-Path $destination 'package-exe-reference.json') -Encoding utf8
+    foreach ($file in $stagingInputs.Keys) {
+        $currentHash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($currentHash -cne $stagingInputs[$file]) { throw "Staging input changed during packaging: $file." }
+    }
+    if ((git rev-parse HEAD).Trim() -cne $commit) { throw 'The checkout moved during local staging.' }
+    if ((git status --porcelain --untracked-files=no) -or (git ls-files --others --exclude-standard)) {
+        throw 'The checkout changed during local staging.'
+    }
+    $reference | Set-Content -LiteralPath (Join-Path $staging 'package-exe-reference.json') -Encoding utf8
     $body = Get-Content -Raw -LiteralPath ".release-notes/$Tag.md"
-    Copy-Item -LiteralPath ".release-notes/$Tag.md" -Destination (Join-Path $destination 'release-notes.md')
+    Copy-Item -LiteralPath ".release-notes/$Tag.md" -Destination (Join-Path $staging 'release-notes.md')
     [ordered]@{ name = "Remova $version"; body = $body; prerelease = $false; make_latest = 'true' } |
-        ConvertTo-Json | Set-Content -LiteralPath (Join-Path $destination 'release-metadata.json') -Encoding utf8
-    $build | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $destination 'build-inputs.json') -Encoding utf8
+        ConvertTo-Json | Set-Content -LiteralPath (Join-Path $staging 'release-metadata.json') -Encoding utf8
+    $build | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $staging 'build-inputs.json') -Encoding utf8
+    Move-Item -LiteralPath $staging -Destination $destination
+    $staging = $null
     Write-Host "Staged five release attachments for $Tag ($commit) in $destination."
 } finally {
     foreach ($pin in $pins) { $pin.Dispose() }
+    if ($staging -and (Test-Path -LiteralPath $staging)) { Remove-Item -LiteralPath $staging -Recurse -Force }
     Pop-Location
 }

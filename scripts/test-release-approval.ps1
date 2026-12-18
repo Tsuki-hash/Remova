@@ -656,8 +656,10 @@ $reference | ConvertTo-Json -Depth 3
     $precondition = '该构建已嵌入更新公钥'
     Assert-ReleaseUpdatePromise -Body "无承诺的正文" -UpdaterAssets $false
     Assert-ReleaseUpdatePromise -Body "$promise，$precondition。" -UpdaterAssets $true
+    Assert-ReleaseUpdatePromise -Body "可在  **Remova**  中安装后续，$precondition。" -UpdaterAssets $true
     Must-Refuse { Assert-ReleaseUpdatePromise -Body $promise -UpdaterAssets $false } 'ships no updater assets'
     Must-Refuse { Assert-ReleaseUpdatePromise -Body $promise -UpdaterAssets $true } 'embedded update public key'
+    Must-Refuse { Assert-ReleaseUpdatePromise -Body "可在 Remova 中安装后续<!-- $precondition -->" -UpdaterAssets $true } 'embedded update public key'
     $metadataFixture = $releaseMetadata.Clone()
     $metadataFixture.body = "<!--$releaseBody-->"
     $metadataFixture | ConvertTo-Json | Set-Content -LiteralPath $metadataPath
