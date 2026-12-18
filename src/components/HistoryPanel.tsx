@@ -1,9 +1,9 @@
-import { historyDate } from "../lib/format";
-import { useLayoutEffect, useMemo, useRef } from "react";
+import { useMemo, useLayoutEffect, useRef } from "react";
 import { BackButton } from "./ui/BackButton";
 import { t } from "../i18n";
 import { VirtualList } from "./ui/VirtualList";
 import { cssStyles as css } from "../styles";
+import { historyRecordDetail, historyWhen } from "../lib/historyRecord";
 
 export type HistoryRow = {
   id: string;
@@ -18,16 +18,8 @@ export type HistoryRow = {
   created_at?: string;
 };
 
-function formatWhen(raw?: string): string {
-  const d = historyDate(raw);
-  if (!d) return "";
-  const pad = (x: number) => String(x).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
 function dayKey(raw?: string): string {
-  const when = formatWhen(raw);
-  return when ? when.slice(0, 10) : "";
+  return historyWhen(raw).slice(0, 10);
 }
 
 export function HistoryPanel({
@@ -179,7 +171,7 @@ export function HistoryPanel({
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div style={{ fontWeight: 600 }}>{u.h.app_name}</div>
                 <div style={{ ...css.muted, fontFamily: "var(--mono)", fontSize: 11.5 }}>
-                  {formatWhen(u.h.created_at) ? `${formatWhen(u.h.created_at)} · ` : ""}
+                  {historyWhen(u.h.created_at) ? `${historyWhen(u.h.created_at)} · ` : ""}
                   {L.histRow(u.h.deleted, u.h.failed)}
                   {typeof u.h.skipped === "number" && u.h.skipped > 0
                     ? ` · ${L.reportSkipped} ${u.h.skipped}`
@@ -201,7 +193,7 @@ export function HistoryPanel({
                   else deleteButtons.current.delete(u.h.id);
                 }}
                 style={{ ...css.btnGhost, height: 26, padding: "0 8px", color: "var(--danger-text)" }}
-                aria-label={L.deleteHistoryFor(u.h.app_name, formatWhen(u.h.created_at))}
+                aria-label={L.deleteHistoryFor(u.h.app_name, historyRecordDetail(u.h, history, L))}
                 disabled={mutating}
                 onClick={({ currentTarget }) => {
                   deletionFocus.current = currentTarget.ownerDocument.activeElement === currentTarget

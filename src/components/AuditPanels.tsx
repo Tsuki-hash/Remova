@@ -12,6 +12,9 @@ import { normalizeScan } from "../lib/scopedScan";
 import { useRequestSeq } from "../hooks/useRequestSeq";
 
 const FAMILIES_PER_PAGE = 100;
+// Rows of one MSI diagnosis page. A large inventory used to mount every row,
+// and its collapsed product code, before the first frame.
+const MSI_PRODUCTS_PER_PAGE = 100;
 
 function VectorFamily({ family }: { family: ProductFamily }) {
   const L = t();
@@ -128,32 +131,41 @@ export function VectorsPanel({ onClose }: { onClose: () => void }) {
 export function MsiPanel({ onClose }: { onClose: () => void }) {
   const L = t();
   const [report, setReport] = useState<MsiConsistencyReport | null>(null);
-  const [completeness, setCompleteness] = useState<ScanCompleteness>({
-    status: "unknown",
-    roots_scanned: 0,
-    failed_roots: ["not_scanned"],
-  });
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [page, setPage] = useState(0);
+  const { next, isCurrent, invalidate } = useRequestSeq();
 
-  const scan = async () => {
-    setBusy(true);
+  // The loading state, the report and the error belong to one request. A
+  // refresh clears the previous conclusion first, so a failed one cannot leave
+  // it on screen as if it were the new result, and a late answer from an
+  // older request cannot replace a newer one.
+  const scan = useCallback(async () => {
+    const request = next();
+    setReport(null);
+    setPage(0);
     setLoadError(null);
     try {
-      const r = await api.msiConsistency();
-      setReport(r);
-      setCompleteness(r.completeness ?? { status: "unknown", roots_scanned: 0, failed_roots: ["legacy_payload"] });
+      const response = await api.msiConsistency();
+      if (isCurrent(request)) setReport(response);
     } catch (e) {
-      setLoadError(backendErrorText(formatError(e)));
-    } finally {
-      setBusy(false);
+      if (isCurrent(request)) setLoadError(backendErrorText(formatError(e)));
     }
-  };
-
+  }, [next, isCurrent]);
   useEffect(() => {
     void scan();
-    // Mount-only: the load starts once; the reload button re-runs it.
-  }, []);
+    return invalidate;
+  }, [scan, invalidate]);
+
+  // A report without completeness comes from an older backend: nothing in it
+  // can be treated as a complete view.
+  const completeness: ScanCompleteness = report?.completeness ?? {
+    status: "unknown",
+    roots_scanned: 0,
+    failed_roots: ["legacy_payload"],
+  };
+  const products = report?.products ?? [];
+  const pageCount = Math.ceil(products.length / MSI_PRODUCTS_PER_PAGE);
+  const loading = report === null && loadError === null;
 
   const classLabel = (cls: string): string =>
     ({
@@ -161,9 +173,10 @@ export function MsiPanel({ onClose }: { onClose: () => void }) {
       missing_location: L.msiClassMissingLocation,
       record_only: L.msiClassRecordOnly,
       key_only: L.msiClassKeyOnly,
+      db_only: L.msiClassDbOnly,
       db_missing: L.msiClassDbMissing,
       inconclusive: L.msiClassInconclusive,
-    })[cls] ?? cls;
+    })[cls] ?? L.msiClassUnknown(cls);
 
   // Notes describe one collection source, not the result of all three views.
   // Keep unknown/legacy notes neutral instead of guessing an MSI API failure.
@@ -186,43 +199,69 @@ export function MsiPanel({ onClose }: { onClose: () => void }) {
         <h2>{L.msiTitle}</h2>
         <span style={css.muted}>{L.toolReadOnly}</span>
         <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
-          <button style={{ ...css.btnGhost, height: 28 }} disabled={busy} onClick={() => void scan()}>
-            {busy ? L.loadingGeneric : L.manageReload}
+          <button style={{ ...css.btnGhost, height: 28 }} disabled={loading} onClick={() => void scan()}>
+            {loading ? L.loadingGeneric : L.manageReload}
           </button>
           <BackButton onClick={onClose} />
         </div>
       </div>
-      {loadError && <div role="alert" style={{ color: "var(--danger-text)", marginBottom: 8 }}>{loadError}</div>}
-      <ScanCompletenessNotice completeness={completeness} />
-      {report && report.notes.length > 0 && (
-        <details className="remova-tool-disclosure">
-          <summary>{L.msiSources}</summary>
-          <div className="remova-tool-note">
-            {report.notes.map((n) => (
-              <div key={n}>{noteLabel(n)}</div>
-            ))}
-          </div>
-        </details>
-      )}
-      {report && report.products.length === 0 && <p style={css.muted}>{L.msiEmpty}</p>}
-      {report && report.products.length > 0 && (
-        <div style={{ border: "1px solid var(--border)", borderRadius: 8, maxHeight: 260, overflow: "auto" }}>
-          {report.products.map((d) => (
-            <div
-              key={d.product_code}
-              style={{ display: "flex", gap: 8, padding: "6px 8px", borderBottom: "1px solid var(--border)", fontSize: 12, alignItems: "center", flexWrap: "wrap" }}
-            >
-              <strong style={{ flex: "1 1 180px" }}>{d.display_name || L.msiUnnamed}</strong>
-              <span style={css.muted}>{classLabel(d.class)}</span>
-              <details className="remova-tool-row-detail">
-                <summary>{L.brokenInstallsGuid}</summary>
-                <span>{d.product_code}</span>
-              </details>
-            </div>
-          ))}
+      {loading && <p role="status" style={css.muted}>{L.loadingGeneric}</p>}
+      {loadError && (
+        <div role="alert" style={{ color: "var(--danger-text)", marginBottom: 8 }}>
+          <div>{loadError}</div>
+          <div style={css.muted}>{L.msiRefreshFailed}</div>
         </div>
       )}
-      {report && report.products.length > 0 && <p className="remova-tool-note" style={{ marginTop: 10 }}>{L.msiNote}</p>}
+      {report && (
+        <>
+          <ScanCompletenessNotice completeness={completeness} />
+          {report.notes.length > 0 && (
+            <details className="remova-tool-disclosure">
+              <summary>{L.msiSources}</summary>
+              <div className="remova-tool-note">
+                {report.notes.map((n) => (
+                  <div key={n}>{noteLabel(n)}</div>
+                ))}
+              </div>
+            </details>
+          )}
+          {products.length === 0 && (completeness.status === "complete"
+            ? <p style={css.muted}>{L.msiEmpty}</p>
+            : <p role="note" style={css.muted}>{L.msiEmptyIncomplete}</p>)}
+          {products.length > 0 && (
+            <>
+              <p style={{ ...css.muted, fontSize: 12 }}>{L.msiProducts(products.length)}</p>
+              {pageCount > 1 && (
+                <nav aria-label={L.msiTitle} style={css.toolbar}>
+                  <button type="button" style={{ ...css.btnGhost, opacity: page === 0 ? 0.5 : 1 }} aria-disabled={page === 0}
+                    onClick={() => setPage(p => Math.max(0, p - 1))}>{L.vectorsPreviousPage}</button>
+                  <span role="status" style={css.muted}>{L.vectorsPage(page + 1, pageCount)}</span>
+                  <button type="button" style={{ ...css.btnGhost, opacity: page + 1 >= pageCount ? 0.5 : 1 }} aria-disabled={page + 1 >= pageCount}
+                    onClick={() => setPage(p => Math.min(pageCount - 1, p + 1))}>{L.vectorsNextPage}</button>
+                </nav>
+              )}
+              <div role="list" aria-label={L.msiTitle}
+                style={{ border: "1px solid var(--border)", borderRadius: 8, maxHeight: 260, overflow: "auto" }}>
+                {products.slice(page * MSI_PRODUCTS_PER_PAGE, (page + 1) * MSI_PRODUCTS_PER_PAGE).map((d) => (
+                  <div
+                    role="listitem"
+                    key={d.product_code}
+                    style={{ display: "flex", gap: 8, padding: "6px 8px", borderBottom: "1px solid var(--border)", fontSize: 12, alignItems: "center", flexWrap: "wrap" }}
+                  >
+                    <strong style={{ flex: "1 1 180px" }}>{d.display_name || L.msiUnnamed}</strong>
+                    <span style={css.muted}>{classLabel(d.class)}</span>
+                    <details className="remova-tool-row-detail">
+                      <summary>{L.brokenInstallsGuid}</summary>
+                      <span>{d.product_code}</span>
+                    </details>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+          {products.length > 0 && <p className="remova-tool-note" style={{ marginTop: 10 }}>{L.msiNote}</p>}
+        </>
+      )}
     </section>
   );
 }

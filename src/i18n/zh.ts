@@ -598,12 +598,15 @@ export const dict = {
     brokenInstallsMissingDir: "安装目录不存在",
     brokenInstallsGuid: "卸载标识",
     brokenInstallsRerun: "重新运行卸载器",
-    brokenInstallsRerunConfirm: (name: string) =>
-      `重新运行「${name}」的卸载器？\n\n卸载器可能静默开始卸载，不会再弹出 Windows 安装程序的确认界面。确认前会重新核对安装目录是否仍然缺失。`,
+    brokenInstallsActionFor: (action: string, name: string, location: string, guid: string) =>
+      `${action}：${name} · ${location} · ${guid}`,
+    brokenInstallsTarget: (location: string, guid: string) => `安装路径：${location}\n产品代码：${guid}`,
+    brokenInstallsRerunConfirm: (name: string, target = "") =>
+      `重新运行「${name}」的卸载器？${target ? `\n\n${target}` : ""}\n\n卸载器可能静默开始卸载，不会再弹出 Windows 安装程序的确认界面。确认前会重新核对安装目录是否仍然缺失。`,
     brokenInstallsRerunStale: "最新扫描未能确认该记录，安装目录可能已恢复。请重新扫描后再操作。",
     brokenInstallsRemove: "删除损坏记录",
-    brokenInstallsRemoveConfirm: (name: string) =>
-      `删除「${name}」的卸载记录？\n\n会先把相关注册表键导出到安全备份，再删除记录。`,
+    brokenInstallsRemoveConfirm: (name: string, target = "") =>
+      `删除「${name}」的卸载记录？${target ? `\n\n${target}` : ""}\n\n会先把相关注册表键导出到安全备份，再删除记录。`,
     brokenInstallsRemoveOk: "安装记录已删除",
     brokenInstallsRemovePartial: (n: number) => `记录删除部分失败（${n} 项），备份已保留`,
     brokenInstallsRemoveFailed: (msg: string) => `删除记录失败：${msg}`,
@@ -839,6 +842,11 @@ export const dict = {
     msiClassKeyOnly: "隐藏产品键",
     msiClassDbMissing: "数据库无此产品",
     msiClassInconclusive: "证据不足，无法判断一致性",
+    msiClassDbOnly: "仅存在于 MSI 数据库（没有卸载记录和产品键）",
+    msiClassUnknown: (code: string) => `无法识别的诊断分类（${code}），不能据此下结论`,
+    msiEmptyIncomplete: "本次没有读到任何产品记录，但检查没有完整完成，不能据此认为没有需要诊断的记录。",
+    msiRefreshFailed: "未能取得诊断结果。之前的结果已清除，不会当作本次结果展示。",
+    msiProducts: (count: number) => `共 ${count} 条产品记录`,
     msiUnnamed: "（未提供产品名）",
     msiNote: "确认记录已失效后，可在「损坏的安装记录」中备份并移除。",
     toolchainTitle: "工具链审计",
@@ -1006,8 +1014,9 @@ export const dict = {
     deleteSessionConfirm: (name: string) => `将永久删除备份会话「${name}」。继续？`,
     deleteHistory: "删除",
     deleteHistoryFor: (name: string, when: string) => `删除 ${name} 的历史记录${when ? `（${when}）` : ""}`,
-    deleteHistoryConfirm: (name: string) =>
-      `将永久删除「${name}」的这条清理记录。不会删除备份文件。继续？`,
+    deleteHistoryConfirm: (name: string, detail = "") =>
+      `将永久删除「${name}」的这条清理记录${detail ? `（${detail}）` : ""}。不会删除备份文件。继续？`,
+    historyRecordRef: (ref: string) => `记录 ${ref}`,
     clearHistory: "清空",
     clearHistoryConfirm: "将永久删除全部清理历史记录（不影响备份）。继续？",
     historyDeleted: "已删除清理记录",

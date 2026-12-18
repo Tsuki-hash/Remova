@@ -58,6 +58,13 @@ beforeEach(() => {
 const panel = () =>
   render(<BrokenInstallsPanel onClose={vi.fn()} onError={vi.fn()} />);
 
+/** An action button names its record: two records can share a display name. */
+const action = (label: string, target: BrokenInstall = row) =>
+  screen.getByRole("button", {
+    name: t().brokenInstallsActionFor(label, target.app.name, target.app.install_location, target.guid),
+  });
+const anyAction = (label: string) => (name: string) => name.startsWith(label);
+
 it("lists a broken MSI record with its missing path and GUID", async () => {
   brokenInstalls.mockResolvedValue(complete([row]));
   panel();
@@ -83,7 +90,7 @@ it("re-runs the vendor uninstaller and rescans afterwards", async () => {
   officialUninstall.mockResolvedValue({ ok: true, message: "done", had_command: true });
   panel();
   await screen.findByText("Broken App");
-  fireEvent.click(screen.getByRole("button", { name: t().brokenInstallsRerun }));
+  fireEvent.click(action(t().brokenInstallsRerun));
   await waitFor(() => expect(officialUninstall).toHaveBeenCalledWith(row.app));
   await waitFor(() => expect(brokenInstalls).toHaveBeenCalledTimes(3));
   await screen.findByText(t().brokenInstallsEmpty);
@@ -99,11 +106,13 @@ it("names the app and the silent start before re-running the uninstaller", async
   brokenInstalls.mockResolvedValue(complete([row]));
   panel();
   await screen.findByText("Broken App");
-  fireEvent.click(screen.getByRole("button", { name: t().brokenInstallsRerun }));
+  fireEvent.click(action(t().brokenInstallsRerun));
   await waitFor(() => expect(requestConfirmEx).toHaveBeenCalledTimes(1));
   const options = requestConfirmEx.mock.calls[0]?.[0] as { title: string; message: string };
   expect(options.title).toBe(t().brokenInstallsRerun);
-  expect(options.message).toBe(t().brokenInstallsRerunConfirm(row.app.name));
+  expect(options.message).toBe(
+    t().brokenInstallsRerunConfirm(row.app.name, t().brokenInstallsTarget(row.app.install_location, row.guid)),
+  );
   expect(options.message).toContain(row.app.name);
   expect(options.message).toContain("静默");
   // While the dialog is open, no scan and no uninstall may have started.
@@ -118,7 +127,7 @@ it("starts nothing when the re-run confirmation is declined", async () => {
   brokenInstalls.mockResolvedValue(complete([row]));
   panel();
   await screen.findByText("Broken App");
-  fireEvent.click(screen.getByRole("button", { name: t().brokenInstallsRerun }));
+  fireEvent.click(action(t().brokenInstallsRerun));
   await waitFor(() => expect(requestConfirmEx).toHaveBeenCalledTimes(1));
   expect(officialUninstall).not.toHaveBeenCalled();
 });
@@ -131,7 +140,7 @@ it("does not launch when the re-check no longer lists the record", async () => {
     .mockResolvedValueOnce(complete([]));
   panel();
   await screen.findByText("Broken App");
-  fireEvent.click(screen.getByRole("button", { name: t().brokenInstallsRerun }));
+  fireEvent.click(action(t().brokenInstallsRerun));
   await waitFor(() => expect(brokenInstalls).toHaveBeenCalledTimes(2));
   expect(officialUninstall).not.toHaveBeenCalled();
   expect(toast.info).toHaveBeenCalledWith(t().brokenInstallsRerunStale);
@@ -144,14 +153,14 @@ it("drops the rows when the re-check cannot be read", async () => {
     .mockRejectedValueOnce("scan failed");
   panel();
   await screen.findByText("Broken App");
-  fireEvent.click(screen.getByRole("button", { name: t().brokenInstallsRerun }));
+  fireEvent.click(action(t().brokenInstallsRerun));
   await waitFor(() => expect(brokenInstalls).toHaveBeenCalledTimes(2));
   expect(officialUninstall).not.toHaveBeenCalled();
   // No stale row may keep offering either action.
   await waitFor(() =>
-    expect(screen.queryByRole("button", { name: t().brokenInstallsRerun })).toBeNull(),
+    expect(screen.queryByRole("button", { name: anyAction(t().brokenInstallsRerun) })).toBeNull(),
   );
-  expect(screen.queryByRole("button", { name: t().brokenInstallsRemove })).toBeNull();
+  expect(screen.queryByRole("button", { name: anyAction(t().brokenInstallsRemove) })).toBeNull();
 });
 
 it("keeps the row usable when the uninstaller fails but the record is still listed", async () => {
@@ -160,10 +169,10 @@ it("keeps the row usable when the uninstaller fails but the record is still list
   officialUninstall.mockResolvedValue({ ok: false, message: "1603", had_command: true });
   panel();
   await screen.findByText("Broken App");
-  fireEvent.click(screen.getByRole("button", { name: t().brokenInstallsRerun }));
+  fireEvent.click(action(t().brokenInstallsRerun));
   await waitFor(() => expect(officialUninstall).toHaveBeenCalledTimes(1));
   await waitFor(() => expect(toast.info).toHaveBeenCalledWith(t().brokenInstallsStillBroken));
-  expect(screen.getByRole("button", { name: t().brokenInstallsRerun })).toBeTruthy();
+  expect(action(t().brokenInstallsRerun)).toBeTruthy();
 });
 
 it("removes a broken record only after confirmation and reports the backup", async () => {
@@ -176,7 +185,7 @@ it("removes a broken record only after confirmation and reports the backup", asy
   });
   panel();
   await screen.findByText("Broken App");
-  fireEvent.click(screen.getByRole("button", { name: t().brokenInstallsRemove }));
+  fireEvent.click(action(t().brokenInstallsRemove));
   await waitFor(() =>
     expect(cleanupBrokenInstall).toHaveBeenCalledWith(
       row.app.name,
@@ -196,7 +205,7 @@ it("offers an elevated restart when removal is refused for admin rights", async 
   );
   panel();
   await screen.findByText("Broken App");
-  fireEvent.click(screen.getByRole("button", { name: t().brokenInstallsRemove }));
+  fireEvent.click(action(t().brokenInstallsRemove));
   await waitFor(() => expect(cleanupBrokenInstall).toHaveBeenCalledTimes(1));
   await waitFor(() => expect(requestConfirmEx).toHaveBeenCalledTimes(2));
   expect(requestConfirmEx).toHaveBeenLastCalledWith(
@@ -216,7 +225,7 @@ it("keeps standard privileges when the elevation prompt is declined", async () =
   );
   panel();
   await screen.findByText("Broken App");
-  fireEvent.click(screen.getByRole("button", { name: t().brokenInstallsRemove }));
+  fireEvent.click(action(t().brokenInstallsRemove));
   await waitFor(() => expect(requestConfirmEx).toHaveBeenCalledTimes(2));
   expect(elevateRestart).not.toHaveBeenCalled();
 });
@@ -227,10 +236,112 @@ it("reports other removal failures without the elevation prompt", async () => {
   cleanupBrokenInstall.mockRejectedValue("boom");
   panel();
   await screen.findByText("Broken App");
-  fireEvent.click(screen.getByRole("button", { name: t().brokenInstallsRemove }));
+  fireEvent.click(action(t().brokenInstallsRemove));
   await waitFor(() => expect(toast.error).toHaveBeenCalled());
   expect(toast.error).toHaveBeenCalledWith(
     t().brokenInstallsRemoveFailed("操作失败：boom"),
   );
   expect(elevateRestart).not.toHaveBeenCalled();
+});
+
+// Two products can share a display name. The list showed both paths, but the
+// action buttons and both confirmations named only that shared name.
+const twin: BrokenInstall = {
+  ...row,
+  guid: "{22222222-2222-2222-2222-222222222222}",
+  app: {
+    ...row.app,
+    version: "9.9.9",
+    install_location: "D:\\Games\\Broken App",
+    uninstall_string: "MsiExec.exe /X{22222222-2222-2222-2222-222222222222}",
+    registry_key: "broken-app-twin",
+  },
+};
+
+it.each([["zh"], ["en"]] as const)("tells two same-named records apart in every action and confirmation (%s)", async language => {
+  setLang(language);
+  const L = t();
+  brokenInstalls.mockResolvedValue(complete([row, twin]));
+  panel();
+  await screen.findByText(twin.app.install_location);
+  // Four actions, four names: each one says which record it is for.
+  const named = screen.getAllByRole("button").map(button => button.getAttribute("aria-label") ?? "");
+  expect(new Set(named.filter(name => name.includes(row.app.name))).size).toBe(4);
+  expect(named).toContain(L.brokenInstallsActionFor(L.brokenInstallsRerun, row.app.name, row.app.install_location, row.guid));
+  expect(named).toContain(L.brokenInstallsActionFor(L.brokenInstallsRemove, twin.app.name, twin.app.install_location, twin.guid));
+
+  // Re-run the second record: its confirmation names that record alone.
+  // Both confirmations are declined, so nothing reaches the backend. Queued
+  // per call: a standing implementation would outlive this test.
+  requestConfirmEx.mockResolvedValueOnce({ ok: false, checked: false });
+  requestConfirmEx.mockResolvedValueOnce({ ok: false, checked: false });
+  fireEvent.click(action(L.brokenInstallsRerun, twin));
+  await waitFor(() => expect(requestConfirmEx).toHaveBeenCalledTimes(1));
+  expect(requestConfirmEx).toHaveBeenLastCalledWith(expect.objectContaining({
+    message: L.brokenInstallsRerunConfirm(twin.app.name, L.brokenInstallsTarget(twin.app.install_location, twin.guid)),
+  }));
+  expect(officialUninstall).not.toHaveBeenCalled();
+  // Remove the second record: same rule, and cancelling starts nothing.
+  fireEvent.click(action(L.brokenInstallsRemove, twin));
+  await waitFor(() => expect(requestConfirmEx).toHaveBeenCalledTimes(2));
+  expect(requestConfirmEx).toHaveBeenLastCalledWith(expect.objectContaining({
+    message: L.brokenInstallsRemoveConfirm(twin.app.name, L.brokenInstallsTarget(twin.app.install_location, twin.guid)),
+  }));
+  expect(cleanupBrokenInstall).not.toHaveBeenCalled();
+});
+
+it("submits only the record whose action was chosen", async () => {
+  brokenInstalls.mockResolvedValue(complete([row, twin]));
+  cleanupBrokenInstall.mockResolvedValue({ removed: [], failed: [], backup_dir: "" });
+  panel();
+  await screen.findByText(twin.app.install_location);
+  fireEvent.click(action(t().brokenInstallsRemove, twin));
+  await waitFor(() => expect(cleanupBrokenInstall).toHaveBeenCalledTimes(1));
+  expect(cleanupBrokenInstall).toHaveBeenCalledWith(twin.app.name, twin.app.registry_key, twin.guid);
+});
+
+// The product code alone is not the record: another registration can carry
+// it. Only the very record the user confirmed may receive the action.
+const sameCode = (app: Partial<typeof row.app>): BrokenInstall => ({ ...row, app: { ...row.app, ...app } });
+
+it.each([
+  ["a registration from another source", sameCode({ source: "HKCU", registry_key: "broken-app-user" })],
+  ["a registration under another key", sameCode({ registry_key: "broken-app-elsewhere" })],
+  ["the same registration twice", "duplicate"],
+] as const)("does not hand a confirmed re-run to %s that shares the product code", async (_case, other) => {
+  const { toast } = await import("../lib/toast");
+  const listing: BrokenInstall[] = other === "duplicate" ? [row, { ...row }] : [other];
+  brokenInstalls.mockResolvedValueOnce(complete([row])).mockResolvedValueOnce(complete(listing));
+  panel();
+  await screen.findByText(row.app.install_location);
+  fireEvent.click(action(t().brokenInstallsRerun));
+  await waitFor(() => expect(brokenInstalls).toHaveBeenCalledTimes(2));
+  expect(officialUninstall).not.toHaveBeenCalled();
+  expect(toast.info).toHaveBeenCalledWith(t().brokenInstallsRerunStale);
+});
+
+it("re-runs the confirmed record while another registration shares its product code", async () => {
+  brokenInstalls
+    .mockResolvedValueOnce(complete([row]))
+    .mockResolvedValueOnce(complete([row, sameCode({ source: "HKCU", registry_key: "broken-app-user" })]))
+    .mockResolvedValueOnce(complete([]));
+  officialUninstall.mockResolvedValue({ ok: true, message: "done", had_command: true });
+  panel();
+  await screen.findByText(row.app.install_location);
+  fireEvent.click(action(t().brokenInstallsRerun));
+  await waitFor(() => expect(officialUninstall).toHaveBeenCalledTimes(1));
+  expect(officialUninstall).toHaveBeenCalledWith(row.app);
+});
+
+it("hands the re-run the record as the fresh scan read it", async () => {
+  const fresh: BrokenInstall = {
+    ...row,
+    app: { ...row.app, uninstall_string: `${row.app.uninstall_string} /qn` },
+  };
+  brokenInstalls.mockResolvedValueOnce(complete([row])).mockResolvedValue(complete([fresh]));
+  officialUninstall.mockResolvedValue({ ok: false, message: "1603", had_command: true });
+  panel();
+  await screen.findByText(row.app.install_location);
+  fireEvent.click(action(t().brokenInstallsRerun));
+  await waitFor(() => expect(officialUninstall).toHaveBeenCalledWith(fresh.app));
 });

@@ -595,12 +595,15 @@ export const dict: EnDict = {
     brokenInstallsMissingDir: "Install directory is missing",
     brokenInstallsGuid: "Uninstall ID",
     brokenInstallsRerun: "Run uninstaller again",
-    brokenInstallsRerunConfirm: (name: string) =>
-      `Run the uninstaller for "${name}" again?\n\nThe uninstaller may start silently, without the Windows installer confirmation dialog. The install directory is checked again for still being missing before anything runs.`,
+    brokenInstallsActionFor: (action: string, name: string, location: string, guid: string) =>
+      `${action}: ${name} · ${location} · ${guid}`,
+    brokenInstallsTarget: (location: string, guid: string) => `Install location: ${location}\nProduct code: ${guid}`,
+    brokenInstallsRerunConfirm: (name: string, target = "") =>
+      `Run the uninstaller for "${name}" again?${target ? `\n\n${target}` : ""}\n\nThe uninstaller may start silently, without the Windows installer confirmation dialog. The install directory is checked again for still being missing before anything runs.`,
     brokenInstallsRerunStale: "The latest scan could not confirm this record; the install directory may be back. Rescan before acting.",
     brokenInstallsRemove: "Remove broken record",
-    brokenInstallsRemoveConfirm: (name: string) =>
-      `Remove the uninstall record for "${name}"?\n\nIts registry keys are exported to a safety backup first.`,
+    brokenInstallsRemoveConfirm: (name: string, target = "") =>
+      `Remove the uninstall record for "${name}"?${target ? `\n\n${target}` : ""}\n\nIts registry keys are exported to a safety backup first.`,
     brokenInstallsRemoveOk: "Install record removed",
     brokenInstallsRemovePartial: (n: number) => `${n} record key(s) could not be removed; the backup is kept`,
     brokenInstallsRemoveFailed: (msg: string) => `Could not remove the record: ${msg}`,
@@ -854,6 +857,11 @@ export const dict: EnDict = {
     msiClassKeyOnly: "hidden product key",
     msiClassDbMissing: "not in the database",
     msiClassInconclusive: "inconclusive: insufficient evidence",
+    msiClassDbOnly: "only in the MSI database (no uninstall record or product key)",
+    msiClassUnknown: (code: string) => `Unrecognized diagnostic class (${code}); no conclusion can be drawn from it`,
+    msiEmptyIncomplete: "No product records were read, but the check did not complete. This does not mean there is nothing to diagnose.",
+    msiRefreshFailed: "The diagnosis could not be read. Earlier results were cleared and are not shown as this run's.",
+    msiProducts: (count: number) => `${count} product record${count === 1 ? "" : "s"}`,
     msiUnnamed: "(no product name)",
     msiNote: "Once a record is confirmed broken, use Broken install records to back it up and remove it.",
     toolchainTitle: "Toolchain audit",
@@ -1020,8 +1028,9 @@ export const dict: EnDict = {
     deleteSessionConfirm: (name: string) => `Permanently delete backup session "${name}"?`,
     deleteHistory: "Delete",
     deleteHistoryFor: (name: string, when: string) => `Delete history for ${name}${when ? ` (${when})` : ""}`,
-    deleteHistoryConfirm: (name: string) =>
-      `Permanently delete the cleanup record for "${name}"? Backup files are kept. Continue?`,
+    deleteHistoryConfirm: (name: string, detail = "") =>
+      `Permanently delete the cleanup record for "${name}"${detail ? ` (${detail})` : ""}? Backup files are kept. Continue?`,
+    historyRecordRef: (ref: string) => `record ${ref}`,
     clearHistory: "Clear all",
     clearHistoryConfirm: "Permanently delete all cleanup history records (backups are kept). Continue?",
     historyDeleted: "Cleanup record deleted",

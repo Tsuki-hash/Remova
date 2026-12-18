@@ -699,6 +699,129 @@ it.each(["zh", "en"] as const)(
   },
 );
 
+/** Like `startRunningCopy`, with the copy ending the given way. */
+async function runCopy(outcome: "cancelled" | "completed") {
+  vi.mocked(api.migrateStatus).mockImplementation(async (source: string) => source === running.source ? "idle" : "cutover");
+  vi.mocked(api.migratePlan).mockResolvedValue({
+    source: running.source, target: running.target, ok: true, rejections: [],
+    source_kb: 1, source_kb_capped: false, file_count: 1, target_free_kb: 1000, free_space_known: true,
+  });
+  let release!: () => void;
+  vi.mocked(api.migrateCopy).mockImplementation(() => new Promise((resolve, reject) => {
+    release = () => {
+      if (outcome === "cancelled") reject(new Error("migrate:cancelled"));
+      else resolve({ files: 1, source_kb: 1, files_capped: false, reparse_skipped: [] });
+    };
+  }));
+  const panel = render(<MigratePanel onClose={vi.fn()} initialSource={running.source} initialTarget={running.target} />);
+  fireEvent.click(await screen.findByRole("button", { name: t().migrateStart }));
+  await screen.findByRole("button", { name: t().migrateCancelCopy });
+  panel.unmount();
+  return async () => {
+    await act(async () => { release(); });
+    await waitFor(() => expect(screen.queryByRole("button", { name: t().migrateCancelCopy })).toBeNull());
+  };
+}
+
+// A panel switched onto the running migration used to stay on its last
+// reading after that migration ended: no action, no way on.
+it.each([
+  ["zh", "cancelled"], ["zh", "completed"], ["en", "cancelled"], ["en", "completed"],
+] as const)("switching to the running migration shows its end state once it settles (%s, %s)", async (language, outcome) => {
+  setLang(language);
+  const L = t();
+  const settle = await runCopy(outcome);
+  try {
+    const status = vi.mocked(api.migrateStatus);
+    // The picked pair's probe is still in flight when the user switches.
+    let answerPicked!: (state: MigrationState) => void;
+    // The panel that started the copy reads the same pair once as its copy
+    // settles, while the cancel control is still up. A read issued after that
+    // control is gone belongs to the panel under test.
+    const calls: [source: string, copyStillRunning: boolean][] = [];
+    status.mockImplementation(source => {
+      calls.push([source, screen.queryByRole("button", { name: L.migrateCancelCopy }) !== null]);
+      return source === picked.source
+        ? new Promise(resolve => { answerPicked = resolve; })
+        : Promise.resolve("idle");
+    });
+    const second = render(
+      <MigratePanel onClose={vi.fn()} initialSource={picked.source} initialTarget={picked.target} explicit />,
+    );
+    await waitFor(() => expect(status.mock.calls.some(([source]) => source === picked.source)).toBe(true));
+    fireEvent.click(screen.getByRole("button", { name: L.migrateShowRunning }));
+    const ownReads = () => calls.filter(([source, copyStillRunning]) => source === running.source && !copyStillRunning).length;
+    expect(ownReads()).toBe(0);
+    await settle();
+    // One read of the pair on screen, then the action it allows.
+    await waitFor(() => expect(screen.getByRole("button", { name: L.migrateStart })).toHaveProperty("disabled", false));
+    expect(ownReads()).toBe(1);
+    expect(screen.queryByText(L.migrateStatusChecking)).toBeNull();
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 350)); });
+    expect(ownReads()).toBe(1);
+    // The picked pair's late answer belongs to a view the user left.
+    await act(async () => { answerPicked("cutover"); });
+    expect(screen.queryByRole("button", { name: L.migrateFinish })).toBeNull();
+    expect(screen.getByLabelText(L.migrateSource)).toHaveProperty("value", running.source);
+    expect(api.migrateFinish).not.toHaveBeenCalled();
+    second.unmount();
+  } finally {
+    await settle();
+  }
+});
+
+it("a failed read after switching to the running migration offers a retry and keeps the pair", async () => {
+  const L = t();
+  const settle = await runCopy("cancelled");
+  try {
+    const status = vi.mocked(api.migrateStatus);
+    status.mockImplementation(source => source === running.source
+      ? Promise.reject(new Error("status unavailable"))
+      : Promise.resolve("idle"));
+    render(<MigratePanel onClose={vi.fn()} initialSource={picked.source} initialTarget={picked.target} explicit />);
+    fireEvent.click(screen.getByRole("button", { name: L.migrateShowRunning }));
+    await settle();
+    expect(await screen.findByRole("button", { name: L.retry })).toBeTruthy();
+    expect(screen.getByLabelText(L.migrateSource)).toHaveProperty("value", running.source);
+    expect(screen.getByLabelText(L.migrateTarget)).toHaveProperty("value", running.target);
+    status.mockResolvedValue("idle");
+    fireEvent.click(screen.getByRole("button", { name: L.retry }));
+    await waitFor(() => expect(screen.getByRole("button", { name: L.migrateStart })).toHaveProperty("disabled", false));
+  } finally {
+    await settle();
+  }
+});
+
+// A panel that ran its own action re-probed the same pair once more after the
+// action's read, and a failure of that second read replaced the confirmed
+// result with "unavailable".
+it.each([
+  ["explicit", false], ["explicit", true], ["plain", false], ["plain", true],
+] as const)("finishing a migration reads the status once and keeps the confirmed end state (%s, interrupted=%s)", async (entry, interrupted) => {
+  const L = t();
+  const status = vi.mocked(api.migrateStatus);
+  status.mockResolvedValueOnce("cutover").mockRejectedValue(new Error("status unavailable"));
+  const report: Awaited<ReturnType<typeof api.migrateFinish>> = { removed_bak: true, missing_in_target: [] };
+  vi.mocked(api.migrateFinish).mockImplementationOnce(async () => {
+    if (interrupted) throw new Error("migrate:cleanup_pending: old copy is locked");
+    return report;
+  });
+  render(
+    <MigratePanel onClose={vi.fn()} initialSource={picked.source} initialTarget={picked.target} explicit={entry === "explicit"} />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: L.migrateFinish }));
+  if (interrupted) expect((await screen.findByRole("alert")).textContent).toBe(L.migrateCleanupPending);
+  else await waitFor(() => expect(toast.success).toHaveBeenCalledWith(L.migrateFinishDone));
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 400)); });
+  expect(status.mock.calls.filter(([source]) => source === picked.source)).toHaveLength(2);
+  expect(screen.queryByText(L.migrateStatusUnavailable)).toBeNull();
+  expect(screen.queryByRole("button", { name: L.retry })).toBeNull();
+  expect(api.migrateFinish).toHaveBeenCalledTimes(1);
+  if (interrupted) {
+    await waitFor(() => expect(screen.getByRole("button", { name: L.migrateRetryCleanup })).toHaveProperty("disabled", false));
+  }
+});
+
 it("reopening the tool without an explicit pick still follows the running migration", async () => {
   const L = t();
   const settle = await startRunningCopy();

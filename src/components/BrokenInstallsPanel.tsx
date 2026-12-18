@@ -11,7 +11,13 @@ import { toast } from "../lib/toast";
 import { requestConfirmEx } from "../lib/confirm";
 import type { BrokenInstall, InventoryScan } from "../types";
 import { normalizeScan } from "../lib/scopedScan";
+import { appKey } from "../lib/appKey";
 import { ScanCompletenessNotice } from "./ScanCompletenessNotice";
+
+/** A record is its registration and its product code. Two registrations can
+ * share a product code, so neither alone names the record the user chose. */
+const recordKey = (row: BrokenInstall) => `${appKey(row.app)}\0${row.guid}`;
+const sameRecord = (a: BrokenInstall, b: BrokenInstall) => recordKey(a) === recordKey(b);
 
 /**
  * M1 (SOP §9.7): an MSI product whose install directory was deleted by hand
@@ -58,25 +64,32 @@ export function BrokenInstallsPanel({
     // The rows on screen may predate a restore of the install directory, and
     // the MSI path runs with /qn — no Windows confirmation appears afterwards.
     // State the app and the silent start, then re-check the record itself.
+    // Two records can share a display name; the path and product code say
+    // which one this action is for.
+    const target = L.brokenInstallsTarget(row.app.install_location, row.guid);
     const { ok } = await requestConfirmEx({
       title: L.brokenInstallsRerun,
-      message: L.brokenInstallsRerunConfirm(row.app.name),
+      message: L.brokenInstallsRerunConfirm(row.app.name, target),
       confirmLabel: L.brokenInstallsRerun,
       danger: true,
     });
     if (!ok || busy) return;
-    setRunning(row.guid);
+    setRunning(recordKey(row));
     setBusy(true);
     try {
       const latest = normalizeScan(await api.brokenInstalls());
       setResult(latest);
       // A scan that cannot confirm the record no longer proves the directory is
       // missing, so the entry stays closed until a clean scan says otherwise.
-      if (!latest.items.some((r) => r.guid === row.guid)) {
+      // The product code alone is not the record: another registration can
+      // carry it, and handing that one the confirmed action would run an
+      // uninstaller the user never chose. Only the record still listed once.
+      const confirmed = latest.items.filter((r) => sameRecord(r, row));
+      if (confirmed.length !== 1) {
         toast.info(L.brokenInstallsRerunStale);
         return;
       }
-      const result = await api.officialUninstall(row.app);
+      const result = await api.officialUninstall(confirmed[0]!.app);
       if (result.ok) {
         toast.success(L.brokenInstallsRerunOk);
         await scan();
@@ -86,7 +99,7 @@ export function BrokenInstallsPanel({
         // (1605/1603); a rescan tells the truth.
         const next = normalizeScan(await api.brokenInstalls());
         setResult(next);
-        if (next.items.some((r) => r.guid === row.guid)) {
+        if (next.items.some((r) => sameRecord(r, row))) {
           toast.info(L.brokenInstallsStillBroken);
         }
       }
@@ -106,12 +119,15 @@ export function BrokenInstallsPanel({
     if (busy) return;
     const { ok } = await requestConfirmEx({
       title: L.brokenInstallsRemove,
-      message: L.brokenInstallsRemoveConfirm(row.app.name),
+      message: L.brokenInstallsRemoveConfirm(
+        row.app.name,
+        L.brokenInstallsTarget(row.app.install_location, row.guid),
+      ),
       confirmLabel: L.brokenInstallsRemove,
       danger: true,
     });
     if (!ok) return;
-    setRunning(row.guid);
+    setRunning(recordKey(row));
     setBusy(true);
     try {
       const report = await api.cleanupBrokenInstall(
@@ -170,7 +186,7 @@ export function BrokenInstallsPanel({
         <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 10 }}>
           {rows.map((row) => (
             <div
-              key={row.guid}
+              key={recordKey(row)}
               style={{
                 display: "flex",
                 gap: 10,
@@ -194,20 +210,24 @@ export function BrokenInstallsPanel({
                 </details>
               </div>
               <div className="remova-tool-actions">
-              <button
-                style={{ ...css.btn, height: 28, fontSize: 12, opacity: busy ? 0.5 : 1 }}
-                disabled={busy}
-                onClick={() => void rerun(row)}
-              >
-                {running === row.guid ? L.brokenInstallsRunning : L.brokenInstallsRerun}
-              </button>
-              <button
-                style={{ ...css.btnGhost, height: 28, color: "var(--danger-text)" }}
-                disabled={busy}
-                onClick={() => void remove(row)}
-              >
-                {L.brokenInstallsRemove}
-              </button>
+                {/* The visible label is the action; the accessible name also
+                    says which record, for same-named products. */}
+                <button
+                  style={{ ...css.btn, height: 28, fontSize: 12, opacity: busy ? 0.5 : 1 }}
+                  disabled={busy}
+                  aria-label={L.brokenInstallsActionFor(L.brokenInstallsRerun, row.app.name, row.app.install_location, row.guid)}
+                  onClick={() => void rerun(row)}
+                >
+                  {running === recordKey(row) ? L.brokenInstallsRunning : L.brokenInstallsRerun}
+                </button>
+                <button
+                  style={{ ...css.btnGhost, height: 28, color: "var(--danger-text)" }}
+                  disabled={busy}
+                  aria-label={L.brokenInstallsActionFor(L.brokenInstallsRemove, row.app.name, row.app.install_location, row.guid)}
+                  onClick={() => void remove(row)}
+                >
+                  {L.brokenInstallsRemove}
+                </button>
               </div>
             </div>
           ))}

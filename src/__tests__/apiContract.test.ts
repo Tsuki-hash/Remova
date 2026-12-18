@@ -198,6 +198,19 @@ describe("api IPC contract", () => {
     ]);
   });
 
+  // The history panel tests replace this whole module, so only a test of the
+  // real wrappers catches a renamed or dropped ID array here.
+  it("sends history deletion as the complete ID array and a clear without IDs", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce(2).mockResolvedValueOnce(undefined);
+    const ids = ["R1", "R2", "R3"];
+    await expect(api.deleteHistory(ids)).resolves.toBe(2);
+    await api.clearHistory();
+    expect(vi.mocked(invoke).mock.calls.slice(-2)).toEqual([
+      ["delete_cleanup_history", { ids }],
+      ["clear_cleanup_history", undefined],
+    ]);
+  });
+
   it("sends the same operation ID on restore and cancel and binds deletion to its confirmed status", async () => {
     vi.mocked(invoke).mockResolvedValueOnce([]).mockResolvedValueOnce(true).mockResolvedValueOnce(undefined);
     const operationId = "restore-example";

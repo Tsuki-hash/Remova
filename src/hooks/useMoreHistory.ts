@@ -9,6 +9,7 @@ import {
   notifyHistoryChanged,
   subscribeHistoryRevision,
 } from "../lib/historyRevision";
+import { historyRecordDetail } from "../lib/historyRecord";
 import type { HistoryEntry, HistoryRead } from "../types";
 
 function historyResult(result: HistoryEntry[] | HistoryRead): HistoryRead {
@@ -49,12 +50,26 @@ export function useMoreHistory(onError: (msg: string) => void) {
   /** True while a delete/clear is in flight; the list controls stay disabled. */
   const historyMutating = useSyncExternalStore(subscribe, isWriting);
   const loadSequence = useRef(0);
+  /**
+   * True from the first read of an opening until the panel is closed. A read
+   * that is still in flight has not opened the panel yet, but a record
+   * appended in the meantime must still reach it.
+   */
+  const viewing = useRef(false);
   useEffect(() => () => { ++loadSequence.current; }, []);
 
-  const loadHistory = useCallback(async () => {
+  /**
+   * The one reader behind the panel. With `clear` it is a fresh load — the
+   * rows leave while it runs — and without it a refresh that leaves the rows
+   * on screen until the new list arrives. Either way a newer read or write
+   * makes this one's answer obsolete.
+   */
+  const readHistory = useCallback(async (clear: boolean) => {
     const sequence = ++loadSequence.current;
-    setHistory([]);
-    setHistoryCorruptRows(0);
+    if (clear) {
+      setHistory([]);
+      setHistoryCorruptRows(0);
+    }
     setHistoryLoading(true);
     setHistoryLoadError(null);
     try {
@@ -70,6 +85,11 @@ export function useMoreHistory(onError: (msg: string) => void) {
     } catch (e) {
       if (sequence !== loadSequence.current) return;
       const message = formatError(e);
+      // Rows left from before a failed read are not the current list.
+      if (!clear) {
+        setHistory([]);
+        setHistoryCorruptRows(0);
+      }
       setHistoryLoadError(message);
       onError(message);
     } finally {
@@ -77,15 +97,40 @@ export function useMoreHistory(onError: (msg: string) => void) {
     }
   }, [onError]);
 
+  const loadHistory = useCallback(async () => {
+    viewing.current = true;
+    await readHistory(true);
+  }, [readHistory]);
+
+  // A cleanup that finished elsewhere appended a record. A panel that is open,
+  // or still loading, re-reads in place; the search text is untouched. The
+  // decision is taken inside the notification, because a write announces its
+  // own change while it still holds the lock — by the time a render-derived
+  // effect ran, the lock would be gone and the write would be read twice.
+  useEffect(() => {
+    let seen = getHistoryRevision();
+    return subscribeHistoryRevision(() => {
+      const revision = getHistoryRevision();
+      if (revision === seen) return;
+      seen = revision;
+      // A closed panel reads afresh when it opens. A write in progress owns
+      // the next list and re-reads by itself; a read that overlaps it waits.
+      if (!viewing.current || isWriting()) return;
+      void readHistory(false);
+    });
+  }, [readHistory]);
+
   const deleteHistory = useCallback(
     async (id: string) => {
       if (isWriting()) return;
       const L = t();
       const row = history.find((h) => h.id === id);
-      const label = row?.app_name ?? id;
+      // The name alone does not say which record: a retried cleanup of the
+      // same app can sit in the same minute, or second.
+      const detail = row ? historyRecordDetail(row, history, L) : "";
       const ok = await requestConfirm({
         title: L.deleteHistory,
-        message: L.deleteHistoryConfirm(label),
+        message: L.deleteHistoryConfirm(row?.app_name ?? id, detail),
         confirmLabel: L.deleteHistory,
         danger: true,
       });
@@ -96,17 +141,34 @@ export function useMoreHistory(onError: (msg: string) => void) {
       // this, a slow delete refresh could overwrite a later "clear all".
       const sequence = ++loadSequence.current;
       try {
-        const removed = await api.deleteHistory([id]);
+        let removed: number;
+        try {
+          removed = await api.deleteHistory([id]);
+        } catch (e) {
+          // The write was refused: the list still describes the file.
+          onError(formatError(e));
+          return;
+        }
         if (removed > 0) notifyHistoryChanged();
         if (sequence !== loadSequence.current) return;
-        const h = historyResult(await api.history(true));
-        if (sequence !== loadSequence.current) return;
-        setHistory(h.entries);
-        setHistoryCorruptRows(h.corrupt_rows);
+        try {
+          const h = historyResult(await api.history(true));
+          if (sequence !== loadSequence.current) return;
+          setHistory(h.entries);
+          setHistoryCorruptRows(h.corrupt_rows);
+        } catch (e) {
+          // The record is gone and the list cannot say what remains. Keeping
+          // the old rows would offer the deleted record for deletion again.
+          if (sequence !== loadSequence.current) return;
+          const message = formatError(e);
+          setHistory([]);
+          setHistoryCorruptRows(0);
+          setHistoryLoadError(message);
+          onError(message);
+          return;
+        }
         if (removed > 0) toast.success(L.historyDeleted);
         else toast.info(L.historyDeleteNoMatch);
-      } catch (e) {
-        onError(formatError(e));
       } finally {
         finish();
       }
@@ -164,6 +226,7 @@ export function useMoreHistory(onError: (msg: string) => void) {
   }, [onError]);
 
   const closeHistory = useCallback(() => {
+    viewing.current = false;
     ++loadSequence.current;
     setOpenHistory(false);
     setHistoryLoading(false);

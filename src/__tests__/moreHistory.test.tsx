@@ -4,6 +4,8 @@ import { renderHook, act, cleanup, fireEvent, render, screen, waitFor, within } 
 import { useMoreHistory } from "../hooks/useMoreHistory";
 import { HistoryPanel } from "../components/HistoryPanel";
 import { TaskHome } from "../components/TaskHome";
+import { notifyHistoryChanged } from "../lib/historyRevision";
+import { historyRecordDetail, historyWhen } from "../lib/historyRecord";
 import { setLang, t } from "../i18n";
 
 vi.mock("../lib/api", () => ({
@@ -265,6 +267,172 @@ describe("useMoreHistory", () => {
     expect(toast.info).toHaveBeenCalledExactlyOnceWith(t().historyDeleteNoMatch);
     expect(toast.success).not.toHaveBeenCalled();
     expect(error).not.toHaveBeenCalled();
+  });
+
+  const laterRow = { id: "L2", app_name: "Later", deleted: 2, failed: 0, skipped: 0, delayed: 0, aborted: false, dry_run: false, backup_dir: "", created_at: "2" };
+
+  // A cleanup that finishes elsewhere appends a record. The toolbox panel
+  // used to keep the list it had read when it opened.
+  it.each(["zh", "en"] as const)("shows a record appended while the panel is open and keeps the search (%s)", async language => {
+    setLang(language);
+    const rows = [demoEntry];
+    vi.mocked(api.history).mockImplementation(async () => ({ entries: [...rows], corrupt_rows: 0 }));
+    const { result } = renderHook(() => useMoreHistory(vi.fn()));
+    await act(async () => { await result.current.loadHistory(); });
+    act(() => result.current.setHistQ("later"));
+    const reads = () => vi.mocked(api.history).mock.calls.length;
+    const before = reads();
+    let finish!: (value: Awaited<ReturnType<typeof api.history>>) => void;
+    vi.mocked(api.history).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    rows.push(laterRow);
+    await act(async () => { notifyHistoryChanged(); });
+    // The rows on screen stay until the refreshed list arrives.
+    expect(result.current.history).toEqual([demoEntry]);
+    expect(result.current.historyLoading).toBe(true);
+    await act(async () => { finish({ entries: rows, corrupt_rows: 1 }); });
+    expect(result.current.history).toEqual([demoEntry, laterRow]);
+    expect(result.current.historyCorruptRows).toBe(1);
+    expect(result.current.histQ).toBe("later");
+    expect(result.current.historyLoading).toBe(false);
+    expect(reads()).toBe(before + 1);
+  });
+
+  it("an appended record reaches a panel whose first read is still in flight", async () => {
+    let finishOld!: (value: Awaited<ReturnType<typeof api.history>>) => void;
+    vi.mocked(api.history).mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve; }));
+    const { result } = renderHook(() => useMoreHistory(vi.fn()));
+    let first!: Promise<void>;
+    act(() => { first = result.current.loadHistory(); });
+    vi.mocked(api.history).mockResolvedValueOnce({ entries: [demoEntry, laterRow], corrupt_rows: 0 });
+    await act(async () => { notifyHistoryChanged(); });
+    await waitFor(() => expect(result.current.history).toEqual([demoEntry, laterRow]));
+    // The older, shorter answer arrives last and must not replace the list.
+    await act(async () => { finishOld({ entries: [demoEntry], corrupt_rows: 0 }); await first; });
+    expect(result.current.history).toEqual([demoEntry, laterRow]);
+    expect(result.current.historyLoading).toBe(false);
+  });
+
+  it("a failed refresh after an appended record replaces the stale rows with a reload", async () => {
+    vi.mocked(api.history).mockResolvedValueOnce({ entries: [demoEntry], corrupt_rows: 0 });
+    const error = vi.fn();
+    const { result } = renderHook(() => useMoreHistory(error));
+    await act(async () => { await result.current.loadHistory(); });
+    vi.mocked(api.history).mockRejectedValueOnce(new Error("read denied"));
+    await act(async () => { notifyHistoryChanged(); });
+    await waitFor(() => expect(result.current.historyLoadError).toBeTruthy());
+    expect(result.current.history).toEqual([]);
+    expect(result.current.historyLoading).toBe(false);
+    expect(error).toHaveBeenCalledOnce();
+    vi.mocked(api.history).mockResolvedValueOnce({ entries: [demoEntry, laterRow], corrupt_rows: 0 });
+    await act(async () => { await result.current.loadHistory(); });
+    expect(result.current.history).toEqual([demoEntry, laterRow]);
+    expect(result.current.historyLoadError).toBeNull();
+  });
+
+  it("a closed panel does not read on a change and reads afresh when it opens", async () => {
+    vi.mocked(api.history).mockResolvedValue({ entries: [demoEntry], corrupt_rows: 0 });
+    const { result } = renderHook(() => useMoreHistory(vi.fn()));
+    await act(async () => { await result.current.loadHistory(); });
+    act(() => result.current.closeHistory());
+    const reads = vi.mocked(api.history).mock.calls.length;
+    await act(async () => { notifyHistoryChanged(); });
+    expect(vi.mocked(api.history).mock.calls.length).toBe(reads);
+    vi.mocked(api.history).mockResolvedValue({ entries: [demoEntry, laterRow], corrupt_rows: 0 });
+    await act(async () => { await result.current.loadHistory(); });
+    expect(result.current.history).toEqual([demoEntry, laterRow]);
+  });
+
+  it.each(["delete", "clear"] as const)("a write announces its own change without a second read (%s)", async action => {
+    vi.mocked(api.history).mockResolvedValue({ entries: [demoEntry], corrupt_rows: 0 });
+    vi.mocked(api.deleteHistory).mockResolvedValue(1);
+    vi.mocked(api.clearHistory).mockResolvedValue(undefined);
+    const { result } = renderHook(() => useMoreHistory(vi.fn()));
+    await act(async () => { await result.current.loadHistory(); });
+    const reads = vi.mocked(api.history).mock.calls.length;
+    await act(async () => {
+      if (action === "delete") await result.current.deleteHistory(demoEntry.id);
+      else await result.current.clearHistory();
+    });
+    // A delete re-reads once by itself; a clear empties the list without one.
+    expect(vi.mocked(api.history).mock.calls.length).toBe(reads + (action === "delete" ? 1 : 0));
+  });
+
+  it.each([1, 0])("drops the stale rows when the read after a delete of %s record fails", async removed => {
+    vi.mocked(api.history).mockResolvedValueOnce({ entries: [demoEntry], corrupt_rows: 0 });
+    const error = vi.fn();
+    const { result } = renderHook(() => useMoreHistory(error));
+    await act(async () => { await result.current.loadHistory(); });
+    vi.mocked(api.deleteHistory).mockResolvedValueOnce(removed);
+    vi.mocked(api.history).mockRejectedValueOnce(new Error("read denied"));
+    await act(async () => { await result.current.deleteHistory(demoEntry.id); });
+    // The record is gone; no row may offer it for deletion again.
+    expect(result.current.history).toEqual([]);
+    expect(result.current.historyLoadError).toBeTruthy();
+    expect(result.current.historyMutating).toBe(false);
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.info).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalledOnce();
+    vi.mocked(api.history).mockResolvedValueOnce({ entries: [laterRow], corrupt_rows: 0 });
+    const reads = vi.mocked(api.history).mock.calls.length;
+    await act(async () => { await result.current.loadHistory(); });
+    expect(result.current.history).toEqual([laterRow]);
+    expect(result.current.historyLoadError).toBeNull();
+    expect(vi.mocked(api.history).mock.calls.length).toBe(reads + 1);
+  });
+
+  // Two cleanups of one app can share a minute. The list, the delete buttons
+  // and the confirmation used to name them identically.
+  const sameMinute = (id: string, offset: number, deleted: number, failed: number) => ({
+    ...demoEntry, id, app_name: "Same app", created_at: String(1_700_000_040 + offset), deleted, failed,
+  });
+
+  it.each(["zh", "en"] as const)("names two records of one app in the same minute by time and result (%s)", language => {
+    setLang(language);
+    const L = t();
+    const first = sameMinute("R1", 5, 8, 0);
+    const second = sameMinute("R2", 10, 0, 2);
+    const onDelete = vi.fn();
+    render(<HistoryPanel history={[first, second]} histQ="" setHistQ={vi.fn()} onDelete={onDelete} onClearAll={vi.fn()} onClose={vi.fn()} />);
+    const buttons = screen.getAllByRole("button", { name: name => name.startsWith(L.deleteHistoryFor("Same app", "")) });
+    expect(buttons.map(button => button.getAttribute("aria-label"))).toEqual([
+      L.deleteHistoryFor("Same app", `${historyWhen(first.created_at)} · ${L.histRow(8, 0)}`),
+      L.deleteHistoryFor("Same app", `${historyWhen(second.created_at)} · ${L.histRow(0, 2)}`),
+    ]);
+    fireEvent.click(buttons[1]!);
+    expect(onDelete).toHaveBeenCalledExactlyOnceWith("R2");
+  });
+
+  it.each(["zh", "en"] as const)("the confirmation names the same record as the delete button (%s)", async language => {
+    setLang(language);
+    const L = t();
+    const first = sameMinute("R1", 5, 8, 0);
+    const second = sameMinute("R2", 10, 0, 2);
+    vi.mocked(api.history).mockResolvedValue({ entries: [first, second], corrupt_rows: 0 });
+    vi.mocked(api.deleteHistory).mockResolvedValue(1);
+    const { result } = renderHook(() => useMoreHistory(vi.fn()));
+    await act(async () => { await result.current.loadHistory(); });
+    await act(async () => { await result.current.deleteHistory(second.id); });
+    expect(requestConfirm).toHaveBeenCalledWith(expect.objectContaining({
+      message: L.deleteHistoryConfirm("Same app", `${historyWhen(second.created_at)} · ${L.histRow(0, 2)}`),
+    }));
+    expect(api.deleteHistory).toHaveBeenCalledExactlyOnceWith(["R2"]);
+  });
+
+  it("separates records that share a second and a result with a stable detail", () => {
+    const L = t();
+    const twin = { ...sameMinute("R0000000000aaaaaa", 5, 8, 0), backup_dir: "C:\\Backups\\Same app-20231114-221320" };
+    const other = { ...twin, id: "R0000000000bbbbbb", backup_dir: "" };
+    expect(historyRecordDetail(twin, [twin, other], L))
+      .toBe(`${historyWhen(twin.created_at)} · ${L.histRow(8, 0)} · Same app-20231114-221320`);
+    expect(historyRecordDetail(other, [twin, other], L))
+      .toBe(`${historyWhen(other.created_at)} · ${L.histRow(8, 0)} · ${L.historyRecordRef("bbbbbb")}`);
+    // A record unlike any other of its app gets no extra detail.
+    expect(historyRecordDetail(twin, [twin], L)).toBe(`${historyWhen(twin.created_at)} · ${L.histRow(8, 0)}`);
+    // A legacy row has no time; its twin is told apart the same way.
+    const legacy = { ...demoEntry, id: "x", app_name: "Legacy", created_at: undefined, backup_dir: "" };
+    const legacyTwin = { ...legacy, id: "R0000000000cccccc" };
+    expect(historyRecordDetail(legacy, [legacy, legacyTwin], L)).toBe(`${L.histRow(1, 0)} · ${L.historyRecordRef("x")}`);
+    expect(historyRecordDetail(legacyTwin, [legacy, legacyTwin], L)).toBe(`${L.histRow(1, 0)} · ${L.historyRecordRef("cccccc")}`);
   });
 
   it.each([0, 2])("downloads CSV with corrupt count %s and releases its URL and temporary anchor", async corrupt => {

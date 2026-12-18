@@ -448,7 +448,9 @@ export function MorePage({
       {openTool === "history" && (
         <HistoryPanel
           history={hist.history}
-          loading={hist.historyLoading}
+          // A refresh that follows a new record keeps the rows on screen; only
+          // a load with nothing to show waits on the loading line.
+          loading={hist.historyLoading && hist.history.length === 0}
           loadError={hist.historyLoadError}
           corruptRows={hist.historyCorruptRows}
           mutating={hist.historyMutating}

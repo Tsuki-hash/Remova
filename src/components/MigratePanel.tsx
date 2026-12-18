@@ -163,22 +163,29 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
     }
   }, []);
 
-  const wasWaiting = useRef(waiting);
+  // The pair on screen is probed once its paths settle; an edit is debounced.
+  // Only the paths trigger it: the flags that mark a panel as waiting behind,
+  // or following, another operation change while the paths stay, and an
+  // action's own read has already told the truth about them by then.
   useLayoutEffect(() => {
-    const needsFreshStatus = wasWaiting.current && !waiting;
-    wasWaiting.current = waiting;
     if ((activeMigration && !handedOver) || reopenedDuringOperation.current) return;
-    if (needsFreshStatus) {
-      // The other operation may have changed this pair. Do not expose actions
-      // from the old probe while checking it again.
-      setState(null);
-      void refreshState(source, target);
-      return;
-    }
-    // Edits are debounced; a waiting hand-off can still inspect its own pair.
     const timer = setTimeout(() => void refreshState(source, target), 300);
     return () => clearTimeout(timer);
-  }, [source, target, handedOver, waiting, refreshState]);
+    // `handedOver` is deliberately absent: a hand-off flag changes while the
+    // paths stay, and the settle effect above already answers for that.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [source, target, refreshState]);
+
+  // The other operation may have changed this pair while the panel waited
+  // behind it. Do not expose actions from the old probe while checking again.
+  const wasWaiting = useRef(waiting);
+  useLayoutEffect(() => {
+    const settled = wasWaiting.current && !waiting;
+    wasWaiting.current = waiting;
+    if (!settled || (activeMigration && !handedOver) || reopenedDuringOperation.current) return;
+    setState(null);
+    void refreshState(source, target);
+  }, [waiting, source, target, handedOver, refreshState]);
 
   useEffect(() => {
     if (waiting) return;
@@ -531,6 +538,9 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
           <button type="button" style={{ ...css.btnGhost, height: 28, marginLeft: 8 }} onClick={() => {
             // Switch the panel to the running pair and keep it there after the
             // operation settles, so the user reads one coherent migration.
+            // Like a tool reopened during an operation, the pair is read once
+            // when the operation ends instead of staying on its last reading.
+            reopenedDuringOperation.current = true;
             setFollowActive(true);
             setSource(operation.source);
             setTarget(operation.target);
