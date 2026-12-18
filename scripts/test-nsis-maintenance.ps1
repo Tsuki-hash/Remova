@@ -44,12 +44,11 @@ if ($directoryCheck -lt 0 -or $firstWrite -le $directoryCheck) {
 if ($template -notmatch '(?m)^\s*!define MUI_PAGE_CUSTOMFUNCTION_LEAVE RemovaRefuseMachineDirectory\r?$') {
     throw 'The directory page must refuse the machine-wide folder while the choice can still be changed.'
 }
-if (!$uninstallSection.Replace("`r", '').Contains(@'
-  ${If} $UpdateMode <> 1
-    ReadRegStr $R0 SHCTX "${MANUPRODUCTKEY}" ""
-    ${If} $R0 == $INSTDIR
-      DeleteRegValue SHCTX "${MANUPRODUCTKEY}" ""
-'@)) {
+# The folder record may be dropped only outside an update and only for the
+# folder just uninstalled. Matched loosely on purpose: the rendered template's
+# line endings and indentation differ between a local build and a checkout.
+$recordDrop = [regex]::new('(?s)\$\{If\}\s+\$UpdateMode\s+<>\s+1\s+ReadRegStr\s+\$R0\s+SHCTX\s+"\$\{MANUPRODUCTKEY\}"\s+""\s+\$\{If\}\s+\$R0\s+==\s+\$INSTDIR\s+DeleteRegValue\s+SHCTX\s+"\$\{MANUPRODUCTKEY\}"\s+""')
+if (!$recordDrop.IsMatch($uninstallSection)) {
     throw 'The uninstaller must drop the folder record only outside an update and only for its own folder.'
 }
 $MakeNsis = (Resolve-Path -LiteralPath $MakeNsis).Path
@@ -141,20 +140,11 @@ function Build-Setup([string]$FileName, [string]$Version, [switch]$PrepareUninst
         throw 'Expected the installer to check elevation before its other initialization.'
     }
     if ($PrepareUninstaller) {
-        # Seed an installer and an uninstaller on elevated CI hosts, where the
-        # per-user token check would stop either. Both keep the rest of their
-        # initialization.
+        # Seed an installation on elevated CI hosts, where the per-user token
+        # check would stop the installer. Only the installer's own check is
+        # lifted: the uninstaller it writes must still refuse an elevated
+        # token, which is what the elevated branch asserts.
         $updated = $original.Replace($guard, '')
-        $uninit = [regex]::new('(?ms)^Function un\.onInit\r?\n(.*?)^FunctionEnd')
-        $unoriginal = $uninit.Match($script).Groups[1].Value
-        if (!$unoriginal.Replace("`r", '').StartsWith(('  !if "${INSTALLMODE}" == "currentUser"' + "`n" + $guard))) {
-            throw 'Expected the uninstaller to check elevation before its other initialization.'
-        }
-        $unupdated = $unoriginal.Replace($guard, '')
-        $script = $uninit.Replace($script, [System.Text.RegularExpressions.MatchEvaluator]{
-            param($match)
-            "Function un.onInit`n${unupdated}FunctionEnd"
-        }, 1)
     } else {
         # Exercise the real command builder without automating the interactive page.
         $probe = @'
