@@ -48,12 +48,10 @@ fn snapshot(root: &str) -> Result<(Vec<String>, Vec<String>), String> {
     }
 }
 
-fn database() -> Result<Vec<DbProduct>, String> {
-    Ok(vec![(
-        GUID.trim_matches(['{', '}']).to_lowercase(),
-        String::new(),
-        String::new(),
-    )])
+/// The database view carries codes only; a diagnosis takes its name and
+/// location from the uninstall record.
+fn database() -> Result<Vec<String>, String> {
+    Ok(vec![GUID.trim_matches(['{', '}']).to_lowercase()])
 }
 
 #[test]
@@ -110,12 +108,7 @@ fn collection_preserves_two_distinct_product_identities() {
                 Ok((vec![], vec![]))
             }
         },
-        || {
-            Ok(vec![
-                (GUID.into(), String::new(), String::new()),
-                (OTHER.into(), String::new(), String::new()),
-            ])
-        },
+        || Ok(vec![GUID.to_string(), OTHER.to_string()]),
         |_| Some(true),
     );
     assert_eq!(report.products.len(), 2);
@@ -366,7 +359,7 @@ fn invalid_codes_degrade_views_without_inventing_an_orphan() {
     let report = collect_report(
         || inventory(true, true),
         |_| Ok((vec![format!("!{PACKED}")], vec![OTHER_PACKED.into()])),
-        || Ok(vec![(bad, String::new(), String::new())]),
+        || Ok(vec![bad]),
         |_| Some(true),
     );
     assert_eq!(report.products.len(), 1);

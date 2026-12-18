@@ -45,7 +45,6 @@ pub struct MsiConsistencyReport {
 }
 
 type UninstallRecord = (String, String, String, Option<bool>);
-type DbProduct = (String, String, String);
 
 /// Pure reconciliation over complete views. Invalid identities produce no
 /// diagnosis; production records the validation error as an incomplete view.
@@ -180,9 +179,13 @@ fn reconcile_views(
     out
 }
 
-/// The Windows Installer database as (braced upper ProductCode, name, location).
+/// The product codes of the Windows Installer database, normalized.
+///
+/// Only the codes take part in the reconciliation: the name and location a
+/// diagnosis shows come from the uninstall record. Reading them here for every
+/// product cost two installer queries each and the answers were dropped.
 #[cfg(windows)]
-fn msi_db_products() -> Result<Vec<(String, String, String)>, String> {
+fn msi_db_products() -> Result<Vec<String>, String> {
     use windows::Win32::System::ApplicationInstallationAndServicing::MsiEnumProductsW;
     const ERROR_NO_MORE_ITEMS: u32 = 259;
     let mut out = Vec::new();
@@ -203,9 +206,7 @@ fn msi_db_products() -> Result<Vec<(String, String, String)>, String> {
             let end = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
             let code_raw = String::from_utf16_lossy(&buf[..end]);
             let code = normalize_product_code(&code_raw).ok_or("invalid_product_code")?;
-            let name = msi_property(&code, "ProductName").unwrap_or_default();
-            let location = msi_property(&code, "InstallLocation").unwrap_or_default();
-            out.push((code, name, location));
+            out.push(code);
         }
     }
     Err("MsiEnumProducts: entry budget exceeded".into())
@@ -232,34 +233,6 @@ fn normalize_product_code(raw: &str) -> Option<String> {
         return None;
     }
     Some(format!("{{{}}}", guid.to_ascii_uppercase()))
-}
-
-#[cfg(windows)]
-fn msi_property(product_code: &str, property: &str) -> Option<String> {
-    use windows::core::PCWSTR;
-    use windows::Win32::System::ApplicationInstallationAndServicing::MsiGetProductInfoW;
-    unsafe {
-        let product = to_wide(product_code);
-        let prop = to_wide(property);
-        let mut buf = [0u16; 1024];
-        let mut len = buf.len() as u32;
-        let status = MsiGetProductInfoW(
-            PCWSTR(product.as_ptr()),
-            PCWSTR(prop.as_ptr()),
-            windows::core::PWSTR(buf.as_mut_ptr()),
-            Some(&mut len),
-        );
-        if status != 0 || len as usize > buf.len() {
-            return None;
-        }
-        let text = String::from_utf16_lossy(&buf[..len as usize]);
-        Some(text.trim().to_string())
-    }
-}
-
-#[cfg(windows)]
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
 /// Keep the native (subkeys, value names) tuple intact through the injectable
@@ -345,17 +318,13 @@ fn uninstall_records(
 fn collect_report(
     inventory: impl FnOnce() -> Collected<crate::apps::InstalledApp>,
     snapshot: impl FnMut(&str) -> Result<(Vec<String>, Vec<String>), String>,
-    database: impl FnOnce() -> Result<Vec<DbProduct>, String>,
+    database: impl FnOnce() -> Result<Vec<String>, String>,
     exists: impl FnMut(&str) -> Option<bool>,
 ) -> MsiConsistencyReport {
     let mut report = MsiConsistencyReport::default();
     let uninstall = uninstall_records(inventory(), exists);
     let installer = installer_key_codes(snapshot);
-    let raw_db = Collected::from_result(database());
-    let db = validate_codes(Collected {
-        rows: raw_db.rows.into_iter().map(|(c, _, _)| c).collect(),
-        failures: raw_db.failures,
-    });
+    let db = validate_codes(Collected::from_result(database()));
     for (label, failures) in [
         ("uninstall", &uninstall.failures),
         ("installer_keys", &installer.failures),
