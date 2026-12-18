@@ -83,7 +83,9 @@
             <RegistrySearch Id="CurrentUserInstallDir" Root="HKCU" Win64="$(var.Win64)"
                             Key="Software\\{{manufacturer}}\\{{product_name}}" Type="raw" />
         </Property>
-        <Binary Id="InstallGuard" SourceFile="{{main_binary_path}}.guard.dll" />
+        <!-- The check runs from the Binary table only. Its payload is named so
+             the bundler does not add it to the installed files. -->
+        <Binary Id="InstallGuard" SourceFile="{{main_binary_path}}.guard.bin" />
         <CustomAction Id="CheckInstallDirectory" BinaryKey="InstallGuard" DllEntry="CheckInstallDirectory" Execute="immediate" Return="check" />
         <CustomAction Id="RejectSharedDirectory" Error="无法确认此目录与当前用户安装版相互独立。请为全机安装选择其他目录。" />
         <InstallExecuteSequence>

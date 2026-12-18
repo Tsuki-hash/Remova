@@ -14,12 +14,17 @@ fn main() {
 
 // WiX embeds this DLL in its Binary table. Compile it beside the application
 // so both "tauri build" and a later "tauri bundle" use the same target.
+// The bundler also ships every `*.dll` beside the application as an installed
+// file; the `.bin` name keeps this installer-only payload out of the program
+// directory while the WiX template can still derive its path.
 fn build_install_guard() {
     use std::{env, path::PathBuf, process::Command};
     let source = "windows/install_guard.rs";
     println!("cargo:rerun-if-changed={source}");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let profile = out.ancestors().nth(3).expect("Cargo profile directory");
+    // An output of an earlier build would still be picked up and installed.
+    let _ = std::fs::remove_file(profile.join("remova.exe.guard.dll"));
     let status = Command::new(env::var_os("RUSTC").unwrap())
         .args([
             "--crate-type=cdylib",
@@ -31,7 +36,7 @@ fn build_install_guard() {
         .arg(env::var_os("TARGET").unwrap())
         .arg(source)
         .arg("-o")
-        .arg(profile.join("remova.exe.guard.dll"))
+        .arg(profile.join("remova.exe.guard.bin"))
         .status()
         .expect("compile the Windows Installer directory check");
     assert!(status.success(), "failed to build the MSI directory check");

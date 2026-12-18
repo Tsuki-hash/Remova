@@ -35,6 +35,23 @@ $removeMarker = $uninstallSection.IndexOf('!insertmacro NSIS_HOOK_PREUNINSTALL',
 if ($runningCheck -lt 0 -or $removeMarker -lt 0 -or $removeMarker -le $runningCheck) {
     throw 'The uninstaller must finish the running-app confirmation before removing the channel marker.'
 }
+$installSection = [regex]::new('(?ms)^Section Install\r?\n(.*?)^SectionEnd').Match($template).Groups[1].Value
+$directoryCheck = $installSection.IndexOf('Call RemovaDirectoryTakenByMachine', [StringComparison]::Ordinal)
+$firstWrite = $installSection.IndexOf('SetOutPath $INSTDIR', [StringComparison]::Ordinal)
+if ($directoryCheck -lt 0 -or $firstWrite -le $directoryCheck) {
+    throw 'The installer must refuse the machine-wide folder before its first write.'
+}
+if ($template -notmatch '(?m)^\s*!define MUI_PAGE_CUSTOMFUNCTION_LEAVE RemovaRefuseMachineDirectory\r?$') {
+    throw 'The directory page must refuse the machine-wide folder while the choice can still be changed.'
+}
+if (!$uninstallSection.Replace("`r", '').Contains(@'
+  ${If} $UpdateMode <> 1
+    ReadRegStr $R0 SHCTX "${MANUPRODUCTKEY}" ""
+    ${If} $R0 == $INSTDIR
+      DeleteRegValue SHCTX "${MANUPRODUCTKEY}" ""
+'@)) {
+    throw 'The uninstaller must drop the folder record only outside an update and only for its own folder.'
+}
 $MakeNsis = (Resolve-Path -LiteralPath $MakeNsis).Path
 
 function Invoke-Setup([string]$Exe, [string]$Arguments, [int]$Expected = 0) {
@@ -67,7 +84,8 @@ $vendorKey = "HKCU:\Software\$product"
 $appKey = Join-Path $vendorKey $product
 $uninstallKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$product"
 
-function Build-Setup([string]$FileName, [string]$Version, [switch]$PrepareUninstaller, [switch]$ProbeRunningCancel) {
+function Build-Setup([string]$FileName, [string]$Version, [switch]$PrepareUninstaller, [switch]$ProbeRunningCancel,
+    [switch]$MachineDirectoryInUserHive) {
     $exe = Join-Path $lab $FileName
     $defines = @{
         PRODUCTNAME = $product; MANUFACTURER = $product; BUNDLEID = $product; STARTMENUFOLDER = $product
@@ -76,6 +94,15 @@ function Build-Setup([string]$FileName, [string]$Version, [switch]$PrepareUninst
         INSTALLWEBVIEW2MODE = 'skip'; DISPLAYLANGUAGESELECTOR = 'false'
     }
     $script = $template
+    if ($MachineDirectoryInUserHive) {
+        # The lab can only write a registration under its own product name and
+        # account, so the lookup of the machine folder is redirected there.
+        $lookup = 'HKLM "${MANUPRODUCTKEY}\MSI"'
+        if ([regex]::Matches($script, [regex]::Escape($lookup)).Count -ne 1) {
+            throw 'Cannot redirect the lookup of the machine-wide folder.'
+        }
+        $script = $script.Replace($lookup, 'HKCU "${MANUPRODUCTKEY}\MSI"')
+    }
     if ($ProbeRunningCancel) {
         # Keep Restart Manager detection and the real cancel branch. Select
         # Cancel at the message box decision point on the headless runner.
@@ -114,8 +141,20 @@ function Build-Setup([string]$FileName, [string]$Version, [switch]$PrepareUninst
         throw 'Expected the installer to check elevation before its other initialization.'
     }
     if ($PrepareUninstaller) {
-        # Seed an uninstaller on elevated CI hosts. Its own initialization is unmodified.
+        # Seed an installer and an uninstaller on elevated CI hosts, where the
+        # per-user token check would stop either. Both keep the rest of their
+        # initialization.
         $updated = $original.Replace($guard, '')
+        $uninit = [regex]::new('(?ms)^Function un\.onInit\r?\n(.*?)^FunctionEnd')
+        $unoriginal = $uninit.Match($script).Groups[1].Value
+        if (!$unoriginal.Replace("`r", '').StartsWith(('  !if "${INSTALLMODE}" == "currentUser"' + "`n" + $guard))) {
+            throw 'Expected the uninstaller to check elevation before its other initialization.'
+        }
+        $unupdated = $unoriginal.Replace($guard, '')
+        $script = $uninit.Replace($script, [System.Text.RegularExpressions.MatchEvaluator]{
+            param($match)
+            "Function un.onInit`n${unupdated}FunctionEnd"
+        }, 1)
     } else {
         # Exercise the real command builder without automating the interactive page.
         $probe = @'
@@ -374,20 +413,33 @@ SectionEnd
         Set-ItemProperty -LiteralPath $uninstallKey -Name 'MainBinaryName' -Value '..\keep.txt'
         Invoke-Setup $current '/S /NS /UPDATE'
         Assert-Installed '1.4.1'
+        if ((Get-Item -LiteralPath $appKey).GetValue('') -ine $install) {
+            throw 'The update lost the record of the installed folder.'
+        }
         Invoke-Setup $current '/S /NS'
         Assert-Installed '1.4.1'
         Invoke-Setup $current '/S /MAINTPROBE'
-        if ((Test-Path -LiteralPath $binary) -or (Test-Path -LiteralPath $uninstallKey)) {
-            throw 'Validated maintenance did not uninstall the fixture.'
+        if ((Test-Path -LiteralPath $binary) -or (Test-Path -LiteralPath $uninstallKey) -or
+            (Get-Item -LiteralPath $appKey).GetValue('')) {
+            throw 'Validated maintenance did not uninstall the fixture, or kept its folder record.'
+        }
+        Invoke-Setup $current "/S /NS /D=$install"
+        # An update runs the uninstaller first. When nothing follows it, the
+        # record of the folder must survive; the installer registers itself again.
+        Invoke-Setup $uninstaller "/S /UPDATE _?=$install"
+        if ((Test-Path -LiteralPath $binary) -or (Get-Item -LiteralPath $appKey).GetValue('') -ine $install) {
+            throw 'An update that stopped at the uninstaller lost the folder record.'
         }
         Invoke-Setup $current "/S /NS /D=$install"
         Invoke-Setup $uninstaller '/S'
         if ((Test-Path -LiteralPath $binary) -or (Test-Path -LiteralPath $uninstallKey) -or
-            (Get-Content -Raw -LiteralPath $sentinel) -cne 'keep') {
-            throw 'Uninstall did not preserve the unrelated file or left the fixture installed.'
+            (Get-Content -Raw -LiteralPath $sentinel) -cne 'keep' -or
+            (Get-Item -LiteralPath $appKey -ErrorAction SilentlyContinue).GetValue('')) {
+            throw 'Uninstall did not preserve the unrelated file, left the fixture installed or kept its folder record.'
         }
         Write-Host 'NSIS fixture passed: standard setup, upgrade, reinstall, validated maintenance and uninstall'
         Write-Host 'NSIS fixture passed: invalid paths and commands refused, unrelated file preserved'
+        Write-Host 'NSIS fixture passed: the folder record survives a stopped update and ends with a finished uninstall'
 
         $runner = @'
 Unicode true
@@ -421,6 +473,66 @@ SectionEnd
         Invoke-Setup $uninstaller '/S'
         if (Test-Path -LiteralPath $channelMarker) { throw 'Normal uninstall kept the channel marker.' }
         Write-Host 'NSIS fixture passed: running-app cancellation preserved the install channel'
+
+        # A folder registered for the machine-wide copy is refused before
+        # anything is written, however it is spelled. Another folder is
+        # accepted and leaves the registered folder as it was.
+        $aware = Build-Setup 'machine-aware.exe' '1.4.1' -MachineDirectoryInUserHive
+        $machineKey = "HKCU:\Software\$product\$product\MSI"
+        $machine = Join-Path $lab 'machine folder'
+        $machineCopy = Join-Path $machine 'machine copy.txt'
+        $default = Join-Path $env:LOCALAPPDATA $product
+        $null = New-Item -ItemType Directory -Path $machine
+        [IO.File]::WriteAllText($machineCopy, 'machine copy')
+        [IO.Directory]::Delete($alias)
+        New-Item -ItemType Junction -Path $alias -Target $machine | Out-Null
+        $short = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($machine).ShortPath
+        $spellings = @(
+            $machine, $machine.ToUpperInvariant(), "$machine\", "$machine\.\.", (Join-Path $alias '.'), $short
+        )
+        function Assert-MachineFolderUntouched([string]$Case) {
+            if ((Get-Content -Raw -LiteralPath $machineCopy) -cne 'machine copy' -or
+                @(Get-ChildItem -Force -LiteralPath $machine).Count -ne 1) {
+                throw "Setup wrote into the machine-wide folder ($Case)."
+            }
+        }
+        try {
+            $null = New-Item -Path $machineKey -Force
+            Set-ItemProperty -LiteralPath $machineKey -Name InstallDir -Value $machine
+            foreach ($spelling in $spellings) {
+                Invoke-Setup $aware "/S /NS /D=$spelling" 6
+                if (Test-Path -LiteralPath $uninstallKey) { throw "Refused setup registered itself ($spelling)." }
+                Assert-MachineFolderUntouched $spelling
+            }
+            Invoke-Setup $aware "/S /NS /D=$install"
+            Assert-Installed '1.4.1'
+            Assert-MachineFolderUntouched 'another folder'
+            Invoke-Setup $uninstaller '/S'
+            Assert-UserRemoved
+
+            # NSIS ignores a command-line folder spelled with forward slashes
+            # and falls back to the default per-user folder. The refusal still
+            # applies to the folder actually used, so the machine-wide folder
+            # stays untouched; the fallback install is removed again here.
+            if (Test-Path -LiteralPath $default) { throw 'The default folder was already in use before the fixture.' }
+            Invoke-Setup $aware "/S /NS /D=$($machine.Replace('\', '/'))" 0
+            Assert-MachineFolderUntouched 'forward slashes'
+            $fallbackUninstaller = Join-Path $default 'uninstall.exe'
+            if (!(Test-Path -LiteralPath $fallbackUninstaller) -or
+                (Test-Path -LiteralPath (Join-Path $machine 'uninstall.exe'))) {
+                throw 'The fallback install did not use the default per-user folder.'
+            }
+            Invoke-Setup $fallbackUninstaller '/S'
+            if ((Test-Path -LiteralPath $default) -and @(Get-ChildItem -Force -LiteralPath $default).Count) {
+                throw 'The fallback install left files in the default per-user folder.'
+            }
+        } finally {
+            Remove-Item -LiteralPath $machineKey -Force -ErrorAction SilentlyContinue
+            if ((Test-Path -LiteralPath $default) -and [IO.Path]::GetFileName($default) -cmatch '^RemovaSetupFixture-[a-f0-9]{32}$') {
+                Remove-Item -LiteralPath $default -Recurse -Force
+            }
+        }
+        Write-Host "NSIS fixture passed: the machine-wide folder is refused in $($spellings.Count) spellings, another folder is accepted, and an ignored folder spelling never reaches the machine-wide folder"
     }
 
     if ($VerifyElevation -and !$elevated) {

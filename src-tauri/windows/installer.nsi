@@ -79,6 +79,10 @@ Var PassiveMode
 Var UpdateMode
 Var NoShortcutMode
 Var WixMode
+Var DirectoryA
+Var DirectoryB
+Var SameDirectory
+Var DirectoryTaken
 
 !macro RemovaRequireCurrentUserToken
   ; Reject elevation before reading per-user installation state. A failed
@@ -441,6 +445,11 @@ FunctionEnd
 
 ; 5. Choose install directory page
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
+!if "${INSTALLMODE}" == "currentUser"
+  ; Refuse a folder taken by the machine-wide copy while the choice can
+  ; still be changed.
+  !define MUI_PAGE_CUSTOMFUNCTION_LEAVE RemovaRefuseMachineDirectory
+!endif
 !insertmacro MUI_PAGE_DIRECTORY
 
 ; 6. Start menu shortcut page
@@ -534,6 +543,8 @@ LangString removaCurrentUserOnly ${LANG_ENGLISH} "Remova is installed for the cu
 LangString removaCurrentUserOnly ${LANG_SIMPCHINESE} "Remova 按当前用户安装。请从普通 Windows 会话运行此程序，无需提升为管理员。"
 LangString removaInvalidPreviousInstall ${LANG_ENGLISH} "Remova could not verify the previous installation location. Check the installation folder before removing the previous version."
 LangString removaInvalidPreviousInstall ${LANG_SIMPCHINESE} "无法核对先前的 Remova 安装位置。请检查安装文件夹后再卸载旧版本。"
+LangString removaMachineInstallHere ${LANG_ENGLISH} "This folder belongs to the copy of Remova installed for all users. Choose a different folder for this installation."
+LangString removaMachineInstallHere ${LANG_SIMPCHINESE} "此文件夹属于为所有用户安装的 Remova。请为本次安装选择其他文件夹。"
 
 Function .onInit
   !if "${INSTALLMODE}" == "currentUser"
@@ -739,6 +750,16 @@ Section WebView2
 SectionEnd
 
 Section Install
+  !if "${INSTALLMODE}" == "currentUser"
+  ; The silent and passive paths skip the directory page. Nothing has been
+  ; written yet, so the machine-wide copy keeps its files and registration.
+  Call RemovaDirectoryTakenByMachine
+  StrCmp $DirectoryTaken 1 0 remova_directory_free
+    MessageBox MB_ICONSTOP "$(removaMachineInstallHere)" /SD IDOK
+    SetErrorLevel 6
+    Abort
+  remova_directory_free:
+  !endif
   SetOutPath $INSTDIR
 
   !ifmacrodef NSIS_HOOK_PREINSTALL
@@ -965,6 +986,17 @@ Section Uninstall
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCTNAME}"
   ${EndIf}
 
+  ; The machine-wide installer keeps away from the folder recorded here. With
+  ; this copy gone that would only block an empty folder, so drop the record
+  ; when it still names the folder just uninstalled. Never while updating: the
+  ; installer that follows writes its own.
+  ${If} $UpdateMode <> 1
+    ReadRegStr $R0 SHCTX "${MANUPRODUCTKEY}" ""
+    ${If} $R0 == $INSTDIR
+      DeleteRegValue SHCTX "${MANUPRODUCTKEY}" ""
+    ${EndIf}
+  ${EndIf}
+
   ; Delete app data if the checkbox is selected
   ; and if not updating
   ${If} $DeleteAppDataCheckboxState = 1
@@ -1047,6 +1079,111 @@ Function ReadRemovaUserInstall
   ClearErrors
 FunctionEnd
 !endif
+
+; The machine-wide (MSI) and per-user (NSIS) copies must not share a folder:
+; both channels would then manage one copy of the program. The machine-wide
+; installer records its folder in the 64-bit view of HKLM.
+
+; $3 = the final path of the existing folder named in $2, or "" when it cannot
+; be opened. A link, a short name and a case difference all resolve away.
+Function RemovaFinalDirectory
+  StrCpy $3 ""
+  System::Call 'kernel32::CreateFileW(w r2, i 0, i 7, p 0, i 3, i 0x02000000, p 0)p.r4'
+  StrCmp $4 -1 remova_final_done
+  StrCpy $5 ${NSIS_MAX_STRLEN}
+  System::Call 'kernel32::GetFinalPathNameByHandleW(p r4, w .r3, i r5, i 0)i.r5'
+  System::Call 'kernel32::CloseHandle(p r4)'
+  IntCmp $5 0 remova_final_empty remova_final_empty
+  IntCmp $5 ${NSIS_MAX_STRLEN} remova_final_empty remova_final_done remova_final_empty
+  remova_final_empty:
+  StrCpy $3 ""
+  remova_final_done:
+FunctionEnd
+
+; $3 = the folder named in $2 in one spelling: lower case, backslash
+; separators and no trailing separator.
+Function RemovaNormalizeDirectory
+  Push $0
+  Push $1
+  Push $4
+  StrCpy $3 $2
+  ${StrCase} $3 $3 "L"
+  remova_separator:
+  ${StrLoc} $4 $3 "/" ">"
+  StrCmp $4 "" remova_trailing
+  StrCpy $0 $3 $4
+  IntOp $4 $4 + 1
+  StrCpy $1 $3 "" $4
+  StrCpy $3 "$0\$1"
+  Goto remova_separator
+  remova_trailing:
+  StrCpy $4 $3 "" -1
+  StrCmp $4 `\` 0 remova_normalized
+  StrCpy $3 $3 -1
+  Goto remova_trailing
+  remova_normalized:
+  Pop $4
+  Pop $1
+  Pop $0
+FunctionEnd
+
+; $SameDirectory = 1 when $DirectoryA and $DirectoryB name one folder.
+Function RemovaSameDirectory
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  Push $4
+  Push $5
+  StrCpy $SameDirectory 0
+  StrCpy $2 $DirectoryA
+  Call RemovaNormalizeDirectory
+  StrCpy $0 $3
+  StrCpy $2 $DirectoryB
+  Call RemovaNormalizeDirectory
+  StrCmp $0 $3 remova_same
+  ; Different spellings can still be one existing folder.
+  StrCpy $2 $DirectoryA
+  Call RemovaFinalDirectory
+  StrCmp $3 "" remova_compared
+  StrCpy $0 $3
+  StrCpy $2 $DirectoryB
+  Call RemovaFinalDirectory
+  StrCmp $3 "" remova_compared
+  StrCmp $0 $3 remova_same
+  Goto remova_compared
+  remova_same:
+  StrCpy $SameDirectory 1
+  remova_compared:
+  Pop $5
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
+FunctionEnd
+
+; $DirectoryTaken = 1 when $INSTDIR is the folder the machine-wide copy is
+; registered in.
+Function RemovaDirectoryTakenByMachine
+  StrCpy $DirectoryTaken 0
+  SetRegView 64
+  ReadRegStr $DirectoryB HKLM "${MANUPRODUCTKEY}\MSI" "InstallDir"
+  SetRegView 32
+  StrCmp $DirectoryB "" remova_not_taken
+  StrCpy $DirectoryA $INSTDIR
+  Call RemovaSameDirectory
+  StrCpy $DirectoryTaken $SameDirectory
+  remova_not_taken:
+FunctionEnd
+
+Function RemovaRefuseMachineDirectory
+  Call RemovaDirectoryTakenByMachine
+  StrCmp $DirectoryTaken 1 0 remova_choice_free
+    MessageBox MB_ICONSTOP "$(removaMachineInstallHere)" /SD IDOK
+    Abort
+  remova_choice_free:
+FunctionEnd
 
 Function Skip
   Abort
