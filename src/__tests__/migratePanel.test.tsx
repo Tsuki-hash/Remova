@@ -796,8 +796,10 @@ it("a failed read after switching to the running migration offers a retry and ke
 // action's read, and a failure of that second read replaced the confirmed
 // result with "unavailable".
 it.each([
-  ["explicit", false], ["explicit", true], ["plain", false], ["plain", true],
-] as const)("finishing a migration reads the status once and keeps the confirmed end state (%s, interrupted=%s)", async (entry, interrupted) => {
+  ["zh", "explicit", false], ["zh", "explicit", true], ["zh", "plain", false], ["zh", "plain", true],
+  ["en", "explicit", false], ["en", "explicit", true], ["en", "plain", false], ["en", "plain", true],
+] as const)("finishing a migration reads the status once and keeps the confirmed end state (%s, %s, interrupted=%s)", async (language, entry, interrupted) => {
+  setLang(language);
   const L = t();
   const status = vi.mocked(api.migrateStatus);
   status.mockResolvedValueOnce("cutover").mockRejectedValue(new Error("status unavailable"));

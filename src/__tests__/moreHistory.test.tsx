@@ -418,7 +418,11 @@ describe("useMoreHistory", () => {
     expect(api.deleteHistory).toHaveBeenCalledExactlyOnceWith(["R2"]);
   });
 
-  it("separates records that share a second and a result with a stable detail", () => {
+  // Two records of one app can share a second and a result, or have no time
+  // at all. The button and the confirmation must still tell them apart, in
+  // both languages.
+  it.each(["zh", "en"] as const)("separates records that share a second and a result, or have no time (%s)", async language => {
+    setLang(language);
     const L = t();
     const twin = { ...sameMinute("R0000000000aaaaaa", 5, 8, 0), backup_dir: "C:\\Backups\\Same app-20231114-221320" };
     const other = { ...twin, id: "R0000000000bbbbbb", backup_dir: "" };
@@ -428,11 +432,31 @@ describe("useMoreHistory", () => {
       .toBe(`${historyWhen(other.created_at)} · ${L.histRow(8, 0)} · ${L.historyRecordRef("bbbbbb")}`);
     // A record unlike any other of its app gets no extra detail.
     expect(historyRecordDetail(twin, [twin], L)).toBe(`${historyWhen(twin.created_at)} · ${L.histRow(8, 0)}`);
-    // A legacy row has no time; its twin is told apart the same way.
-    const legacy = { ...demoEntry, id: "x", app_name: "Legacy", created_at: undefined, backup_dir: "" };
+    // A legacy row has no usable time; its twin is told apart the same way.
+    const legacy = { ...demoEntry, id: "x", app_name: "Legacy", created_at: "", backup_dir: "" };
     const legacyTwin = { ...legacy, id: "R0000000000cccccc" };
     expect(historyRecordDetail(legacy, [legacy, legacyTwin], L)).toBe(`${L.histRow(1, 0)} · ${L.historyRecordRef("x")}`);
     expect(historyRecordDetail(legacyTwin, [legacy, legacyTwin], L)).toBe(`${L.histRow(1, 0)} · ${L.historyRecordRef("cccccc")}`);
+
+    // The list says the same thing as the detail, and the confirmation repeats it.
+    const onDelete = vi.fn();
+    render(<HistoryPanel history={[twin, other]} histQ="" setHistQ={vi.fn()} onDelete={onDelete} onClearAll={vi.fn()} onClose={vi.fn()} />);
+    const labels = screen.getAllByRole("button", { name: name => name.startsWith(L.deleteHistoryFor("Same app", "")) })
+      .map(button => button.getAttribute("aria-label"));
+    expect(new Set(labels).size).toBe(2);
+    expect(labels).toContain(L.deleteHistoryFor("Same app", historyRecordDetail(twin, [twin, other], L)));
+    expect(labels).toContain(L.deleteHistoryFor("Same app", historyRecordDetail(other, [twin, other], L)));
+
+    vi.mocked(api.history).mockResolvedValue({ entries: [legacy, legacyTwin], corrupt_rows: 0 });
+    vi.mocked(api.deleteHistory).mockResolvedValue(1);
+    vi.mocked(requestConfirm).mockResolvedValue(true);
+    const { result } = renderHook(() => useMoreHistory(vi.fn()));
+    await act(async () => { await result.current.loadHistory(); });
+    await act(async () => { await result.current.deleteHistory(legacyTwin.id); });
+    expect(requestConfirm).toHaveBeenCalledWith(expect.objectContaining({
+      message: L.deleteHistoryConfirm("Legacy", historyRecordDetail(legacyTwin, [legacy, legacyTwin], L)),
+    }));
+    expect(api.deleteHistory).toHaveBeenCalledExactlyOnceWith(["R0000000000cccccc"]);
   });
 
   it.each([0, 2])("downloads CSV with corrupt count %s and releases its URL and temporary anchor", async corrupt => {
