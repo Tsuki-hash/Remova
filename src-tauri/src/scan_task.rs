@@ -3,7 +3,8 @@ use serde::Serialize;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Serialize)]
 pub struct Progress {
@@ -38,6 +39,10 @@ struct Task {
     /// revoke a commit after its winner has been reserved.
     committing: AtomicBool,
     started: bool,
+    /// Set while the reservation waits for its worker. A caller that never
+    /// reaches `run` would hold one of the eight slots for good, so a waiting
+    /// reservation expires; a started task leaves through `run` or `cancel`.
+    reserved_at: Option<Instant>,
     progress: Mutex<Progress>,
     /// Last (stage pointer, stage length, found) published to `progress`.
     /// `checkpoint` is called per root and per item and almost always repeats
@@ -58,6 +63,64 @@ fn at_capacity(active: usize) -> bool {
     active >= MAX_SCAN_TASKS
 }
 
+/// How long an unclaimed scan reservation keeps its slot.
+const RESERVATION_TTL: Duration = Duration::from_secs(60);
+
+/// Drop the reservations whose caller never reached `run`. Only those: a task
+/// that entered `run` is released by its guard, however long the work takes.
+fn expire_unclaimed(tasks: &mut BTreeMap<u32, Arc<Task>>, now: Instant) {
+    tasks.retain(|_, task| {
+        task.reserved_at
+            .is_none_or(|reserved| now.duration_since(reserved) < RESERVATION_TTL)
+    });
+}
+
+/// The task table with its expired reservations dropped.
+fn locked_tasks() -> Result<MutexGuard<'static, BTreeMap<u32, Arc<Task>>>, String> {
+    let mut tasks = tasks().lock().map_err(|_| "scan:state")?;
+    expire_unclaimed(&mut tasks, Instant::now());
+    Ok(tasks)
+}
+
+fn new_task(id: u32, reserved_at: Instant) -> Arc<Task> {
+    Arc::new(Task {
+        id,
+        scope: None,
+        cancelled: Arc::new(AtomicBool::new(false)),
+        committed: AtomicBool::new(false),
+        committing: AtomicBool::new(false),
+        started: false,
+        reserved_at: Some(reserved_at),
+        progress: Mutex::new(Progress {
+            stage: "preparing".into(),
+            found: 0,
+            work: None,
+        }),
+        last_stage_ptr: AtomicUsize::new(0),
+        last_stage_len: AtomicUsize::new(0),
+        last_found: AtomicUsize::new(usize::MAX),
+        last_had_work: AtomicBool::new(false),
+    })
+}
+
+/// Move one waiting reservation's start into the past, as a caller that never
+/// reached `run` leaves it. Only the test's own reservation is aged, so the
+/// reservations of tests running at the same time keep their real deadline.
+#[cfg(test)]
+pub(crate) fn age_reservation_for_test(id: u32, reserved_at: Instant) -> bool {
+    let Ok(mut tasks) = tasks().lock() else {
+        return false;
+    };
+    let Some(task) = tasks.get_mut(&id) else {
+        return false;
+    };
+    let Some(task) = Arc::get_mut(task) else {
+        return false;
+    };
+    task.reserved_at = Some(reserved_at);
+    true
+}
+
 fn latest() -> &'static Mutex<BTreeMap<&'static str, u32>> {
     static LATEST: OnceLock<Mutex<BTreeMap<&'static str, u32>>> = OnceLock::new();
     LATEST.get_or_init(|| Mutex::new(BTreeMap::new()))
@@ -71,7 +134,7 @@ thread_local! {
 }
 
 pub fn begin() -> Result<u32, String> {
-    let mut tasks = tasks().lock().map_err(|_| "scan:state")?;
+    let mut tasks = locked_tasks()?;
     if at_capacity(tasks.len()) {
         return Err("scan:busy".into());
     }
@@ -93,31 +156,12 @@ pub fn begin() -> Result<u32, String> {
             None => return Err("scan:state".into()),
         }
     };
-    tasks.insert(
-        id,
-        Arc::new(Task {
-            id,
-            scope: None,
-            cancelled: Arc::new(AtomicBool::new(false)),
-            committed: AtomicBool::new(false),
-            committing: AtomicBool::new(false),
-            started: false,
-            progress: Mutex::new(Progress {
-                stage: "preparing".into(),
-                found: 0,
-                work: None,
-            }),
-            last_stage_ptr: AtomicUsize::new(0),
-            last_stage_len: AtomicUsize::new(0),
-            last_found: AtomicUsize::new(usize::MAX),
-            last_had_work: AtomicBool::new(false),
-        }),
-    );
+    tasks.insert(id, new_task(id, Instant::now()));
     Ok(id)
 }
 
 pub fn cancel(id: u32) -> Result<bool, String> {
-    let mut tasks = tasks().lock().map_err(|_| "scan:state")?;
+    let mut tasks = locked_tasks()?;
     if let Some(task) = tasks.get(&id) {
         if task.committed.load(Ordering::SeqCst) || task.committing.load(Ordering::SeqCst) {
             return Ok(false);
@@ -139,7 +183,7 @@ pub fn progress(id: u32) -> Option<Progress> {
 /// New scans supersede only their own source. IDs also reject out-of-order workers.
 pub fn run_scoped<T>(id: u32, scope: &'static str, work: impl FnOnce() -> T) -> Result<T, String> {
     {
-        let mut tasks = tasks().lock().map_err(|_| "scan:state")?;
+        let mut tasks = locked_tasks()?;
         let mut latest = latest().lock().map_err(|_| "scan:state")?;
         if latest.get(scope).is_some_and(|previous| *previous > id) {
             tasks.remove(&id);
@@ -208,7 +252,7 @@ pub fn commit<T>(work: impl FnOnce(&CommitPermit) -> Result<T, String>) -> Resul
         return work(&CommitPermit(()));
     };
     {
-        let _tasks = tasks().lock().map_err(|_| "scan:state")?;
+        let _tasks = locked_tasks()?;
         let _latest = latest().lock().map_err(|_| "scan:state")?;
         if task.committed.load(Ordering::SeqCst)
             || task.committing.load(Ordering::SeqCst)
@@ -237,13 +281,14 @@ pub fn commit<T>(work: impl FnOnce(&CommitPermit) -> Result<T, String>) -> Resul
 
 pub fn run<T>(id: u32, work: impl FnOnce() -> T) -> Result<T, String> {
     let task = {
-        let mut tasks = tasks().lock().map_err(|_| "scan:state")?;
+        let mut tasks = locked_tasks()?;
         let task = tasks.get_mut(&id).ok_or("scan:cancelled")?;
         let task_mut = Arc::get_mut(task).ok_or("scan:busy")?;
         if task_mut.started {
             return Err("scan:busy".into());
         }
         task_mut.started = true;
+        task_mut.reserved_at = None;
         task.clone()
     };
     CURRENT.with(|c| *c.borrow_mut() = Some(task.clone()));
@@ -309,6 +354,73 @@ pub fn cancel_watch() -> CancelWatch {
     })
 }
 
+/// Upper bound on the threads one batch of reads may use.
+const MAX_READ_WORKERS: usize = 8;
+
+/// How many threads read a list of `count` items: none worth spawning below
+/// `min_parallel`, otherwise one per processor up to [`MAX_READ_WORKERS`].
+pub(crate) fn read_workers(count: usize, min_parallel: usize) -> usize {
+    if count < min_parallel {
+        return 1;
+    }
+    std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .clamp(1, MAX_READ_WORKERS)
+        .min(count)
+}
+
+/// Maps `items` to `read(item)`, in input order, over at most `workers` threads.
+///
+/// For the independent, read-only calls a cold scan makes by the thousand —
+/// opening registry keys, reading shortcut headers — which were serial and
+/// dominated the first analysis of a process. Workers have no thread-local
+/// task context, so cancellation reaches them through the watch. After a
+/// cancellation the result ends where a serial loop would have stopped: the
+/// first slice that did not finish cuts the list, and nothing after it is kept.
+pub(crate) fn read_all<T, R>(
+    items: &[T],
+    workers: usize,
+    read: impl Fn(&T) -> R + Sync + Send,
+) -> Vec<R>
+where
+    T: Sync,
+    R: Send,
+{
+    if workers <= 1 || items.len() < 2 {
+        return items.iter().map(read).collect();
+    }
+    // Every worker shares the reader and the watch; only the references move.
+    let cancel = &cancel_watch();
+    let read = &read;
+    let chunk = items.len().div_ceil(workers);
+    let mut out = Vec::with_capacity(items.len());
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = items
+            .chunks(chunk)
+            .map(|slice| {
+                scope.spawn(move || {
+                    let mut done = Vec::with_capacity(slice.len());
+                    for item in slice {
+                        if cancel.cancelled() {
+                            break;
+                        }
+                        done.push(read(item));
+                    }
+                    done
+                })
+            })
+            .collect();
+        for (handle, slice) in handles.into_iter().zip(items.chunks(chunk)) {
+            let complete = out.len() + slice.len();
+            out.extend(handle.join().unwrap_or_default());
+            if out.len() < complete {
+                break;
+            }
+        }
+    });
+    out
+}
+
 /// A watch that is already cancelled. Lets tests prove that a worker which has
 /// no thread-local task context still observes cancellation (A3).
 #[cfg(test)]
@@ -340,6 +452,8 @@ pub fn checkpoint_work(stage: &'static str, found: usize, work: WorkProgress) {
 }
 
 fn publish_progress(stage: &'static str, found: usize, work: Option<WorkProgress>) -> bool {
+    #[cfg(test)]
+    checkpoint_log::record(stage, found);
     CURRENT.with(|c| {
         if let Some(task) = c.borrow().as_ref() {
             let ptr = stage.as_ptr() as usize;
@@ -365,6 +479,65 @@ fn publish_progress(stage: &'static str, found: usize, work: Option<WorkProgress
         }
     });
     !cancelled()
+}
+
+/// Test-only record of the checkpoints published on one thread, in call order.
+///
+/// A scan reports its phase through `checkpoint` anyway, so the performance
+/// baseline attributes one analysis to its phases from these marks instead of
+/// asking the scanners to time themselves. Nothing here exists outside a test
+/// build.
+#[cfg(test)]
+pub(crate) mod checkpoint_log {
+    use super::*;
+    use std::time::Instant;
+
+    /// One published checkpoint and the caller's clocks when it arrived.
+    pub(crate) struct Mark {
+        pub stage: &'static str,
+        pub found: usize,
+        pub at: Instant,
+        pub cpu: crate::perf_baseline::CpuTimes,
+    }
+
+    thread_local! {
+        static LOG: RefCell<Option<Vec<Mark>>> = const { RefCell::new(None) };
+    }
+
+    /// Upper bound on recorded marks, so a scan that reports per item cannot
+    /// grow the baseline's output without limit.
+    const MAX_MARKS: usize = 512;
+
+    pub(super) fn record(stage: &'static str, found: usize) {
+        LOG.with(|log| {
+            if let Some(log) = log.borrow_mut().as_mut() {
+                if log.len() < MAX_MARKS {
+                    log.push(Mark {
+                        stage,
+                        found,
+                        at: Instant::now(),
+                        cpu: crate::perf_baseline::CpuTimes::sample(),
+                    });
+                }
+            }
+        });
+    }
+
+    /// Runs `work` with every checkpoint it publishes recorded in call order.
+    /// The record is cleared afterwards, including after a panic.
+    pub(crate) fn capture<T>(work: impl FnOnce() -> T) -> (T, Vec<Mark>) {
+        LOG.with(|log| *log.borrow_mut() = Some(Vec::new()));
+        struct Clear;
+        impl Drop for Clear {
+            fn drop(&mut self) {
+                LOG.with(|log| *log.borrow_mut() = None);
+            }
+        }
+        let _clear = Clear;
+        let value = work();
+        let log = LOG.with(|log| log.borrow_mut().take()).unwrap_or_default();
+        (value, log)
+    }
 }
 
 #[cfg(test)]
@@ -558,6 +731,68 @@ mod tests {
         assert_eq!(MAX_SCAN_TASKS, 8);
     }
 
+    /// A caller that reserved a scan and never reached `run` must not hold a
+    /// slot for good: the reservation expires, a late claim is refused without
+    /// running the work, and nothing is left to cancel.
+    #[test]
+    fn an_unclaimed_reservation_expires_and_a_late_claim_is_refused() {
+        let stale = begin().unwrap();
+        assert!(age_reservation_for_test(
+            stale,
+            Instant::now() - RESERVATION_TTL
+        ));
+        assert!(progress(stale).is_some());
+        // The next table access is what drops it.
+        let fresh = begin().unwrap();
+        assert!(progress(stale).is_none());
+        assert_eq!(cancel(stale), Ok(false));
+        assert_eq!(
+            run(stale, || panic!("an expired reservation ran its work")),
+            Err::<(), _>("scan:cancelled".into())
+        );
+        assert!(progress(fresh).is_some(), "a reservation made now is kept");
+        run(fresh, || ()).unwrap();
+    }
+
+    #[test]
+    fn only_waiting_reservations_expire() {
+        let now = Instant::now();
+        let mut running = new_task(4, now - Duration::from_secs(3600));
+        {
+            let task = Arc::get_mut(&mut running).unwrap();
+            task.started = true;
+            task.reserved_at = None;
+        }
+        let mut table = BTreeMap::from([
+            (1, new_task(1, now)),
+            (
+                2,
+                new_task(2, now - RESERVATION_TTL + Duration::from_millis(1)),
+            ),
+            (3, new_task(3, now - RESERVATION_TTL)),
+            (4, running),
+        ]);
+        expire_unclaimed(&mut table, now);
+        assert_eq!(table.keys().copied().collect::<Vec<_>>(), [1, 2, 4]);
+        // An hour past its reservation the started task still holds its slot.
+        expire_unclaimed(&mut table, now + Duration::from_secs(3600));
+        assert_eq!(table.keys().copied().collect::<Vec<_>>(), [4]);
+    }
+
+    #[test]
+    fn expired_reservations_free_a_full_table_after_one_minute() {
+        assert_eq!(RESERVATION_TTL, Duration::from_secs(60));
+        let now = Instant::now();
+        let mut table: BTreeMap<u32, Arc<Task>> =
+            (0..8).map(|id| (id, new_task(id, now))).collect();
+        assert!(at_capacity(table.len()));
+        expire_unclaimed(&mut table, now + RESERVATION_TTL - Duration::from_millis(1));
+        assert!(at_capacity(table.len()), "still inside the deadline");
+        expire_unclaimed(&mut table, now + RESERVATION_TTL);
+        assert!(!at_capacity(table.len()));
+        assert!(table.is_empty());
+    }
+
     #[test]
     fn panic_releases_task_and_thread_context() {
         let id = begin().unwrap();
@@ -616,5 +851,44 @@ mod tests {
             assert!(worker.join().unwrap(), "worker must see the cancellation");
         });
         assert_eq!(result, Err("scan:cancelled".into()));
+    }
+
+    /// The batch read answers in input order whether it ran on one thread or
+    /// several, so a scan cannot tell the difference.
+    #[test]
+    fn read_all_keeps_the_input_order_on_every_thread_count() {
+        let items: Vec<String> = (0..1_000).map(|n| format!("item-{n}")).collect();
+        let expected: Vec<usize> = (0..1_000).collect();
+        for workers in [0, 1, 3, 8, 64] {
+            let got = read_all(&items, workers, |item| item[5..].parse::<usize>().unwrap());
+            assert_eq!(got, expected, "workers = {workers}");
+        }
+    }
+
+    /// A cancelled batch ends where a serial loop would have stopped: the
+    /// first slice that did not finish cuts the list, whatever the others read.
+    #[test]
+    fn read_all_stops_at_the_first_slice_cancelled() {
+        let items: Vec<usize> = (0..400).collect();
+        let id = begin().unwrap();
+        run(id, || {
+            let got = read_all(&items, 4, |item| {
+                if *item == 60 {
+                    cancel(id).unwrap();
+                }
+                *item
+            });
+            assert_eq!(got, (0..=60).collect::<Vec<_>>());
+        })
+        .unwrap_err();
+    }
+
+    #[test]
+    fn read_workers_stay_between_one_and_the_cap() {
+        assert_eq!(read_workers(0, 256), 1);
+        assert_eq!(read_workers(255, 256), 1);
+        let many = read_workers(20_000, 256);
+        assert!((1..=MAX_READ_WORKERS).contains(&many), "{many}");
+        assert_eq!(read_workers(3, 1), 3.min(many));
     }
 }

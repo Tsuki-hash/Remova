@@ -1084,6 +1084,13 @@ fn named_root_children() -> std::sync::Arc<Vec<PathBuf>> {
     out
 }
 
+/// Test-only: how many Known Folder children the batch cache holds, so the
+/// performance baseline can report the inventory an analysis ran against.
+#[cfg(test)]
+pub(crate) fn named_root_child_count() -> usize {
+    named_root_children().len()
+}
+
 pub(crate) mod fs_scans;
 pub(crate) mod reg_scans;
 

@@ -182,12 +182,19 @@ pub(super) fn scan_shell_extensions(
             if crate::scan_task::cancelled() {
                 break;
             }
-            for leaf in crate::regscan::list_subkeys(&root) {
+            let leaves = crate::regscan::list_subkeys(&root);
+            let keys: Vec<String> = leaves
+                .iter()
+                .map(|leaf| format!(r"{root}\{leaf}"))
+                .collect();
+            for (leaf, default) in leaves
+                .iter()
+                .zip(crate::regscan::read_string_defaults_cached(&keys))
+            {
                 if crate::scan_task::cancelled() {
                     break;
                 }
-                let def = crate::regscan::read_string_default_cached(&format!(r"{root}\{leaf}"))
-                    .unwrap_or_default();
+                let def = default.unwrap_or_default();
                 let name_hit = name_slugs
                     .iter()
                     .any(|s| s.len() >= 5 && super::name_boundary_hit(&format!("{leaf} {def}"), s));

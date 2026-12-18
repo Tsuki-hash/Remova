@@ -509,19 +509,25 @@ fn shortcut_roots() -> Vec<PathBuf> {
 }
 
 fn collect_shortcut_entries() -> Vec<ShortcutEntry> {
-    let mut out = Vec::new();
+    let mut candidates: Vec<(PathBuf, String)> = Vec::new();
     for root in shortcut_roots() {
         if crate::scan_task::cancelled() {
             break;
         }
         if root.exists() {
-            collect_shortcut_dir(&root, 0, &mut out);
+            collect_shortcut_candidates(&root, 0, &mut candidates);
         }
     }
-    out
+    // Each header is one small cold open, and a few hundred of them in a row
+    // were the other slow part of a first analysis. They are read in walk
+    // order, a few at a time.
+    let workers = crate::scan_task::read_workers(candidates.len(), 64);
+    crate::scan_task::read_all(&candidates, workers, |(path, stem)| {
+        read_shortcut_head(path, stem)
+    })
 }
 
-fn collect_shortcut_dir(dir: &Path, depth: u32, out: &mut Vec<ShortcutEntry>) {
+fn collect_shortcut_candidates(dir: &Path, depth: u32, out: &mut Vec<(PathBuf, String)>) {
     if depth > 3 || crate::scan_task::cancelled() {
         return;
     }
@@ -543,7 +549,7 @@ fn collect_shortcut_dir(dir: &Path, depth: u32, out: &mut Vec<ShortcutEntry>) {
         let is_dir = meta.is_dir();
         let p = e.path();
         if is_dir {
-            collect_shortcut_dir(&p, depth + 1, out);
+            collect_shortcut_candidates(&p, depth + 1, out);
             continue;
         }
         let Some(ext) = p.extension().and_then(|s| s.to_str()) else {
@@ -555,21 +561,26 @@ fn collect_shortcut_dir(dir: &Path, depth: u32, out: &mut Vec<ShortcutEntry>) {
         let Some(stem) = p.file_stem().and_then(|s| s.to_str()).map(str::to_string) else {
             continue;
         };
-        let mut peek_buf = [0u8; SHORTCUT_PEEK_BYTES];
-        let peek = std::fs::File::open(&p)
-            .and_then(|mut f| {
-                use std::io::Read;
-                f.read(&mut peek_buf)
-            })
-            .map(|n| peek_buf[..n].to_vec())
-            .unwrap_or_default();
-        let text_lc = peek_text_lc(&peek);
-        out.push(ShortcutEntry {
-            path: p,
-            stem,
-            peek_lc: peek.to_ascii_lowercase(),
-            text_lc,
-        });
+        out.push((p, stem));
+    }
+}
+
+/// The first bytes of one shortcut, empty when it cannot be read.
+fn read_shortcut_head(path: &Path, stem: &str) -> ShortcutEntry {
+    let mut peek_buf = [0u8; SHORTCUT_PEEK_BYTES];
+    let peek = std::fs::File::open(path)
+        .and_then(|mut f| {
+            use std::io::Read;
+            f.read(&mut peek_buf)
+        })
+        .map(|n| peek_buf[..n].to_vec())
+        .unwrap_or_default();
+    let text_lc = peek_text_lc(&peek);
+    ShortcutEntry {
+        path: path.to_path_buf(),
+        stem: stem.to_string(),
+        peek_lc: peek.to_ascii_lowercase(),
+        text_lc,
     }
 }
 

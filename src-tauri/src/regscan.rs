@@ -843,7 +843,45 @@ pub fn read_binary(key: &str, value_name: &str) -> Option<Vec<u8>> {
 /// Cached variant of [`read_string_default`] for scan tasks. Outside a scan, or
 /// after cancellation, the registry is read live (deletion gates rely on it).
 pub fn read_string_default_cached(key: &str) -> Option<String> {
-    if !crate::scan_task::has_task() || crate::scan_task::cancelled() {
+    read_string_default_scoped(key, scan_may_cache())
+}
+
+/// The default values of `keys`, in the order given.
+///
+/// A cold scan opens every CLSID key once — about twenty thousand on a
+/// heavily equipped machine — and those opens were most of the first analysis
+/// of a process. They are independent reads, so a long list is split over a
+/// few threads. A list the cache already answers stays on the calling thread.
+pub fn read_string_defaults_cached(keys: &[String]) -> Vec<Option<String>> {
+    let cached = scan_may_cache();
+    // A cache that answers the first keys answers the whole list: it fills in
+    // enumeration order. Threads would only add their own start-up then.
+    let warm = cached
+        && keys
+            .iter()
+            .take(WARM_DEFAULT_SAMPLE)
+            .all(|key| default_cache::get(key).is_some());
+    let workers = if warm {
+        1
+    } else {
+        crate::scan_task::read_workers(keys.len(), MIN_PARALLEL_DEFAULT_READS)
+    };
+    crate::scan_task::read_all(keys, workers, |key| read_string_default_scoped(key, cached))
+}
+
+/// Lists shorter than this are read on the calling thread.
+const MIN_PARALLEL_DEFAULT_READS: usize = 256;
+
+/// Leading keys checked before deciding that a list is already cached.
+const WARM_DEFAULT_SAMPLE: usize = 32;
+
+/// Only a scan may serve registry data from memory.
+fn scan_may_cache() -> bool {
+    crate::scan_task::has_task() && !crate::scan_task::cancelled()
+}
+
+fn read_string_default_scoped(key: &str, cached: bool) -> Option<String> {
+    if !cached {
         return read_string_default(key);
     }
     if let Some(value) = default_cache::get(key) {
@@ -1094,6 +1132,41 @@ mod completeness_tests {
         );
         assert_eq!(seen.take(), None);
         super::default_cache::clear();
+    }
+
+    /// The batch read fills the cache from every worker and answers the whole
+    /// list, so the next analysis of a batch reads it from memory.
+    #[test]
+    fn batch_default_reads_fill_the_cache_and_repeat_from_it() {
+        let _cache = crate::test_support::cache_test_lock();
+        super::default_cache::clear();
+        let keys: Vec<String> = (0..300)
+            .map(|n| format!(r"HKCU\Software\RemovaBatchDefault\Key{n}"))
+            .collect();
+        let id = crate::scan_task::begin().unwrap();
+        crate::scan_task::run(id, || {
+            assert_eq!(super::read_string_defaults_cached(&keys), vec![None; 300]);
+            for key in &keys {
+                assert_eq!(super::default_cache::get(key), Some(None), "{key}");
+            }
+            assert_eq!(super::read_string_defaults_cached(&keys), vec![None; 300]);
+        })
+        .unwrap();
+        super::default_cache::clear();
+    }
+
+    /// Outside a scan nothing is cached: the deletion gates read the registry.
+    #[test]
+    fn batch_default_reads_stay_live_outside_a_scan() {
+        let _cache = crate::test_support::cache_test_lock();
+        super::default_cache::clear();
+        let keys: Vec<String> = (0..300)
+            .map(|n| format!(r"HKCU\Software\RemovaBatchLive\Key{n}"))
+            .collect();
+        assert_eq!(super::read_string_defaults_cached(&keys), vec![None; 300]);
+        assert!(keys
+            .iter()
+            .all(|key| super::default_cache::get(key).is_none()));
     }
 
     #[test]
