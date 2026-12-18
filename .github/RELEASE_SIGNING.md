@@ -8,7 +8,7 @@ The repository configures application updates and Windows Authenticode independe
 | Manual download, Authenticode-signed Windows installers | `ALLOW_UNSIGNED_RELEASE=true`, `UPDATER_ENABLED=false`, and SignPath enabled and configured. |
 | Signed application updates | `UPDATER_ENABLED=true` and all three updater signing settings. SignPath is optional. |
 
-For manual downloads the tag workflow withholds the updater public key, signing key and password from both signing steps. The repository can retain those settings for a future signed release. Local manual builds must also leave those environment variables unset.
+For manual downloads the tag workflow withholds the updater public key, signing key and password from both signing steps. The repository can retain those settings for a future signed release. A local manual build must not pass those environment variables: they would embed an updater public key in an unsigned package and ship updater assets that the release does not provide. Keeping the repository variables or a `.release-signing` patch file for a later signed release does not change a manual build as long as no updater environment variable is set for that build.
 
 The legacy `v1.4.0` tag supplies its own manual-download allowance. Later tags use the repository policy above. Authenticode identifies the Windows publisher. An updater signature authenticates an update downloaded by Remova. With no Authenticode signature, Windows can show publisher or SmartScreen warnings.
 
@@ -101,15 +101,18 @@ The workflow stops if this variable is missing or the signature cannot be verifi
 
 ## Release order
 
-For a manual download release, set `ALLOW_UNSIGNED_RELEASE=true` and leave the
-updater settings unset. Leave SignPath disabled for unsigned Windows packages.
+For a manual download release, set `ALLOW_UNSIGNED_RELEASE=true` and `UPDATER_ENABLED=false`.
+The repository may keep the three updater settings configured, but the manual build
+itself must not pass any updater environment variable, and no `.release-signing` patch
+may be used for it. Leave SignPath disabled for unsigned Windows packages.
 The draft contains NSIS, MSI and portable packages, `SHA256SUMS.txt` and
-`SBOM.cdx.json`.
+`SBOM.cdx.json` — five attachments and no updater assets.
 
 1. Verify the tagged commit is reachable from `main` and that the latest `main`
    push CI run for that exact commit passed both `test` and `package`. Validate
    the signing configuration and version.
-2. Build the application. Embed the updater public key when the updater is enabled.
+2. Build the application. A manual build embeds no updater public key; only an
+   updater-enabled build does.
 3. If enabled, prepare the portable, NSIS and MSI application executables with
    their respective Tauri bundle markers, then sign and verify all three through
    SignPath using the current `application.xml` configuration.
@@ -157,7 +160,7 @@ The draft contains NSIS, MSI and portable packages, `SHA256SUMS.txt` and
        @($records | Where-Object { $_.candidate_commit -cne $commit -or "v$($_.candidate_version)" -cne $tag }).Count) {
        throw 'Both launch records must match the candidate commit and release version.'
    }
-   $updaterKey = gh variable get TAURI_UPDATER_PUBLIC_KEY --repo Tsuki-hash/Remova
+   `$updaterKey = gh variable get TAURI_UPDATER_PUBLIC_KEY --repo Tsuki-hash/Remova`
    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($updaterKey)) {
        throw 'Could not read the repository updater public key.'
    }
@@ -170,8 +173,9 @@ The draft contains NSIS, MSI and portable packages, `SHA256SUMS.txt` and
    gh workflow run publish-release.yml --ref main -f "tag=$tag" -f "approval=$approval"
    ```
 
-   For a manual-download-only candidate with five attachments, omit the public
-   key lookup and the `-UpdaterPublicKey` argument.
+   The block above is the updater-enabled (eight-attachment) case. For a manual
+   download candidate with five attachments, omit the whole public key lookup
+   (`$updaterKey`) and the `-UpdaterPublicKey` argument; nothing else changes.
 
    A repository maintainer or administrator dispatches **Publish release draft** from `main`.
    The job applies the same CI gate as the tag workflow and checks the approval,
