@@ -4,8 +4,8 @@
 // (per `cargo tree`, excluding lockfile-only packages), and
 // the npm side covers production dependencies only — dev tooling never
 // reaches the bundle. Deterministic: components are sorted and the serial
-// number is a stable SHA-256 over the component list, so the same tree
-// always produces the same SBOM bytes.
+// number is a UUIDv5 over the product identity and component list, so the same
+// release graph always produces the same SBOM bytes.
 // Usage: node scripts/make-sbom.mjs [--out <path>] [--notices <path> | --check-notices]
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -16,6 +16,17 @@ import { collectNoticeInputs, renderNotices } from "./third-party-notices.mjs";
 const RELEASE_TARGET = "x86_64-pc-windows-msvc";
 
 const RELEASE_FEATURES = "tauri/custom-protocol";
+
+// RFC 4122 URL namespace. The name is an unambiguous, versioned SBOM identity.
+const SERIAL_NAMESPACE = Buffer.from("6ba7b8119dad11d180b400c04fd430c8", "hex");
+function sbomSerialNumber(productName, productVersion, components) {
+  const name = JSON.stringify(["cyclonedx:1.5", productName, productVersion, components.map(c => c["bom-ref"])]);
+  const bytes = createHash("sha1").update(SERIAL_NAMESPACE).update(name).digest().subarray(0, 16);
+  bytes[6] = (bytes[6] & 0x0f) | 0x50;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = bytes.toString("hex");
+  return `urn:uuid:${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
 
 /** The normal edges for the same target and feature set used by Tauri. */
 function windowsReleaseCargoPackages(cwd) {
@@ -80,8 +91,7 @@ export function buildSbom({ productName, productVersion, cargo, npm }) {
         purl,
       };
     });
-  const serialInput = components.map((c) => c["bom-ref"]).join("\n");
-  const serialNumber = `urn:uuid:${createHash("sha256").update(serialInput).digest("hex").replace(/(.{8})(.{4})(.{4})(.{4})(.{12}).*/, "$1-$2-$3-$4-$5")}`;
+  const serialNumber = sbomSerialNumber(productName, productVersion, components);
   return {
     bomFormat: "CycloneDX",
     specVersion: "1.5",

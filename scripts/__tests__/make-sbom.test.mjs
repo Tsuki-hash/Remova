@@ -44,6 +44,13 @@ test("sbom is deterministic and drops the application crate", () => {
     ["react", "zip"],
   );
   assert.match(a.serialNumber, /^urn:uuid:[0-9a-f-]{36}$/);
+  const serialBytes = Buffer.from(a.serialNumber.slice("urn:uuid:".length).replaceAll("-", ""), "hex");
+  assert.equal(serialBytes[6] >> 4, 5);
+  assert.equal(serialBytes[8] >> 6, 2);
+  assert.notEqual(
+    a.serialNumber,
+    buildSbom({ ...input, productVersion: "1.4.1" }).serialNumber,
+  );
 });
 
 test("generates an sbom from the repository lockfiles", () => {
