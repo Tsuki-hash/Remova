@@ -20,44 +20,101 @@ Get-FileHash -LiteralPath '.\Remova_1.6.0_x64-setup.exe' -Algorithm SHA256
 
 将输出的 Hash 与 `SHA256SUMS.txt` 中同名文件的摘要比对。一致后再运行安装程序或解压便携版。
 
-请从官方发布页手动下载并校验同渠道的包。当前用户安装选 NSIS（EXE），全机安装选 MSI，便携用户选 ZIP，解压到新目录。附件还包括校验清单和软件物料清单 SBOM.cdx.json。
+[中文](#中文) · [English](#english)
 
-升级前请等待卸载器完成，保存报告并处理待重启提醒。返回 1.5.3 时保留备份及迁移收据，旧版不会读取软件变化清单。详见[升级与恢复指南](https://github.com/Tsuki-hash/Remova/blob/v1.6.0/RECOVERY.md)。
+### 中文
 
-### Added
+请从官方发布页手动下载与当前安装方式相同的包。仅为当前用户安装请选择 NSIS（EXE），为所有用户安装请选择 MSI。便携版请将 ZIP 解压到新目录。附件还包括校验清单 `SHA256SUMS.txt` 和软件物料清单 `SBOM.cdx.json`。
 
-- Review direct sign-in entries for an identified program. Each change checks the complete Run command and verifies the new setting.
-- Identify a visible window with the keyboard or a drag crosshair, check its executable against local installations and inspect references without acting on a shared host.
-- Compare versions, account scope and installation directories in app details, including conflicting and incomplete registrations.
-- Review only confirmed deletions, with separate results for user and system PATH entries, registry sources and subsequent scans. Audit exports use a single confirmed snapshot.
-- Reopen batch summaries in this session and continue only unstarted items after a fresh identity check. Failed items and uncertain outcomes are tracked separately.
-- Check for personal data before opening the vendor uninstaller. Review other installations, inspect verified locations and keep protected or unverified folders. Batch tasks pause for individual review, even if no cleanup items were selected.
-- Compare desktop registrations with one list you explicitly save on this PC. Review version changes and filter a fresh orphan scan by a missing registration’s previous folder. A match cannot authorize cleanup.
+升级前请等待卸载器退出，保存报告，并按提示完成重启。回退到 1.5.3 时请保留备份和迁移收据。旧版不会读取「软件变化」保存的清单。详见[升级与恢复指南](https://github.com/Tsuki-hash/Remova/blob/v1.6.0/RECOVERY.md)。
 
-### Changed
+#### 新增
 
-- Open the window list immediately while the installed apps are still loading.
-- Distinguish a read-only file from permission failures and verified file locks. A failed operation alone does not offer to stop another process.
-- Preview the verification summary before copying. Detailed audit exports use reason categories and withhold protected locations even when full paths are enabled.
-- Review the selected version, retained data, uncertain locations and backup scope in a single confirmation before vendor uninstall.
-- Wait for slow uninstallers without terminating them. A verified MSI restart requirement postpones that item, while an initiated restart stops the queue.
-- Recheck directory membership, object identity and other owners before backing up and deleting. A vendor exit cannot expand the confirmed selection or authorize removal of unselected parents.
-- Scan explanations, risk briefs and report summaries run only when requested. Changing language or model clears stale text without sending a request.
-- Smart filters no longer send matches to batch uninstall or forced cleanup. Review selected apps in the batch bar. The default scope excludes hidden selections.
-- Recent installs use the same 30 local calendar days in the list, overview, badges and offline filter. All matches are shown.
+- 在「软件变化」中预览并手动保存一份本机桌面软件清单。下次比较时可查看新增、未再发现、版本或位置有变化的软件。软件在外部卸载后，可用旧位置筛选一次新的只读扫描。清理前仍需在「孤儿残留」中核对。
+- 在本次会话中重新打开批量任务汇总，核对软件身份后只继续未执行项。失败和结果未知的项目分开显示。
+- 拖动准星或用键盘选择可见窗口，核对它的可执行文件和本机安装记录。遇到共享宿主，可查看引用关系。
+- 在软件详情中对照同名安装的版本、账户范围和目录，查看登记冲突或信息缺失的情况。
+- 定位程序后，可查看当前账户登录时直接启动该程序的条目。停用或恢复前会核对完整的 `Run` 命令，操作后再次检查结果。
+- 启动厂商卸载器前检查个人资料，列出其他安装和可核实的位置。Remova 保留受保护或未核实的目录。即使没有勾选残留，遇到需要单独核对的软件时，批量任务也会暂停。
+- 在清理报告中复核已执行的删除，分别查看用户和系统 `PATH`、各注册表来源及后续扫描的结果。审计导出使用同一次确认的结果快照。
 
-### Fixed
+#### 改进
 
-- Protect ignored subfolders and sync conflicts throughout a cleanup. Stop if the installed product changes after the scan.
-- Keep distinct registrations visible even when two products share a command or folder. Editing a batch preserves the selected backup option.
-- Check late uninstall results against the current request. Stopping a batch preserves known failures and restart requirements.
-- Exclude hidden installations from smart filters. Withhold unverified paths and raw diagnostics from shared reports.
-- Count storage only for files and folders. Checking or removing a PATH entry does not release the directory’s space.
+- 软件清单加载期间即可打开窗口列表。用方向键浏览时会跳过已关闭的窗口，取消卸载核对后会保留原来的选择。
+- 卸载前集中显示目标版本、保留的数据、无法核实的位置和备份范围。联合卸载与清理时，如已勾选备份，会先备份符合条件的残留，再启动厂商卸载器。卸载核实成功后会自动清理仍符合条件的已选项。
+- 卸载器响应较慢时继续等待，不强行结束进程。MSI 要求重启时延后处理当前项，已经发起重启时停止队列。
+- 备份和删除前重新核对目录内容、对象身份及其他软件的归属。厂商卸载器退出后，清理范围仍限于已确认的项目，未选择的父目录会保留。
+- 报告区分只读属性、权限不足和已核实的文件占用。只有确认进程占用文件后才会提示处理该进程。
+- 复制前可预览复核摘要。详细审计报告按类别显示原因，即使启用完整路径也会隐藏受保护的位置。
+- 只在你主动请求时生成扫描解读、风险简报或报告摘要。切换语言或模型会清除旧文本，不会自动发送请求。
+- 智能筛选只用于筛选和分析。批量操作前可在批量操作栏核对勾选项，默认只处理当前筛选结果中的选择。
+- 软件列表、概览、角标和离线筛选都按本地最近 30 个自然日判断近期安装，显示全部匹配项。
 
-### Removed
+#### 修复
 
-- Removed cleanup recommendations based on app size and age, the corresponding sort orders and the idle-app radar. Use the large-app filter to check space. File dates cannot establish when an app was last used.
-- Removed scanning for privacy permissions pointing at missing files. Use Windows privacy settings to manage permissions. Remova still checks broken file associations and retains the portable catalog.
+- 选中父目录时也会保护已忽略的子目录和同步冲突文件。扫描后若安装登记被替换，原清理请求会停止。
+- 不同产品即使共用卸载命令或目录也能分别显示。编辑批量任务时保留已选的备份设置。
+- 迟到的卸载结果只更新对应请求。停止批量任务时，已知的失败或重启要求仍会保留。
+- 智能筛选排除已忽略的软件。导出报告会隐藏未核实的路径和原始诊断信息。
+- 释放空间只统计实际删除的文件和目录。检查或移除 `PATH` 条目不会把对应目录的体积计入已释放空间。
+
+#### 移除
+
+- 移除基于软件大小和安装时间的清理建议、相关排序和闲置软件雷达。可用大体积筛选查看空间占用。文件日期无法确定软件的上次使用时间。
+- 移除对指向缺失文件的隐私权限记录的扫描。请在 Windows 隐私设置中管理权限。失效文件关联检查和便携应用清单仍可使用。
+
+### English
+
+#### Download and verify
+
+The Windows installers are unsigned. Windows may show an unknown publisher or SmartScreen warning.
+
+Download the package that matches your current installation and `SHA256SUMS.txt` from the official release page. Choose NSIS (EXE) for the current user, MSI for all users, or ZIP for the portable edition. The release also includes the software bill of materials, `SBOM.cdx.json`.
+
+Open PowerShell in the download folder. Replace the example filename with the name of the EXE, MSI, or ZIP you downloaded.
+
+```powershell
+Get-FileHash -LiteralPath '.\Remova_1.6.0_x64-setup.exe' -Algorithm SHA256
+```
+
+Compare the hash with the entry for that filename in `SHA256SUMS.txt`. Run the installer or extract the portable ZIP to a new folder only if the hashes match.
+
+Updates require a manual download. Before upgrading, let any uninstaller finish, save your report, and restart Windows if prompted. If you return to 1.5.3, keep your backups and migration receipts. That version leaves the saved software inventory untouched. See the [upgrade and recovery guide](https://github.com/Tsuki-hash/Remova/blob/v1.6.0/RECOVERY.md).
+
+#### Added
+
+- Use **Software changes** to preview and save a local desktop software inventory. Compare it later to see new or missing registrations and changes to versions or locations. After an external uninstall, filter a new read-only scan by the old location. Review the results in **Orphans** before cleaning up.
+- Reopen a batch summary in the same session and resume only unstarted items after checking their identities again. Failures and unknown outcomes appear separately.
+- Identify a visible window with the keyboard or a drag crosshair. Match its executable to local installations and inspect references to shared hosts.
+- Compare versions, account scope, and directories for installations with the same name. App details flag conflicting or incomplete registrations.
+- Inspect direct sign-in entries for the identified program in the current account. Remova checks the full `Run` command before disabling or restoring an entry and verifies the result afterward.
+- Check for personal data before starting a vendor uninstaller. Review other installations and verified locations. Remova keeps protected or unverified folders. Batches pause for individual review when needed, even if no leftovers were selected.
+- Recheck completed deletions in the cleanup report. See separate results for user and system `PATH` entries, registry sources, and follow-up scans. Audit exports use one confirmed snapshot.
+
+#### Changed
+
+- Open the window list while the software inventory is loading. Arrow keys skip closed windows, and cancelling the uninstall review preserves the previous selection.
+- Review the target version, retained data, uncertain locations, and backup scope together. For combined uninstall and cleanup, optional backups run before the vendor uninstaller. After verified removal, Remova automatically cleans the selected items that still qualify.
+- Wait for slow uninstallers without terminating them. An MSI restart request defers the current item. An initiated restart stops the queue.
+- Recheck directory contents, object identity, and ownership by other apps before backup and deletion. After the vendor uninstaller exits, cleanup stays within the confirmed selection and leaves unselected parent folders intact.
+- Distinguish read-only files, permission failures, and verified file locks. Remova offers to stop a process only after confirming that it holds the file.
+- Preview the verification summary before copying. Detailed audit reports use reason categories and hide protected locations even with full paths enabled.
+- Generate scan explanations, risk briefs, and report summaries only on request. Changing the language or model clears old text without sending a request.
+- Use smart filters for filtering and analysis. Review selections in the batch bar before taking action. By default, only selected apps in the current results are included.
+- The list, overview, badges, and offline filter all use the last 30 local calendar days for recent installs and show every match.
+
+#### Fixed
+
+- Protect ignored subfolders and sync conflicts when a parent folder is selected. Stop the cleanup request if the installation is replaced after scanning.
+- Keep distinct products visible even when they share an uninstall command or folder. Editing a batch preserves the backup setting.
+- Apply late uninstall results only to the matching request. Stopping a batch preserves known failures and restart requirements.
+- Exclude ignored installations from smart filters. Hide unverified paths and raw diagnostics in exported reports.
+- Count freed space only for deleted files and folders. Checking or removing a `PATH` entry leaves the directory size out of the total.
+
+#### Removed
+
+- Removed cleanup recommendations based on app size and age, the corresponding sort orders, and the idle-app radar. Use the large-app filter to check space. File dates cannot establish when an app was last used.
+- Removed scanning for privacy permissions pointing at missing files. Manage permissions in Windows privacy settings. Remova still checks broken file associations and keeps the portable app catalog.
 
 ## [1.5.3]
 
