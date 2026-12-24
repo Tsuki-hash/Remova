@@ -23,7 +23,7 @@ describe("FE-P0a functional setters", () => {
     expect(result.current.multi.has("c")).toBe(true);
   });
 
-  it("setMulti consecutive functional updates do not drop (FE-N1)", () => {
+  it("setMulti retains consecutive functional updates", () => {
     const { result } = renderHook(() => useAppCoreState());
     act(() => result.current.setMulti(new Set(["a", "b"])));
     act(() =>
