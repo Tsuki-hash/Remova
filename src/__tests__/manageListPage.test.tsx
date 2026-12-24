@@ -299,3 +299,22 @@ it("selects the exact task with the keyboard and clears hidden task actions when
   fireEvent.click(within(list).getByRole("option"));
   expect(detail.getByText("\\One\\Sync")).toBeTruthy();
 });
+
+for (const lang of ["en", "zh"] as const) {
+  it.each(["startup_conflict", "startup_changed", "write_failed"])("reports legacy folder %s without losing the source identity (" + lang + ")", async (reason) => {
+    setLang(lang);
+    native.isElevated.mockResolvedValue(true);
+    const location = "FOLDER::Startup::Tool.lnk.remova-disabled";
+    native.listStartupItems.mockResolvedValue([{name: "Tool", detail:"Tool", location, enabled:false, source_id:"listed"}]);
+    native.setStartupEnabled.mockRejectedValueOnce("manage:"+reason+"::Tool");
+    const onError = vi.fn();
+    render(<ManageListPage tab="startup" onError={onError} />);
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(await screen.findByRole("button", {name: t().manageEnable + ": Tool"}));
+    const message = reason === "startup_conflict" ? t().startupFileConflict :
+      reason === "startup_changed" ? t().wsChanged : t().wsUnconfirmed;
+    await waitFor(() => expect(onError).toHaveBeenCalledWith(message));
+    expect(native.setStartupEnabled).toHaveBeenCalledWith(location,true,"listed");
+    expect(toast.error).toHaveBeenCalledWith(message);
+  });
+}

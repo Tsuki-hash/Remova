@@ -540,6 +540,7 @@ export type ManageStartType = "auto" | "manual" | "disabled" | "other";
 export type ManageKind = "startup" | "service" | "task";
 
 export type ManageItem = {
+  source_id?: string;
   name: string;
   detail: string;
   location: string;

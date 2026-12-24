@@ -358,8 +358,8 @@ export const api = {
   installTrialRecords: () => invoke<InstallTrialRecord[]>("list_install_trial_records"),
   installMonitorStatus: () => invoke<InstallMonitorStatus>("install_monitor_status"),
   discardInstallMonitorRecovery: () => invoke<void>("discard_install_monitor_recovery"),
-  setStartupEnabled: (location: string, enabled: boolean) =>
-    invoke("set_startup_enabled", { location, enabled }),
+  setStartupEnabled: (location: string, enabled: boolean, sourceId?: string) =>
+    invoke("set_startup_enabled", { location, enabled, sourceId }),
   setServiceStartDisabled: (name: string, disable: boolean) =>
     invoke("set_service_start_disabled", { name, disable }),
   /** Stop/start a Windows service (not the same as disable start type). */

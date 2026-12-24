@@ -153,13 +153,16 @@ export function ManageListPage({
         if (startupPending.current) return;
         startupPending.current = true;
         try {
-          await api.setStartupEnabled(item.location, nextEnabled);
+          if (item.source_id) await api.setStartupEnabled(item.location, nextEnabled, item.source_id);
+          else await api.setStartupEnabled(item.location, nextEnabled);
         } catch (error) {
           // Restoring a legacy name and updating StartupApproved are separate writes.
           if (item.location.toLowerCase().endsWith(".remova-disabled")) {
             setUncertain(true);
-            onError?.(L.wsUnconfirmed);
-            toast.error(L.wsUnconfirmed);
+            const message = /^manage:startup_(conflict|changed)::/.test(String(error instanceof Error ? error.message : error))
+              ? formatError(error) : L.wsUnconfirmed;
+            onError?.(message);
+            toast.error(message);
             return;
           }
           throw error;

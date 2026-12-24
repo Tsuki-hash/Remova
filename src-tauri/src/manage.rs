@@ -20,6 +20,8 @@ pub struct ManageItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub running: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_type: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_run: Option<String>,
@@ -241,6 +243,9 @@ pub fn list_startup_items() -> Result<Vec<ManageItem>, String> {
                     enabled,
                 );
                 it.kind = Some("startup".into());
+                if fname.ends_with(".remova-disabled") {
+                    it.source_id = listed_file_id(&path);
+                }
                 let (target, icon) = presentation::startup_file(&path);
                 it.path = target.or_else(|| Some(path.display().to_string()));
                 it.display_icon = icon;
@@ -731,7 +736,16 @@ fn split_csv_line(line: &str) -> Vec<String> {
 /// Falls back to renaming a legacy `.remova-disabled` value if present.
 /// Windows reads every value under Run at logon; only StartupApproved actually blocks it.
 /// Binary layout (12 bytes): byte0 = 0x02 enabled / 0x03 disabled.
+#[cfg(test)]
 pub fn set_startup_enabled(location: &str, enabled: bool) -> Result<(), String> {
+    set_startup_checked(location, enabled, None)
+}
+
+pub fn set_startup_checked(
+    location: &str,
+    enabled: bool,
+    source_id: Option<&str>,
+) -> Result<(), String> {
     ensure_writable()?;
     if let Some(svc) = location.strip_prefix("SVC::") {
         allow_manage_service_write(svc)?;
@@ -779,6 +793,7 @@ pub fn set_startup_enabled(location: &str, enabled: bool) -> Result<(), String> 
             std::path::Path::new(&dir_norm),
             fname,
             enabled,
+            source_id,
             write_startup_folder_approved,
         );
     }
@@ -824,6 +839,26 @@ pub fn set_startup_enabled(location: &str, enabled: bool) -> Result<(), String> 
     write_startup_approved(key, base, enabled)
 }
 
+fn pinned_file_id(pin: &crate::fsutil::DirPin) -> Option<String> {
+    use std::os::windows::fs::MetadataExt;
+    let (volume, id) = pin.file_identity().ok()?;
+    let meta = crate::fsutil::clone_pinned_regular_file(pin)
+        .ok()?
+        .metadata()
+        .ok()?;
+    Some(format!(
+        "{volume:x}-{id:x}-{:x}-{:x}-{:x}",
+        meta.creation_time(),
+        meta.last_write_time(),
+        meta.file_size()
+    ))
+}
+
+fn listed_file_id(path: &std::path::Path) -> Option<String> {
+    let pins = crate::fsutil::pin_local_scan_path(path).ok()?;
+    pinned_file_id(pins.last()?)
+}
+
 /// `file_name` must be the FULL startup-folder file name incl. extension —
 /// Explorer reads `StartupApproved\StartupFolder` values by that name
 /// (a stem-named value is invisible to it).
@@ -831,6 +866,7 @@ fn update_folder_entry(
     dir: &std::path::Path,
     name: &str,
     enabled: bool,
+    source_id: Option<&str>,
     approve: impl FnOnce(&str, bool) -> Result<(), String>,
 ) -> Result<(), String> {
     let Some(base) = name.strip_suffix(".remova-disabled").filter(|_| enabled) else {
@@ -848,6 +884,9 @@ fn update_folder_entry(
         .last()
         .ok_or_else(|| failed(std::io::Error::other("missing startup folder")))?;
     let file = crate::fsutil::pin_file_for_rename(parent, name).map_err(failed)?;
+    if source_id.is_none() || pinned_file_id(&file).as_deref() != source_id {
+        return Err(crate::error::manage_err("startup_changed", name).to_ipc());
+    }
     let target = dir.join(base);
     crate::migrate::finishing::rename_to_sibling(&file, &dir.join(name), &target).map_err(
         |error| {
@@ -1002,6 +1041,7 @@ pub fn set_task_enabled(task_name: &str, enabled: bool) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    use super::listed_file_id;
     /// Fixture bodies are static text written into a temp directory. `%~dp0`
     /// resolves to the directory the batch file lives in, so no path is ever
     /// interpolated into a command line. Windows PowerShell 5.1 cold start on a
@@ -1330,9 +1370,13 @@ mod tests {
             let source = tmp.join(&legacy);
             let target = tmp.join(name);
             let restore = || {
-                update_folder_entry(tmp.path(), &legacy, true, |_, _| {
-                    panic!("unexpected approval")
-                })
+                update_folder_entry(
+                    tmp.path(),
+                    &legacy,
+                    true,
+                    listed_file_id(&source).as_deref(),
+                    |_, _| panic!("unexpected approval"),
+                )
             };
             assert!(restore().is_err());
             std::fs::write(&source, b"original").unwrap();
@@ -1348,7 +1392,24 @@ mod tests {
                 assert!(restore().is_err());
             }
             let calls = std::cell::Cell::new(0);
-            update_folder_entry(tmp.path(), &legacy, true, |actual, on| {
+            let listed = listed_file_id(&source).unwrap();
+            let other = tmp.join("replacement");
+            std::fs::rename(&source, &other).unwrap();
+            std::fs::write(&source, b"replaced").unwrap();
+            for token in [None, Some(listed.as_str())] {
+                assert!(
+                    update_folder_entry(tmp.path(), &legacy, true, token, |_, _| panic!(
+                        "wrong source approved"
+                    ))
+                    .unwrap_err()
+                    .contains("startup_changed")
+                );
+                assert_eq!(std::fs::read(&source).unwrap(), b"replaced");
+                assert!(!target.exists());
+            }
+            std::fs::remove_file(&source).unwrap();
+            std::fs::rename(&other, &source).unwrap();
+            update_folder_entry(tmp.path(), &legacy, true, Some(&listed), |actual, on| {
                 assert!(on && actual == name);
                 calls.set(calls.get() + 1);
                 Ok(())

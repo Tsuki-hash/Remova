@@ -36,10 +36,16 @@ pub async fn list_scheduled_tasks(scan_id: Option<u32>) -> Result<Vec<manage::Ma
 }
 
 #[tauri::command]
-pub async fn set_startup_enabled(location: String, enabled: bool) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || manage::set_startup_enabled(&location, enabled))
-        .await
-        .map_err(|e| e.to_string())?
+pub async fn set_startup_enabled(
+    location: String,
+    enabled: bool,
+    source_id: Option<String>,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        manage::set_startup_checked(&location, enabled, source_id.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
