@@ -9,7 +9,7 @@ import { spawnSync } from "node:child_process";
 const script = fileURLToPath(new URL("../check-internal-jargon.mjs", import.meta.url));
 function fixture(run) {
   const root = mkdtempSync(join(tmpdir(), "remova-jargon-"));
-  for (const dir of ["src", "scripts", ".github", "benchmarks", join("src-tauri", "src")]) {
+  for (const dir of ["src", "scripts", ".github", "benchmarks", join("src-tauri", "src"), join("src-tauri", "examples")]) {
     mkdirSync(join(root, dir), { recursive: true });
   }
   try { run(root, join(root, "src", "sample.ts")); }
@@ -81,4 +81,19 @@ test("fails when a declared scan root is missing", () => {
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("checks inline comment references, styles and Rust examples without rejecting values", () => {
+  fixture((root, file) => {
+    for (const path of [file, join(root, "src", "sample.css"), join(root, "src-tauri", "examples", "sample.rs")]) {
+      for (const value of ["(-03: choose a label)", "M5-4"]) {
+        writeFileSync(path, "/* Menu " + value + " */");
+        assert.equal(check(root).status, 1, path);
+      }
+      writeFileSync(path, "/* 1.6.0 on Windows x64 (-12) */");
+      assert.equal(check(root).status, 0);
+    }
+    writeFileSync(file, 'const value = "(-03: sample)";');
+    assert.equal(check(root).status, 0);
+  });
 });

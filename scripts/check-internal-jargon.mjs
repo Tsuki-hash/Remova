@@ -4,7 +4,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
-const roots = ["src", "src-tauri/src", "scripts", ".github", "benchmarks"];
+const roots = ["src", "src-tauri/src", "src-tauri/examples", "scripts", ".github", "benchmarks"];
 const rootFiles = [
   "eslint.config.mjs",
   "vite.config.ts",
@@ -42,7 +42,7 @@ function walk(dir, out) {
     const p = join(dir, name);
     const st = statSync(p);
     if (st.isDirectory()) walk(p, out);
-    else if (/\.(rs|ts|tsx|mjs|js|ps1|yml|yaml|md)$/.test(name)) out.push(p);
+    else if (/\.(rs|ts|tsx|mjs|js|ps1|yml|yaml|md|css)$/.test(name)) out.push(p);
   }
 }
 
@@ -81,7 +81,7 @@ for (const f of files) {
     ) {
       return;
     }
-    if (idRe.test(line)) hits.push(`${relative(process.cwd(), f)}:${i + 1}:${line.trim()}`);
+    if (idRe.test(line) || /\(-\d{2}:\s+[a-zA-Z]/.test(line)) hits.push(`${relative(process.cwd(), f)}:${i + 1}:${line.trim()}`);
   });
 }
 
