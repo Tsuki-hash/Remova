@@ -10,7 +10,7 @@ import type { WindowTarget } from "../types";
 vi.mock("../lib/api",()=>({api:{
   beginAssociationScan:vi.fn(async()=>1),cancelAssociationScan:vi.fn(async()=>true),
   associationScanProgress:vi.fn(async()=>null),beginWindowInspection:vi.fn(),closeWindowInspection:vi.fn(async()=>{}),
-  listWindows:vi.fn(),inspectWindow:vi.fn(),windowIcon:vi.fn(async()=>null),windowReferences:vi.fn(),pickWindow:vi.fn(),
+  openPath:vi.fn(async()=>{}), listWindows:vi.fn(),inspectWindow:vi.fn(),windowIcon:vi.fn(async()=>null),windowReferences:vi.fn(),pickWindow:vi.fn(),
 }}));
 const app={source:"HKCU",name:"Editor",registry_key:"Editor-1",version:"4.2",publisher:"Test",
   install_location:"C:\\Editor",uninstall_string:"private-command",quiet_uninstall_string:"",
@@ -63,7 +63,7 @@ it("does not resurrect a slow first selection after identifying a host",async()=
   open();fireEvent.click(await screen.findByText(row.label));
   await waitFor(()=>expect(api.inspectWindow).toHaveBeenCalled());
   fireEvent.click(screen.getByRole("button",{name:"chrome.exe"}));
-  await screen.findByText(t().winHost);
+  await screen.findByRole("heading",{name:t().winHost});
   await act(async()=>finish(selected));
   expect(screen.queryByText(t().winReview)).toBeNull();
   expect(screen.queryByText(t().winBrowser)).toBeTruthy();
@@ -88,4 +88,20 @@ it("revokes even an opening request that has not returned yet",async()=>{
   await act(async()=>finish("late"));
   expect(api.closeWindowInspection).toHaveBeenLastCalledWith(expect.any(String),"late");
   expect(api.listWindows).not.toHaveBeenCalled();
+});
+
+it("opens only an edited feedback draft and sends no window evidence by default",async()=>{
+  open();
+  fireEvent.click(await screen.findByText(row.label));
+  fireEvent.click(await screen.findByText(t().wfAction));
+  const preview = screen.getByRole<HTMLTextAreaElement>("textbox", {name:t().wfPreview});
+  expect(preview.value).toContain("matched");
+  for (const text of [row.label,app.name,app.uninstall_string,app.install_location,app.registry_key])
+    expect(preview.value).not.toContain(text);
+  expect(api.openPath).not.toHaveBeenCalled();
+  fireEvent.change(preview,{target:{value:"Edited sample"}});
+  fireEvent.click(screen.getByText(t().wfOpen));
+  const url=new URL(vi.mocked(api.openPath).mock.calls[0]![0]);
+  expect(url.origin+url.pathname).toBe("https://github.com/Tsuki-hash/Remova/issues/new");
+  expect(url.searchParams.get("body")).toBe("Edited sample");
 });

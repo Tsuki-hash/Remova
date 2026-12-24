@@ -50,6 +50,20 @@ vi.mock("../lib/vendorReview", async (original) => ({
 vi.mock("../lib/api", () => ({ api: {
   ...native,
   pendingUninstallReviews: vi.fn(async () => []),
+  beginWindowInspection: vi.fn(async () => "session"),
+  closeWindowInspection: vi.fn(async () => {}),
+  listWindows: vi.fn(async () => ({ items: [{id:"candidate",label:"DemoHelper.exe",title:null,denied:false}], omitted:0 })),
+  windowIcon: vi.fn(async () => null),
+  inspectWindow: vi.fn(async () => ({
+    candidate_id:"candidate", image_path:"C:\\Apps\\Demo\\DemoHelper.exe", app_key:appKey(demo),
+    coverage:{status:"complete",roots_scanned:4,failed_roots:[]},state:"matched",hidden_conflict:false,unresolved:false,
+    installs:[{name:demo.name,location:demo.install_location,version:demo.version,source:demo.source,
+      publisher:demo.publisher,registration:"demo",relation:"matches"}],
+  })),
+  windowStartupEntries: vi.fn(async()=>({entries:[],missing:0,invalid:0,denied:0,limited:false,legacy:0})),
+  compareInventory: vi.fn(async()=>({id:"preview",state:"first",path:"inventory.json",previous:null,
+    captured_at:1,coverage:{status:"complete",roots_scanned:4,failed_roots:[]},items:[],changes:[]})),
+  closeInventory: vi.fn(async()=>{}),
   auditProfileRoot: vi.fn(async () => "C:\\Users\\Fixture"),
   setTrayLanguage: vi.fn(async () => {}),
   reviewBeforeUninstall: vi.fn(async () => ({ id: "reviewed", reasons: [], locations: [], siblings: [] })),
@@ -1535,4 +1549,61 @@ it("holds an already claimed path through confirmation and the accepted uninstal
   await act(async () => { finishUninstall({ ok: true, had_command: true, message: "finished" }); });
   await waitFor(() => expect(native.analyze).toHaveBeenCalledTimes(1));
   expect(native.analyze.mock.calls[0]?.[0]).toEqual(installed);
+});
+
+describe("read-only workspaces in the software page", () => {
+  async function identify() {
+    act(() => software().onShowInspector?.());
+    fireEvent.click(await screen.findByText("DemoHelper.exe", undefined, { timeout:3000 }));
+    await screen.findByText(i18n.t().wsReview);
+  }
+  it("retains filter, batch selection and previous detail after both workspaces and a native drop", async () => {
+    await mount();
+    act(() => {
+      software().onQuery("Demo");
+      software().toggleMulti(appKey(other));
+      software().selectApp(other);
+    });
+    await identify();
+    await act(async () => native.drag?.({payload:{type:"drop",paths:[demo.install_location]}}));
+    expect(native.analyze).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText(i18n.t().winBack,{exact:false}));
+    await waitFor(()=>expect(screen.queryByText("DemoHelper.exe")).toBeNull());
+    act(()=>software().onShowInventory?.());
+    await screen.findByText(i18n.t().inventoryFirstHint,undefined,{timeout:3000});
+    fireEvent.click(screen.getByText(i18n.t().backSoftware,{exact:false}));
+    expect(software().q).toBe("Demo");
+    expect(software().multi).toEqual(new Set([appKey(other)]));
+    expect(detail().app).toEqual(other);
+    expect(native.officialUninstall).not.toHaveBeenCalled();
+  });
+  it("returns a rechecked identity to normal details without running analysis",async()=>{
+    await mount();await identify();
+    fireEvent.click(screen.getByText(i18n.t().folderInspectShowApp));
+    await screen.findByTestId("detail");
+    expect(detail().app).toEqual(demo);
+    expect(native.analyze).not.toHaveBeenCalled();
+  });
+  it("opens the original startup manager only on request",async()=>{
+    await mount();await identify();
+    fireEvent.click(screen.getByText(i18n.t().wsReview));
+    await screen.findByText(i18n.t().wsEmpty);
+    fireEvent.click(screen.getByText(i18n.t().wsManaged));
+    await screen.findByTestId("startup");
+    expect(native.officialUninstall).not.toHaveBeenCalled();
+  });
+  it("requires separate uninstall consent after the navigation check",async()=>{
+    await mount();await identify();
+    fireEvent.click(screen.getByText(i18n.t().winReview));
+    await waitFor(()=>expect(native.requestConfirmEx).toHaveBeenCalledWith(expect.objectContaining({
+      title:i18n.t().reviewVendorTitle,confirmLabel:expect.stringContaining(demo.version),
+    })));
+    expect(native.officialUninstall).not.toHaveBeenCalled();
+  });
+  it("can skip first save and go to a fresh orphan inspection",async()=>{
+    await mount();act(()=>software().onShowInventory?.());
+    fireEvent.click(await screen.findByText(i18n.t().inventoryOrphans,{exact:false}));
+    await screen.findByTestId("orphans");
+    expect(native.fullCleanup).not.toHaveBeenCalled();
+  });
 });

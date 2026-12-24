@@ -12,6 +12,15 @@ type EnDict = {
 };
 
 export const dict: EnDict = {
+    wfAction: "Incorrect match?",
+    wfType: "Feedback category",
+    wfPreview: "Preview feedback",
+    wfOpen: "Open draft on GitHub",
+    wfHint: "Only category, version and status are filled in. Omit personal information. Opening a draft shares your edits with GitHub. You decide whether to post.",
+    wfVersion: "Wrong installation",
+    wfStartup: "Missing startup entry",
+    wfReason: "Reason unclear",
+    wfFailed: "Could not open feedback. Try again in Settings and Help.",
     reviewInspect: "Check first",
     reviewBackupScope: "Backup scope",
     reviewVendorRisk: "Vendor data removal",

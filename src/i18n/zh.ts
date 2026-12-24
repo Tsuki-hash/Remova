@@ -1,5 +1,14 @@
 /** Language dictionary — keep zh/en key parity. */
 export const dict = {
+    wfAction: "匹配不对？",
+    wfType: "反馈类别",
+    wfPreview: "反馈预览",
+    wfOpen: "在 GitHub 打开草稿",
+    wfHint: "只预填分类、版本和识别状态。请勿填写个人信息。打开草稿会将编辑后的内容交给 GitHub，由你决定是否发布。",
+    wfVersion: "认错版本",
+    wfStartup: "没有发现启动项",
+    wfReason: "缺少原因",
+    wfFailed: "无法打开反馈页面，请从设置与帮助重试。",
     reviewInspect: "请先核对",
     reviewBackupScope: "备份范围",
     reviewVendorRisk: "厂商可能删除资料",

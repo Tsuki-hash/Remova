@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { useAssociationScan } from "../hooks/useAssociationScan";
 import { useRequestSeq } from "../hooks/useRequestSeq";
 import { currentLang, t } from "../i18n";
+import { sourceLabel } from "../lib/format";
 import { api } from "../lib/api";
 import { requestConfirm } from "../lib/confirm";
 import { dialogLayer, useDialogFocus } from "../lib/useDialogFocus";
@@ -36,7 +37,7 @@ function Entry({ item }: { item: InventoryEntry }) {
     <strong>{item.name} · {item.version || L.unknownField}</strong>
     <span>{item.source === "HKCU" ? L.scopeUser : L.scopeMachine} · {item.publisher || L.unknownField}</span>
     <code>{item.location || L.unknownField}</code>
-    <small>{item.source} · {item.registry_key.split("\\").pop()}</small>
+    <small>{sourceLabel(item.source,L)} · {item.registry_key.split("\\").pop()}</small>
   </div>;
 }
 

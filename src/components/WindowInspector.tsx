@@ -7,6 +7,7 @@ import { dialogLayer, useDialogFocus } from "../lib/useDialogFocus";
 import type { FolderReferences, InstalledApp, WindowChoice, WindowTarget } from "../types";
 import { InstallComparison, scopeLabel } from "./InstallComparison";
 import "./Inspection.css";
+import { WindowFeedback } from "./WindowFeedback";
 import { WindowStartupPanel } from "./WindowStartupPanel";
 import "./WindowInspector.css";
 
@@ -208,7 +209,7 @@ export function WindowInspector({ apps, onBack, onSelect, onManage }: {
             </>}
             {target.state === "matched" && <>
               <p>{L.winHelp}</p>
-              <div className="inspect-actions">
+              <div className="inspect-actions window-next">
                 <button className="main" disabled={busy} onClick={() => setStartup(true)}>{L.wsReview}</button>
                 <button disabled={busy} onClick={() => void flow.recheck(a => onSelect(a,false))}>{L.folderInspectShowApp}</button>
                 <button disabled={busy} onClick={() => void flow.recheck(a => onSelect(a,true))}>{L.winReview}</button>
@@ -219,6 +220,7 @@ export function WindowInspector({ apps, onBack, onSelect, onManage }: {
               {references !== undefined && <References value={references} />}
             </>}
           </>}
+          {target && <WindowFeedback key={target.candidate_id} state={target.state}/>}
           {error || target?.state !== "matched" && choice ? <div className="inspect-actions">
             <button className="main" onClick={back}>{L.winRetry}</button>
           </div> : null}

@@ -46,3 +46,18 @@
   .window-inspector aside, .window-inspector article { height: 100%; overflow: auto; }
   .window-trace > div { grid-template-columns: 1fr; gap: 3px; }
 }
+
+.window-inspector .window-feedback { margin: 10px 0; font-size: 12.5px; }
+.window-inspector .window-feedback summary { font-weight: 500; }
+.window-feedback :is(select, textarea) {
+  display: block; background: var(--tint); border: 1px solid var(--line); border-radius: 6px;
+  color: var(--ink); font: inherit; padding: 9px; max-width: 100%; margin-bottom: 10px;
+}
+.window-feedback textarea { width: 100%; }
+@media (max-height: 680px) and (min-width: 821px) {
+  .window-inspector article { scroll-padding-bottom: 70px; }
+  .window-inspector .window-next {
+    position: sticky; bottom: -14px; margin: 0; background: var(--paper);
+    padding-block: 10px; border-top: 1px solid var(--line); z-index: 2;
+  }
+}
