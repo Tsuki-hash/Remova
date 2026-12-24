@@ -18,6 +18,7 @@ import { AppDetailPanel } from "./components/AppDetailPanel";
 import type { FolderInspection } from "./components/DirectoryWorkspace";
 import type { MorePageHandle, ToolboxRequest } from "./components/MorePage";
 import type { LinkedBucketId } from "./lib/linkedItems";
+import { filterInventory } from "./lib/ignoreApps";
 import { appKey, scanMatchesApp } from "./lib/appKey";
 import { hasPendingNativeWrites } from "./lib/nativeActivity";
 import { getConfirm, requestConfirm } from "./lib/confirm";
@@ -302,10 +303,18 @@ export default function App() {
   });
 
   const coreSetApps = core.setApps;
+  const checkAiTarget = useCallback(async (target: InstalledApp) => {
+    if (!filterInventory([target], ignorePub, ignoreName).length) return false;
+    const rules = await api.loadIgnore();
+    return filterInventory([target], rules.publishers, rules.names, rules.paths).length === 1;
+  }, [ignorePub, ignoreName]);
   const [inventoryIncomplete, setInventoryIncomplete] = useState(false);
   const setInventory = useCallback((inventory: InstalledAppsSnapshot) => {
     setInventoryIncomplete(inventory.completeness.status !== "complete");
-    coreSetApps(inventory.apps);
+    const excluded = new Set(inventory.sample_exclusions);
+    coreSetApps(inventory.sample_exclusions
+      ? inventory.apps.map(app => ({ ...app, sampleBlocked: excluded.has(appKey(app)) }))
+      : inventory.apps);
   }, [coreSetApps]);
   const inventoryRequest = useRef(0);
   const startInventoryRequest = useCallback(() => {
@@ -463,6 +472,7 @@ export default function App() {
     useOfficial,
     aiEnabled,
     aiRisk,
+    checkAiTarget,
     aiRevision: langVer + "/" + aiConfigVersion,
     apps,
     filtered,
@@ -536,6 +546,8 @@ export default function App() {
 
   const { runAiExplain, runAiReport } = useAiScanNarrative({
     aiConfigVersion,
+    checkAiTarget,
+    apps,
     scan,
     selected: core.scanTarget ?? selected,
     report,

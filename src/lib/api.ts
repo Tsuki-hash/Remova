@@ -316,12 +316,12 @@ export const api = {
     allowCloudPaths: boolean;
     apiKey: string | null;
   }) => invoke<AiConfigView>("save_ai_config", args),
-  aiRiskBrief: (request: RiskBriefRequest) =>
-    invoke<string | null>("ai_risk_brief", { request, locale: currentLang() }),
-  aiExplain: (appName: string, publisher: string, items: AiExplainInput[]) =>
-    invoke<AiExplainOutput[]>("ai_explain_items", { appName, publisher, items, locale: currentLang() }),
-  aiSummarizeReport: (request: ReportBriefRequest) =>
-    invoke<string | null>("ai_summarize_report", { request, locale: currentLang() }),
+  aiRiskBrief: (request: RiskBriefRequest, target?: InstalledApp) =>
+    invoke<string | null>("ai_risk_brief", { request, target, locale: currentLang() }),
+  aiExplain: (appName: string, publisher: string, items: AiExplainInput[], target?: InstalledApp) =>
+    invoke<AiExplainOutput[]>("ai_explain_items", { appName, publisher, items, target, locale: currentLang() }),
+  aiSummarizeReport: (request: ReportBriefRequest, target?: InstalledApp) =>
+    invoke<string | null>("ai_summarize_report", { request, target, locale: currentLang() }),
   aiParseIntent: (text: string, appNames: string[]) =>
     invoke<NlIntent>("ai_parse_intent", { text, appNames, locale: currentLang() }),
   history: (all = false) => invoke<HistoryEntry[] | HistoryRead>("list_cleanup_history", all ? { all } : undefined),

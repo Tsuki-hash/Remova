@@ -359,13 +359,13 @@ describe("App orchestration", () => {
     await nav("software");
     expect(requests).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: i18n.t().aiReportSummary }));
-    expect(requests).toHaveLength(1);
+    await waitFor(() => expect(requests).toHaveLength(1));
     expect(screen.getByRole<HTMLButtonElement>("button", { name: i18n.t().aiReportBusy }).disabled).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: i18n.t().langToggle }));
     expect(i18n.currentLang()).toBe(to);
     expect(requests).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: i18n.t().aiReportSummary }));
-    expect(requests).toHaveLength(2);
+    await waitFor(() => expect(requests).toHaveLength(2));
     await act(async () => {
       if (outcome === "resolve") requests[0]!.resolve("old-language result");
       else requests[0]!.reject(new Error("old-language failure"));
@@ -378,7 +378,7 @@ describe("App orchestration", () => {
     expect(button.disabled).toBe(false);
     const regenerate = software().onRegenerateAiReport;
     act(() => { fireEvent.click(button); regenerate(); });
-    expect(requests).toHaveLength(3);
+    await waitFor(() => expect(requests).toHaveLength(3));
     await act(async () => { requests[2]!.resolve("manual result"); });
     expect(software().aiReportBusy).toBe(false);
     expect(screen.getByText("manual result")).toBeTruthy();

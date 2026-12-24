@@ -1,4 +1,6 @@
+import { reviewSessionFor } from "../lib/rescanRounds";
 import { useCallback, useLayoutEffect, useRef } from "react";
+import { findReportApp, scanMatchesApp } from "../lib/appKey";
 import { api } from "../lib/api";
 import type { InstalledApp, ScanResult, CleanupReport, FullCleanupReport } from "../types";
 import type { Strings } from "../i18n";
@@ -25,6 +27,8 @@ export function useAiScanNarrative({
   report,
   aiEnabled,
   aiConfigVersion = 0,
+  apps,
+  checkAiTarget,
   aiBusy,
   aiReportBusy,
   langVer,
@@ -42,6 +46,8 @@ export function useAiScanNarrative({
   report: CleanupReport | FullCleanupReport | null;
   aiEnabled: boolean;
   aiConfigVersion?: number;
+  apps?: InstalledApp[];
+  checkAiTarget?: (target:InstalledApp) => Promise<boolean>;
   aiBusy: boolean;
   aiReportBusy: boolean;
   /** Bumped on every UI language switch; generated prose is language-bound. */
@@ -63,6 +69,7 @@ export function useAiScanNarrative({
     const seq = ++aiExplainSeqRef.current;
     setAiBusy(true);
     try {
+      if (checkAiTarget && (!selected || !scanMatchesApp(scan, selected) || !await checkAiTarget(selected) || seq !== aiExplainSeqRef.current)) return;
       const items = scan.items.filter((it) => !it.user_data && !it.user_library).slice(0, 12).map((it) => ({
         path: it.path,
         kind: String(it.kind),
@@ -71,7 +78,8 @@ export function useAiScanNarrative({
         reason: it.reason,
         evidence_labels: (it.evidence || []).map((e) => e.label).filter(Boolean),
       }));
-      const out = await api.aiExplain(scan.app_name, selected?.publisher || "", items);
+      const out = await api.aiExplain(scan.app_name, selected?.publisher || "", items, selected ?? undefined);
+      if (selected && checkAiTarget && !await checkAiTarget(selected)) return;
       if (seq !== aiExplainSeqRef.current) return;
       const map: Record<string, string> = {};
       for (const o of out) {
@@ -92,7 +100,7 @@ export function useAiScanNarrative({
     } finally {
       if (seq === aiExplainSeqRef.current) { explaining.current = false; setAiBusy(false); }
     }
-  }, [scan, selected, aiEnabled, aiBusy, L, setAiBusy, setAiNotes, setAiSummaryNote]);
+  }, [scan, selected, aiEnabled, aiBusy, checkAiTarget, L, setAiBusy, setAiNotes, setAiSummaryNote]);
 
   // Changing the language, model or scan retires outstanding requests. Only
   // a user action may generate an explanation for the next context.
@@ -104,7 +112,7 @@ export function useAiScanNarrative({
     aiActions.clearAiScanState();
     const generation = aiExplainSeqRef;
     return () => { ++generation.current; explaining.current = false; };
-  }, [scan, selected?.registry_key, aiEnabled, langVer, aiConfigVersion, setAiBusy, setAiSummaryNote, scanUi, aiActions]);
+  }, [scan, selected?.registry_key, aiEnabled, langVer, aiConfigVersion, checkAiTarget, setAiBusy, setAiSummaryNote, scanUi, aiActions]);
   useLayoutEffect(() => { scanUi.clearRiskFilter(); }, [scan, scanUi]);
 
   const aiReportSeqRef = useRef(0);
@@ -116,7 +124,10 @@ export function useAiScanNarrative({
       aiReportPendingRef.current = seq;
       setAiReportBusy(true);
       try {
-        const note = await runAiReportSummary(report);
+        const target = reviewSessionFor(report)?.target ?? findReportApp(report, [], selected) ?? findReportApp(report, apps ?? [], null);
+        if (checkAiTarget && (!target || !await checkAiTarget(target) || seq !== aiReportSeqRef.current)) return;
+        const note = await runAiReportSummary(report, target);
+        if (target && checkAiTarget && !await checkAiTarget(target)) return;
  // Only the newest report summary may write aiReportNote.
         if (seq !== aiReportSeqRef.current) return;
         setAiReportNote(note);
@@ -129,7 +140,7 @@ export function useAiScanNarrative({
         }
       }
     },
-    [report, aiEnabled, aiReportBusy, setAiReportBusy, setAiReportNote],
+    [report, apps, selected, checkAiTarget, aiEnabled, aiReportBusy, setAiReportBusy, setAiReportNote],
   );
 
   useLayoutEffect(() => {
@@ -142,7 +153,7 @@ export function useAiScanNarrative({
       aiReportSeqRef.current += 1;
       aiReportPendingRef.current = null;
     };
-  }, [report, aiEnabled, langVer, aiConfigVersion, setAiReportBusy, setAiReportNote]);
+  }, [report, aiEnabled, langVer, aiConfigVersion, checkAiTarget, setAiReportBusy, setAiReportNote]);
 
   return { runAiExplain, runAiReport };
 }

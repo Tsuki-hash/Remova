@@ -63,13 +63,20 @@ fn scanned_app_map(
 /// Renderer input is just a proposed sample. An unrecognised or ambiguous
 /// name cannot establish that every matching installation is still visible.
 pub(crate) fn intent_sample(names: &[String]) -> Result<Vec<String>, String> {
+    // A filtered UI list cannot establish that a second installation
+    // with the same name is visible. Recheck unmerged rows on manual send.
+    let generation = SCAN_GENERATION.load(Ordering::Acquire);
+    let (raw, state) = scan_install_registrations();
     let rules = crate::ignore::load_checked()?;
     let current = scanned_current().lock().map_err(|_| "scan:busy")?;
-    Ok(visible_sample(
-        names,
-        current.values().map(|row| &row.app),
-        &rules,
-    ))
+    if state.status != ScanStatus::Complete
+        || !state.failed_roots.is_empty()
+        || generation != SCAN_GENERATION.load(Ordering::Acquire)
+    {
+        return Ok(vec![]);
+    }
+    let proposed = visible_sample(names, current.values().map(|row| &row.app), &rules);
+    Ok(visible_sample(&proposed, raw.iter(), &rules))
 }
 
 fn visible_sample<'a>(
@@ -353,6 +360,7 @@ pub struct InstalledApp {
 
 #[derive(Serialize)]
 pub(crate) struct InstalledAppsSnapshot {
+    pub sample_exclusions: Vec<String>,
     pub apps: Vec<InstalledApp>,
     pub completeness: ScanCompleteness,
 }
@@ -366,13 +374,35 @@ pub fn scan_installed_apps() -> Vec<InstalledApp> {
 pub(crate) fn scan_installed_apps_snapshot() -> InstalledAppsSnapshot {
     static LIST_SCAN: Mutex<()> = Mutex::new(());
     let _list_scan = LIST_SCAN.lock().unwrap_or_else(|error| error.into_inner());
-    let inventory = scan_install_owners();
+    let (raw, coverage) = scan_install_registrations();
+    let rules = crate::ignore::load_checked();
+    let mut inventory = finish_inventory(raw.clone(), coverage);
+    if rules.is_err() {
+        inventory.apps.clear();
+        inventory.completeness.status = ScanStatus::Failed;
+    }
     #[cfg(windows)]
     if inventory.completeness.status != ScanStatus::Cancelled {
         crate::icon::remember_icon_apps(&inventory.apps);
     }
-    let ignore = crate::ignore::load();
-    publish_visible_inventory(inventory, &ignore)
+    let ignore = rules.unwrap_or_default();
+    let mut visible = publish_visible_inventory(inventory, &ignore);
+    let blocked = raw
+        .iter()
+        .filter(|a| crate::ignore::require_visible_app(&ignore, a).is_err())
+        .map(|a| a.name.trim().to_lowercase())
+        .collect::<std::collections::HashSet<_>>();
+    visible.sample_exclusions = visible
+        .apps
+        .iter()
+        .filter(|a| {
+            visible.completeness.status != ScanStatus::Complete
+                || !visible.completeness.failed_roots.is_empty()
+                || blocked.contains(&a.name.trim().to_lowercase())
+        })
+        .map(app_key)
+        .collect();
+    visible
 }
 
 fn publish_visible_inventory(
@@ -405,7 +435,11 @@ fn publish_visible_inventory(
             );
         }
     }
-    InstalledAppsSnapshot { apps, completeness }
+    InstalledAppsSnapshot {
+        apps,
+        completeness,
+        sample_exclusions: vec![],
+    }
 }
 
 pub(crate) fn filter_visible_apps(out: &mut Vec<InstalledApp>, ignore: &crate::ignore::IgnoreList) {
@@ -2053,6 +2087,40 @@ mod tests {
             install_date: String::new(),
             display_icon: String::new(),
         }
+    }
+
+    #[test]
+    fn hidden_twins_remain_excluded_after_refresh_and_restart() {
+        let _cache = crate::test_support::cache_test_lock();
+        let _guard = trust_test_support::guard();
+        let temp = crate::test_support::TempDir::new("ai-sample");
+        crate::ignore::with_test_ignore_path(temp.join("rules.json"), || {
+            let a = registration("Demo", "HKCU", "demo", r"C:\Demo", "a.exe");
+            let mut b = registration("Demo", "HKLM32", "b", r"D:\Demo", "b.exe");
+            b.publisher = "Other".into();
+            let c = registration("Visible", "HKLM64", "c", r"C:\Visible", "c.exe");
+            let _source = inventory_test_support::use_source(move || {
+                (
+                    vec![a.clone(), b.clone(), c.clone()],
+                    ScanCompleteness::complete(),
+                )
+            });
+            crate::ignore::save(&crate::ignore::IgnoreList {
+                paths: vec![r"C:\Demo\".into()],
+                ..Default::default()
+            })
+            .unwrap();
+            let names = vec!["Demo".to_string(), "Visible".to_string()];
+            for _ in 0..2 {
+                let current = scan_installed_apps_snapshot();
+                assert_eq!(current.apps.len(), 2);
+                assert_eq!(current.sample_exclusions.len(), 1);
+                assert_eq!(intent_sample(&names).unwrap(), ["Visible"]);
+            }
+            crate::ignore::save(&Default::default()).unwrap();
+            assert!(scan_installed_apps_snapshot().sample_exclusions.is_empty());
+            assert_eq!(intent_sample(&names).unwrap(), names);
+        });
     }
 
     #[test]

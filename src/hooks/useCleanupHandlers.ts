@@ -63,6 +63,7 @@ export function useCleanupHandlers({
   filtered = apps,
   listUpdating = false,
   multi,
+  checkAiTarget,
   ignorePub = NO_IGNORE_RULES,
   ignoreName = NO_IGNORE_RULES,
   flow,
@@ -85,6 +86,7 @@ export function useCleanupHandlers({
   filtered?: InstalledApp[];
   listUpdating?: boolean;
   multi: Set<string>;
+  checkAiTarget?: (app:InstalledApp) => Promise<boolean>;
   ignorePub?: readonly string[];
   ignoreName?: readonly string[];
   flow: CleanupFlowSetters;
@@ -430,7 +432,7 @@ export function useCleanupHandlers({
     setRiskBusy(false);
     setAiRisk(null);
     return () => { riskRequest.current = null; };
-  }, [intent, aiEnabled, aiRevision, setAiRisk]);
+  }, [intent, aiEnabled, aiRevision, setAiRisk, checkAiTarget]);
 
   const runAiRisk = useCallback(async () => {
     if (!aiEnabled || !selected || !scan || riskRequest.current || busyRef.current || currentIntent.current !== intent) return;
@@ -444,6 +446,7 @@ export function useCleanupHandlers({
       for (const it of picked) {
         kinds[it.kind] = (kinds[it.kind] || 0) + 1;
       }
+      if (checkAiTarget && (!await checkAiTarget(selected) || riskRequest.current !== id)) return;
       const brief = await api.aiRiskBrief({
         appName: selected.name,
         publisher: selected.publisher || "",
@@ -456,8 +459,8 @@ export function useCleanupHandlers({
             it.path.toLowerCase().includes("\\run") || it.kind.toLowerCase().includes("run"),
         ),
         hasSharedHint: picked.some((it) => it.shared),
-      });
-      if (riskRequest.current !== id) return;
+      }, selected);
+      if (riskRequest.current !== id || (checkAiTarget && !await checkAiTarget(selected)) || riskRequest.current !== id) return;
       setAiRisk(brief || null);
       if (!brief) toast.info(L.aiRiskBriefFailed);
     } catch {
@@ -471,7 +474,7 @@ export function useCleanupHandlers({
         setRiskBusy(false);
       }
     }
-  }, [aiEnabled, selected, scan, selectedPaths, intent, busyRef, residualFromUninstall, setAiRisk, L]);
+  }, [aiEnabled, selected, scan, selectedPaths, intent, busyRef, residualFromUninstall, setAiRisk, L, checkAiTarget]);
 
   /** Confirm vault + compressed key risks (full narrative lives in scan conclusion). */
   const handleCleanupConfirm = useCallback(async () => {

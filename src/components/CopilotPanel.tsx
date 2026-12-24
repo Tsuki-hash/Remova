@@ -140,6 +140,7 @@ export function CopilotPanel({
     return invalidateRequest;
   }, [apps, inventory, aiEnabled, invalidateRequest]);
 
+  const priorHidden = useRef(new Set<string>());
   const parse = async () => {
     const text = q.trim();
     if (!text || busyRef.current) return;
@@ -163,7 +164,12 @@ export function CopilotPanel({
       const allowed = new Set(visible);
       // A publisher rule can hide one installation before the panel receives the visible subset.
       const hidden = new Set(inventory.filter(a => !allowed.has(a)).map(a => a.name.trim().toLowerCase()));
-      const sample = visible.filter(a => !hidden.has(a.name.trim().toLowerCase())).slice(0, 40);
+      // Older list responses lack eligibility flags. Retain known conflicts
+      // across a filtered refresh while their rule is still in force.
+      if (!rules.names.length && !rules.publishers.length && !rules.paths?.length) priorHidden.current.clear();
+      for (const name of hidden) priorHidden.current.add(name);
+      const sample = visible.filter(a => !a.sampleBlocked && !hidden.has(a.name.trim().toLowerCase()) &&
+        (a.sampleBlocked === false || !priorHidden.current.has(a.name.trim().toLowerCase()))).slice(0, 40);
       const parsed = await api.aiParseIntent(text, sample.map(a => a.name));
       if (!isCurrentRequest(seq)) return;
       const hit = applyFilter(visible, parsed.filter || {});

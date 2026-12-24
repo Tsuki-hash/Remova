@@ -1,6 +1,6 @@
 import { withholdLocation } from "./reportPrivacy";
 import { api } from "./api";
-import type { CleanupReport, FullCleanupReport, ReportBriefRequest } from "../types";
+import type { CleanupReport, FullCleanupReport, ReportBriefRequest, InstalledApp } from "../types";
 
 /** Typed against `ai.rs::ReportBriefInput`. */
 export function buildReportAiRequest(report: FullCleanupReport | CleanupReport): ReportBriefRequest {
@@ -23,7 +23,7 @@ export function buildReportAiRequest(report: FullCleanupReport | CleanupReport):
 }
 
 export async function runAiReportSummary(
-  report: FullCleanupReport | CleanupReport,
+  report: FullCleanupReport | CleanupReport, target?: InstalledApp,
 ): Promise<string | null> {
-  return api.aiSummarizeReport(buildReportAiRequest(report));
+  return api.aiSummarizeReport(buildReportAiRequest(report), target);
 }

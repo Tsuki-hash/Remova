@@ -1,4 +1,5 @@
 export type InstalledApp = {
+  sampleBlocked?: boolean;
   name: string;
   version: string;
   publisher: string;
@@ -98,6 +99,7 @@ export type ScanCompleteness = {
 };
 
 export type InstalledAppsSnapshot = {
+  sample_exclusions?: string[];
   apps: InstalledApp[];
   completeness: ScanCompleteness;
 };
