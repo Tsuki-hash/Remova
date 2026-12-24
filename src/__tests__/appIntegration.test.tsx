@@ -26,7 +26,7 @@ const native = vi.hoisted(() => ({
   ignorePublisher: vi.fn(), ignoreAppName: vi.fn(),
   beginInstallMonitor: vi.fn(), endInstallMonitor: vi.fn(),
   installMonitorStatus: vi.fn(), discardInstallMonitorRecovery: vi.fn(),
-  verifyLeftovers: vi.fn(), aiSummarizeReport: vi.fn(),
+  verifyCleanupReport: vi.fn(), aiSummarizeReport: vi.fn(),
   checkLatestRelease: vi.fn(), requestConfirmEx: vi.fn(), requestConfirm: vi.fn(),
   listLocalDrives: vi.fn(), listTopDirSizes: vi.fn(), diskRadarVolumeId: vi.fn(),
   regenerableLayouts: vi.fn(), deleteRegenerableLayouts: vi.fn(),
@@ -222,7 +222,7 @@ beforeEach(() => {
   native.endInstallMonitor.mockResolvedValue({
     diff: { added_files: [scan.items[0]!.path], added_reg_values: [] }, items: scan.items,
   });
-  native.verifyLeftovers.mockResolvedValue([]);
+  native.verifyCleanupReport.mockResolvedValue([]);
   native.aiSummarizeReport.mockResolvedValue(null);
 });
 afterEach(() => { cleanup(); toast.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -470,13 +470,16 @@ describe("App orchestration", () => {
     act(() => software().onRegenerateAiReport());
     await waitFor(() => expect(software().aiReportNote).toBe("Previous summary"));
     await analyzeDemo();
-    let resolveVerify!: (rows: { path: string; kind: string; still_there: boolean }[]) => void;
-    native.verifyLeftovers.mockReturnValueOnce(new Promise(resolve => { resolveVerify = resolve; }));
+    let resolveVerify!: (rows: { row: number; state: string }[]) => void;
+    native.fullCleanup.mockResolvedValueOnce({...report,report_id:"current-test-report",item_details:[
+      {path:"old-path",kind:"file",status:"deleted",message:""},
+    ]});
+    native.verifyCleanupReport.mockReturnValueOnce(new Promise(resolve => { resolveVerify = resolve; }));
     act(() => software().onCleanup());
-    await waitFor(() => expect(native.verifyLeftovers).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(native.verifyCleanupReport).toHaveBeenCalledWith("current-test-report",[0],expect.any(Number)));
     await nav("more");
     act(() => more().onLastReport?.({ ...report, app_name: "New tool report" }));
-    await act(async () => resolveVerify([{ path: "old-path", kind: "file", still_there: true }]));
+    await act(async () => resolveVerify([{ row: 0, state: "present" }]));
     await nav("software");
     expect(software().aiReportNote).toBeNull();
     expect(software().verifyRows).toBeNull();

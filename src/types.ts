@@ -68,6 +68,7 @@ export type ScanResult = {
 };
 
 export type ItemDetail = {
+  scope?: "User" | "Machine";
   path: string;
   kind: string;
   status: string;
@@ -375,7 +376,9 @@ export type LockingProcess = { pid: number; name: string; path?: string };
 
 /** bounded, read-only registry key matches. */
 export type RegistryCheckHit = { key: string; name: string; detail: string };
+export type RegistryCoverage = { root: string; scanned: number; state: "complete" | "failed" | "truncated" | "timeout" | "cancelled" };
 export type RegistryCheckResult = {
+  sources?: RegistryCoverage[];
   hits: RegistryCheckHit[];
   scanned: number;
   truncated: boolean;
@@ -396,6 +399,7 @@ export type CleanupReport = {
 };
 
 export type FullCleanupReport = {
+  report_id?: string;
   app_name: string;
   /** Stable scan identity; absent on older/synthetic reports. */
   app_key?: string;

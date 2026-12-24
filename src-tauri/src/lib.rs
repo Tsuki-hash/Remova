@@ -34,6 +34,7 @@ pub mod path_seal;
 pub mod policy;
 pub mod portable;
 mod protection;
+mod recheck;
 pub mod regenclean;
 pub mod regops;
 pub mod regscan;
@@ -1220,6 +1221,14 @@ async fn analyze_associations(
             return Err(error);
         }
         let work = || {
+            if uninstall_review.is_some() {
+                scanner::fs_scans::clear_scan_caches();
+                scanner::refresh_named_roots();
+                scanner::reg_scans::invalidate_service_snapshot();
+                scanner::reg_scans::invalidate_muicache_cache();
+                regscan::invalidate_default_value_cache();
+                regscan::invalidate_subkey_cache();
+            }
             let mut result = scanner::analyze_associations(
                 &app.name,
                 &app.install_location,
@@ -1386,6 +1395,7 @@ async fn run_full_cleanup(
             eprintln!("cleanup history could not be saved: {error}");
             report.history_save_failed = true;
         }
+        recheck::register(&app, &mut report);
         if let Some(id) = operation_id {
             executor::dispatch::finish(id, &report);
         }
@@ -2024,16 +2034,6 @@ async fn pick_reference_folder(window: tauri::WebviewWindow) -> Result<Option<St
     }
 }
 
-/// re-check selected paths after cleanup (checklist evidence).
-#[tauri::command]
-async fn verify_cleanup_leftovers(
-    items: Vec<scanner::CleanupItem>,
-) -> Result<Vec<sysops::VerifyRow>, String> {
-    tauri::async_runtime::spawn_blocking(move || sysops::verify_cleanup_leftovers(&items))
-        .await
-        .map_err(|e| e.to_string())
-}
-
 #[tauri::command]
 async fn install_monitor_status() -> Result<installmon::MonitorStatus, String> {
     tauri::async_runtime::spawn_blocking(installmon::status)
@@ -2291,6 +2291,8 @@ pub fn run() {
         // `review_before_uninstall`
         // `prepare_batch`
         // `inspect_cleanup_request`
+        // `verify_cleanup_report`
+        // `review_registry_sources`
         // `list_installed_apps`
         // `app_icon_data`
         // `estimate_dir_size_kb`
@@ -2377,7 +2379,6 @@ pub fn run() {
         // `list_dir_children`
         // `inspect_folder_references`
         // `pick_reference_folder`
-        // `verify_cleanup_leftovers`
         // `begin_install_monitor`
         // `end_install_monitor`
         // `list_install_trial_records`
@@ -2408,6 +2409,8 @@ pub fn run() {
             protection::vendor::review_before_uninstall,
             executor::dispatch::prepare_batch,
             executor::dispatch::inspect_cleanup_request,
+            recheck::verify_cleanup_report,
+            recheck::review_registry_sources,
             list_installed_apps,
             app_icon_data,
             estimate_dir_size_kb,
@@ -2494,7 +2497,6 @@ pub fn run() {
             list_dir_children,
             inspect_folder_references,
             pick_reference_folder,
-            verify_cleanup_leftovers,
             begin_install_monitor,
             end_install_monitor,
             list_install_trial_records,

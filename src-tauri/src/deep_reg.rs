@@ -17,10 +17,19 @@ pub struct RegistryCheckHit {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RegistryCheckResult {
+    #[serde(default)]
+    pub sources: Vec<Coverage>,
     pub hits: Vec<RegistryCheckHit>,
     pub scanned: u32,
     pub truncated: bool,
     pub timed_out: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Coverage {
+    pub root: String,
+    pub scanned: u32,
+    pub state: String,
 }
 
 const ROOTS: [&str; 3] = [r"HKLM64\SOFTWARE", r"HKLM32\SOFTWARE", r"HKCU\SOFTWARE"];
@@ -38,6 +47,16 @@ const MAX_CHILDREN_PER_VENDOR: usize = 64;
 const BUDGET: Duration = Duration::from_millis(2_000);
 
 pub fn deep_registry_check(app_name: &str) -> Result<RegistryCheckResult, String> {
+    check_sources(app_name, &[])
+}
+
+pub(crate) fn check_sources(
+    app_name: &str,
+    sources: &[String],
+) -> Result<RegistryCheckResult, String> {
+    if sources.iter().any(|root| !ROOTS.contains(&root.as_str())) {
+        return Err("review:invalid".into());
+    }
     if app_name.trim().is_empty() || app_name.chars().count() > 200 {
         return Err("deep_registry_invalid_name".into());
     }
@@ -47,15 +66,17 @@ pub fn deep_registry_check(app_name: &str) -> Result<RegistryCheckResult, String
         return Err("deep_registry_too_generic".into());
     }
     let start = std::time::Instant::now();
-    Ok(walk_with(
-        crate::regscan::list_subkeys,
+    Ok(checked_walk(
+        |key, limit| crate::regscan::review_subkeys(key, limit, || start.elapsed() >= BUDGET),
         || start.elapsed(),
         &keywords,
+        sources,
     ))
 }
 
 #[derive(Debug, Default)]
 struct Keywords {
+    product: String,
     /// Whole-product variants; used for a vendor-level key.
     strong: Vec<String>,
     /// Individual meaningful words; used only for a child key such as
@@ -99,7 +120,10 @@ fn keywords(app_name: &str) -> Keywords {
         "installer",
         "uninstall",
     ];
-    let mut out = Keywords::default();
+    let mut out = Keywords {
+        product: app_name.trim().to_lowercase(),
+        ..Keywords::default()
+    };
     for slug in crate::scanner::slugify(app_name) {
         let slug = slug.trim().to_lowercase();
         if slug.chars().count() < 4 || out.strong.contains(&slug) {
@@ -125,73 +149,127 @@ fn keywords(app_name: &str) -> Keywords {
     out
 }
 
+#[cfg(test)]
 fn walk_with(
     mut list: impl FnMut(&str) -> Vec<String>,
-    mut elapsed: impl FnMut() -> Duration,
+    elapsed: impl FnMut() -> Duration,
     keywords: &Keywords,
 ) -> RegistryCheckResult {
+    checked_walk(|path, _| Ok(list(path)), elapsed, keywords, &[])
+}
+
+fn stop(elapsed: Duration, count: u32) -> Option<&'static str> {
+    if crate::scan_task::cancelled() {
+        Some("cancelled")
+    } else if elapsed >= BUDGET {
+        Some("timeout")
+    } else if count >= MAX_KEYS {
+        Some("truncated")
+    } else {
+        None
+    }
+}
+
+fn read_error(error: &str) -> &'static str {
+    match error {
+        "review:timeout" => "timeout",
+        "scan:cancelled" => "cancelled",
+        _ => "failed",
+    }
+}
+
+fn checked_walk(
+    mut list: impl FnMut(&str, usize) -> Result<Vec<String>, String>,
+    mut elapsed: impl FnMut() -> Duration,
+    keywords: &Keywords,
+    sources: &[String],
+) -> RegistryCheckResult {
     let mut result = RegistryCheckResult {
-        hits: Vec::new(),
+        hits: vec![],
         scanned: 0,
         truncated: false,
         timed_out: false,
+        sources: vec![],
     };
-    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-    'roots: for root in ROOTS {
-        for vendor in list(root) {
-            if elapsed() >= BUDGET {
-                result.timed_out = true;
-                break 'roots;
-            }
-            if result.scanned >= MAX_KEYS {
-                result.truncated = true;
-                break 'roots;
+    let mut seen = std::collections::HashSet::new();
+    for root in ROOTS
+        .into_iter()
+        .filter(|root| sources.is_empty() || sources.iter().any(|s| s == root))
+    {
+        let start = result.scanned;
+        let mut state = "complete";
+        let vendors = if let Some(reason) = stop(elapsed(), result.scanned) {
+            state = reason;
+            vec![]
+        } else {
+            list(root, (MAX_KEYS - result.scanned) as usize).unwrap_or_else(|e| {
+                state = read_error(&e);
+                vec![]
+            })
+        };
+        'vendors: for vendor in vendors {
+            if let Some(reason) = stop(elapsed(), result.scanned) {
+                state = reason;
+                break;
             }
             result.scanned += 1;
-            let vendor_path = format!("{root}\\{vendor}");
-            if SKIP_VENDORS
-                .iter()
-                .any(|skip| skip.eq_ignore_ascii_case(&vendor))
-            {
+            let path = format!("{root}\\{vendor}");
+            if SKIP_VENDORS.iter().any(|s| s.eq_ignore_ascii_case(&vendor)) {
                 continue;
             }
-            let vendor_hit = leaf_matches(&vendor, &keywords.strong);
-            let hits_before = result.hits.len();
-            let children = list(&vendor_path);
-            if children.len() > MAX_CHILDREN_PER_VENDOR {
-                result.truncated = true;
-            }
-            for child in children.into_iter().take(MAX_CHILDREN_PER_VENDOR) {
-                if elapsed() >= BUDGET {
-                    result.timed_out = true;
-                    break 'roots;
+            let before = result.hits.len();
+            let limit = MAX_CHILDREN_PER_VENDOR.min((MAX_KEYS - result.scanned) as usize);
+            let children = match list(&path, limit) {
+                Ok(items) => items,
+                Err(e) => {
+                    state = read_error(&e);
+                    if matches!(state, "timeout" | "cancelled") {
+                        break;
+                    }
+                    vec![]
                 }
-                if result.scanned >= MAX_KEYS {
-                    result.truncated = true;
-                    break 'roots;
+            };
+            if children.len() > limit {
+                result.truncated = true;
+                if state == "complete" {
+                    state = "truncated";
+                }
+            }
+            for child in children.into_iter().take(limit) {
+                if let Some(reason) = stop(elapsed(), result.scanned) {
+                    state = reason;
+                    break 'vendors;
                 }
                 result.scanned += 1;
-                let strong_hit = leaf_matches(&child, &keywords.strong);
-                let weak_hit = !strong_hit && leaf_matches(&child, &keywords.weak);
-                if strong_hit || weak_hit {
-                    let child_path = format!("{vendor_path}\\{child}");
+                // A longer product name sharing the full prefix must not be
+                // rescued by a weaker token match.
+                if child.to_lowercase().contains(&keywords.product)
+                    && !crate::scanner::name_boundary_hit(&child, &keywords.product)
+                {
+                    continue;
+                }
+                let strong = leaf_matches(&child, &keywords.strong);
+                if strong || leaf_matches(&child, &keywords.weak) {
                     push_hit(
                         &mut result,
                         &mut seen,
-                        &child_path,
+                        &format!("{path}\\{child}"),
                         &child,
-                        if weak_hit { "nested_weak" } else { "nested" },
+                        if strong { "nested" } else { "nested_weak" },
                     );
                 }
             }
-            // A vendor key that matches only because the product name starts
-            // with the vendor name (`Acme` → `Acme Tool`) must not hide the
-            // concrete child key; report the vendor itself only when no child
-            // matched.
-            if vendor_hit && result.hits.len() == hits_before {
-                push_hit(&mut result, &mut seen, &vendor_path, &vendor, "top_level");
+            if leaf_matches(&vendor, &keywords.strong) && result.hits.len() == before {
+                push_hit(&mut result, &mut seen, &path, &vendor, "top_level");
             }
         }
+        result.timed_out |= state == "timeout";
+        result.truncated |= state == "truncated";
+        result.sources.push(Coverage {
+            root: root.into(),
+            scanned: result.scanned - start,
+            state: state.into(),
+        });
     }
     result
 }
@@ -322,6 +400,49 @@ mod tests {
                 .map(|h| h.detail.as_str()),
             Some("nested_weak")
         );
+    }
+
+    #[test]
+    fn error_empty_truncated_and_name_boundaries_are_independent() {
+        let result = checked_walk(
+            |path, _| match path {
+                r"HKLM64\SOFTWARE" => Err("access denied".into()),
+                r"HKLM32\SOFTWARE" => Ok(vec![]),
+                r"HKCU\SOFTWARE" => Ok(vec!["Vendor".into()]),
+                _ => Ok(vec![
+                    "星空助手. Pro".into(),
+                    "星空助手. Professional".into(),
+                ]),
+            },
+            || Duration::ZERO,
+            &keywords("星空助手. Pro"),
+            &[],
+        );
+        assert_eq!(
+            result
+                .sources
+                .iter()
+                .map(|s| s.state.as_str())
+                .collect::<Vec<_>>(),
+            ["failed", "complete", "complete"]
+        );
+        assert_eq!(result.hits.len(), 1);
+        assert_eq!(result.hits[0].name, "星空助手. Pro");
+        let partial = checked_walk(
+            |key, _| {
+                if key == ROOTS[0] {
+                    Ok(vec!["Top".into()])
+                } else {
+                    Ok(vec!["Sample".into(); 65])
+                }
+            },
+            || Duration::ZERO,
+            &keywords("AcmeTool"),
+            &[ROOTS[0].into()],
+        );
+        assert_eq!(partial.sources[0].state, "truncated");
+        assert_eq!(partial.scanned, 65);
+        assert!(check_sources("AcmeTool", &["other".into()]).is_err());
     }
 
     #[test]

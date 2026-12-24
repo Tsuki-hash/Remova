@@ -1,3 +1,4 @@
+import { beginReview } from "../lib/resultReview";
 import { confirmVendor } from "../lib/vendorReview";
 import { cleanupItemKey } from "../lib/cleanupPlan";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -50,7 +51,6 @@ export function useCleanupHandlers({
   L,
   selected: listSelected,
   scanTarget = listSelected,
-  currentReport,
   scan,
   selectedPaths,
   residualFromUninstall,
@@ -157,7 +157,6 @@ export function useCleanupHandlers({
 
   const backupEnabledRef = useRef(false);
   /** Invalidates an in-flight verify probe when a newer cleanup starts. */
-  const verifySeqRef = useRef(0);
   /** Only the latest dry-run may write its report. */
   const dryRunSeqRef = useRef(0);
   /** Invalidates force-clean's internal analyze when a newer one starts. */
@@ -187,7 +186,9 @@ export function useCleanupHandlers({
     try {
       if (batch?.current) throw new BeforeDispatch("cleanup cancelled");
       batch?.dispatch(app, id);
-      return await api.fullCleanup(app, items, options, id);
+      const report = await api.fullCleanup(app, items, options, id);
+      beginReview(report);
+      return report;
     } catch (error) {
       // A failed invocation may have left the reservation unclaimed.
       void api.cancelCleanup(id).catch(() => {});
@@ -328,7 +329,6 @@ export function useCleanupHandlers({
       busyRef.current = true;
     }
     const items = scan.items.filter((it) => selectedPaths.has(cleanupItemKey(it)));
-    verifySeqRef.current += 1;
     setCleaning(true);
     let afterCleanup: { app: InstalledApp; report: FullCleanupReport } | null = null;
     try {
@@ -387,14 +387,6 @@ export function useCleanupHandlers({
       } else {
         toast.success(cleanupOutcomeText(r, L));
       }
- // Re-check cleaned paths
-      const vseq = ++verifySeqRef.current;
-      void api
-        .verifyLeftovers(items)
-        .then((rows) => {
-          if (vseq === verifySeqRef.current && (!currentReport || currentReport.current === r)) setVerifyRows(rows);
-        })
-        .catch(() => {});
       if (!review && uninstallReviewReceipt !== undefined) {
         updateUninstallRescan({ app: selected, receipt: uninstallReviewReceipt, rescan: { phase: "not_started" } });
       }
@@ -435,7 +427,6 @@ export function useCleanupHandlers({
     updateUninstallRescan,
     setError,
     busyRef,
-    currentReport,
     runControlledCleanup,
     invalidateReview,
   ]);

@@ -84,12 +84,16 @@ fn collect_complete_names(
 }
 
 /// Query the exact key or value, preserving registry view and read errors.
-pub fn target_exists(target: &str) -> Result<bool, String> {
+fn target_parts(target: &str) -> Result<(&str, Option<&str>), String> {
     let (key, value) = match target.split_once('|') {
         Some((key, value)) if !value.contains('|') => (key, Some(value)),
         Some(_) => return Err("invalid registry target".into()),
         None => (target, None),
     };
+    Ok((key, value))
+}
+pub fn target_exists(target: &str) -> Result<bool, String> {
+    let (key, value) = target_parts(target)?;
     let (hive, sub, access) = parse_alias(key).ok_or("invalid registry alias")?;
     let sub = crate::fsutil::to_wide_name(&sub)?;
     let value = value.map(crate::fsutil::to_wide_name).transpose()?;
@@ -124,6 +128,25 @@ pub fn target_exists(target: &str) -> Result<bool, String> {
 
 /// Monitor snapshots need explicit completeness and names of every value type.
 pub fn snapshot_names(key: &str) -> Result<(Vec<String>, Vec<String>), String> {
+    read_names(key, true, 10000, || false)
+}
+
+/// Return at most one extra key to distinguish an exact limit from truncation.
+/// No value payloads or subkey caches are used.
+pub(crate) fn review_subkeys(
+    key: &str,
+    limit: usize,
+    stopped: impl Fn() -> bool,
+) -> Result<Vec<String>, String> {
+    read_names(key, false, limit, stopped).map(|(keys, _)| keys)
+}
+
+fn read_names(
+    key: &str,
+    values_required: bool,
+    limit: usize,
+    stopped: impl Fn() -> bool,
+) -> Result<(Vec<String>, Vec<String>), String> {
     if crate::scan_task::cancelled() {
         return Err("scan:cancelled".into());
     }
@@ -153,6 +176,12 @@ pub fn snapshot_names(key: &str) -> Result<(Vec<String>, Vec<String>), String> {
             }
             let result = (|| {
                 let keys = collect_complete_names(|index| {
+                    if stopped() {
+                        return Err("review:timeout".into());
+                    }
+                    if index as usize > limit {
+                        return Ok(None);
+                    }
                     let mut buffer = vec![0u16; 256];
                     let mut len = buffer.len() as u32;
                     let status = RegEnumKeyExW(
@@ -173,6 +202,9 @@ pub fn snapshot_names(key: &str) -> Result<(Vec<String>, Vec<String>), String> {
                         _ => Err(format!("registry snapshot subkey: {}", status.0)),
                     }
                 })?;
+                if !values_required {
+                    return Ok((keys, vec![]));
+                }
                 let values = collect_complete_names(|index| {
                     let mut buffer = vec![0u16; 16_384];
                     let mut len = buffer.len() as u32;
@@ -1189,4 +1221,21 @@ mod completeness_tests {
         .unwrap();
         super::reset_registry_cache_for_test();
     }
+}
+
+#[test]
+fn registry_review_distinguishes_keys_default_values_and_named_values() {
+    let key = r"HKLM32\Software\星空助手. Pro";
+    let fixture = [(key, None), (key, Some("")), (key, Some("设置. 1"))];
+    for (index, suffix) in ["", "|", "|设置. 1"].iter().enumerate() {
+        let target = format!("{key}{suffix}");
+        let (alias, value) = target_parts(&target).unwrap();
+        assert_eq!((alias, value), fixture[index]);
+        assert_eq!(parse_alias(alias).unwrap().2, KEY_WOW64_32KEY);
+        if let Some(name) = value {
+            assert_eq!(crate::fsutil::to_wide_name(name).unwrap().last(), Some(&0));
+        }
+    }
+    assert!(!fixture.contains(&target_parts(&format!("{key}fessional|设置. 1")).unwrap()));
+    assert!(target_parts(&format!("{key}|a|b")).is_err());
 }

@@ -12,6 +12,7 @@ import type { CleanupItem } from "../types";
 
 export type ConvergenceRound = {
   items: CleanupItem[];
+  omitted?: number;
   /** False when the scan backing this round was partial/cancelled/failed. */
   complete: boolean;
 };
@@ -34,7 +35,7 @@ export type ResidueConvergence = {
 
 /** Stable identity of one residue candidate across rounds (kind + path). */
 export function residueKey(it: CleanupItem): string {
-  return `${it.kind}:${it.path}`;
+  return it.kind === "path" ? [it.kind, it.reason, it.path].join(":") : it.kind + ":" + it.path;
 }
 
 function keySet(items: CleanupItem[]): Set<string> {

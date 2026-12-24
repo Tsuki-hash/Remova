@@ -103,8 +103,9 @@ pub(crate) enum BackedPathRestore {
     Cancelled,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct BackedPathResult {
+    pub(crate) scopes: Vec<(&'static str, &'static str)>,
     pub(crate) removed: bool,
     pub(crate) kept: bool,
     pub(crate) errors: Vec<String>,
@@ -134,6 +135,27 @@ impl BackedPathPlan {
             })
             .collect::<Result<_, String>>()?;
         Ok(Self { values, entries })
+    }
+
+    pub(crate) fn limit_to(&mut self, items: &[crate::scanner::CleanupItem]) {
+        let mut selected = std::collections::HashSet::new();
+        for item in items
+            .iter()
+            .filter(|i| i.kind == crate::scanner::ItemKind::Path)
+        {
+            for scope in SCOPES {
+                if crate::scanner::path_scope(item).is_none_or(|s| s == scope) {
+                    selected.insert((item.path.trim(), scope));
+                }
+            }
+        }
+        for (path, positions) in &mut self.entries {
+            for (scope, indexes) in SCOPES.into_iter().zip(positions) {
+                if !selected.contains(&(path.as_str(), scope)) {
+                    indexes.clear();
+                }
+            }
+        }
     }
 
     pub(crate) fn expanded_scopes(&self) -> [String; 2] {
@@ -190,6 +212,11 @@ impl BackedPathPlan {
                             results
                                 .get_mut(entry)
                                 .unwrap()
+                                .scopes
+                                .push((scope, "failed"));
+                            results
+                                .get_mut(entry)
+                                .unwrap()
                                 .errors
                                 .push(format!("{scope}: {error}"));
                         }
@@ -215,7 +242,11 @@ impl BackedPathPlan {
                     }),
                     _ => true,
                 };
-                results.get_mut(entry).unwrap().kept |= kept;
+                if kept {
+                    let row = results.get_mut(entry).unwrap();
+                    row.kept = true;
+                    row.scopes.push((scope, "skipped"));
+                }
             }
             if !can_remove || remove.is_empty() {
                 continue;
@@ -228,9 +259,13 @@ impl BackedPathPlan {
             for entry in remove.into_values() {
                 let result = results.get_mut(entry).unwrap();
                 match &write {
-                    Ok(()) => result.removed = true,
+                    Ok(()) => {
+                        result.removed = true;
+                        result.scopes.push((scope, "deleted"));
+                    }
                     Err(error) => {
                         result.kept = true;
+                        result.scopes.push((scope, "failed"));
                         result.errors.push(format!("{scope}: {error}"));
                     }
                 }
@@ -316,6 +351,46 @@ mod tests {
         assert!(result[entry].kept && !result[entry].removed);
         assert!(plan.restore().is_empty());
         assert_eq!(path_mock::get("User"), duplicates);
+    }
+
+    #[test]
+    fn only_the_confirmed_user_scope_changes_even_for_an_identical_machine_entry() {
+        let _lock = path_mock::lock_mock();
+        crate::executor::begin_cleanup_control();
+        let path = r"C:\FixtureTools\Twin";
+        let mut item = crate::scan_allow::tests::cleanup_item(path);
+        item.kind = crate::scanner::ItemKind::Path;
+        item.reason = "PATH entry (User)".into();
+        let mut machine = item.clone();
+        machine.reason = "PATH entry (Machine)".into();
+        assert_ne!(
+            crate::scan_allow::authorized_item_key(&item),
+            crate::scan_allow::authorized_item_key(&machine)
+        );
+        for backed in [false, true] {
+            path_mock::install(path, path);
+            if backed {
+                let mut plan = BackedPathPlan::capture(&[path]).unwrap();
+                plan.limit_to(std::slice::from_ref(&item));
+                assert_eq!(plan.entry_scopes(path), ["User"]);
+                let results = plan.scrub();
+                assert!(results[path].removed);
+                assert_eq!(path_mock::get("User"), "");
+                assert_eq!(path_mock::get("Machine"), path);
+                assert!(matches!(
+                    plan.restore().as_slice(),
+                    [BackedPathRestore::Restored("User")]
+                ));
+                assert_eq!(path_mock::get("User"), path);
+            } else {
+                let result =
+                    crate::regops::scrub_path_scopes(path, crate::scanner::path_scope(&item))
+                        .unwrap();
+                assert_eq!(result.scopes, [("User", "deleted")]);
+                assert_eq!(path_mock::get("User"), "");
+            }
+            assert_eq!(path_mock::get("Machine"), path);
+        }
     }
 
     #[test]

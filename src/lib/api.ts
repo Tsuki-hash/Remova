@@ -196,8 +196,10 @@ export const api = {
     invoke<VendorReview>("review_before_uninstall", { app, scanId }),
   officialUninstall: (app: InstalledApp, vendorReview?: string) =>
     invoke<OfficialUninstallResult>("run_official_uninstall", { app, ...(vendorReview && { vendorReview }) }),
-  verifyLeftovers: (items: CleanupItem[]) =>
-    invoke<VerifyRow[]>("verify_cleanup_leftovers", { items }),
+  verifyCleanupReport: (reportId: string, rows: number[], scanId: number) =>
+    invoke<{ row: number; state: "removed" | "present" | "unknown" }[]>("verify_cleanup_report", { reportId, rows, scanId }),
+  reviewRegistrySources: (reportId: string, sources: string[], scanId: number) =>
+    invoke<RegistryCheckResult>("review_registry_sources", { reportId, sources, scanId }),
   orphanScan: (scanId?: number, extended?: boolean) =>
     invoke<OrphanScanResult | CleanupItem[]>("scan_orphan_leftovers", { scanId, extended }),
   /** broken MSI install records (read-only). */

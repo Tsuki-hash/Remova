@@ -1,3 +1,5 @@
+import { CleanupResultDetails } from "./CleanupResultDetails";
+import { ResultReview } from "./ResultReview";
 import { targetLabel, eligible } from "../lib/batchSession";
 import type { FullCleanupReport, OfficialUninstallResult, InstalledApp } from "../types";
 import { t } from "../i18n";
@@ -159,6 +161,12 @@ export function BatchSummaryPanel({
             {launch && actions && !r.readOnly && r.app && (r.status === "review" || eligible(r,"resume")) &&
               <button style={css.btnGhost} onClick={() => void actions.single(r, launch)}>{L.batchSeparate}</button>}
             {r.detail ? <span style={css.muted}> · {r.detail}</span> : null}
+            {r.report && <details>
+              <summary style={{cursor:"pointer"}}>{L.rvRecord}</summary>
+              {L.cleanupOutcome(r.report.deleted, r.report.failed, r.report.skipped, r.report.delayed ?? 0)}
+              <ResultReview report={r.report} deep />
+              <CleanupResultDetails items={r.report.item_details} title={L.cleanupReportDetails} />
+            </details>}
             {r.historyWarning ? <span style={css.muted}> · {r.historyWarning}</span> : null}
             {r.reviewRecordFailed && <span style={css.muted}> · {L.pendingReviewSaveFailed}</span>}
           </div>

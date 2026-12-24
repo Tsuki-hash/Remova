@@ -795,7 +795,20 @@ static PATH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// Returns Ok(true) if at least one scope changed.
 /// intrinsic secondary gate — system PATH segments are refused here even if
 /// the caller skipped `is_dangerous_path_entry`.
+#[cfg(test)]
 pub fn scrub_path_entry(entry: &str) -> Result<bool, String> {
+    let result = scrub_path_scopes(entry, None)?;
+    if result.errors.is_empty() {
+        Ok(result.removed)
+    } else {
+        Err(result.errors.join("; "))
+    }
+}
+
+pub(crate) fn scrub_path_scopes(
+    entry: &str,
+    selected: Option<&str>,
+) -> Result<BackedPathResult, String> {
     if crate::policy::is_dangerous_path_entry(entry) {
         return Err("protected PATH entry".into());
     }
@@ -803,9 +816,11 @@ pub fn scrub_path_entry(entry: &str) -> Result<bool, String> {
     let Some(needle) = normalize_path_entry(entry) else {
         return Err("empty path entry".into());
     };
-    let mut changed = false;
-    let mut errors: Vec<String> = vec![];
+    let mut result = BackedPathResult::default();
     for scope in ["User", "Machine"] {
+        if selected.is_some_and(|s| s != scope) {
+            continue;
+        }
         // Aggregate per-scope errors: a User scrub that already succeeded must
         // still broadcast, and Machine failures must not hide the partial win.
         let outcome = (|| -> Result<bool, String> {
@@ -828,18 +843,21 @@ pub fn scrub_path_entry(entry: &str) -> Result<bool, String> {
             Ok(true)
         })();
         match outcome {
-            Ok(wrote) => changed |= wrote,
-            Err(e) => errors.push(format!("{scope}: {e}")),
+            Ok(true) => {
+                result.removed = true;
+                result.scopes.push((scope, "deleted"));
+            }
+            Ok(false) => {}
+            Err(e) => {
+                result.scopes.push((scope, "failed"));
+                result.errors.push(format!("{scope}: {e}"));
+            }
         }
     }
-    if changed {
+    if result.removed {
         broadcast_env_change();
     }
-    if errors.is_empty() {
-        Ok(changed)
-    } else {
-        Err(errors.join("; "))
-    }
+    Ok(result)
 }
 
 /// Notify Explorer/new processes that PATH changed (WM_SETTINGCHANGE).

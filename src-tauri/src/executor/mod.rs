@@ -151,6 +151,8 @@ pub struct CleanupReport {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ItemDetail {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
     pub path: String,
     pub kind: String,
     pub status: String,
@@ -214,6 +216,8 @@ pub struct OfficialUninstallResult {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FullCleanupReport {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report_id: Option<String>,
     pub app_name: String,
     /// Stable scan identity, so same-name apps never cross-pair in the UI.
     #[serde(default)]
@@ -272,6 +276,7 @@ mod tests {
     #[test]
     fn report_and_uninstall_results_serialize_the_fields_the_ui_reads() {
         let report = FullCleanupReport {
+            report_id: None,
             app_name: "Fixture".into(),
             app_key: "k".into(),
             dry_run: false,
@@ -296,6 +301,7 @@ mod tests {
             history_save_failed: true,
             errors: vec!["e".into()],
             item_details: vec![ItemDetail {
+                scope: None,
                 path: "p".into(),
                 kind: "file".into(),
                 status: "failed".into(),

@@ -1,0 +1,77 @@
+import { useEffect, useSyncExternalStore } from "react";
+import { t } from "../i18n";
+import type { FullCleanupReport } from "../types";
+import { cssStyles as css } from "../styles";
+import { beginReview, cancelReview, deletedIds, reviewCounts, reviewRegistry, reviewStore, verifyReport, type Review } from "../lib/resultReview";
+import { reviewSessionFor } from "../lib/rescanRounds";
+
+export function phaseLabel(phase: Review["phase"]) {
+  const L = t();
+  return {
+    legacy:L.rvLegacy,empty:L.rvNone,ready:L.rvReady,running:L.rvRunning,
+    partial:L.rvPartial,complete:L.rvComplete,failed:L.rvFailed,cancelled:L.rvCancelled,expired:L.rvExpired,
+  }[phase];
+}
+
+export function evidenceSummary(report:FullCleanupReport, state:Review) {
+  const L=t();
+  const counts=reviewCounts(report,state);
+  return [
+    phaseLabel(state.phase), L.rvRound+" "+state.round,
+    L.rvOpCount+" "+report.deleted, L.verifyRemoved+" "+counts.removed,
+    L.verifyStillPresent+" "+counts.present,L.rvUnknown+" "+counts.unknown,
+  ].join(" · ");
+}
+
+export function ResultReview({report, deep=false}:{report:FullCleanupReport; deep?:boolean}) {
+  const store=reviewStore(report);
+  const state=useSyncExternalStore(store.subscribe,store.snapshot);
+  const L=t();
+  const {phase,results,deepPhase}=state;
+  useEffect(()=>{ beginReview(report); },[report]);
+  const last=reviewSessionFor(report)?.rounds.at(-1);
+  const retry=["partial","failed","cancelled"].includes(phase);
+  const counts=reviewCounts(report,state);
+  const deepResult=state.deep;
+  const rows=deletedIds(report);
+  if (phase==="legacy") return <p style={css.muted}>{L.rvLegacy}</p>;
+  return <section style={{fontSize:13, lineHeight:1.65, padding:"10px 0", overflowWrap:"anywhere"}} aria-label={L.verifyChecklist}>
+    <strong>{L.verifyChecklist}</strong>
+    <div role="status">{phase==="empty" ? L.rvNone : evidenceSummary(report,state)}</div>
+    {counts.agreement!=="unknown" && <div>{counts.agreement==="stable" ? L.rvStable : counts.agreement==="empty" ? L.rvEmpty : L.rvChanged}</div>}
+    {rows.length>0 && <details>
+      <summary style={{cursor:"pointer"}}>{L.cleanupReportDetails} · {rows.length}</summary>
+      <ol style={{maxHeight:210,overflow:"auto",paddingLeft:25}}>
+        {rows.map(i=>{
+          const item=report.item_details[i]!;
+          const scope=item.scope==="User" ? L.rvScopeUser : item.scope==="Machine" ? L.rvScopeMachine : item.kind;
+          return <li key={i}>
+            <strong>{results[i]==="removed" ? L.verifyRemoved : results[i]==="present" ? L.verifyStillPresent : L.rvUnknown}</strong>
+            {" · "}{scope} · <code>{item.path}</code>
+          </li>;
+        })}
+      </ol>
+    </details>}
+    {phase==="running" ? <button type="button" style={css.btnGhost} onClick={()=>cancelReview(report)}>{L.cancel}</button>
+      : (retry || phase==="complete") && rows.length===report.deleted && rows.length>0 &&
+        <button type="button" style={css.btnGhost} onClick={()=>void verifyReport(report,retry)}>{retry ? L.rvFailedOnly : L.rvAgain}</button>}
+    {last && <div>{L.rvRescan} · {last.items.length}{!last.complete && " · "+L.rvRescanIncomplete}</div>}
+    {deep && <div style={{borderTop:"1px solid var(--border)",paddingTop:6,marginTop:6}}>
+      <span style={css.muted}>{L.deepRegistryReadOnly}</span>{" "}
+      {deepPhase==="running" ? <button type="button" style={css.btnGhost} onClick={()=>cancelReview(report,true)}>{L.cancel}</button> :
+        deepPhase!=="expired" && <button type="button" style={css.btnGhost} onClick={()=>void reviewRegistry(report,deepPhase==="partial")}>
+          {deepPhase==="partial" ? L.rvFailedOnly : L.deepRegistryCheck}
+        </button>}
+      {deepPhase!=="ready" && <div role="status">{phaseLabel(deepPhase)} · {L.rvRound} {state.deepRound}</div>}
+      {deepResult && <>
+        <strong>{L.rvSources}</strong>
+        {deepResult.sources?.map(src=><div key={src.root}>{src.root} · {src.scanned} · {{
+          complete:L.rvComplete,failed:L.rvSourceAccess,cancelled:L.rvCancelled,timeout:L.deepRegistryTimedOut,truncated:L.deepRegistryTruncated,
+        }[src.state]}</div>)}
+        {deepResult.hits.length>0 ? <details><summary>{L.deepRegistryHits(deepResult.hits.length)}</summary>
+          {deepResult.hits.map(hit=><div key={hit.key}><code>{hit.key}</code></div>)}</details> :
+          deepPhase==="complete" && <span>{L.deepRegistryEmpty}</span>}
+      </>}
+    </div>}
+  </section>;
+}

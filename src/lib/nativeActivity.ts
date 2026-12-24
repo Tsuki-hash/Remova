@@ -40,7 +40,11 @@ const READ_ONLY_COMMANDS = new Set([
   "list_startup_items",
   "list_services",
   "list_scheduled_tasks",
-  "verify_cleanup_leftovers",
+  "verify_cleanup_report",
+  "review_registry_sources",
+  "prepare_batch",
+  "inspect_cleanup_request",
+  "review_before_uninstall",
 ]);
 
 let active = 0;

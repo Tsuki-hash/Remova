@@ -1,3 +1,4 @@
+import { ResultReview } from "./ResultReview";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { t, formatSize } from "../i18n";
@@ -289,6 +290,7 @@ export function OrphanPage({
           <p role="status">{cleanupOutcomeText(lastReport, L)}</p>
           {lastReport.aborted && <p role="alert">{cleanupAbortText(lastReport, L)}</p>}
           {lastReport.skipped > 0 && <p style={css.muted}>{L.reportNextSkipped}</p>}
+          <ResultReview report={lastReport} />
           <CleanupResultDetails items={lastReport.item_details || []} title={L.cleanupReportDetails} />
         </section>
       )}

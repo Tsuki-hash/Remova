@@ -415,8 +415,9 @@ fn backup_path_entries(items: &[CleanupItem], session: &Path) -> Result<(), Stri
     if entries.iter().any(|entry| entry.is_empty()) {
         return Err(crate::error::backup_path_err("empty path entry").to_ipc());
     }
-    let plan = crate::regops::BackedPathPlan::capture(&entries)
+    let mut plan = crate::regops::BackedPathPlan::capture(&entries)
         .map_err(|e| crate::error::backup_path_err(e).to_ipc())?;
+    plan.limit_to(items);
     let [user_path, machine_path] = plan.expanded_scopes();
     let meta_dir = session.join("files").join("_path");
     fs::create_dir_all(&meta_dir).map_err(|e| e.to_string())?;

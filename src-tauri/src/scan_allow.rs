@@ -98,7 +98,7 @@ fn item_key(path: &str, item: &CleanupItem) -> String {
     // while keeping the same path and kind.
     format!(
         "{path}\0{}\0{}\0{}\0{}\0{}\0{:?}\0{:?}",
-        item_kind_tag(&item.kind),
+        crate::scanner::path_scope(item).unwrap_or_else(|| item_kind_tag(&item.kind)),
         item.shared,
         item.service_bound,
         item.user_data,

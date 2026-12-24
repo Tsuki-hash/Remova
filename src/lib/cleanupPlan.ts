@@ -17,7 +17,8 @@ export const pathKey = (path: string) =>
     .join("\\");
 
 /** One selectable action in the current scan. Keep the server's spelling. */
-export function cleanupItemKey(item: Pick<CleanupItem, "kind" | "path">): string {
+export function cleanupItemKey(item: Pick<CleanupItem, "kind" | "path"> & { reason?: string }): string {
+  if (item.kind === "path" && item.reason?.startsWith("PATH entry (")) return [item.kind,item.path,item.reason].join("\0");
   return `${item.kind}\0${item.path}`;
 }
 

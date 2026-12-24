@@ -54,6 +54,7 @@ pub(crate) fn run_cleanup_dry_for_app_snapshot(
         if let Some(message) = refused {
             skipped += 1;
             details.push(ItemDetail {
+                scope: None,
                 path: it.path.clone(),
                 kind: format!("{:?}", it.kind).to_lowercase(),
                 status: "skipped".into(),
@@ -73,6 +74,7 @@ pub(crate) fn run_cleanup_dry_for_app_snapshot(
                 if let Some(message) = message {
                     skipped += 1;
                     details.push(ItemDetail {
+                        scope: None,
                         path: it.path.clone(),
                         kind: format!("{:?}", it.kind).to_lowercase(),
                         status: "skipped".into(),
@@ -84,6 +86,7 @@ pub(crate) fn run_cleanup_dry_for_app_snapshot(
             ItemKind::Path if !path_entry_in_system_path(&it.path) => {
                 skipped += 1;
                 details.push(ItemDetail {
+                    scope: None,
                     path: it.path.clone(),
                     kind: "path".into(),
                     status: "skipped".into(),
@@ -95,6 +98,7 @@ pub(crate) fn run_cleanup_dry_for_app_snapshot(
         }
         deleted_planned += 1;
         details.push(ItemDetail {
+            scope: None,
             path: it.path.clone(),
             kind: format!("{:?}", it.kind).to_lowercase(),
             status: "planned".into(),
@@ -150,6 +154,7 @@ pub fn run_cleanup_dry(app_name: &str, items: &[CleanupItem]) -> CleanupReport {
         if !ok {
             skipped += 1;
             details.push(ItemDetail {
+                scope: None,
                 path: it.path.clone(),
                 kind: format!("{:?}", it.kind).to_lowercase(),
                 status: "skipped".into(),
@@ -172,6 +177,7 @@ pub fn run_cleanup_dry(app_name: &str, items: &[CleanupItem]) -> CleanupReport {
         }
         deleted_planned += 1;
         details.push(ItemDetail {
+            scope: None,
             path: it.path.clone(),
             kind: format!("{:?}", it.kind).to_lowercase(),
             status: "planned".into(),

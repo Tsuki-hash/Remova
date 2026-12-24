@@ -983,6 +983,13 @@ pub fn analyze_associations(
 /// Drop duplicate paths produced by overlapping scanners, keeping the first row.
 /// Path comparison is case- and separator-insensitive because Windows treats
 /// `C:\Apps\X` and `c:/apps/x` as the same target.
+pub(crate) fn path_scope(item: &CleanupItem) -> Option<&'static str> {
+    match (&item.kind, item.reason.as_str()) {
+        (ItemKind::Path, "PATH entry (User)") => Some("User"),
+        (ItemKind::Path, "PATH entry (Machine)") => Some("Machine"),
+        _ => None,
+    }
+}
 fn dedup_items(items: &mut Vec<CleanupItem>) {
     let mut seen = std::collections::HashSet::new();
     items.retain(|it| {
@@ -994,7 +1001,10 @@ fn dedup_items(items: &mut Vec<CleanupItem>) {
             ItemKind::Registry => ("registry", it.path.replace('/', "\\").to_lowercase()),
             ItemKind::File => ("file", path_key_for_dedup(&it.path)),
             ItemKind::Dir => ("dir", path_key_for_dedup(&it.path)),
-            ItemKind::Path => ("path", path_key_for_dedup(&it.path)),
+            ItemKind::Path => (
+                path_scope(it).unwrap_or("path"),
+                path_key_for_dedup(&it.path),
+            ),
         };
         seen.insert(format!("{kind}\0{path}"))
     });
@@ -1216,8 +1226,13 @@ mod tests {
                 ..item(r"C:\Tools\Demo", 60, "PATH entry (User)")
             },
         ];
+        mixed.push(CleanupItem {
+            reason: "PATH entry (Machine)".into(),
+            ..mixed[1].clone()
+        });
+        mixed.push(mixed[1].clone());
         dedup_items(&mut mixed);
-        assert_eq!(mixed.len(), 2);
+        assert_eq!(mixed.len(), 3);
         assert_eq!(mixed[1].kind, ItemKind::Path);
     }
 

@@ -147,10 +147,16 @@ impl BackupReceipt {
         Err("seal:windows_required".into())
     }
 
-    pub(super) fn scrub_paths(&self) -> BTreeMap<String, crate::regops::BackedPathResult> {
+    pub(super) fn scrub_paths(
+        &self,
+        items: &[crate::scanner::CleanupItem],
+    ) -> BTreeMap<String, crate::regops::BackedPathResult> {
         self.path_plan
-            .as_ref()
-            .map(crate::regops::BackedPathPlan::scrub)
+            .clone()
+            .map(|mut plan| {
+                plan.limit_to(items);
+                plan.scrub()
+            })
             .unwrap_or_default()
     }
 

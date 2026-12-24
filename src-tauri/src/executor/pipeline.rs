@@ -46,6 +46,7 @@ fn aborted_report(
     errors: Vec<String>,
 ) -> FullCleanupReport {
     FullCleanupReport {
+        report_id: None,
         app_name: app.name.clone(),
         app_key: crate::apps::app_key(app),
         dry_run: false,
@@ -97,6 +98,7 @@ fn plan_cleanup_items(
         };
         if let Some(message) = refused_reason {
             refused.push(ItemDetail {
+                scope: None,
                 path: it.path.clone(),
                 kind: format!("{:?}", it.kind).to_lowercase(),
                 status: "skipped".into(),
@@ -425,23 +427,28 @@ fn delete_planned_items_with_native(
                 },
             )
         },
-        &mut |entry| {
+        &mut |item| {
+            let selected = crate::scanner::path_scope(item);
             if let Some(receipt) = receipt {
-                return path_results
-                    .get_or_insert_with(|| receipt.scrub_paths())
-                    .remove(entry.trim())
+                let mut result = path_results
+                    .get_or_insert_with(|| receipt.scrub_paths(items))
+                    .get(item.path.trim())
+                    .cloned()
                     .unwrap_or_default();
+                if let Some(scope) = selected {
+                    result.scopes.retain(|(s, _)| *s == scope);
+                    result.errors.retain(|e| e.starts_with(scope));
+                    result.removed = result.scopes.contains(&(scope, "deleted"));
+                    result.kept = result.scopes.contains(&(scope, "skipped"));
+                }
+                return result;
             }
-            match crate::regops::scrub_path_entry(entry) {
-                Ok(removed) => crate::regops::BackedPathResult {
-                    removed,
-                    ..Default::default()
-                },
-                Err(error) => crate::regops::BackedPathResult {
+            crate::regops::scrub_path_scopes(&item.path, selected).unwrap_or_else(|error| {
+                crate::regops::BackedPathResult {
                     errors: vec![error],
                     ..Default::default()
-                },
-            }
+                }
+            })
         },
     )
 }
@@ -508,7 +515,7 @@ fn delete_planned_items_with_io(
     delete_fs: &mut impl FnMut(&CleanupItem) -> Result<(), FilesystemDeleteError>,
     schedule: &mut impl FnMut(&str) -> bool,
     delete_registry: &mut impl FnMut(&str) -> RegistryDelete,
-    scrub_path: &mut impl FnMut(&str) -> crate::regops::BackedPathResult,
+    scrub_path: &mut impl FnMut(&CleanupItem) -> crate::regops::BackedPathResult,
 ) -> DeleteOutcome {
     let mut deleted = 0u32;
     let mut failed = 0u32;
@@ -521,34 +528,52 @@ fn delete_planned_items_with_io(
     for it in items {
         match it.kind {
             ItemKind::Path => {
-                let result = scrub_path(&it.path);
-                let (status, message) = if !result.errors.is_empty() {
-                    failed += 1;
-                    errors.push(format!("{}: path delete failed", it.path));
-                    ("failed", result.errors.join("; "))
-                } else if result.removed {
-                    deleted += 1;
-                    let message = if result.kept {
-                        "PATH entry removed in backed-up scope; unverified scopes kept"
-                    } else {
-                        "PATH entry removed"
+                let mut result = scrub_path(it);
+                if result.scopes.is_empty() {
+                    result.scopes.push((
+                        "",
+                        if !result.errors.is_empty() {
+                            "failed"
+                        } else if result.removed {
+                            "deleted"
+                        } else {
+                            "skipped"
+                        },
+                    ));
+                }
+                for (scope, status) in result.scopes {
+                    let message = match status {
+                        "deleted" => {
+                            deleted += 1;
+                            "PATH entry removed".to_string()
+                        }
+                        "failed" => {
+                            failed += 1;
+                            errors.push(format!("{}: path delete failed", it.path));
+                            result
+                                .errors
+                                .iter()
+                                .find(|msg| msg.starts_with(scope))
+                                .cloned()
+                                .unwrap_or_else(|| "path delete failed".into())
+                        }
+                        _ => {
+                            skipped += 1;
+                            if result.kept {
+                                "PATH scope could not be verified against backup; kept".into()
+                            } else {
+                                "not found in PATH".into()
+                            }
+                        }
                     };
-                    ("deleted", message.into())
-                } else {
-                    skipped += 1;
-                    let message = if result.kept {
-                        "PATH scope could not be verified against backup; kept"
-                    } else {
-                        "not found in PATH"
-                    };
-                    ("skipped", message.into())
-                };
-                details.push(ItemDetail {
-                    path: it.path.clone(),
-                    kind: "path".into(),
-                    status: status.into(),
-                    message,
-                });
+                    details.push(ItemDetail {
+                        path: it.path.clone(),
+                        kind: "path".into(),
+                        scope: (!scope.is_empty()).then(|| scope.to_owned()),
+                        status: status.into(),
+                        message,
+                    });
+                }
             }
             ItemKind::Registry => {
                 let (status, message) = match delete_registry(&it.path) {
@@ -571,6 +596,7 @@ fn delete_planned_items_with_io(
                     }
                 };
                 details.push(ItemDetail {
+                    scope: None,
                     path: it.path.clone(),
                     kind: "registry".into(),
                     status: status.into(),
@@ -585,6 +611,7 @@ fn delete_planned_items_with_io(
                     Ok(false) => {
                         skipped += 1;
                         details.push(ItemDetail {
+                            scope: None,
                             path: it.path.clone(),
                             kind: format!("{:?}", it.kind).to_lowercase(),
                             status: "skipped".into(),
@@ -598,6 +625,7 @@ fn delete_planned_items_with_io(
                         let msg = format!("cannot stat path: {e}");
                         errors.push(format!("{}: {msg}", it.path));
                         details.push(ItemDetail {
+                            scope: None,
                             path: it.path.clone(),
                             kind: format!("{:?}", it.kind).to_lowercase(),
                             status: "failed".into(),
@@ -610,6 +638,7 @@ fn delete_planned_items_with_io(
                 if is_reparse_point(p) {
                     skipped += 1;
                     details.push(ItemDetail {
+                        scope: None,
                         path: it.path.clone(),
                         kind: format!("{:?}", it.kind).to_lowercase(),
                         status: "skipped".into(),
@@ -624,6 +653,7 @@ fn delete_planned_items_with_io(
                     Ok(()) => {
                         deleted += 1;
                         details.push(ItemDetail {
+                            scope: None,
                             path: it.path.clone(),
                             kind: format!("{:?}", it.kind).to_lowercase(),
                             status: "deleted".into(),
@@ -633,6 +663,7 @@ fn delete_planned_items_with_io(
                     Err(FilesystemDeleteError::Unverified(reason)) => {
                         skipped += 1;
                         details.push(ItemDetail {
+                            scope: None,
                             path: it.path.clone(),
                             kind: format!("{:?}", it.kind).to_lowercase(),
                             status: "skipped".into(),
@@ -642,6 +673,7 @@ fn delete_planned_items_with_io(
                     Err(FilesystemDeleteError::ScanChanged) => {
                         skipped += 1;
                         details.push(ItemDetail {
+                            scope: None,
                             path: it.path.clone(),
                             kind: format!("{:?}", it.kind).to_lowercase(),
                             status: "skipped".into(),
@@ -651,6 +683,7 @@ fn delete_planned_items_with_io(
                     Err(FilesystemDeleteError::Refused(reason)) => {
                         skipped += 1;
                         details.push(ItemDetail {
+                            scope: None,
                             path: it.path.clone(),
                             kind: format!("{:?}", it.kind).to_lowercase(),
                             status: "skipped".into(),
@@ -663,6 +696,7 @@ fn delete_planned_items_with_io(
                         let message = format!("backup copy could not be verified: {error}");
                         errors.push(format!("{}: {message}", it.path));
                         details.push(ItemDetail {
+                            scope: None,
                             path: it.path.clone(),
                             kind: format!("{:?}", it.kind).to_lowercase(),
                             status: "skipped".into(),
@@ -674,6 +708,7 @@ fn delete_planned_items_with_io(
                         if schedule(&it.path) {
                             delayed += 1;
                             details.push(ItemDetail {
+                                scope: None,
                                 path: it.path.clone(),
                                 kind: format!("{:?}", it.kind).to_lowercase(),
                                 status: "delayed".into(),
@@ -683,6 +718,7 @@ fn delete_planned_items_with_io(
                             failed += 1;
                             errors.push(format!("{}: delete failed: {error}", it.path));
                             details.push(ItemDetail {
+                                scope: None,
                                 path: it.path.clone(),
                                 kind: format!("{:?}", it.kind).to_lowercase(),
                                 status: "failed".into(),
@@ -735,6 +771,7 @@ fn ignore_read_abort(
     error: String,
 ) -> FullCleanupReport {
     FullCleanupReport {
+        report_id: None,
         app_name: app.name.clone(),
         app_key: crate::apps::app_key(app),
         dry_run,
@@ -855,6 +892,7 @@ fn run_full_cleanup_with_preflight(
         }
         let dry = run_cleanup_dry_for_app_snapshot(app, items, source, scan);
         return FullCleanupReport {
+            report_id: None,
             app_name: dry.app_name,
             app_key: dry.app_key,
             dry_run: true,
@@ -1236,6 +1274,7 @@ fn run_full_cleanup_with_preflight(
     }
 
     FullCleanupReport {
+        report_id: None,
         app_name: app.name.clone(),
         app_key: crate::apps::app_key(app),
         dry_run: false,
@@ -2367,9 +2406,26 @@ mod tests {
         assert!(report.backup_verified && !report.aborted, "{report:?}");
         assert_eq!(
             (report.deleted, report.skipped, report.failed),
-            (2, 1, 0),
+            (2, 2, 0),
             "{report:?}"
         );
+        let scopes: Vec<_> = report
+            .item_details
+            .iter()
+            .map(|d| (d.scope.as_deref(), d.status.as_str()))
+            .collect();
+        assert_eq!(
+            scopes,
+            [
+                (Some("User"), "deleted"),
+                (Some("Machine"), "skipped"),
+                (Some("User"), "deleted"),
+                (Some("Machine"), "skipped")
+            ]
+        );
+        assert_eq!(report.item_details[0].path, report.item_details[1].path);
+        assert!(!crate::recheck::exists(&report.item_details[0]).unwrap());
+        assert!(crate::recheck::exists(&report.item_details[1]).unwrap());
         assert_eq!(path_mock::get("User"), r"C:\Windows;C:\OtherTool\bin;");
         assert_eq!(path_mock::get("Machine"), current_machine);
         let messages = crate::restore::restore_session(Path::new(&report.backup_dir)).unwrap();

@@ -440,6 +440,7 @@ mod tests {
     }
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct VerifyRow {
     pub path: String,
@@ -449,11 +450,7 @@ pub struct VerifyRow {
     pub error: Option<String>,
 }
 
-/// SOP §7: re-check selected paths after cleanup (checklist evidence).
-pub fn verify_cleanup_leftovers(items: &[crate::scanner::CleanupItem]) -> Vec<VerifyRow> {
-    verify_cleanup_leftovers_with(items, crate::regscan::target_exists)
-}
-
+#[cfg(test)]
 fn verify_cleanup_leftovers_with(
     items: &[crate::scanner::CleanupItem],
     mut registry_exists: impl FnMut(&str) -> Result<bool, String>,

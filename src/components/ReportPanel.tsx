@@ -1,3 +1,5 @@
+import { auditEvidence, reviewStore } from "../lib/resultReview";
+import { ResultReview, evidenceSummary } from "./ResultReview";
 import { useEffect, useId, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { BackButton } from "./ui/BackButton";
@@ -57,6 +59,11 @@ export function ReportPanel({
 }: Props) {
   const L = t();
   const panel = useRef<HTMLDivElement>(null);
+  const activeReport = useRef<typeof report | null>(null);
+  useEffect(() => {
+    activeReport.current = report;
+    return () => { activeReport.current = null; };
+  }, [report]);
   useEffect(() => {
     const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     panel.current?.scrollIntoView?.({ block: "start", behavior: report.dry_run || reducedMotion ? "auto" : "smooth" });
@@ -64,56 +71,69 @@ export function ReportPanel({
   const [auditBusy, setAuditBusy] = useState(false);
   const exportAudit = async (format: "json" | "md", summaryOnly: boolean) => {
     if (!("deleted" in report) || report.dry_run) return;
-    const session = reviewSessionFor(report);
-    const rounds = session?.rounds.length ?? 0;
-    const verdict = reviewVerdictFor(session);
-    // "Fewer than two rounds" and "a round failed" are different answers; the
-    // export must say which one applies instead of one generic unknown.
-    const verdictText =
-      verdict.state === "converged"
-        ? L.auditConvergedYes
-        : verdict.state === "diverged"
-          ? L.auditConvergedNo
-          : verdict.state === "insufficient_rounds"
-            ? L.auditConvergedInsufficient(verdict.rounds)
-            : L.auditConvergedIncomplete;
-    const { ok, checked } = await requestConfirmEx({
-      title: L.auditExportTitle,
-      message: L.auditExportPreview(
-        report.app_name,
-        report.deleted,
-        report.failed,
-        rounds,
-        verdictText,
-        summaryOnly,
-      ),
-      confirmLabel: L.auditExportGo,
-      checkbox: summaryOnly ? undefined : { label: L.auditExportIncludePaths, defaultChecked: false },
-    });
-    if (!ok) return;
-    setAuditBusy(true);
-    try {
-      let profileRoot: string | undefined;
-      if (!summaryOnly && !checked) {
-        profileRoot = (await api.auditProfileRoot()) ?? undefined;
-        if (!profileRoot) throw new Error(L.auditExportProfileUnavailable);
+    for (;;) {
+      const session = reviewSessionFor(report);
+      const capturedAt = new Date().toISOString();
+      const evidence = auditEvidence(report);
+      const state = reviewStore(report).value;
+      const latest = session?.rounds.at(-1);
+      const changed = () => reviewStore(report).value !== state || reviewSessionFor(report)?.rounds.at(-1) !== latest;
+      const rounds = session?.rounds.length ?? 0;
+      const verdict = reviewVerdictFor(session);
+      // "Fewer than two rounds" and "a round failed" are different answers; the
+      // export must say which one applies instead of one generic unknown.
+      const verdictText =
+        verdict.state === "converged"
+          ? L.auditConvergedYes
+          : verdict.state === "diverged"
+            ? L.auditConvergedNo
+            : verdict.state === "insufficient_rounds"
+              ? L.auditConvergedInsufficient(verdict.rounds)
+              : L.auditConvergedIncomplete;
+      const { ok, checked } = await requestConfirmEx({
+        title: L.auditExportTitle,
+        message: L.auditExportPreview(
+          report.app_name,
+          report.deleted,
+          report.failed,
+          rounds,
+          verdictText,
+          summaryOnly,
+        ) + "\n\n" + [L.rvSnapshot+" "+capturedAt,evidenceSummary(report,state),
+          state.deep ? L.rvSources+" · "+state.deep.sources?.map(s => s.root+" "+s.scanned+" ("+s.state+")").join(" / ") : "",
+          latest ? L.rvRescan+" "+latest.items.length+(latest.complete ? "" : " · "+L.rvRescanIncomplete) : ""].filter(Boolean).join("\n"),
+        confirmLabel: L.auditExportGo,
+        checkbox: summaryOnly ? undefined : { label: L.auditExportIncludePaths, defaultChecked: false },
+      });
+      if (!ok || activeReport.current !== report) return;
+      if (changed()) { toast.info(L.rvStale); continue; }
+      setAuditBusy(true);
+      try {
+        let profileRoot: string | undefined;
+        if (!summaryOnly && !checked) {
+          profileRoot = (await api.auditProfileRoot()) ?? undefined;
+          if (!profileRoot) throw new Error(L.auditExportProfileUnavailable);
+        }
+        if (activeReport.current !== report) return;
+        if (changed()) { toast.info(L.rvStale); continue; }
+        await downloadAudit(
+          report,
+          rounds,
+          verdict.state === "converged" ? true : verdict.state === "diverged" ? false : null,
+          format,
+          { summaryOnly, includeUserPaths: checked, profileRoot, capturedAt, evidence },
+          verdict.state === "incomplete_round"
+            ? "incomplete"
+            : verdict.state === "insufficient_rounds"
+              ? "insufficient"
+              : undefined,
+        );
+      } catch (e) {
+        toast.error(formatError(e));
+      } finally {
+        setAuditBusy(false);
       }
-      await downloadAudit(
-        report,
-        rounds,
-        verdict.state === "converged" ? true : verdict.state === "diverged" ? false : null,
-        format,
-        { summaryOnly, includeUserPaths: checked, profileRoot },
-        verdict.state === "incomplete_round"
-          ? "incomplete"
-          : verdict.state === "insufficient_rounds"
-            ? "insufficient"
-            : undefined,
-      );
-    } catch (e) {
-      toast.error(formatError(e));
-    } finally {
-      setAuditBusy(false);
+      return;
     }
   };
 
@@ -357,7 +377,8 @@ export function ReportPanel({
           <span style={{ color: "var(--muted)", marginLeft: 8 }}>· {L.aiDisclaimer}</span>
         </div>
       )}
-      {verifyRows && verifyRows.length > 0 && (
+      {result && <ResultReview report={result} deep={!!deepCheckApp} />}
+      {!result?.report_id && verifyRows && verifyRows.length > 0 && (
         <div style={{ marginTop: 10 }}>
           <div style={{ fontWeight: 650, fontSize: 13, marginBottom: 4 }}>{L.verifyChecklist}</div>
           <div style={{ maxHeight: 120, overflow: "auto", fontSize: 12, color: "var(--muted)" }}>
@@ -379,7 +400,7 @@ export function ReportPanel({
           </div>
         </div>
       )}
-      {deepCheckApp && <DeepRegistryCheck key={deepCheckApp.name} appName={deepCheckApp.name} />}
+      {!result?.report_id && deepCheckApp && <DeepRegistryCheck key={deepCheckApp.name} appName={deepCheckApp.name} />}
       {!!report.item_details.length && (
         <CleanupResultDetails
           key={JSON.stringify(report.item_details)}

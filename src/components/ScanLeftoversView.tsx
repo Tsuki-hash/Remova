@@ -120,7 +120,7 @@ const LeftoverRow = memo(function LeftoverRow({
         )}
       </div>
       <div className="software-leftover-types">
-        <span style={css.sourceBadge}>{L.kindLabel(it.kind)}</span>
+        <span style={css.sourceBadge}>{it.kind === "path" && it.reason === "PATH entry (User)" ? L.rvScopeUser : it.kind === "path" && it.reason === "PATH entry (Machine)" ? L.rvScopeMachine : L.kindLabel(it.kind)}</span>
         {it.shared && (
           <span
             style={{

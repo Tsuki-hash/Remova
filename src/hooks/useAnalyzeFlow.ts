@@ -127,6 +127,7 @@ export function useAnalyzeFlow({
         setScan(r, app, receipt);
         reviewRound = {
           items: r.items,
+          omitted: r.degraded?.length ?? 0,
           complete: scanMatchesApp(r, app) && (r.degraded ?? []).length === 0,
         };
         if (afterUninstall) {

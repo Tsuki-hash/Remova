@@ -34,7 +34,8 @@ const COMMAND_KEYS = [
   "inspectCleanupRequest",
   "reviewBeforeUninstall",
   "officialUninstall",
-  "verifyLeftovers",
+  "verifyCleanupReport",
+  "reviewRegistrySources",
   "orphanScan",
   "brokenInstalls",
   "cleanupBrokenInstall",
@@ -360,7 +361,7 @@ describe("AI request payload contract", () => {
     // Required fields must always be present. A missing optional review
     // receipt is omitted on the wire and cannot authorize a review.
     const withoutOptionalReceipt = (body: string) => body.replace(
-      /#\[serde\(default, skip_serializing_if = "Option::is_none"\)\]\s*pub uninstall_review: Option<u64>,/g, "",
+      /#\[serde\(default, skip_serializing_if = "Option::is_none"\)\]\s*pub (?:uninstall_review: Option<u64>|report_id: Option<String>),/g, "",
     );
     expect(withoutOptionalReceipt(reportBody)).not.toContain("skip_serializing");
     expect(reportBody).not.toContain("skip_deserializing");

@@ -54,7 +54,9 @@ export function DeepRegistryCheck({ appName }: { appName: string }) {
           <div style={{ fontWeight: 600 }}>{L.deepRegistryHits(result.hits.length)}</div>
           {result.truncated && <div style={css.muted}>{L.deepRegistryTruncated}</div>}
           {result.timed_out && <div style={css.muted}>{L.deepRegistryTimedOut}</div>}
+          {result.sources?.filter(s => s.state !== "complete").map(s => <div key={s.root}>{s.root} · {s.scanned} · {L.rvRescanIncomplete}</div>)}
           {result.hits.length === 0 ? (
+            result.truncated || result.timed_out || result.sources?.some(s=>s.state !== "complete") ? null :
             <div style={css.muted}>{L.deepRegistryEmpty}</div>
           ) : (
             <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>

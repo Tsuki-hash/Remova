@@ -129,6 +129,7 @@ pub(super) fn before_delete(
         };
         if let Err(message) = refusal() {
             plan.refused.push(super::ItemDetail {
+                scope: None,
                 path: it.path.clone(),
                 kind: format!("{:?}", it.kind).to_lowercase(),
                 status: "skipped".into(),

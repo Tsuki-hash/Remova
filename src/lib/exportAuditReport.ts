@@ -1,3 +1,4 @@
+import { auditEvidence } from "./resultReview";
 import type { FullCleanupReport } from "../types";
 import { hasHistorySaveWarning } from "./cleanupFeedback";
 
@@ -45,6 +46,8 @@ function redactDeep(value: unknown, profile: RegExp | null): unknown {
 /** Export options: summary mode keeps counters only; redaction is on by default. */
 export type AuditExportOptions = {
   summaryOnly?: boolean;
+  capturedAt?: string;
+  evidence?: ReturnType<typeof auditEvidence>;
   /** Opt-in: export full user paths. Default (false) redacts to <user>. */
   includeUserPaths?: boolean;
   profileRoot?: string;
@@ -99,13 +102,15 @@ export function buildAuditJson(
   reviewReason?: "insufficient" | "incomplete",
 ) {
   const summaryOnly = options.summaryOnly === true;
-  const { uninstall_review: _receipt, ...details } = report;
+  const { uninstall_review: _receipt, report_id: _id, ...details } = report;
+  const verification = options.evidence ?? auditEvidence(report);
   const body = summaryOnly ? summarizeReport(report) : {
     ...(options.includeUserPaths ? details : redactReport(details, options.profileRoot)),
     uninstall_status: uninstallStatus(report),
   };
   return {
-    exported_at: new Date().toISOString(),
+    exported_at: options.capturedAt ?? new Date().toISOString(),
+    verification: summaryOnly ? { ...verification, scopes: undefined } : verification,
     kind: "remova-audit-report",
     version: 1,
     /** Verify: SHA-256 of `JSON.stringify(JSON.parse(text).report)` (compact
@@ -163,22 +168,29 @@ export function buildAuditMarkdown(
   const r = summaryOnly || options.includeUserPaths ? report : redactReport(report, options.profileRoot);
   const backupStatus = !r.backup_dir ? "none" : r.backup_verified === true ? "verified" : "unverified";
   const backupLocation = !summaryOnly && r.backup_dir ? ` · ${markdownInline(r.backup_dir)}` : "";
+  const review = options.evidence ?? auditEvidence(report);
   const head = [
     summaryOnly ? "# Remova audit summary" : `# Remova audit — ${markdownInline(r.app_name)}`,
     "",
-    `- Exported: ${new Date().toISOString()}`,
+    `- Exported: ${options.capturedAt ?? new Date().toISOString()}`,
     `- Uninstall: ${markdownUninstallStatus[uninstallStatus(report)]}${r.dry_run ? " (dry run)" : ""}`,
     `- Deleted: ${r.deleted} · Failed: ${r.failed} · Skipped: ${r.skipped}${r.delayed ? ` · Reboot-delayed: ${r.delayed}` : ""}`,
     `- Backup: ${backupStatus}${backupLocation}`,
     ...(hasHistorySaveWarning(report) ? ["- Cleanup history could not be saved."] : []),
     reviewLine(reviewRounds, reviewConverged, reviewReason),
+    "- Verification round " + review.round + " · " + review.phase + " · Removed " + review.removed +
+      " · Present " + review.present + " · Unknown " + review.unknown + " · " + review.agreement,
+    "- Registry round " + review.registry.round + " · " + review.registry.phase + " · Hits " + (review.registry.hits ?? "?"),
+    ...(review.registry.sources ?? []).map(s => "- " + s.root + " · " + s.state + " · " + s.scanned),
+    "- New candidates " + (review.rescan.candidates ?? "?") + " · Incomplete sources " + (review.rescan.omitted ?? "?"),
+    ...(summaryOnly ? [] : review.scopes.map(s=>"- #" + (s.row+1) + " · " + s.kind + " " + (s.scope ?? "") + " · " + s.result)),
     "",
   ];
   if (summaryOnly) {
     return head.join("\n");
   }
   const rows = (r.item_details || [])
-    .map((d) => `| ${[d.kind, d.status, d.path, d.message].map(markdownInline).join(" | ")} |`)
+    .map((d) => `| ${[d.scope ? d.kind+" "+d.scope : d.kind, d.status, d.path, d.message].map(markdownInline).join(" | ")} |`)
     .join("\n");
   return [
     ...head,

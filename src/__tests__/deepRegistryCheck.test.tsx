@@ -47,7 +47,8 @@ it("surfaces bounded-scan warnings and errors", async () => {
   });
   const view = render(<DeepRegistryCheck appName="Acme Tool" />);
   fireEvent.click(screen.getByRole("button", { name: t().deepRegistryCheck }));
-  await screen.findByText(t().deepRegistryEmpty);
+  await screen.findByText(t().deepRegistryTruncated);
+  expect(screen.queryByText(t().deepRegistryEmpty)).toBeNull();
   expect(screen.getByText(t().deepRegistryTruncated)).toBeTruthy();
   expect(screen.getByText(t().deepRegistryTimedOut)).toBeTruthy();
   view.unmount();

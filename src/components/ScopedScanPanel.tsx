@@ -1,3 +1,4 @@
+import { ResultReview } from "./ResultReview";
 import { BackButton } from "./ui/BackButton";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type CleanupSourceId } from "../lib/api";
@@ -524,6 +525,7 @@ export function ScopedScanPanel({
         }
       />
       {/* the toast is gone in seconds; the per-item outcome stays put. */}
+      {result && <ResultReview report={result} />}
       {result && !!result.item_details.length && (
         <CleanupResultDetails
           key={JSON.stringify(result.item_details)}

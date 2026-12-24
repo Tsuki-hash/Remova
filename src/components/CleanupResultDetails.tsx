@@ -163,6 +163,7 @@ function ResultGroup({
               : undefined;
         const effectiveLockRoot = lockRoot || fallbackRoot;
         return <div key={`${item.path}-${index}`} style={{ padding: "6px 0", borderBottom: "1px solid var(--border)" }}>
+          {item.scope && <span>{item.scope === "User" ? L.rvScopeUser : L.rvScopeMachine}</span>}
           <code style={{ display: "block", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{item.path}</code>
           {item.message && <div>{cleanupItemReasonText(item.message, L)}</div>}
           {item.status === "failed" && <button style={{ ...css.btnGhost, height: 28 }} disabled={!canLocate}
