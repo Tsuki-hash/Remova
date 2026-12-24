@@ -80,6 +80,7 @@ export function backendText(raw: string, context: "cleanup" | "scan" = "cleanup"
     "elevated HKCU cleanup refused": L.elevatedHkcuBlocked,
     "backup session failed": L.backendBackupFailed, "backup failed": L.backendBackupFailed,
     "dry-run: official uninstaller not launched": L.backendDryRun,
+    "PATH scope unreadable": L.backendPathScopeUnreadable,
     "[dry-run]": L.backendDryRun, "PATH entry removed": L.backendPathRemoved,
     "PATH scope could not be verified against backup; kept": L.backendPathScopeKept,
     "PATH entry removed in backed-up scope; unverified scopes kept": L.backendPathPartlyRemoved,

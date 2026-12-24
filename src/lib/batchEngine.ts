@@ -184,7 +184,8 @@ export async function runBatchCleanup(
         }
         const emptyResidual = report.aborted && !items.length && !runOfficial
           && report.uninstall_message === "no items" && report.errors.every(isLegacyHistoryWarning);
-        if (report.aborted && cb.cancelRef.current) {
+        // Stopping the queue does not imply that the current action was cancelled.
+        if (report.aborted && report.uninstall_message === "cleanup cancelled") {
           record({
             key,
             name: app.name,

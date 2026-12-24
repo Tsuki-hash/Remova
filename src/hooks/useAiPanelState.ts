@@ -1,9 +1,8 @@
 import { useCallback, useMemo, useReducer } from "react";
 import type { InstalledApp } from "../types";
-import type { VerifyRow } from "../lib/api";
 import { aiPanelReducer, initialAiPanelState } from "./reducers/aiPanel";
 
-/** AI / report / verify panel state + actions (domain reducer). */
+/** AI / report panel state + actions (domain reducer). */
 export function useAiPanelState() {
   const [state, dispatch] = useReducer(aiPanelReducer, undefined, initialAiPanelState);
 
@@ -25,9 +24,6 @@ export function useAiPanelState() {
   const setAiReportBusy = useCallback((value: boolean) => {
     dispatch({ type: "reportBusy/set", value });
   }, []);
-  const setVerifyRows = useCallback((value: VerifyRow[] | null) => {
-    dispatch({ type: "verifyRows/set", value });
-  }, []);
   const setCopilotList = useCallback((value: InstalledApp[] | null) => {
     dispatch({ type: "copilot/set", value });
   }, []);
@@ -44,7 +40,6 @@ export function useAiPanelState() {
       setAiRisk,
       setAiReportNote,
       setAiReportBusy,
-      setVerifyRows,
     }),
     [
       clearAiScanState,
@@ -55,7 +50,6 @@ export function useAiPanelState() {
       setAiRisk,
       setAiReportNote,
       setAiReportBusy,
-      setVerifyRows,
     ],
   );
 
@@ -73,8 +67,6 @@ export function useAiPanelState() {
       setAiReportNote,
       aiReportBusy: state.aiReportBusy,
       setAiReportBusy,
-      verifyRows: state.verifyRows,
-      setVerifyRows,
       copilotList: state.copilotList,
       setCopilotList,
       actions,
@@ -86,7 +78,6 @@ export function useAiPanelState() {
       state.aiRisk,
       state.aiReportNote,
       state.aiReportBusy,
-      state.verifyRows,
       state.copilotList,
       setAiEnabled,
       setAiBusy,
@@ -94,7 +85,6 @@ export function useAiPanelState() {
       setAiRisk,
       setAiReportNote,
       setAiReportBusy,
-      setVerifyRows,
       setCopilotList,
       actions,
     ],

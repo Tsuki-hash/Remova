@@ -12,7 +12,6 @@ import type { CategoryId, SortCol, SortSoftware } from "../lib/categories";
 import type { LinkedBucketId } from "../lib/linkedItems";
 import type { UninstallStage } from "../components/UninstallStageBar";
 import type { BatchActions, BatchItemResult, Launcher } from "../components/BatchPanels";
-import type { VerifyRow } from "../lib/api";
 import type { SoftwarePageProps } from "../components/SoftwarePage";
 import type { Strings } from "../i18n";
 import { appKey } from "../lib/appKey";
@@ -20,6 +19,7 @@ import { appKey } from "../lib/appKey";
 /** Domain slices App passes into the software controller. */
 export type SoftwareControllerInput = {
   apps: InstalledApp[];
+  inventory?: InstalledApp[];
   filtered: InstalledApp[];
   loading: boolean;
   q: string;
@@ -71,7 +71,6 @@ export type SoftwareControllerInput = {
   aiReportNote: string | null;
   setAiReportBusy: (v: boolean) => void;
   setAiReportNote: (v: string | null) => void;
-  verifyRows: VerifyRow[] | null;
   checkup: { total: number; large: number; recent: number };
   checkupOpen: boolean;
   checkupOrphanCount: number | null;
@@ -145,6 +144,7 @@ export function useSoftwareController(input: SoftwareControllerInput): SoftwareP
     () =>
       ({
         apps: input.apps,
+        inventory: input.inventory,
         filtered: input.filtered,
         loading: input.loading,
         q: input.q,
@@ -220,7 +220,6 @@ export function useSoftwareController(input: SoftwareControllerInput): SoftwareP
         aiReportNote: input.aiReportNote,
         setAiReportBusy: input.setAiReportBusy,
         setAiReportNote: input.setAiReportNote,
-        verifyRows: input.verifyRows,
         checkup: input.checkup,
         checkupOpen: input.checkupOpen,
         setCheckupOpen: shell.setCheckupOpen,
@@ -260,6 +259,7 @@ export function useSoftwareController(input: SoftwareControllerInput): SoftwareP
  // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       input.apps,
+      input.inventory,
       input.filtered,
       input.loading,
       input.q,
@@ -320,7 +320,6 @@ export function useSoftwareController(input: SoftwareControllerInput): SoftwareP
       input.aiReportNote,
       input.setAiReportBusy,
       input.setAiReportNote,
-      input.verifyRows,
       input.checkup,
       input.checkupOpen,
       input.checkupOrphanCount,

@@ -5,7 +5,7 @@ import { requestConfirm, type ConfirmOptions } from "./confirm";
 import { formatError, sourceLabel } from "./format";
 import { toast } from "./toast";
 
-function vendorSections(review: VendorReview, backup: boolean) {
+function vendorSections(review: VendorReview, backup: boolean, jointCount?: number) {
   const L = t();
   const labels = {
     accounts: L.reviewAccounts, keys: L.reviewKeys, connections: L.reviewConnections,
@@ -16,24 +16,26 @@ function vendorSections(review: VendorReview, backup: boolean) {
   const kept = review.reasons.filter(r => r !== "external" && r !== "unverified");
   const unknown = review.reasons.filter(r => r === "external" || r === "unverified");
   if (review.siblings.length) sections.push({ heading: L.reviewVendorOther, text: review.siblings.map(item =>
-    [item.name, item.version || L.unknownField, sourceLabel(item.source, L), item.location || item.registration].join(" · ")).join("\n") });
+    [item.name, item.version || L.unknownField, sourceLabel(item.source, L), item.location, item.registration].filter(Boolean).join(" · ")).join("\n") });
   if (kept.length) sections.push({ heading: L.reviewVendorFound,
     text: kept.map(r => labels[r] || L.reviewUnknown).join(" · ") });
   if (unknown.length) sections.push({ heading: L.reviewInspect, text: unknown.map(r => labels[r]).join(" · "), caution: true });
   if (!review.reasons.length) sections.push({ heading: L.reviewInspect, text: L.reviewVendorClean });
-  sections.push({ heading: L.reviewBackupScope, text: backup ? L.reviewVendorBackup : L.reviewVendorNoBackup });
+  const scope = jointCount === undefined ? (backup ? L.reviewVendorBackup : L.reviewVendorNoBackup)
+    : L.reviewJointScope(jointCount, backup);
+  sections.push({ heading: L.reviewBackupScope, text: scope });
   sections.push({ heading: L.reviewVendorRisk, text: L.reviewVendorWarning, caution: true });
   return sections;
 }
 
-export function vendorOptions(app: InstalledApp, review: VendorReview, backup: boolean): ConfirmOptions {
+export function vendorOptions(app: InstalledApp, review: VendorReview, backup: boolean, jointCount?: number): ConfirmOptions {
   const L = t();
   const version = app.version || L.unknownField;
   return {
     title: L.reviewVendorTitle,
     message: [L.reviewVendorTarget + " · " + [app.name, version, sourceLabel(app.source,L)].join(" · "),
-      app.install_location || app.registry_key].join("\n"),
-    sections: vendorSections(review,backup),
+      app.install_location, app.registry_key?.split("\\").at(-1)].filter(Boolean).join("\n"),
+    sections: vendorSections(review, backup, jointCount),
     confirmLabel: L.reviewVendorProceed + " · " + version,
     cancelLabel: L.reviewVendorCancel, danger: true, holdMs: 0,
     actions: review.locations.map(path => ({
@@ -46,6 +48,7 @@ export function vendorOptions(app: InstalledApp, review: VendorReview, backup: b
 export async function confirmVendor(app: InstalledApp, backup: boolean,
   read?: (work: (id: number) => Promise<VendorReview>, count: (value: VendorReview) => number) => Promise<VendorReview>,
   current = () => true,
+  jointCount?: number,
 ): Promise<string | undefined> {
   const work = (id: number) => api.reviewBeforeUninstall(app, id);
   let review: VendorReview;
@@ -56,6 +59,6 @@ export async function confirmVendor(app: InstalledApp, backup: boolean,
     finally { void api.cancelAssociationScan(scan).catch(() => {}); }
   }
   if (!current() || !review.id) return;
-  const ok = await requestConfirm(vendorOptions(app, review, backup));
+  const ok = await requestConfirm(vendorOptions(app, review, backup, jointCount));
   if (ok && current()) return review.id;
 }

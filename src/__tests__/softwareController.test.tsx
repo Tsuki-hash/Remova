@@ -82,7 +82,6 @@ function input(overrides: Partial<SoftwareControllerInput> = {}): SoftwareContro
     aiReportNote: null,
     setAiReportBusy: noop,
     setAiReportNote: noop,
-    verifyRows: null,
     checkup: { total: 0, large: 0, recent: 0 },
     checkupOpen: false,
     checkupOrphanCount: null,

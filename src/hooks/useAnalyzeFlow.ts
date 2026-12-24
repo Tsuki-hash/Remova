@@ -211,7 +211,7 @@ export function useAnalyzeFlow({
   }, [setReport, setScan, setSelectedPaths, setUninstallReview]);
 
   const runVendor = useCallback(
-    async (app: InstalledApp, deep: boolean) => {
+    async (app: InstalledApp, deep: boolean, onDispatch?: (id: number) => void, onApproved?: () => void) => {
       if (busyRef.current) return;
       const strings = t();
       busyRef.current = true;
@@ -228,13 +228,20 @@ export function useAnalyzeFlow({
           checkbox: { label: strings.uninstallRescanAfter, defaultChecked: rescan },
         }) : { ok: await requestConfirm(options), checked: rescan };
         if (!ok) return;
+        onApproved?.();
         if (deep) saveRescanAfterUninstall(checked);
         setSelected(app);
         setScan(null);
         setSelectedPaths(new Set());
         setUninstallStage("official");
+        // Only reserve after confirmation. A batch row needs its own ID even
+        // when it has never run or the previous attempt paused for review.
+        const operationId = onDispatch ? await api.beginCleanupOperation() : undefined;
+        if (operationId !== undefined) onDispatch?.(operationId);
         dispatched = true;
-        const r = await api.officialUninstall(app, review.id);
+        const r = operationId === undefined
+          ? await api.officialUninstall(app, review.id)
+          : await api.officialUninstall(app, review.id, operationId);
         outcome = r;
         setUninstallStage("idle");
         notifyUninstall(r, strings);
@@ -260,7 +267,8 @@ export function useAnalyzeFlow({
     [scanApp, refreshApps, setSelected, setScan, setSelectedPaths, rememberUninstall,
       runReadOnly, setUninstallingKey, setUninstallStage, setError, busyRef],
   );
-  const startUninstall = useCallback((app: InstalledApp) => runVendor(app, true), [runVendor]);
+  const startUninstall = useCallback((app: InstalledApp, onDispatch?: (id: number) => void, onApproved?: () => void) =>
+    runVendor(app, true, onDispatch, onApproved), [runVendor]);
   const openDeepFromDrawer = useCallback((app: InstalledApp) => { void startUninstall(app); }, [startUninstall]);
   const openOfficialOnly = useCallback((app: InstalledApp) => runVendor(app, false), [runVendor]);
 

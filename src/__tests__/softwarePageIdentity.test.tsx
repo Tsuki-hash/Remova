@@ -110,7 +110,6 @@ function props(over: Partial<ComponentProps<typeof SoftwarePage>> = {}) {
     uninstallStage: "idle" as const,
     report,
     setReport: vi.fn(),
-    verifyRows: null,
     checkupOpen: false,
     checkup: null,
     checkupOrphanBusy: false,

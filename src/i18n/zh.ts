@@ -109,6 +109,7 @@ export const dict = {
     rvSources: "注册表视图与已读键数",
     rvRescan: "独立复扫发现的候选",
     rvRescanIncomplete: "本轮来源未读全",
+    batchPreviousReport: "查看上一次实际清理报告",
     rvRecord: "查看本项报告",
     rvOpCount: "已执行删除",
     rvSourceAccess: "读取失败",
@@ -141,6 +142,10 @@ export const dict = {
     reviewVendorFound: "Remova 将保留",
     reviewVendorClean: "已检查的位置未发现资料线索。",
     reviewVendorWarning: "厂商卸载器可能自行删除资料。请先另存重要文件，留意厂商提供的保留选项。",
+    reviewJointScope: (count: number, backup: boolean) =>
+      (backup && count ? "启动厂商卸载器前，先备份已选且符合条件的残留，保留 7 天。" : "本次不生成清理备份。") +
+      (count ? "核实卸载成功后，Remova 会自动清理已选 " + count + " 项中仍可处理的残留，不再询问。" : "本次未选择残留。") +
+      "清理备份无法撤销厂商操作。",
     reviewVendorBackup: "仅备份确认清理且核实可处理的残留，保留 7 天。不能恢复软件本体或撤销厂商操作。",
     reviewVendorNoBackup: "本次不备份。后续清理需另行确认，清理备份无法撤销厂商操作。",
     reviewVendorCancel: "暂不卸载",
@@ -1150,7 +1155,7 @@ export const dict = {
     monitorInstallHint: "记录安装过程中的文件系统变更，结束后可查看改动清单",
     monitorStopHint: "结束本次安装追踪并生成变更清单",
     exportReportHint: "将最近一次清理结果导出为 HTML",
-    exportReportPrivacy: "此 HTML 报告包含完整的本机路径、备份位置和技术错误，可能透露用户名或文件名。确认下载前，请考虑是否会把报告分享给他人。",
+    exportReportPrivacy: "此 HTML 报告包含普通项目的完整本机路径和备份位置，已隐藏受限位置和原始诊断，可能透露用户名或文件名。确认下载前，请考虑是否会把报告分享给他人。",
     stopEstimateHint: "停止正在运行的占用估算",
     dryRunSummary: "仅预览结果",
     dryRunPlanned: "计划删除",
@@ -1279,7 +1284,6 @@ export const dict = {
     verifyChecklist: "清理后复核",
     verifyStillPresent: "仍存在",
     verifyRemoved: "已移除",
-    verifyUnknown: "无法核验，读取失败",
     orphanEvNoOwner: "未匹配到已安装软件",
     orphanEvExe: "目录包含可执行文件",
     orphanEvFiles: "目录包含多个文件",
@@ -1604,6 +1608,7 @@ export const dict = {
     backendBackupCopyUnverified: "备份副本无法验证，已保留原项目。",
     backendDryRun: "仅预览，未执行卸载或删除",
     backendPathRemoved: "已移除 PATH 条目",
+    backendPathScopeUnreadable: "无法读取指定范围的 PATH，已保留此项。",
     backendPathScopeKept: "PATH 已变更或超出已验证的备份范围，相关条目已保留。",
     backendPathPartlyRemoved: "已移除备份中验证通过的 PATH 条目，并保留未验证的作用域。",
     backendReparse: "出于安全考虑，已拒绝链接或重解析点",

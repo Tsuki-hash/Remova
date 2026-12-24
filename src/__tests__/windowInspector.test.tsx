@@ -41,6 +41,8 @@ it("arrows only browse, selection focuses the heading and rechecks before openin
   fireEvent.click(first);
   await screen.findByText("✓ " + t().winMatched);
   expect(document.activeElement?.tagName).toBe("H1");
+  fireEvent.keyDown(document,{key:"Tab"});
+  expect(document.activeElement?.closest("article")).toBeTruthy();
   expect(document.body.textContent).not.toContain(app.uninstall_string);
   fireEvent.click(screen.getByText(t().folderInspectShowApp));
   await waitFor(()=>expect(select).toHaveBeenCalledWith(app,false));
@@ -134,4 +136,42 @@ it("keeps a shared updater ambiguous even when another window has the same title
     expect(screen.queryByText(action)).toBeNull();
   }
   expect(select).not.toHaveBeenCalled();
+});
+
+it("skips consecutive closed windows and leaves a reachable list heading",async()=>{
+  const rows = ["A","B","C","D"].map(id=>({...row,id,label:id+".exe"}));
+  vi.mocked(api.listWindows).mockResolvedValue({items:rows,omitted:0});
+  vi.mocked(api.inspectWindow).mockRejectedValue("window:gone");
+  open();
+  const first=await screen.findByRole("button",{name:"A.exe"});
+  const last=screen.getByRole("button",{name:"D.exe"});
+  for(const label of ["B.exe","C.exe"]){
+    const button=screen.getByRole<HTMLButtonElement>("button",{name:label});
+    fireEvent.click(button);
+    await waitFor(()=>expect(button.disabled).toBe(true));
+  }
+  first.focus();
+  fireEvent.keyDown(first,{key:"ArrowDown"});
+  expect(document.activeElement).toBe(last);
+  fireEvent.keyDown(last,{key:"ArrowUp"});
+  expect(document.activeElement).toBe(first);
+  fireEvent.click(first);
+  await waitFor(()=>expect(document.activeElement).toBe(last));
+  fireEvent.click(last);
+  await waitFor(()=>expect(document.activeElement?.tagName).toBe("H2"));
+  expect(select).not.toHaveBeenCalled();
+});
+
+it("moves focus to the next candidate if the window closes during review", async () => {
+  vi.mocked(api.inspectWindow)
+    .mockResolvedValueOnce(selected)
+    .mockResolvedValueOnce(selected)
+    .mockRejectedValueOnce("window:gone");
+  open();
+  fireEvent.click(await screen.findByText(row.label));
+  fireEvent.click(await screen.findByText(t().winReview));
+  await waitFor(() => expect(api.inspectWindow).toHaveBeenCalledTimes(3));
+  expect(select).toHaveBeenCalledWith(app, true);
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "chrome.exe" })));
+  expect(screen.queryByText(t().winReview)).toBeNull();
 });

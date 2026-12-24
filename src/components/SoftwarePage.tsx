@@ -19,7 +19,6 @@ import { prettyAppName } from "../lib/format";
 import type { AnalyzeOptions } from "../hooks/useAnalyzeFlow";
 import type { UninstallStage } from "./UninstallStageBar";
 import type { BatchActions, BatchItemResult, Launcher } from "./BatchPanels";
-import type { VerifyRow } from "../lib/api";
 import { t } from "../i18n";
 import { cssStyles as css } from "../styles";
 import { defaultSelectable } from "../lib/decision";
@@ -44,6 +43,7 @@ export type SoftwarePageProps = {
   onShowInventory?: () => void;
  // list
   apps: InstalledApp[];
+  inventory?: InstalledApp[];
   filtered: InstalledApp[];
   loading: boolean;
   inventoryIncomplete?: boolean;
@@ -124,7 +124,6 @@ export type SoftwarePageProps = {
   aiReportNote: string | null;
   setAiReportBusy: (v: boolean) => void;
   setAiReportNote: (v: string | null) => void;
-  verifyRows: VerifyRow[] | null;
   checkup: { total: number; large: number; recent: number };
   checkupOpen: boolean;
   setCheckupOpen: (v: boolean) => void;
@@ -329,7 +328,6 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
           aiEnabled={p.aiEnabled}
           aiReportBusy={p.aiReportBusy}
           aiReportNote={p.aiReportNote}
-          verifyRows={p.verifyRows}
           residualScan={reportReview?.rescan}
           residualRestart={reportReview?.restart}
           onRescan={
@@ -365,7 +363,7 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
       )}
 
       {p.batching && p.batchTotal > 0 && (
-        <BatchProgress index={p.batchIndex} total={p.batchTotal} current={p.batchCurrent} />
+        <BatchProgress index={p.batchIndex} total={p.batchTotal} current={p.batchCurrent} onCancel={p.cancelBatch} />
       )}
 
       {!p.batching && !p.showBatchSummary && p.batchResults?.length > 0 && (
@@ -463,6 +461,7 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
               {smartFilterOpen && (
                 <CopilotPanel
                   apps={p.apps}
+                  inventory={p.inventory}
                   aiEnabled={p.aiEnabled}
                   onApplyFilter={p.onCopilotApplyFilter}
                   onAnalyze={(app) => p.listAnalyze(app)}
@@ -502,14 +501,12 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
               toggleMulti={p.toggleMulti}
               setSelected={p.setSelected}
             />}
-            {p.multi.size > 0 && !p.scan && (
+            {!p.batching && p.multi.size > 0 && !p.scan && (
               <BatchActionBar
                 apps={p.apps} filtered={p.filtered} multi={p.multi} onRemove={p.toggleMulti}
                 blocked={p.loading || p.busy || !!p.inventoryIncomplete}
                 batching={p.batching}
-                onCancelOrClear={() =>
-                  p.batching ? p.cancelBatch() : p.setMulti(new Set<string>())
-                }
+                onCancelOrClear={() => p.setMulti(new Set<string>())}
                 onStart={p.batchCleanup}
               />
             )}

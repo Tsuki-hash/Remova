@@ -36,7 +36,7 @@ function Harness(props: Props) {
     scanUi: chrome, aiActions: state.actions });
   useEffect(() => { latest = { ...state, ...narrative }; });
   return props.report && <ReportPanel report={props.report} aiEnabled={props.enabled}
-    aiReportBusy={state.aiReportBusy} aiReportNote={state.aiReportNote} verifyRows={null}
+    aiReportBusy={state.aiReportBusy} aiReportNote={state.aiReportNote}
     onDismiss={() => {}} onRegenerate={() => { void narrative.runAiReport(); }} />;
 }
 

@@ -59,7 +59,6 @@ const flow: CleanupFlowSetters = {
   updateUninstallRescan: noop,
   setAiRisk: noop,
   setReport: noop,
-  setVerifyRows: noop,
   setAiReportNote: noop,
   setError: noop,
 };

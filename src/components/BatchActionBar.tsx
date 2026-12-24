@@ -21,6 +21,12 @@ export function BatchActionBar({ apps, filtered, multi, batching, blocked, onCan
   const [scope, setScope] = useState<{ filtered: InstalledApp[]; multi: Set<string> }>();
   const includeOutside = outside > 0 && scope?.filtered === filtered && scope.multi === multi;
   const count = includeOutside ? all.length : current.length;
+  const names = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const app of all) {
+    if (names.has(app.name)) duplicates.add(app.name);
+    names.add(app.name);
+  }
   const busy = batching || blocked;
   return <section style={{ padding: "10px 14px", borderTop: "1px solid var(--border)", background: "var(--surface-2)",
     maxHeight: "44%", overflow: "auto", flexShrink: 0 }} aria-label={L.batchUninstall}>
@@ -31,7 +37,8 @@ export function BatchActionBar({ apps, filtered, multi, batching, blocked, onCan
           <b>{app.name}</b> · {app.version} · {app.source} · {app.install_location || app.registry_key}
           {!included.has(appKey(app)) && <strong> · {L.batchOutside}</strong>}
         </span>
-        <button style={css.btnGhost} disabled={busy} aria-label={L.batchRemove + " " + app.name + " " + app.version}
+        <button style={css.btnGhost} disabled={busy} aria-label={[L.batchRemove, app.name, app.version,
+            ...(duplicates.has(app.name) ? [app.source, app.install_location, app.registry_key.split("\\").at(-1)] : [])].filter(Boolean).join(" ")}
           onClick={() => onRemove(appKey(app))}>{L.batchRemove}</button>
       </div>)}
     </details>

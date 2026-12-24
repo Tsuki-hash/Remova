@@ -1,5 +1,4 @@
 import type { InstalledApp } from "../../types";
-import type { VerifyRow } from "../../lib/api";
 
 export type AiPanelState = {
   aiEnabled: boolean;
@@ -8,7 +7,6 @@ export type AiPanelState = {
   aiRisk: string | null;
   aiReportNote: string | null;
   aiReportBusy: boolean;
-  verifyRows: VerifyRow[] | null;
   copilotList: InstalledApp[] | null;
 };
 
@@ -19,7 +17,6 @@ export type AiPanelAction =
   | { type: "risk/set"; value: string | null }
   | { type: "reportNote/set"; value: string | null }
   | { type: "reportBusy/set"; value: boolean }
-  | { type: "verifyRows/set"; value: VerifyRow[] | null }
   | { type: "copilot/set"; value: InstalledApp[] | null }
   | { type: "scanAi/clear" }
   | { type: "reportAi/clear" };
@@ -32,7 +29,6 @@ export function initialAiPanelState(): AiPanelState {
     aiRisk: null,
     aiReportNote: null,
     aiReportBusy: false,
-    verifyRows: null,
     copilotList: null,
   };
 }
@@ -51,14 +47,12 @@ export function aiPanelReducer(state: AiPanelState, action: AiPanelAction): AiPa
       return { ...state, aiReportNote: action.value };
     case "reportBusy/set":
       return { ...state, aiReportBusy: action.value };
-    case "verifyRows/set":
-      return { ...state, verifyRows: action.value };
     case "copilot/set":
       return { ...state, copilotList: action.value };
     case "scanAi/clear":
       return { ...state, aiNotes: {}, aiRisk: null };
     case "reportAi/clear":
-      return { ...state, aiReportNote: null, aiReportBusy: false, verifyRows: null };
+      return { ...state, aiReportNote: null, aiReportBusy: false };
     default:
       return state;
   }

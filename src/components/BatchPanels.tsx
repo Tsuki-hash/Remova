@@ -26,7 +26,7 @@ export type BatchItemResult = {
   uninstallReview?: number;
 } & ({ status: "skipped"; skipReason: SkipReason } | { status: Exclude<BatchStatus, "skipped"> });
 
-export type Launcher = (app: InstalledApp) => Promise<OfficialUninstallResult | undefined>;
+export type Launcher = (app: InstalledApp, onDispatch?: (id: number) => void) => Promise<OfficialUninstallResult | undefined>;
 export type BatchActions = {
   ids: number[];
   current?: number;
@@ -40,7 +40,9 @@ export function BatchProgress({
   index,
   total,
   current,
+  onCancel,
 }: {
+  onCancel?: () => void;
   index: number;
   total: number;
   current: string;
@@ -53,6 +55,7 @@ export function BatchProgress({
           {index}/{total} · {current}
         </span>
         <span style={css.muted}>{L.batchCancelHint}</span>
+        {onCancel && <button type="button" style={css.btnGhost} onClick={onCancel}>{L.batchCancel}</button>}
       </div>
       <div
         role="progressbar"
@@ -114,6 +117,8 @@ export function BatchSummaryPanel({
           {results.filter((r) => r.status === "reboot").length} · {L.batchSkipped}{" "}
           {results.filter((r) => r.status === "skipped").length} · {L.batchNotRun}{" "}
           {results.filter((r) => r.status === "not_run").length} · {L.batchReview} {results.filter(r => r.status === "review").length}
+          {" · "}{L.batchUnknown} {results.filter(r => r.status === "unknown").length}
+          {results.some(r => r.status === "running") && <> · {L.batchRunningItem} {results.filter(r => r.status === "running").length}</>}
         </span>
         <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
           {actions && results.some(r => eligible(r, "resume")) && (
@@ -161,12 +166,8 @@ export function BatchSummaryPanel({
             {launch && actions && !r.readOnly && r.app && (r.status === "review" || eligible(r,"resume")) &&
               <button style={css.btnGhost} onClick={() => void actions.single(r, launch)}>{L.batchSeparate}</button>}
             {r.detail ? <span style={css.muted}> · {r.detail}</span> : null}
-            {r.report && <details>
-              <summary style={{cursor:"pointer"}}>{L.rvRecord}</summary>
-              {L.cleanupOutcome(r.report.deleted, r.report.failed, r.report.skipped, r.report.delayed ?? 0)}
-              <ResultReview report={r.report} deep />
-              <CleanupResultDetails items={r.report.item_details} title={L.cleanupReportDetails} />
-            </details>}
+            {r.report ? <AttemptReport report={r.report} previous={false} /> :
+              r.previous && <AttemptReport report={r.previous} previous />}
             {r.historyWarning ? <span style={css.muted}> · {r.historyWarning}</span> : null}
             {r.reviewRecordFailed && <span style={css.muted}> · {L.pendingReviewSaveFailed}</span>}
           </div>
@@ -174,4 +175,14 @@ export function BatchSummaryPanel({
       </div>
     </div>
   );
+}
+
+function AttemptReport({ report, previous }: { report: FullCleanupReport; previous: boolean }) {
+  const L = t();
+  return <details>
+    <summary style={{ cursor: "pointer" }}>{previous ? L.batchPreviousReport : L.rvRecord}</summary>
+    {L.cleanupOutcome(report.deleted, report.failed, report.skipped, report.delayed ?? 0)}
+    <ResultReview report={report} deep />
+    <CleanupResultDetails items={report.item_details} title={L.cleanupReportDetails} />
+  </details>;
 }

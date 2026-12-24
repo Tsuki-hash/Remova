@@ -128,7 +128,6 @@ export type InstallTrialRecord = {
   finished_at: number;
   diff: MonitorDiff;
 };
-export type VerifyRow = { path: string; kind: string; still_there: boolean; error?: string | null };
 export type AssociationScanProgress = {
   stage: string;
   found: number;
@@ -215,8 +214,8 @@ export const api = {
     invoke<{ operation_id: number; report: FullCleanupReport | null; late: OfficialUninstallResult | null }>("inspect_cleanup_request", { operationId, app }),
   reviewBeforeUninstall: (app: InstalledApp, scanId: number) =>
     invoke<VendorReview>("review_before_uninstall", { app, scanId }),
-  officialUninstall: (app: InstalledApp, vendorReview?: string) =>
-    invoke<OfficialUninstallResult>("run_official_uninstall", { app, ...(vendorReview && { vendorReview }) }),
+  officialUninstall: (app: InstalledApp, vendorReview?: string, operationId?: number) =>
+    invoke<OfficialUninstallResult>("run_official_uninstall", { app, ...(vendorReview && { vendorReview }), ...(operationId !== undefined && { operationId }) }),
   verifyCleanupReport: (reportId: string, rows: number[], scanId: number) =>
     invoke<{ row: number; state: "removed" | "present" | "unknown" }[]>("verify_cleanup_report", { reportId, rows, scanId }),
   reviewRegistrySources: (reportId: string, sources: string[], scanId: number) =>

@@ -6,7 +6,7 @@ import { appKey } from "./appKey";
 import { installIdentity } from "./batchSelection";
 import { backendText, uninstallNeedsRestart } from "./backendText";
 import { sourceLabel, prettyAppName } from "./format";
-import { requestConfirmEx } from "./confirm";
+import { getConfirmChecked, requestConfirmEx } from "./confirm";
 import { toast } from "./toast";
 
 export type Intent = "new" | "retry" | "resume";
@@ -19,7 +19,8 @@ export type Session = {
 };
 
 export function targetLabel(app: InstalledApp) {
-  return [prettyAppName(app.name, app.source), app.version, sourceLabel(app.source, t()), app.install_location || app.registry_key]
+  return [prettyAppName(app.name, app.source), app.version, sourceLabel(app.source, t()),
+    app.install_location, app.registry_key.split("\\").at(-1)]
     .filter(Boolean).join(" · ").replace(/[\r\n\t\u2028\u2029]/g, " ");
 }
 
@@ -121,6 +122,7 @@ export async function confirmAttempt(targets: Target[], intent: Intent, session:
       checkbox: { label: L.confirmBackupBeforeCleanup, defaultChecked: backup, status: L.cleanupBackupStatus },
       toggle: { label: L.batchStopped, initial: stop, onChange: value => { stop = value; } },
       remove: permitted.map(({app}, index) => ({ label: names[index]!, run: () => {
+        backup = getConfirmChecked();
         removed.add(installIdentity(app)); changed = true;
       } })),
     });

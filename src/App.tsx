@@ -106,13 +106,11 @@ export default function App() {
     toggleMulti: coreToggleMulti,
     closePreviewCore: coreClosePreview,
   } = core;
-  const currentReport = useRef<CleanupReport | FullCleanupReport | null>(null);
   const [showInspector, setShowInspector] = useState(false);
   const [showInventory, setShowInventory] = useState(false);
   const [orphanReport, setOrphanReport] = useState<FullCleanupReport | null>(null);
   const coreSetReport = useCallback((value: CleanupReport | FullCleanupReport | null) => {
     if (value && "deleted" in value && !value.dry_run) startReportReview(value);
-    currentReport.current = value;
     rawSetReport(value);
   }, [rawSetReport]);
 
@@ -227,16 +225,13 @@ export default function App() {
     setAiReportNote,
     aiReportBusy,
     setAiReportBusy,
-    verifyRows,
-    setVerifyRows,
     copilotList,
     setCopilotList,
     actions: aiActions,
   } = ai;
   useEffect(() => {
-    setVerifyRows(null);
     setAiReportNote(null);
-  }, [report, setVerifyRows, setAiReportNote]);
+  }, [report, setAiReportNote]);
   // Generated AI prose is in the language it was requested in. Switching the
   // UI language must not leave the previous language's notes on screen until
   // an unrelated rescan; clear them and let the next request regenerate.
@@ -292,7 +287,7 @@ export default function App() {
   const { estimating, sizeProgress, stopSizeEstimate, sizeOf, formatAppSize } =
     useSizeEstimate(apps, loading);
 
-  const { filtered, sortBy } = useAppFilter({
+  const { filtered, sortBy, visibleApps } = useAppFilter({
     apps,
     copilotList,
     deferredQ,
@@ -358,7 +353,6 @@ export default function App() {
       updateUninstallRescan: residualActions.updateUninstallRescan,
       setAiRisk,
       setReport: coreSetReport,
-      setVerifyRows,
       setAiReportNote,
       setError: core.setError,
     }),
@@ -370,7 +364,6 @@ export default function App() {
       residualActions.updateUninstallRescan,
       setAiRisk,
       coreSetReport,
-      setVerifyRows,
       setAiReportNote,
       core.setError,
     ],
@@ -463,7 +456,6 @@ export default function App() {
     L,
     selected,
     scanTarget: core.scanTarget,
-    currentReport,
     scan,
     selectedPaths,
     residualFromUninstall,
@@ -631,7 +623,6 @@ export default function App() {
   );
 
   const closePreview = useCallback(() => {
-    currentReport.current = null;
     coreClosePreview();
     residualActions.clearIgnoreSuggestions();
     residualActions.clearSelection();
@@ -751,7 +742,8 @@ export default function App() {
   );
 
   const softwareProps = useSoftwareController({
-    apps,
+    apps: visibleApps,
+    inventory: apps,
     filtered,
     loading,
     q,
@@ -802,7 +794,6 @@ export default function App() {
     aiReportNote,
     setAiReportBusy,
     setAiReportNote,
-    verifyRows,
     checkup,
     checkupOpen,
     checkupOrphanCount,
@@ -1092,9 +1083,9 @@ export default function App() {
         <WindowInspector apps={apps} onManage={() => { setShowInspector(false); goNav("startup"); }} onBack={() => setShowInspector(false)}
           onSelect={(app, review) => {
             if (taskNavigationBlocked()) return;
+            if (review) return startUninstall(app, undefined, () => setShowInspector(false));
             setShowInspector(false);
             selectApp(app);
-            if (review) openDeepFromDrawer(app);
           }} />
       </Suspense>}
       {showInventory && <Suspense fallback={null}>

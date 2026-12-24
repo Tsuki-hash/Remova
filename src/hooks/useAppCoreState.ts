@@ -5,10 +5,8 @@ import type {
   InstalledApp,
   ScanResult,
 } from "../types";
-import type { VerifyRow } from "../lib/api";
 import { appCoreReducer, initialAppCoreState } from "./reducers/appCore";
 
-export type { VerifyRow };
 
 /** App core domain state via shared appCore reducer (single source). */
 export function useAppCoreState() {
@@ -22,7 +20,7 @@ export function useAppCoreState() {
     [],
   );
   const toggleMulti = useCallback((key: string) => dispatch({ type: "multi/toggle", key }), []);
-  /** Supports React functional updaters inside the reducer (FE-N1). */
+  /** Supports React functional updaters inside the reducer. */
   const setMulti = useCallback(
     (updater: Set<string> | ((m: Set<string>) => Set<string>)) => {
       if (typeof updater === "function") {

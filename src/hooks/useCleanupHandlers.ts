@@ -41,7 +41,6 @@ export type CleanupFlowSetters = {
   updateUninstallRescan: (v: UninstallReview) => void;
   setAiRisk: (v: string | null) => void;
   setReport: (r: CleanupReport | FullCleanupReport | null) => void;
-  setVerifyRows: (rows: { path: string; kind: string; still_there: boolean }[] | null) => void;
   setAiReportNote: (v: string | null) => void;
   setError: (e: string | null) => void;
 };
@@ -73,7 +72,6 @@ export function useCleanupHandlers({
   L: Strings;
   selected: InstalledApp | null;
   scanTarget?: InstalledApp | null;
-  currentReport?: { current: CleanupReport | FullCleanupReport | null };
   scan: ScanResult | null;
   selectedPaths: Set<string>;
   residualFromUninstall: boolean;
@@ -115,7 +113,6 @@ export function useCleanupHandlers({
     updateUninstallRescan,
     setAiRisk,
     setReport,
-    setVerifyRows,
     setAiReportNote,
     setError,
   } = flow;
@@ -248,7 +245,6 @@ export function useCleanupHandlers({
           toast.error(message);
           setError(message);
           setReport(report);
-          setVerifyRows(null);
           setAiReportNote(null);
           return;
         }
@@ -256,7 +252,6 @@ export function useCleanupHandlers({
         setReport(report);
  // a new report must never inherit the previous cleanup's
  // post-cleanup verify list or AI narrative.
-        setVerifyRows(null);
         setAiReportNote(null);
         void refreshApps();
       } catch (e) {
@@ -268,7 +263,7 @@ export function useCleanupHandlers({
         setForceBusy(false);
       }
     },
-    [listSelected, forceBusy, L, refreshApps, setError, setReport, busyRef, setVerifyRows, setAiReportNote],
+    [listSelected, forceBusy, L, refreshApps, setError, setReport, busyRef, setAiReportNote],
   );
 
   const dryRun = useCallback(async () => {
@@ -293,7 +288,6 @@ export function useCleanupHandlers({
       if (seq !== dryRunSeqRef.current) return;
       setPreviewSelection({ scan, keys: selectedPaths });
       setReport(r);
-      setVerifyRows(null);
       setAiReportNote(null);
     } catch (e) {
       if (seq !== dryRunSeqRef.current) return;
@@ -309,7 +303,6 @@ export function useCleanupHandlers({
     selectedPaths,
     uninstallReviewReceipt,
     setReport,
-    setVerifyRows,
     setAiReportNote,
     setError,
     busyRef,
@@ -368,13 +361,11 @@ export function useCleanupHandlers({
         if (r.reboot_pending) toast.info(msg);
         else toast.error(msg);
         setError(msg);
-        setVerifyRows(null);
         setAiReportNote(null);
         void refreshApps();
         return;
       }
       setAiReportNote(null);
-      setVerifyRows(null);
       setSelectedPaths?.(new Set());
       setScan?.(null);
       if (r.failed > 0) {
@@ -422,7 +413,6 @@ export function useCleanupHandlers({
     onAfterCleanup,
     setReport,
     setAiReportNote,
-    setVerifyRows,
     setUninstallReview,
     updateUninstallRescan,
     setError,
@@ -495,7 +485,7 @@ export function useCleanupHandlers({
     const picked = scan.items.filter((it) => selectedPaths.has(cleanupItemKey(it)));
     const n = picked.length;
     if (n === 0) {
- // FE-N3 / never confirm an empty cleanup set — say "select rows", not "cleanup".
+    // Return to selection when no cleanup targets remain.
       toast.info(L.selectRowHint);
       busyRef.current = false;
       return;
@@ -531,7 +521,7 @@ export function useCleanupHandlers({
       busyRef.current = false;
       return;
     }
-    const vendorReview = runOfficial && selected ? await confirmVendor(selected, checked, undefined, stillCurrent) : undefined;
+    const vendorReview = runOfficial && selected ? await confirmVendor(selected, checked, undefined, stillCurrent, n) : undefined;
     if (!stillCurrent() || (runOfficial && !vendorReview)) return;
     backupEnabledRef.current = checked;
     transferred = true;
@@ -584,7 +574,7 @@ export function useCleanupHandlers({
       const id = original?.id ?? attempt;
       currentId.current = id;
       const skips = new Map(excluded.map(x => [installIdentity(x.app), x]));
-      const initial = ledger.map(row => {
+      const withExclusions = (latest: BatchItemResult[]) => latest.map(row => {
         const skip = row.app && skips.get(installIdentity(row.app));
         if (!skip) return row;
         return { ...row, name: skip.hidden ? L.backendAppIgnored : row.name, app: skip.hidden ? undefined : row.app,
@@ -596,12 +586,14 @@ export function useCleanupHandlers({
       }};
       const save = (results: BatchItemResult[]) => {
         if (activeBatch.current !== control) return;
-        const rows = mergeAttempt(initial, queue, results, attempt).map(row => {
-          const operationId = row.app && ids.get(installIdentity(row.app));
-          return operationId === undefined ? row : { ...row, operationId, dispatched: true };
+        setSessions(all => {
+          const latest = all.find(x => x.id === id)?.rows ?? ledger;
+          const rows = mergeAttempt(withExclusions(latest), queue, results, attempt).map(row => {
+            const operationId = row.app && ids.get(installIdentity(row.app));
+            return operationId === undefined ? row : { ...row, operationId, dispatched: true };
+          });
+          return [{ id, account, backup, stop, rows }, ...all.filter(x => x.id !== id)];
         });
-        const updated = { id, account, backup, stop, rows };
-        setSessions(all => [updated, ...all.filter(x => x.id !== id)]);
       };
       setBatchTotal(queue.length);
       activeBatch.current = control;
@@ -706,11 +698,13 @@ export function useCleanupHandlers({
             toast.info(L.reviewIdentity);
             return;
           }
-          const result = await launch(row.app);
+          let operationId: number | undefined;
+          const result = await launch(row.app, id => { operationId = id; });
           if (!result) return;
           const reboot = result.reboot_initiated || uninstallNeedsRestart(result.message);
           const unknown = result.message.startsWith("vendor:");
-          update(row, { ...row, attempt: ++sequence.current, dispatched: true,
+          update(row, { ...row, attempt: ++sequence.current, dispatched: true, operationId,
+            previous: row.report ?? row.previous, report: undefined,
             status: reboot ? "reboot" : unknown ? "unknown" : result.ok ? "ok" : "failed",
             detail: backendText(result.message), officialDone: result.ok, uninstallReview: reboot ? undefined : result.uninstall_review,
             readOnly: unknown, reviewRecordFailed: result.review_record_failed });

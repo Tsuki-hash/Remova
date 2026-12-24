@@ -1,0 +1,354 @@
+// @vitest-environment jsdom
+// Exercise the hooks and API wrappers together, stopping at the native IPC boundary.
+import { act, cleanup, render, renderHook, fireEvent, screen, waitFor } from "@testing-library/react";
+import { it, expect, vi, beforeEach, afterEach } from "vitest";
+import { useCleanupHandlers } from "../hooks/useCleanupHandlers";
+import { useAnalyzeFlow } from "../hooks/useAnalyzeFlow";
+import { BatchSummaryPanel } from "../components/BatchPanels";
+import { confirmAttempt } from "../lib/batchSession";
+import { appKey } from "../lib/appKey";
+import { t } from "../i18n";
+import { invoke } from "@tauri-apps/api/core";
+import { getConfirm, settleConfirm, setConfirmChecked } from "../lib/confirm";
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+let currentId = 50;
+let officialMode = "vendor:timeout";
+let first = "personal:review";
+let waitForNative: Promise<void> | undefined;
+let delayedCheck: Promise<void> | undefined;
+let cancelAnswer = false;
+let calls: string[] = [];
+const ledger = new Map<number, unknown>();
+const apps = ["C", "D"].map((x) => ({
+  name: "Example",
+  registry_key: x,
+  source: "HKLM64",
+  version: "1",
+  publisher: "Demo",
+  install_location: "C:\\Fixture\\" + x,
+  uninstall_string: "fixture.exe",
+  quiet_uninstall_string: "",
+  display_icon: "",
+  estimated_size_kb: 1,
+  install_date: "",
+}));
+const noop = () => {};
+const flow = {
+  setMulti: noop,
+  setUninstallReview: noop,
+  updateUninstallRescan: noop,
+  setAiRisk: noop,
+  setReport: noop,
+  setAiReportNote: noop,
+  setError: noop,
+  setScanning: noop,
+  setSelected: noop,
+  setScan: noop,
+  setSelectedPaths: noop,
+  setUninstallingKey: noop,
+  setUninstallStage: noop,
+  setAiNotes: noop,
+  setIgnoreSuggestions: noop,
+  setEvidence: noop,
+};
+beforeEach(() => {
+  first = "personal:review";
+  waitForNative = undefined;
+  delayedCheck = undefined;
+  cancelAnswer = false;
+  currentId = 50;
+  ledger.clear();
+  calls = [];
+  officialMode = "vendor:timeout";
+  vi.mocked(invoke)
+    .mockReset()
+    .mockImplementation(async (cmd: string, raw) => {
+      const args = raw as { app: (typeof apps)[number]; targets: unknown[]; operationId: number };
+      switch (cmd) {
+        case "prepare_batch":
+          return { account: "same", rules: "v1", states: args.targets.map(() => "ready") };
+        case "begin_association_scan":
+          return 42;
+        case "association_scan_progress":
+          return null;
+        case "cancel_association_scan":
+          return true;
+        case "analyze_associations":
+          return { app_name: args.app.name, items: [] };
+        case "begin_cleanup_operation":
+          return ++currentId;
+        case "cancel_cleanup":
+          calls.push("cancel #" + args.operationId + " accepted=" + cancelAnswer);
+          return cancelAnswer;
+        case "run_full_cleanup": {
+          const message = args.app.registry_key === "C" ? first : "uninstaller finished: verified";
+          const ok = message === "uninstaller finished: verified";
+          const report = {
+            reboot_pending: message.startsWith("official uninstaller initiated reboot"),
+            app_key: appKey(args.app),
+            app_name: args.app.name,
+            backup_dir: "",
+            deleted: 0,
+            failed: 0,
+            skipped: 0,
+            delayed: 0,
+            dry_run: false,
+            aborted: !ok,
+            uninstall_ok:
+              ok ||
+              message.startsWith("official uninstaller initiated reboot") ||
+              message.startsWith("uninstaller finished (reboot required)"),
+            uninstall_message: message,
+            restore_point_ok: false,
+            restore_point_msg: "",
+            errors: ok ? [] : [message],
+            item_details: [],
+          };
+          ledger.set(args.operationId, report);
+          calls.push("full " + args.app.registry_key + " #" + args.operationId + " " + message);
+          await waitForNative;
+          return report;
+        }
+        case "review_before_uninstall":
+          return { id: "ok", locations: [], siblings: [], reasons: ["keys"] };
+        case "run_official_uninstall":
+          ledger.set(args.operationId, null);
+          calls.push(
+            "single " + args.app.registry_key + " #" + (args.operationId ?? "none") + " " + officialMode,
+          );
+          return { had_command: true, ok: officialMode === "done", message: officialMode };
+        case "inspect_cleanup_request":
+          calls.push("check " + args.app.registry_key + " #" + args.operationId);
+          if (!ledger.has(args.operationId)) throw new Error("batch:expired");
+          await delayedCheck;
+          return {
+            operation_id: args.operationId,
+            report: ledger.get(args.operationId),
+            late: delayedCheck
+              ? { ok: true, had_command: true, message: "uninstaller finished: verified" }
+              : null,
+          };
+        default:
+          throw new Error("unexpected command " + cmd);
+      }
+    });
+});
+afterEach(() => {
+  cleanup();
+  settleConfirm(false);
+});
+function state() {
+  const busyRef = { current: false };
+  const input = { busyRef, flow, refreshApps: async () => {} };
+  const hook = renderHook(() => ({
+    ops: useCleanupHandlers({
+      ...input,
+      L: t(),
+      apps,
+      selected: null,
+      scan: null,
+      selectedPaths: new Set(),
+      residualFromUninstall: false,
+      useOfficial: true,
+      aiEnabled: false,
+      aiRisk: null,
+      multi: new Set(apps.map(appKey)),
+    }),
+    vendor: useAnalyzeFlow({ ...input, goNav: noop }),
+  }));
+  const props = () => hook.result.current;
+  const panel = () => (
+    <BatchSummaryPanel
+      results={props().ops.batchResults}
+      actions={props().ops.batchActions}
+      launch={props().vendor.startUninstall}
+      onRetryFailed={props().ops.retryFailedBatch}
+      onDismiss={noop}
+    />
+  );
+  return { props, panel };
+}
+async function approve(ok = true) {
+  await waitFor(() => expect(getConfirm()).toBeTruthy());
+  await act(async () => {
+    settleConfirm(ok);
+  });
+}
+async function setup() {
+  const { props, panel } = state();
+  let work!: Promise<void>;
+  await act(async () => {
+    work = props().ops.batchCleanup();
+  });
+  await approve();
+  await act(async () => {
+    await work;
+  });
+  expect(props().ops.batchResults.map((r) => r.status)).toEqual(["review", "not_run"]);
+  const v = render(panel());
+  return { props, panel, redraw: () => v.rerender(panel()) };
+}
+it("keeps a cancelled row pending and resumes only the other row after success", async () => {
+  const { props, redraw } = await setup();
+  fireEvent.click(screen.getAllByText(t().batchSeparate)[0]!);
+  await approve(false);
+  redraw();
+  expect(props().ops.batchResults.map((r) => r.status)).toEqual(["review", "not_run"]);
+  officialMode = "done";
+  fireEvent.click(screen.getAllByText(t().batchSeparate)[0]!);
+  await approve();
+  redraw();
+  expect(props().ops.batchResults.map((r) => r.status)).toEqual(["ok", "not_run"]);
+  fireEvent.click(screen.getByText(t().batchResume));
+  await approve();
+  redraw();
+  expect(props().ops.batchResults.map((r) => r.status)).toEqual(["ok", "ok"]);
+  expect(calls).toEqual([
+    "full C #51 personal:review",
+    "single C #52 done",
+    "full D #53 uninstaller finished: verified",
+  ]);
+});
+it("unstarted row D sent for separate review: after timeout it must have read-only refresh", async () => {
+  const { props, redraw } = await setup();
+  fireEvent.click(screen.getAllByText(t().batchSeparate)[1]!);
+  await approve();
+  redraw();
+  const row = props().ops.batchResults[1]!;
+  expect(row.status).toBe("unknown");
+  expect(screen.queryByText(t().batchRefresh)).toBeTruthy();
+  expect(row.operationId).toBe(52);
+  expect(screen.getByText(new RegExp(t().batchUnknown + " 1"))).toBeTruthy();
+  delayedCheck = Promise.resolve();
+  await act(async () => fireEvent.click(screen.getByText(t().batchRefresh)));
+  expect(props().ops.batchResults[1]?.status).toBe("ok");
+  redraw();
+  expect(screen.getByText(new RegExp(t().batchUnknown + " 0"))).toBeTruthy();
+  expect(calls.filter((x) => x.startsWith("single"))).toHaveLength(1);
+});
+it("paused C sent for separate review: prior paused request cannot resolve later timeout", async () => {
+  const { props, redraw } = await setup();
+  fireEvent.click(screen.getAllByText(t().batchSeparate)[0]!);
+  await approve();
+  redraw();
+  const row = props().ops.batchResults[0]!;
+  expect(row.status).toBe("unknown");
+  await act(async () => fireEvent.click(screen.getByText(t().batchRefresh)));
+  redraw();
+  const now = props().ops.batchResults[0]!;
+  expect(calls.at(-1)).toBe("check C #52");
+  expect(now.operationId).toBe(52);
+  expect(now.status).toBe("unknown");
+});
+it.each([
+  [false, "uninstaller exited with Some(1603) [fatal_or_source_missing]", "failed"],
+  [false, "uninstaller finished (reboot required): msiexec.exe", "reboot"],
+  [false, "official uninstaller initiated reboot; residual cleanup skipped", "reboot"],
+  [true, "uninstaller finished (reboot required): msiexec.exe", "reboot"],
+  [true, "cleanup cancelled", "skipped"],
+] as const)(
+  "cancel accepted=%s while native reports %s must retain %s",
+  async (accepted, message, expected) => {
+    first = message;
+    cancelAnswer = accepted;
+    let finish!: () => void;
+    waitForNative = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const { props } = state();
+    let work!: Promise<void>;
+    await act(async () => {
+      work = props().ops.batchCleanup();
+    });
+    await approve();
+    await waitFor(() => expect(calls.length).toBe(1));
+    await act(async () => {
+      props().ops.cancelBatch();
+    });
+    expect(calls[1]).toBe("cancel #51 accepted=" + accepted);
+    await act(async () => {
+      finish();
+      await work;
+    });
+    const [actual, remaining] = props().ops.batchResults;
+    expect(calls.length).toBe(2);
+    expect(remaining?.status).toBe("not_run");
+    expect(actual?.status).toBe(expected);
+  },
+);
+
+it("unknown C becomes verified while D is pending confirmation; D must not replace C's new result", async () => {
+  first = "vendor:timeout";
+  const { props, panel } = state();
+  let work!: Promise<void>;
+  await act(async () => {
+    work = props().ops.batchCleanup();
+  });
+  await approve();
+  await act(async () => {
+    await work;
+  });
+  expect(props().ops.batchResults.map((r) => r.status)).toEqual(["unknown", "not_run"]);
+  const v = render(panel());
+  let finish!: () => void;
+  delayedCheck = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  fireEvent.click(screen.getByText(t().batchRefresh));
+  fireEvent.click(screen.getByText(t().batchResume));
+  await waitFor(() => expect(getConfirm()).toBeTruthy());
+  await act(async () => {
+    finish();
+  });
+  v.rerender(panel());
+  const before = props().ops.batchResults.map((r) => r.status);
+  expect(before).toEqual(["ok", "not_run"]);
+  await approve();
+  await waitFor(() => expect(props().ops.batchResults[1]!.status).toBe("ok"));
+  const after = props().ops.batchResults.map((r) => r.status);
+  expect(after).toEqual(["ok", "ok"]);
+});
+
+it("keeps the selected backup preference when editing a queue", async () => {
+  const { props } = state();
+  let work!: Promise<void>;
+  await act(async () => {
+    work = props().ops.batchCleanup();
+  });
+  await waitFor(() => expect(getConfirm()?.remove?.length).toBe(2));
+  await act(async () => {
+    setConfirmChecked(true);
+    getConfirm()!.remove![0]!.run();
+    settleConfirm(false);
+  });
+  await waitFor(() => expect(getConfirm()?.checkbox?.defaultChecked).toBe(true));
+  await approve(false);
+  await work;
+  expect(calls).toEqual([]);
+});
+
+for (const intent of ["new", "resume", "retry"] as const) {
+  it.each([true, false])("keeps backup=%s across multiple removals on " + intent, async (backup) => {
+    const targets = [...apps, { ...apps[0]!, registry_key: "E" }].map((app) => ({ app }));
+    const session =
+      intent === "new" ? undefined : { id: 1, account: "same", rows: [], backup: !backup, stop: true };
+    const task = confirmAttempt(
+      targets,
+      intent,
+      session,
+      () => true,
+      () => true,
+    );
+    for (const size of [3, 2]) {
+      await waitFor(() => expect(getConfirm()?.remove).toHaveLength(size));
+      if (size === 3) setConfirmChecked(backup);
+      else expect(getConfirm()!.checkbox?.defaultChecked).toBe(backup);
+      getConfirm()!.remove![0]!.run();
+      settleConfirm(false);
+    }
+    await waitFor(() => expect(getConfirm()?.remove).toHaveLength(1));
+    expect(getConfirm()!.checkbox?.defaultChecked).toBe(backup);
+    settleConfirm(true);
+    expect(await task).toMatchObject({ backup, queue: [targets[2]!.app] });
+  });
+}

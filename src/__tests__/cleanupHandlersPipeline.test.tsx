@@ -111,7 +111,6 @@ const flow: CleanupFlowSetters = {
   updateUninstallRescan: noop,
   setAiRisk: noop,
   setReport: noop,
-  setVerifyRows: noop,
   setAiReportNote: noop,
   setError: noop,
 };
@@ -423,7 +422,6 @@ describe("useCleanupHandlers deep pipeline", () => {
       updateUninstallRescan: noop,
       setAiRisk: noop,
       setReport: vi.fn(),
-      setVerifyRows: noop,
       setAiReportNote: noop,
       setError: vi.fn(),
     };

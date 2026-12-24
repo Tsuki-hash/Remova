@@ -62,6 +62,18 @@ function handleKeyDown(event: KeyboardEvent) {
   if (event.key !== "Tab") return;
   const items = focusableItems(top.element);
   const index = items.findIndex((item) => item === document.activeElement);
+  const active = document.activeElement;
+  // Programmatic focus on a result heading should enter its own controls.
+  if (index < 0 && active && top.element.contains(active) && active !== top.element) {
+    const direction = event.shiftKey ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
+    const adjacent = (event.shiftKey ? [...items].reverse() : items).find(item =>
+      Boolean(active.compareDocumentPosition(item) & direction));
+    if (adjacent) {
+      event.preventDefault();
+      adjacent.focus();
+      return;
+    }
+  }
   if (index < 0 || (event.shiftKey ? index === 0 : index === items.length - 1)) {
     event.preventDefault();
     const target = event.shiftKey ? items.at(-1) : items[0];

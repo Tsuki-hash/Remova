@@ -28,6 +28,7 @@ vi.mock("../i18n", () => ({
     reviewNeeded: "review needed",
     batchReboot: "waiting for restart",
     batchDone: "done",
+    backendUninstallExit: (code: string) => "installer failed " + code,
     backendBackupFailed: "backup stopped cleanup",
     backendDetailUnavailable: "diagnostic unavailable",
     backendRebootInitiated: "reboot pending",
@@ -313,6 +314,33 @@ describe("runBatchCleanup", () => {
       { name: "B", status: "not_run" },
     ]);
   });
+
+  for (const state of ["removed", "present", "unverified"]) {
+    it.each([0,1603,1605,1610,1612,3010,1641])("preserves installer outcome %i with registration " + state, async code => {
+      const removed = state === "removed";
+      const pending = code === 1641;
+      const restart = code === 3010;
+      const cleaned = removed && code === 0;
+      const message = pending ? "official uninstaller initiated reboot; residual cleanup skipped"
+        : restart ? (removed ? "uninstaller finished (reboot required): msiexec.exe" : "uninstall requires reboot before verification")
+        : code ? "uninstaller exited with Some(" + code + ")"
+        : cleaned ? "uninstaller finished: verified" : "uninstall registration " + state;
+      analyze.mockResolvedValue(scan("A",[item("C:\\Apps\\A")]));
+      fullCleanup.mockResolvedValueOnce(report({ deleted:Number(cleaned), aborted:!cleaned,
+        uninstall_message:message, uninstall_ok:pending || cleaned || (restart && removed),
+        reboot_pending:pending, uninstall_review:cleaned ? 7 : undefined,
+      })).mockResolvedValueOnce(report());
+      const cb = makeCb();
+      await runBatchCleanup([app("A"),app("B")],true,keyOf,cb,false,new Map(),true);
+      const [a,b] = cb.onResults.mock.calls.at(-1)![0];
+      expect(a.status).toBe(pending || restart ? "reboot" : cleaned ? "ok" : "failed");
+      expect(a.report.deleted).toBe(cleaned ? 1 : 0);
+      expect(a.uninstallReview).toBe(cleaned ? 7 : undefined);
+      expect(a.report.reboot_pending).toBe(pending);
+      expect(b.status).toBe(cleaned || restart ? "ok" : "not_run");
+      expect(fullCleanup).toHaveBeenCalledTimes(cleaned || restart ? 2 : 1);
+    });
+  }
 
   it("reports a requested restart for the affected app and continues the batch", async () => {
     analyze.mockResolvedValue(scan("X", []));

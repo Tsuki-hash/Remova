@@ -1,10 +1,8 @@
 import { useCallback, useMemo, useReducer } from "react";
 import type { CleanupItem, IgnoreSuggestion } from "../types";
-import type { VerifyRow } from "../lib/api";
 import type { UninstallReview } from "../lib/uninstallReview";
 import { initialResidualState, residualReducer } from "./reducers/residual";
 
-export type { VerifyRow };
 
 /** Residual / ignore / monitor state + actions (domain reducer). */
 export function useResidualState() {

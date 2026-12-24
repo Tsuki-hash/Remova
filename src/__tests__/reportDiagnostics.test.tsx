@@ -53,7 +53,7 @@ it.each(["required", "before_verification"] as const)("keeps %s restart guidance
     uninstall_message: "", deleted: 1, failed: 0, skipped: 0, aborted: false,
     restore_point_ok: false, restore_point_msg: "", errors: [], item_details: [] };
   render(<ReportPanel report={report} residualRestart={restart} aiEnabled={false} aiReportBusy={false}
-    aiReportNote={null} verifyRows={null} onDismiss={() => {}} onRegenerate={() => {}} />);
+    aiReportNote={null} onDismiss={() => {}} onRegenerate={() => {}} />);
   const expected = restart === "required" ? t().backendRebootRequired : t().backendUninstallRebootBeforeVerify;
   expect(screen.getByText(expected).getAttribute("role")).toBe("status");
 });
@@ -70,7 +70,7 @@ it.each(["zh", "en"] as const)("brings planned and skipped counts into view with
       uninstall_message: "", deleted: 7, failed: 0, skipped: 2, aborted: false,
       restore_point_ok: false, restore_point_msg: "", errors: [], item_details: [] };
     const props = { aiEnabled: false, aiReportBusy: false, aiReportNote: null,
-      verifyRows: null, onDismiss: () => {}, onRegenerate: () => {} };
+    onDismiss: () => {}, onRegenerate: () => {} };
     const view = render(<ReportPanel {...props} report={preview} />);
     for (const report of [preview, fullPreview]) {
       view.rerender(<ReportPanel {...props} report={report} />);
@@ -95,7 +95,7 @@ it.each(["zh", "en"] as const)("separates official success from remaining scan s
     uninstall_message: "", deleted: 0, failed: 1, skipped: 0, delayed: 0, aborted: false,
     restore_point_ok: false, restore_point_msg: "", errors: [], item_details: [] };
   const props = { report, aiEnabled: false, aiReportBusy: false, aiReportNote: null,
-    verifyRows: null, onDismiss: () => {}, onRegenerate: () => {} };
+    onDismiss: () => {}, onRegenerate: () => {} };
   const view = render(<ReportPanel {...props} residualScan={{ phase: "scanning" }} />);
   expect(screen.getByRole("status").textContent).toContain(t().uninstallOk);
   expect(screen.getByRole("status").textContent).toContain(t().cleanupRescanRunning);
@@ -115,7 +115,7 @@ it.each(["zh", "en"] as const)("shows a history write warning alongside a succes
     uninstall_message: "", deleted: 1, failed: 0, skipped: 0, aborted: false,
     restore_point_ok: false, restore_point_msg: "", errors: [error], item_details: [] };
   render(<ReportPanel report={report} aiEnabled={false} aiReportBusy={false} aiReportNote={null}
-    verifyRows={null} onDismiss={() => {}} onRegenerate={() => {}} />);
+    onDismiss={() => {}} onRegenerate={() => {}} />);
   expect(screen.getByText(t().uninstallOk)).toBeTruthy();
   expect(screen.getByText(t().cleanupHistorySaveFailed).getAttribute("role")).toBe("status");
   expect(screen.getByText(error).tagName).toBe("PRE");
@@ -126,7 +126,7 @@ it.each(["zh", "en"] as const)("separates pending reboot counts and never claims
     uninstall_ok: true, uninstall_message: "", deleted: 2, failed: 1, skipped: 3, delayed: 4,
     aborted: false, restore_point_ok: false, restore_point_msg: "", errors: [], item_details: [] };
   const view = render(<ReportPanel report={base} aiEnabled={false} aiReportBusy={false} aiReportNote={null}
-    verifyRows={null} onDismiss={() => {}} onRegenerate={() => {}} />);
+    onDismiss={() => {}} onRegenerate={() => {}} />);
   for (const [label, count] of [[t().reportDeleted, 2], [t().reportFailed, 1], [t().reportSkipped, 3],
     [t().reportPendingReboot, 4]] as const) {
     expect(screen.getByText(label).parentElement?.firstElementChild?.textContent).toBe(String(count));
@@ -138,7 +138,7 @@ it.each(["zh", "en"] as const)("separates pending reboot counts and never claims
   for (const extra of [{ delayed: 1 }, { skipped: 1 }, { aborted: true }, { dry_run: true }]) {
     const report = { ...base, failed: 0, skipped: 0, delayed: 0, ...extra };
     const v = render(<ReportPanel report={report} aiEnabled={false} aiReportBusy={false} aiReportNote={null}
-      verifyRows={null} onDismiss={() => {}} onRegenerate={() => {}} />);
+      onDismiss={() => {}} onRegenerate={() => {}} />);
     expect(screen.queryByText(t().reportProgressComplete)).toBeNull();
     expect(screen.queryByText(t().reportFlowDone)).toBeNull();
     if (report.delayed) expect(screen.getByText(t().reportNextDelayed)).toBeTruthy();
@@ -155,7 +155,7 @@ it.each(["zh", "en"] as const)("keeps reboot guidance visible and focuses the pe
     restore_point_ok: false, restore_point_msg: "", errors: [],
     item_details: [{ path: "C:\\Sample\\pending.bin", kind: "file", status: "delayed", message: "reboot delete" }] };
   render(<ReportPanel report={report} aiEnabled={false} aiReportBusy={false} aiReportNote={null}
-    verifyRows={null} onRescan={onRescan} onDismiss={() => {}} onRegenerate={() => {}} />);
+    onRescan={onRescan} onDismiss={() => {}} onRegenerate={() => {}} />);
   const details = screen.getByText(L.cleanupReportDetails).closest("details")!;
   const pending = screen.getByText(`${L.reportPendingReboot} · 1`);
   expect(details.open).toBe(false);
@@ -179,7 +179,7 @@ it.each(["zh", "en"] as const)("opens each available mixed outcome directly in %
       path: `C:/Sample/${status}.bin`, kind: "file", status, message: "native diagnostic",
     })) };
   const props = { aiEnabled: false, aiReportBusy: false, aiReportNote: null,
-    verifyRows: null, onRescan, onDismiss: () => {}, onRegenerate: () => {} };
+    onRescan, onDismiss: () => {}, onRegenerate: () => {} };
   const view = render(<ReportPanel {...props} report={report} />);
   const details = screen.getByText(L.cleanupReportDetails).closest("details")!;
   expect(screen.getByText(L.reportNextDelayed).closest("details")).toBeNull();
@@ -218,7 +218,7 @@ it.each([
     item_details: reasons.map((message, index) => ({ path: `C:\\Sample\\file-${index}.bin`, kind: "file",
       status: "failed", message })) };
   render(<ReportPanel report={report} aiEnabled={false} aiReportBusy={false} aiReportNote={null}
-    verifyRows={null} onDismiss={() => {}} onRegenerate={() => {}} />);
+    onDismiss={() => {}} onRegenerate={() => {}} />);
   expect(screen.getByText(busy ? L.reportNextBusy : L.reportNextFailed).closest("details")).toBeNull();
   expect(screen.getByText(L.reportNextDelayed).closest("details")).toBeNull();
   expect(screen.queryByText(busy ? L.reportNextFailed : L.reportNextBusy)).toBeNull();
@@ -237,7 +237,7 @@ it.each(["zh", "en"] as const)("shows the single cleanup cancellation next to it
     aborted: true, restore_point_ok: false, restore_point_msg: "",
     errors: ["cleanup cancelled before deleting leftovers"], item_details: [] };
   render(<ReportPanel report={report} aiEnabled={false} aiReportBusy={false} aiReportNote={null}
-    verifyRows={null} onDismiss={() => {}} onRegenerate={() => {}} />);
+    onDismiss={() => {}} onRegenerate={() => {}} />);
   const notice = screen.getByRole("status");
   expect(notice.textContent).toBe(lang === "zh" ? "清理已取消。" : "Cleanup was cancelled.");
   expect(screen.getByText(`${L.cleanupResultCounts}: ${report.app_name}`)).toBeTruthy();
@@ -253,7 +253,7 @@ it("shows deleted, kept, and pending-reboot sizes in the report", () => {
     reclaimed_kb: 1024, kept_kb: 2048, delayed_kb: 512, aborted: false,
     restore_point_ok: false, restore_point_msg: "", errors: [], item_details: [] };
   const { container } = render(<ReportPanel report={report} aiEnabled={false} aiReportBusy={false}
-    aiReportNote={null} verifyRows={null} onDismiss={() => {}} onRegenerate={() => {}} />);
+    aiReportNote={null} onDismiss={() => {}} onRegenerate={() => {}} />);
   expect(container.textContent).toContain(t().reportReclaimedKept("1.0 MB", "2.0 MB"));
   expect(container.textContent).toContain(t().reportPendingKb("512 KB"));
 });
@@ -265,7 +265,7 @@ it.each(["zh", "en"] as const)("labels sizes as estimates and distinguishes omit
     reclaimed_kb: 1024, kept_kb: 0, aborted: false,
     restore_point_ok: false, restore_point_msg: "", errors: [], item_details: [] };
   render(<ReportPanel report={report} aiEnabled={false} aiReportBusy={false} aiReportNote={null}
-    verifyRows={null} onDismiss={() => {}} onRegenerate={() => {}} />);
+    onDismiss={() => {}} onRegenerate={() => {}} />);
   const summary = screen.getByText(lang === "zh" ? /^按扫描估算的项目体积/ : /^Estimated item sizes from the scan/);
   expect(summary.textContent).toContain("1.0 MB");
   expect(summary.textContent).toContain("0 KB");
@@ -285,21 +285,6 @@ it.each(["zh", "en"] as const)("shows the explicit sort control and backup prere
   fireEvent.click(screen.getByRole("button", { name: t().guided }));
   expect(screen.getByRole("note").textContent).toContain(lang === "zh" ? "未备份无法找回" : "Unbacked cleanup cannot be undone");
 });
-it.each([41, 80])("keeps tail failures and unknown verification results reachable for %s rows", count => {
-  const report: FullCleanupReport = { app_name: "Vendor", dry_run: false, backup_dir: "",
-    uninstall_ok: true, uninstall_message: "", deleted: count, failed: 0, skipped: 0,
-    aborted: false, restore_point_ok: false, restore_point_msg: "", errors: [], item_details: [] };
-  const rows = Array.from({ length: count }, (_, index) => ({ path: `verify-${index}`, kind: "file",
-    still_there: index >= count - 2, error: index === count - 1 ? "denied" : undefined }));
-  render(<ReportPanel report={report} aiEnabled={false} aiReportBusy={false} aiReportNote={null}
-    verifyRows={rows} onDismiss={() => {}} onRegenerate={() => {}} />);
-  const unknown = screen.getByRole("img", { name: t().verifyUnknown });
-  expect(unknown.parentElement?.textContent).toContain(`verify-${count - 1}`);
-  expect(screen.getByRole("img", { name: t().verifyStillPresent }).parentElement?.textContent)
-    .toContain(`verify-${count - 2}`);
-  expect(unknown.parentElement?.parentElement?.style.maxHeight).toBe("120px");
-  expect(unknown.parentElement?.parentElement?.style.overflow).toBe("auto");
-});
 it.each(["zh", "en"] as const)("offers restoration only for a verified backup in %s", lang => {
   setLang(lang);
   const base: FullCleanupReport = { app_name: "Vendor", dry_run: false, backup_dir: "",
@@ -311,7 +296,7 @@ it.each(["zh", "en"] as const)("offers restoration only for a verified backup in
     verified, { ...verified, aborted: true }, { ...verified, aborted: true, uninstall_ok: false },
     { ...verified, failed: 1 }, { ...verified, dry_run: true }]) {
     const view = render(<ReportPanel report={report} aiEnabled={false} aiReportBusy={false}
-      aiReportNote={null} verifyRows={null} onDismiss={() => {}} onRegenerate={() => {}} />);
+      aiReportNote={null} onDismiss={() => {}} onRegenerate={() => {}} />);
     const hasRestoration = report.backup_verified === true && !report.dry_run;
     const restore = screen.queryByRole("button", { name: `${t().restorePreviewTitle}: session` });
     expect(Boolean(restore)).toBe(hasRestoration);
@@ -335,7 +320,7 @@ it("keeps the cleanup counts, skipped reason and return visible on the report", 
     aborted: false, restore_point_ok: false, restore_point_msg: "", errors: [],
     item_details: [{ path: "C:\\Fixture\\project", kind: "dir", status: "skipped", message: "user_data" }] };
   render(<ReportPanel report={report} aiEnabled={false} aiReportBusy={false} aiReportNote={null}
-    verifyRows={null} onDismiss={onDismiss} onRegenerate={() => {}} />);
+    onDismiss={onDismiss} onRegenerate={() => {}} />);
   expect(screen.getByRole("group", { name: L.cleanupResultCounts }).closest("details")).toBeNull();
   expect(screen.getByText(L.reportNextReason(L.reasonUserData)).closest("details")).toBeNull();
   expect(screen.getByText(L.reasonUserData).closest("details")?.open).toBe(true);
@@ -357,7 +342,7 @@ it.each(["zh", "en"] as const)("explains that unverified backup copies preserve 
     item_details: [{ path: "C:\\Fixture\\kept.bin", kind: "file", status: "skipped",
       message: "backup copy could not be verified: backup payload is missing recorded entries" }] };
   render(<ReportPanel report={report} aiEnabled={false} aiReportBusy={false} aiReportNote={null}
-    verifyRows={null} onDismiss={() => {}} onRegenerate={() => {}} />);
+    onDismiss={() => {}} onRegenerate={() => {}} />);
   expect(screen.getByRole("note").textContent).toBe(t().unverifiedBackupThisRun);
   expect(screen.queryByRole("button", { name: `${t().restorePreviewTitle}: fixture` })).toBeNull();
   expect(screen.getByText(lang === "zh" ? "备份副本无法验证，已保留原项目。" :
@@ -395,12 +380,12 @@ it("offers a post-cleanup rescan button and honors the busy state", () => {
     uninstall_ok: true, uninstall_message: "", deleted: 1, failed: 0, skipped: 0,
     aborted: false, restore_point_ok: false, restore_point_msg: "", errors: [], item_details: [] };
   const view = render(<ReportPanel report={report} aiEnabled={false} aiReportBusy={false}
-    aiReportNote={null} verifyRows={null} onRescan={onRescan} rescanBusy onDismiss={() => {}}
+    aiReportNote={null} onRescan={onRescan} rescanBusy onDismiss={() => {}}
     onRegenerate={() => {}} />);
   const busy = screen.getByRole("button", { name: t().analyzing });
   expect(busy.hasAttribute("disabled")).toBe(true);
   view.rerender(<ReportPanel report={report} aiEnabled={false} aiReportBusy={false}
-    aiReportNote={null} verifyRows={null} onRescan={onRescan} rescanBusy={false}
+    aiReportNote={null} onRescan={onRescan} rescanBusy={false}
     onDismiss={() => {}} onRegenerate={() => {}} />);
   fireEvent.click(screen.getByRole("button", { name: t().reportRescanApp }));
   expect(onRescan).toHaveBeenCalledTimes(1);
@@ -412,7 +397,7 @@ it("publishes the exact cleanup backup identity without executing restore", () =
     backup_verified: true, uninstall_ok: true, uninstall_message: "", deleted: 1, failed: 0, skipped: 0,
     aborted: false, restore_point_ok: false, restore_point_msg: "", errors: [], item_details: [] };
   render(<ReportPanel report={report} aiEnabled={false} aiReportBusy={false} aiReportNote={null}
-    verifyRows={null} onDismiss={() => {}} onRegenerate={() => {}} />);
+    onDismiss={() => {}} onRegenerate={() => {}} />);
   fireEvent.click(screen.getByRole("button", { name: `${t().restorePreviewTitle}: 123_sample` }));
   expect(store.result.current?.name).toBe("123_sample");
   act(() => clearBackupSessionRequest(store.result.current!.id));
@@ -427,15 +412,8 @@ it.each(["zh", "en"] as const)("keeps raw diagnostics in technical details while
     restore_point_msg: "SRSetRestorePointW failed", errors: ["native <error>"],
     item_details: [{ path: "fixture", kind: "file", status: "failed", message: "unknown <diagnostic>" }] };
   const { container } = render(<ReportPanel report={report} aiEnabled={false}
-    aiReportBusy={false} aiReportNote={null} verifyRows={[
-      { path: "remaining", kind: "file", still_there: true },
-      { path: "removed", kind: "file", still_there: false },
-      { path: "unknown", kind: "registry", still_there: true, error: "access denied" },
-    ]} onDismiss={() => {}} onRegenerate={() => {}} />);
-  expect(screen.getByRole("img", { name: L.verifyStillPresent })).toBeTruthy();
-  expect(screen.getByRole("img", { name: L.verifyRemoved })).toBeTruthy();
-  expect(screen.getByRole("img", { name: L.verifyUnknown })).toBeTruthy();
-  expect(screen.getByRole("img", { name: L.verifyUnknown }).parentElement?.textContent).toContain(L.verifyUnknown);
+    aiReportBusy={false} aiReportNote={null} onDismiss={() => {}} onRegenerate={() => {}} />);
+  expect(screen.getByText(L.rvLegacy)).toBeTruthy();
   expect(screen.getByText(L.restorePointFail).style.color).toBe("var(--warn-ink)");
   expect(screen.getByText(L.backendUninstallExit("1603"))).toBeTruthy();
   expect(container.textContent).toContain(L.backendDetailUnavailable);

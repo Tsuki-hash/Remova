@@ -25,3 +25,19 @@ it("keeps hidden selections inspectable and requires an explicit scope change ev
   expect(screen.getByRole<HTMLButtonElement>("button", {name:L.batchUninstall + " (0)"}).disabled).toBe(true);
   expect(props.multi.size).toBe(2);
 });
+
+it("names each removal by location and registration even in reverse order", () => {
+  const apps = ["A","B"].map(key => ({ name:"Demo", registry_key:key, source:"HKCU", version:"1",
+    install_location:"C:\\Apps\\"+key } as InstalledApp));
+  const props = { apps, filtered:apps, multi:new Set(apps.map(appKey)), batching:false, blocked:false,
+    onCancelOrClear:vi.fn(), onRemove:vi.fn(), onStart:vi.fn() };
+  const view = render(<BatchActionBar {...props} />);
+  fireEvent.click(screen.getByText(t().batchSelected(2,0)));
+  for (const order of [apps, [...apps].reverse()]) {
+    view.rerender(<BatchActionBar {...props} apps={order}/>);
+    for (const a of apps) {
+      fireEvent.click(screen.getByRole("button",{name:[t().batchRemove,a.name,a.version,a.source,a.install_location,a.registry_key].join(" ")}));
+      expect(props.onRemove).toHaveBeenLastCalledWith(appKey(a));
+    }
+  }
+});

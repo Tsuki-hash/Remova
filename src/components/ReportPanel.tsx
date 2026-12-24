@@ -4,7 +4,6 @@ import { useEffect, useId, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { BackButton } from "./ui/BackButton";
 import { Deco } from "./ui/Glyph";
-import type { VerifyRow } from "../lib/api";
 import { t, formatSize } from "../i18n";
 import { cssStyles as css } from "../styles";
 import { formatError } from "../lib/format";
@@ -26,7 +25,6 @@ type Props = {
   aiEnabled: boolean;
   aiReportBusy: boolean;
   aiReportNote: string | null;
-  verifyRows: VerifyRow[] | null;
   residualScan?: UninstallRescan;
   residualRestart?: "required" | "before_verification";
   /** re-analyze the same app without preselecting anything. */
@@ -46,7 +44,6 @@ export function ReportPanel({
   aiEnabled,
   aiReportBusy,
   aiReportNote,
-  verifyRows,
   residualScan,
   residualRestart,
   onRescan,
@@ -387,28 +384,6 @@ export function ReportPanel({
         </div>
       )}
       {result && <ResultReview report={result} deep={!!deepCheckApp} />}
-      {!result?.report_id && verifyRows && verifyRows.length > 0 && (
-        <div style={{ marginTop: 10 }}>
-          <div style={{ fontWeight: 650, fontSize: 13, marginBottom: 4 }}>{L.verifyChecklist}</div>
-          <div style={{ maxHeight: 120, overflow: "auto", fontSize: 12, color: "var(--muted)" }}>
-            {verifyRows.map((v, i) => (
-              <div key={`${v.path}-${i}`} className="ell" title={v.path}>
-                <span
-                  role="img"
-                  aria-label={v.error ? L.verifyUnknown : v.still_there ? L.verifyStillPresent : L.verifyRemoved}
-                  style={{
-                    color: v.error ? "var(--warn-ink)" : v.still_there ? "var(--danger-text)" : "var(--ok-ink)",
-                  }}
-                >
-                  <Deco ch={v.error ? "ⓘ" : v.still_there ? "×" : "✓"} />
-                </span>{" "}
-                [{L.kindLabel(v.kind)}] {v.path}
-                {v.error ? ` — ${L.verifyUnknown}` : ""}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
       {!result?.report_id && deepCheckApp && <DeepRegistryCheck key={deepCheckApp.name} appName={deepCheckApp.name} />}
       {!!report.item_details.length && (
         <CleanupResultDetails

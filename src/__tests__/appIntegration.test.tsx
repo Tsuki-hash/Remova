@@ -499,7 +499,7 @@ describe("App orchestration", () => {
     await act(async () => resolveVerify([{ row: 0, state: "present" }]));
     await nav("software");
     expect(software().aiReportNote).toBeNull();
-    expect(software().verifyRows).toBeNull();
+    expect(software().report?.app_name).toBe("New tool report");
   });
 
   it("rescans from the report without preselecting new findings", async () => {

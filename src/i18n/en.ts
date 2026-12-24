@@ -121,6 +121,7 @@ export const dict: EnDict = {
     rvSources: "Registry views and keys read",
     rvRescan: "Candidates found by a separate scan",
     rvRescanIncomplete: "Not all sources were read",
+    batchPreviousReport: "View previous cleanup report",
     rvRecord: "View item report",
     rvOpCount: "Deletion performed",
     rvSourceAccess: "Read failed",
@@ -153,6 +154,10 @@ export const dict: EnDict = {
     reviewVendorFound: "Remova will keep",
     reviewVendorClean: "No signs of personal data in the locations checked.",
     reviewVendorWarning: "The vendor may remove your data. Save important files first and check the vendor’s data options.",
+    reviewJointScope: (count: number, backup: boolean) =>
+      (backup && count ? "Before the vendor starts, eligible selected leftovers are backed up for 7 days. " : "No cleanup backup will be made. ") +
+      (count ? "After verified removal, Remova will automatically clean eligible items from your selection (" + count + ") without asking again. " : "No leftovers are selected. ") +
+      "A cleanup backup cannot undo the vendor’s changes.",
     reviewVendorBackup: "Eligible selected leftovers will be backed up for 7 days. This cannot restore the app or reverse vendor changes.",
     reviewVendorNoBackup: "No backup for this step. Further cleanup needs separate approval. Cleanup backups cannot reverse vendor changes.",
     reviewVendorCancel: "Keep for now",
@@ -1164,7 +1169,7 @@ export const dict: EnDict = {
     monitorInstallHint: "Record filesystem changes during install and review the change list when done",
     monitorStopHint: "Stop this install session and produce the change list",
     exportReportHint: "Export the most recent cleanup result as HTML",
-    exportReportPrivacy: "This HTML report includes full local paths, backup locations, and technical errors. It may reveal your user name or file names. Consider who will see the report before downloading it.",
+    exportReportPrivacy: "This HTML report includes full paths for ordinary items and backup locations. Restricted locations and raw diagnostics are omitted. It may reveal your user name or file names. Consider who will see the report before downloading it.",
     stopEstimateHint: "Stop the running size estimate",
     dryRunSummary: "Dry-run result",
     dryRunPlanned: "Planned deletions",
@@ -1293,7 +1298,6 @@ export const dict: EnDict = {
     verifyChecklist: "Post-clean verify",
     verifyStillPresent: "Still present",
     verifyRemoved: "Removed",
-    verifyUnknown: "Unable to verify: read failed",
     orphanEvNoOwner: "No matching installed app",
     orphanEvExe: "Contains executable files",
     orphanEvFiles: "Contains multiple files",
@@ -1623,6 +1627,7 @@ export const dict: EnDict = {
     backendBackupCopyUnverified: "Kept the original because its backup copy could not be verified.",
     backendDryRun: "Preview only; no uninstall or deletion was performed",
     backendPathRemoved: "PATH entry removed",
+    backendPathScopeUnreadable: "Could not read PATH in the selected scope. The entry was kept.",
     backendPathScopeKept: "PATH changed or was outside the verified backup scope. The affected entries were kept.",
     backendPathPartlyRemoved: "Removed the verified PATH entry and kept unverified scopes.",
     backendReparse: "Link or reparse point rejected for safety",

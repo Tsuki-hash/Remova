@@ -261,7 +261,7 @@ function ConfirmBody({ opts }: { opts: NonNullable<ReturnType<typeof getConfirm>
       </label>}
       {opts.actions?.map((action, i) => (
         <button key={i} type="button" onClick={action.run}
-          style={{ ...css.btnGhost, height: "auto", minHeight: 32, paddingBlock: 6, textAlign: "left", whiteSpace: "normal", overflowWrap: "anywhere" }}>
+          style={{ ...css.btnGhost, height: "auto", flex: "0 0 auto", display: "block", minWidth: 0, minHeight: 32, paddingBlock: 6, textAlign: "left", whiteSpace: "normal", overflowWrap: "anywhere" }}>
           {action.label}
         </button>
       ))}

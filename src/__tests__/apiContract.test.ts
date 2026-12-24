@@ -252,6 +252,26 @@ describe("api IPC contract", () => {
     ]);
   });
 
+  it("preserves write direction, session, request and selected rows at the IPC boundary", async () => {
+    const app = {} as Parameters<typeof api.officialUninstall>[0];
+    for (const flag of [false, true]) {
+      await api.setWindowStartupEnabled("session", "candidate", "entry", flag);
+      await api.updateBaseline("current", flag);
+      expect(vi.mocked(invoke).mock.calls.slice(-2)).toEqual([
+        ["set_window_startup_enabled", {sessionId:"session",candidateId:"candidate",entryId:"entry",enabled:flag}],
+        ["update_install_baseline", {comparisonId:"current",clear:flag}],
+      ]);
+    }
+    await api.verifyCleanupReport("report", [3, 7], 13);
+    await api.officialUninstall(app, "review", 78);
+    await api.inspectCleanupRequest(78, app);
+    expect(vi.mocked(invoke).mock.calls.slice(-3)).toEqual([
+      ["verify_cleanup_report", {reportId:"report",rows:[3,7],scanId:13}],
+      ["run_official_uninstall", {app,vendorReview:"review",operationId:78}],
+      ["inspect_cleanup_request", {operationId:78,app}],
+    ]);
+  });
+
   it("passes a cleanup reservation to the write and cancel IPC only", async () => {
     vi.mocked(invoke).mockResolvedValueOnce(31).mockResolvedValueOnce({}).mockResolvedValueOnce(true)
       .mockResolvedValueOnce({});

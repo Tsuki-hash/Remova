@@ -107,7 +107,7 @@ export function useWindowInspector(apps: InstalledApp[]) {
       } else await resolve(row, seq);
     } catch (e) { if (isCurrent(seq)) fail(e); }
   }
-  async function recheck(onValid: (app: InstalledApp) => void) {
+  async function recheck(onValid: (app: InstalledApp) => void | Promise<unknown>) {
     if (phase || target?.state !== "matched" || !choice) return;
     const seq = next();
     setPhase("check"); setSlow(false);
@@ -118,7 +118,7 @@ export function useWindowInspector(apps: InstalledApp[]) {
       if (fresh.state !== "matched" || fresh.app_key !== target.app_key || fresh.candidate_id !== choice.id ||
         !app || installIdentity(app) !== original.current) throw new Error("window:changed");
       setPhase(null);
-      onValid(app);
+      await onValid(app);
     } catch (e) { if (isCurrent(seq)) fail(e); }
   }
   async function checkReferences() {
