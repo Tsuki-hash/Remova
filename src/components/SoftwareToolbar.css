@@ -1,0 +1,53 @@
+.software-toolbar, .software-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.software-toolbar { flex-shrink: 0; margin-bottom: 12px; }
+.software-toolbar > button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 7px;
+  min-height: 39px;
+  padding: 0 13px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg);
+  font: 600 13px var(--display);
+  box-shadow: var(--shadow);
+  cursor: pointer;
+}
+.software-toolbar > button:is(:hover,[aria-expanded=true],[data-enabled]) {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+.software-toolbar > button.software-identify { background: var(--accent); border-color: transparent; color: var(--accent-ink); }
+.software-toolbar > button.software-identify:hover { filter: brightness(1.08); }
+.software-filters { flex: 1 0 100%; }
+.software-filters .remova-segmented {
+  margin-inline-end: auto;
+  background: transparent;
+  padding: 0;
+  border: none;
+  gap: 6px;
+}
+.software-filters .remova-segmented button { min-height: 32px; border-radius: 8px; font-size: 13px; }
+.software-filters .remova-segmented [aria-pressed=true] {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent);
+}
+@media (max-height: 640px) {
+  .software-toolbar { gap: 6px; margin-bottom: 7px; }
+  .software-toolbar > button { min-height: 35px; }
+}
+
+/* The scan keeps search and sort available without crowding out the first results. */
+@media (max-height: 670px) {
+  .software-toolbar:has(~ .scan-actions) .remova-search-box { flex-basis: 130px; }
+  .software-toolbar:has(~ .scan-actions) .software-filters { flex: 0 1 auto; gap: 6px; }
+  .software-toolbar:has(~ .scan-actions) .remova-segmented { gap: 2px; }
+  .software-toolbar:has(~ .scan-actions) .remova-segmented button { font-size: 12px; padding-inline: 7px; }
+}

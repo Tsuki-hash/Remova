@@ -7,10 +7,15 @@ import type { InstalledApp } from "../types";
 import { t } from "../i18n";
 import { cssStyles as css } from "../styles";
 import { InstalledAppIcon } from "./AppIcon";
-import { prettyAppName, prettyPublisher } from "../lib/format";
+import { prettyAppName, prettyPublisher, sourceLabel } from "../lib/format";
 import { decisionChips, type DecisionChip } from "../lib/decision";
 import { dialogLayer } from "../lib/useDialogFocus";
 import { RelativeSizeBar } from "./ui/RelativeSizeBar";
+
+const rowChip = {
+  height: "auto", minHeight: 17, maxWidth: "100%", padding: "1px 5px",
+  fontFamily: "inherit", fontSize: 11, lineHeight: 1.3, overflowWrap: "anywhere",
+} as const;
 
 function chipStyle(c: DecisionChip) {
   if (c.tone === "accent") return { ...css.chipAccent, fontFamily: "inherit" as const };
@@ -266,13 +271,13 @@ function AppRowImpl({
           aria-label={variantCount > 1 ? targetLabel(a) : prettyAppName(a.name, a.source)}
         />
       </td>
-      <td style={{ ...css.td, paddingTop: 6, paddingBottom: 6 }}>
+      <td style={{ ...css.td, paddingTop: 9, paddingBottom: 9 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
-          <InstalledAppIcon app={a} />
+          <span className="software-badge"><InstalledAppIcon app={a} /></span>
           <div style={{ minWidth: 0 }}>
             <div
               className="ell"
-              style={{ fontWeight: selected ? 650 : 550, minWidth: 0, fontSize: 13 }}
+              style={{ fontWeight: 600, minWidth: 0, fontSize: 14 }}
               title={a.name}
             >
               {prettyAppName(a.name, a.source)}
@@ -283,7 +288,8 @@ function AppRowImpl({
               title={a.publisher}
             >
               {[
-                a.source === "Store" ? L.chipStore : L.chipDesktop,
+                variantCount > 1 ? sourceLabel(a.source, L) : a.source === "Store" ? L.chipStore : L.chipDesktop,
+                a.version,
                 prettyPublisher(a.publisher),
                 a.install_date || "",
               ]
@@ -297,9 +303,7 @@ function AppRowImpl({
                     title={L.multiInstallHint}
                     style={{
                       ...css.chip,
-                      height: 16,
-                      fontSize: 10,
-                      padding: "0 5px",
+                      ...rowChip,
                       color: "var(--warn-ink)",
                       borderColor: "var(--warn)",
                     }}
@@ -311,7 +315,7 @@ function AppRowImpl({
                   <span
                     key={c.id}
                     title={c.title}
-                    style={{ ...chipStyle(c), height: 16, fontSize: 10, padding: "0 5px" }}
+                    style={{ ...chipStyle(c), ...rowChip }}
                   >
                     {c.label}
                   </span>

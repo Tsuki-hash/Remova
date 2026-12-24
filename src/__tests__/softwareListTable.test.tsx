@@ -2,6 +2,7 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { SoftwareListTable } from "../components/SoftwareListTable";
+import { appKey } from "../lib/appKey";
 import { t } from "../i18n";
 import type { InstalledApp } from "../types";
 
@@ -173,4 +174,15 @@ describe("SoftwareListTable", () => {
     );
     expect(container.querySelectorAll(".remova-skeleton").length).toBeGreaterThan(0);
   });
+});
+
+it("highlights only the selected installation when the name and registry path coincide", () => {
+  const machine = app(1);
+  const user = { ...machine, source: "HKCU" };
+  const { container } = render(
+    <SoftwareListTable {...props({ filtered: [machine, user], selected: user, appKey })} />,
+  );
+  const selected = container.querySelectorAll('tbody tr[aria-selected="true"]');
+  expect(selected).toHaveLength(1);
+  expect(selected[0]?.getAttribute("data-index")).toBe("1");
 });

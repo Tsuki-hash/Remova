@@ -72,7 +72,7 @@ export function SoftwareListTable({
   const rowVirtualizer = useVirtualizer({
     count: filtered.length,
     getScrollElement: () => listScrollRef.current,
-    estimateSize: () => 56,
+    estimateSize: () => 59,
     overscan: 12,
     getItemKey: (index) => filtered[index] ? appKey(filtered[index]) : index,
   });
@@ -109,6 +109,7 @@ export function SoftwareListTable({
     pendingFocus.current = { index, key: appKey(app) };
     rowVirtualizer.scrollToIndex(index, { align: "auto" });
   };
+  const selectedKey = selected && appKey(selected);
   const hasFilter = Boolean(q.trim() || category !== "all" || (allApps?.length && !filtered.length));
   // Same display name with a different registry record = multiple
   // install vectors. Rows stay separate (delete semantics unchanged); the
@@ -136,7 +137,7 @@ export function SoftwareListTable({
         rowRef={rowVirtualizer.measureElement}
         app={a}
         rowKey={key}
-        selected={selected?.registry_key === a.registry_key && selected.name === a.name}
+        selected={selectedKey === key}
         checked={multi.has(key)}
         sizeText={a.estimated_size_kb > 0 ? formatSize(a.estimated_size_kb) : "—"}
         sizeKb={sizeOf(a)}
@@ -164,12 +165,12 @@ export function SoftwareListTable({
           ))}
         </div>
       )}
-      <table style={css.table}>
+      <table className="software-table" style={css.table}>
         <colgroup>
           <col style={{ width: 40 }} />
           <col />
-          <col style={{ width: 114 }} />
-          <col style={{ width: 150 }} />
+          <col style={{ width: 128 }} />
+          <col style={{ width: 162 }} />
         </colgroup>
         <thead>
           <tr>

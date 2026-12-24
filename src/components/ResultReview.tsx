@@ -50,7 +50,8 @@ export function ResultReview({report, deep=false}:{report:FullCleanupReport; dee
   const incomplete=deepResult?.sources?.some(s=>s.state!=="complete");
   const retrySources=Boolean(incomplete && ["partial","cancelled","failed"].includes(deepPhase));
   if (phase==="legacy") return <p style={css.muted}>{L.rvLegacy}</p>;
-  return <section style={{fontSize:13, lineHeight:1.65, padding:"10px 0", overflowWrap:"anywhere"}} aria-label={L.verifyChecklist}>
+  return <section style={{ fontSize: 13, lineHeight: 1.65, padding: "12px 14px", overflowWrap: "anywhere",
+    borderRadius: 10, background: "var(--surface-2)", border: "1px solid var(--border)" }} aria-label={L.verifyChecklist}>
     <strong>{L.verifyChecklist}</strong>
     <div role="status">{phase==="empty" ? L.rvNone : evidenceSummary(report,state)}</div>
     {counts.agreement!=="unknown" && <div>{counts.agreement==="stable" ? L.rvStable : counts.agreement==="empty" ? L.rvEmpty : L.rvChanged}</div>}

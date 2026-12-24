@@ -6,18 +6,18 @@
   background: #162b497a;
 }
 .inspection {
-  --ink: #142943;
-  --sub: #526881;
-  --line: #d7e2ef;
-  --paper: #fff;
-  --nav: #edf3fa;
-  --tint: #f5f8fc;
-  --blue: #1859cf;
-  --ice: #e1edff;
-  --green: #087469;
-  --mint: #e2f6ef;
-  --amber: #915018;
-  --sand: #fff3dd;
+  --ink: var(--fg);
+  --sub: var(--muted);
+  --line: var(--border);
+  --paper: var(--surface);
+  --nav: var(--bg);
+  --tint: var(--surface-2);
+  --blue: var(--accent-text);
+  --ice: var(--accent-soft);
+  --green: var(--ok-ink);
+  --mint: color-mix(in srgb, var(--ok-ink) 10%, var(--surface));
+  --amber: var(--warn-ink);
+  --sand: color-mix(in srgb, var(--warn) 12%, var(--surface));
   color: var(--ink);
   background: var(--paper);
   width: min(1184px, 100vw);
@@ -30,20 +30,10 @@
   border-radius: 14px;
   box-shadow: var(--shadow-float);
 }
-[data-theme="dark"] .inspection {
-  --ink: #e1ecfc;
-  --sub: #b0c3da;
-  --line: #344861;
-  --paper: #162334;
-  --nav: #263951;
-  --tint: #1c2c41;
-  --blue: #99c3ff;
-  --ice: #253f64;
-  --green: #80e1cf;
-  --mint: #173e3e;
-  --amber: #ffce8a;
-  --sand: #413121;
-}
+.inspection header > strong { display: inline-flex; align-items: center; gap: 9px; font: 650 18px var(--display); }
+.inspection header > strong svg { color: var(--accent); }
+.inspection header { background: linear-gradient(115deg, var(--paper), var(--ice)); }
+.inspection .inspect-block { background: var(--paper); box-shadow: var(--shadow); }
 .inspection header, .inspect-actions, .inspect-counts {
   display: flex;
   align-items: center;
@@ -64,7 +54,7 @@
 }
 .inspect-tool { padding: 6px 10px; color: var(--accent); }
 .inspection header button { color: var(--blue); border-color: transparent; }
-.inspection button.main { background: #1859cf; color: white; border-color: transparent; }
+.inspection button.main { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
 .inspection :is(button, summary):focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
 .inspection button:disabled { opacity: .58; cursor: default; }
 .inspection button:hover:not(:disabled, .main), .inspect-tool:hover { background: var(--ice, var(--accent-soft)); color: var(--blue, var(--accent)); }
@@ -82,7 +72,7 @@
 .inspect-block { border: 1px solid var(--line); padding: 16px; border-radius: 10px; margin-bottom: 14px; }
 .inspect-record { padding: 12px 0; }
 .inspect-record + .inspect-record { border-top: 1px solid var(--line); }
-.inspect-counts span { font-size: 13px; padding: 4px 8px; background: var(--nav); border-radius: 6px; }
+.inspect-counts span { font-size: 13px; padding: 4px 8px; font-weight: 600; color: var(--blue); background: var(--ice); border-radius: 6px; }
 @media(max-height:680px) {
   .inspection { border-radius: 0; }
   .inspection header { padding: 5px 16px; }

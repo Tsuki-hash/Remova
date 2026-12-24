@@ -1,3 +1,4 @@
+import { ToolGlyph } from "./ToolIcons";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useWindowInspector } from "../hooks/useWindowInspector";
@@ -179,7 +180,7 @@ export function WindowInspector({ apps, onBack, onSelect, onManage }: {
       aria-label={L.windowIdentify} data-viewing={viewing || undefined}>
       <header>
         <button type="button" disabled={writing || reviewing} onClick={leave}>← {L.winBack}</button>
-        <strong>{L.windowIdentify}</strong>
+        <strong><ToolGlyph name="target" size={21} />{L.windowIdentify}</strong>
         <button type="button" disabled={writing || reviewing || picking} onClick={() => { withdraw(); setStartup(false); setIndex(0); flow.refresh(); }}>↻ {L.refreshEvidence}</button>
       </header>
       <div className="inspection-grid">
@@ -230,7 +231,11 @@ export function WindowInspector({ apps, onBack, onSelect, onManage }: {
             onLost={e => { setStartup(false); flow.fail(e); }}
             onManage={() => { flow.retire(); onManage(); }} /> : <>
           {viewing && <button disabled={reviewing} className="window-list-back" onClick={back}>← {L.winChoose}</button>}
-          <div className="window-heading"><h1 tabIndex={-1} ref={heading}>{error ? L.winUnknown : name || choice?.label || L.winIntro}</h1>
+          <div className="window-heading">
+            <div className="window-icon" aria-hidden="true">
+              {choice && icons[choice.id] ? <img src={icons[choice.id]} alt="" /> : <ToolGlyph name={choice ? "apps" : "target"} size={23} />}
+            </div>
+            <h1 tabIndex={-1} ref={heading}>{error ? L.winUnknown : name || choice?.label || L.winIntro}</h1>
             {badge && <span data-match={target?.state === "matched"}>{target?.state === "matched" ? "✓ " : "ⓘ "}{badge}</span>}
           </div>
           {error ? <p role="alert" className="inspect-note">{failure(error)}</p> :

@@ -99,13 +99,13 @@ export function AppDetailPanel({
   ];
 
   return (
-    <aside style={{ ...css.panelShell, borderRadius: 12 }} className="software-detail" aria-label={name}
+    <aside style={{ ...css.panelShell, width: "var(--detail-width, clamp(340px, 30vw, 440px))", borderRadius: 14 }} className="software-detail" aria-label={name}
       data-priority={hasPriority || undefined}>
-      <div style={{ ...css.panelHeader, padding: hasPriority ? "6px 14px" : "20px 18px" }}>
-        <InstalledAppIcon app={app} />
+      <div className="software-detail-identity" style={{ ...css.panelHeader, padding: hasPriority ? "6px 14px" : "20px 18px" }}>
+        <span className="software-badge"><InstalledAppIcon app={app} /></span>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontWeight: 650, fontSize: 16, lineHeight: 1.4, overflowWrap: "anywhere" }}>{name}</div>
-          <div className="ell" style={{ ...css.muted, marginTop: hasPriority ? 2 : 5, fontSize: 11.5 }} title={subtitle}>
+          <div className="software-detail-subtitle" style={{ ...css.muted, marginTop: hasPriority ? 2 : 5, fontSize: 11.5 }} title={subtitle}>
             {subtitle}
           </div>
         </div>
@@ -127,7 +127,6 @@ export function AppDetailPanel({
           </div>
           {!hasPriority && <span className="software-detail-source" title={`${L.detailSource}: ${source}`}>{source}</span>}
         </div>
-        <DetailComparison key={installIdentity(app)} rowKey={appKey(app)} />
         {hasPriority && <section className="software-detail-priority" aria-label={L.detailPriorityItems}>
           <h3 className="software-detail-section">{L.detailPriorityItems}</h3>
           {priorityItems.map(item => (
@@ -150,7 +149,7 @@ export function AppDetailPanel({
           <button
             style={{
               ...css.btn,
-              flex: "0 1 auto",
+              flex: "1 1 auto",
               height: 38,
               background: "var(--accent)",
               color: "var(--accent-ink)",
@@ -244,6 +243,7 @@ export function AppDetailPanel({
           </dl>
         </details>
 
+        <DetailComparison key={installIdentity(app)} rowKey={appKey(app)} />
         <details className="software-detail-info">
         <summary className="software-detail-section">{L.basicInfo}</summary>
         <div style={{ padding: "4px 0" }}>

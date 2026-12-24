@@ -213,7 +213,7 @@ function ConfirmBody({ opts }: { opts: NonNullable<ReturnType<typeof getConfirm>
         overflowWrap: "anywhere",
         background: "var(--surface-elevated)",
         border: "1px solid var(--border)",
-        borderRadius: 14,
+        borderRadius: 16,
         boxShadow: "var(--shadow-float)",
         padding: "24px",
         display: "flex",
@@ -221,7 +221,7 @@ function ConfirmBody({ opts }: { opts: NonNullable<ReturnType<typeof getConfirm>
         gap: 12,
       }}
     >
-      <div style={{ fontSize: 16, fontWeight: 600, letterSpacing: -0.2 }}>{opts.title}</div>
+      <div style={{ font: "650 19px/1.35 var(--display)", color: opts.danger ? "var(--danger-text)" : "var(--fg)" }}>{opts.title}</div>
       {opts.message && (
         <div
           id={descriptionId}
@@ -240,7 +240,7 @@ function ConfirmBody({ opts }: { opts: NonNullable<ReturnType<typeof getConfirm>
         overflow: "auto", minHeight: 0, padding: 3 } : {display:"contents"}}>
       {opts.sections && <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(245px, 100%), 1fr))", gap: 10 }}>
         {opts.sections.map(({ heading, text, caution }) => <section key={heading}
-          style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 9, padding: "10px 12px",
+          style={{ background: caution ? "color-mix(in srgb, var(--warn) 9%, var(--surface))" : "var(--surface-2)", border: "1px solid var(--border)", borderRadius: 10, padding: "10px 12px",
             fontSize: 13, lineHeight: 1.55, whiteSpace: "pre-wrap", userSelect: "text" }}>
           <strong style={{ display: "block", marginBottom: 4, color: caution ? "var(--warn-ink)" : "var(--fg)" }}>
             {caution && "ⓘ "}{heading}

@@ -5,13 +5,13 @@
 .window-inspector h1:focus, .window-inspector h2:focus { outline: none; }
 .window-inspector .window-pick {
   user-select: none; touch-action: none; display: flex; align-items: center; justify-content: center; gap: 10px;
-  width: 100%; color: var(--blue); border-color: var(--blue); background: var(--paper);
+  width: 100%; color: var(--blue); border: 1.5px dashed var(--blue); background: var(--ice);
   min-height: 52px; margin-bottom: 22px; cursor: crosshair;
 }
 .window-options { margin: 12px 0; display: grid; gap: 7px; }
 .window-options button { display: flex; gap: 12px; align-items: center; text-align: start; min-height: 60px;
   background: transparent; border-color: transparent; color: var(--ink); padding: 9px 12px; min-width: 0; }
-.window-options button[aria-pressed="true"] { border-color: var(--blue); background: var(--paper); color: var(--blue); }
+.window-options button[aria-pressed="true"] { border-color: var(--blue); background: var(--paper); color: var(--blue); box-shadow: var(--shadow); }
 .window-options strong { font: 600 14px/1.45 "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif; }
 .window-options small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
   color: var(--sub); font-size: 12px; font-weight: 400; margin-top: 2px; }
@@ -19,6 +19,8 @@
   background: var(--paper); border-radius: 9px; }
 .window-icon img { width: 30px; height: 30px; object-fit: contain; }
 .window-heading, .window-progress { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.window-heading h1 { margin-right: auto; }
+.window-heading .window-icon { width: 43px; height: 43px; border-radius: 12px; background: var(--ice); }
 .window-heading span { background: var(--sand); color: var(--amber); padding: 4px 9px; border-radius: 6px; font-size: 13px; font-weight: 600; }
 .window-heading span[data-match="true"] { background: var(--mint); color: var(--green); }
 .window-inspector .window-lead { margin: 7px 0 18px; font-size: 14px; }

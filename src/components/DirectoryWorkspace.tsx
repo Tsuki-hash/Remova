@@ -1,3 +1,4 @@
+import { ToolGlyph } from "./ToolIcons";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { formatSize, t } from "../i18n";
@@ -85,6 +86,7 @@ export function DirectoryWorkspace({
     <div className="directory-backdrop" style={{ zIndex: dialogLayer.overview }}>
       <div className="directory-dialog" ref={dialog} role="dialog" aria-modal="true" aria-labelledby={title} tabIndex={-1}>
         <header className="directory-heading">
+          <ToolGlyph name={app ? "apps" : cachePath !== null ? "cleanup" : inspection ? "folder" : "disk"} size={23} />
           <h2 id={title}>{cachePath !== null ? L.regenTitle : app ? L.folderInspectShowApp
             : inspection ? L.folderInspectTitle : L.diskRadarShortcut}</h2>
           <BackButton ref={backButton} onClick={back} disabled={cacheBusy}

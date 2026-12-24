@@ -382,7 +382,7 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
       )}
 
       {p.scan ? (
-        <div style={{ display: "flex", gap: 12, flex: 1, minHeight: 0, alignItems: "stretch" }}>
+        <div className="software-analysis">
           <ScanLeftoversView
             scan={p.scan}
             scanning={p.scanning}
@@ -457,8 +457,8 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
                 )}
               </div>
             )}
-            <div style={{ padding: "10px 12px 0", flexShrink: 0 }}>
-              {smartFilterOpen && (
+            {smartFilterOpen && (
+              <div className="software-filter-panel">
                 <CopilotPanel
                   apps={p.apps}
                   inventory={p.inventory}
@@ -466,8 +466,8 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
                   onApplyFilter={p.onCopilotApplyFilter}
                   onAnalyze={(app) => p.listAnalyze(app)}
                 />
-              )}
-            </div>
+              </div>
+            )}
             {(!p.inventoryIncomplete || p.apps.length > 0) && <SoftwareListTable
               filtered={p.filtered}
               allApps={p.apps}

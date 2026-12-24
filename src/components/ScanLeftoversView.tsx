@@ -62,7 +62,7 @@ const LeftoverRow = memo(function LeftoverRow({
       }}
       style={{
         display: "grid",
-        gridTemplateColumns: "28px 20px minmax(0, 1fr) 120px 90px 40px",
+        gridTemplateColumns: "28px 20px minmax(0, 1fr) var(--leftover-columns)",
         gap: 8,
         alignItems: "start",
         padding: "12px 14px",
@@ -375,7 +375,7 @@ export function ScanLeftoversView({
   const totalSize = rowVirtualizer.getTotalSize();
 
   return (
-    <div style={{ ...css.card, flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+    <div className="software-leftovers" style={{ ...css.card, flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
       <LeftoverSummaryBar
         summary={leftoverSummary}
         scanning={scanning}
@@ -385,7 +385,7 @@ export function ScanLeftoversView({
         onShowKeep={onShowKeep}
       />
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", padding: "8px 14px", fontSize: 12 }}>
-        <span style={{ ...css.muted, flex: "1 1 240px" }}>{L.scanSelectionScope(displayItems.length, selectedCount, hiddenSelected)}</span>
+        <span style={{ ...css.muted, flex: "1 1 160px" }}>{L.scanSelectionScope(displayItems.length, selectedCount, hiddenSelected)}</span>
         {onSelectVisible && <button style={{ ...css.btnGhost, height: 28 }} disabled={scanning || displayItems.length === 0}
           title={L.selectVisibleHint} onClick={selectVisible}>{allVisibleSelected ? L.deselectVisible : L.selectVisible}</button>}
         <button style={{ ...css.btnGhost, height: 28 }} disabled={scanning} aria-pressed={onlySelected}
@@ -434,7 +434,7 @@ export function ScanLeftoversView({
             display: "grid",
             // minmax(0,1fr): an unbreakable long path must shrink to the
             // track (ellipsis via .ell), not push the 来源/判定 columns over.
-            gridTemplateColumns: "28px minmax(0, 1fr) 120px 90px 40px",
+            gridTemplateColumns: "28px minmax(0, 1fr) var(--leftover-columns)",
             gap: 8,
             padding: "8px 14px",
             borderBottom: "1px solid var(--border)",

@@ -169,13 +169,14 @@ export function ReportPanel({
       style={{
         ...css.card,
         marginBottom: 10,
-        padding: 12,
+        padding: 16,
         fontSize: 13,
-        background: "var(--surface-2)",
+        overflowWrap: "anywhere",
+        background: "linear-gradient(145deg, var(--surface), var(--surface-2))",
       }}
     >
       <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
-        <strong>
+        <strong style={{ fontSize: 16 }}>
           {report.dry_run ? L.dryRunSummary : L.cleanupResultCounts}: {report.app_name}
         </strong>
         <BackButton style={{ marginLeft: "auto" }} onClick={onDismiss} />
@@ -195,7 +196,7 @@ export function ReportPanel({
             { label: L.reportPendingReboot, value: result.delayed ?? 0, tone: "var(--warn-ink)" },
           ].map(({ label, value, tone }) => (
             <div key={label} style={{
-              minWidth: 64, padding: "6px 10px", border: "1px solid var(--border)",
+              flex: "1 1 96px", padding: "10px 14px", border: "1px solid var(--border)",
               borderRadius: 8, background: "var(--surface)",
             }}>
               <strong style={{ fontSize: 18, color: tone }}>{value}</strong>

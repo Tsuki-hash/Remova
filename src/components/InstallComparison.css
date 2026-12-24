@@ -1,10 +1,12 @@
 .install-expand, .install-progress { margin: 10px 0; font-size: 12px; color: var(--muted); }
 .install-expand summary { color: var(--accent); cursor: pointer; font-weight: 600; padding-block: 4px; }
 .install-compare { overflow-wrap: anywhere; user-select: text; color: var(--ink, var(--fg)); font-size: 13px; line-height: 1.55; }
-.install-record { padding: 12px 14px; border: 1px solid var(--line, var(--border)); border-radius: 9px; margin: 8px 0; }
+.install-record { padding: 12px 14px; border: 1px solid var(--line, var(--border)); border-radius: 10px; margin: 8px 0; background: var(--surface); }
 .install-record > div { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; justify-content: space-between; }
-.install-record span { font-size: 12px; color: var(--sub, var(--muted)); }
-.install-record[data-relation="matches"] { border-color: var(--green, var(--ok-ink)); background: var(--mint); }
+.install-record span { font-size: 11px; font-weight: 600; color: var(--muted); background: var(--surface-2); padding: 2px 7px; border-radius: 6px; }
+.install-record[data-relation="selected"] { border-inline-start: 3px solid var(--accent); }
+.install-record[data-relation="selected"] span { color: var(--accent-text); background: var(--accent-soft); }
+.install-record[data-relation="matches"] { border-color: var(--green, var(--ok-ink)); background: var(--mint, color-mix(in srgb, var(--ok-ink) 7%, var(--surface))); }
 .install-record[data-relation="matches"] span { color: var(--green, var(--ok-ink)); font-weight: 600; }
 .install-record[data-relation="conflict"] span, .install-compare p { color: var(--amber, var(--warn-ink)); }
 .install-record small { font-size: 12px; color: var(--sub, var(--muted)); }

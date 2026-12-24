@@ -1,3 +1,4 @@
+import { ToolGlyph } from "./ToolIcons";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useAssociationScan } from "../hooks/useAssociationScan";
@@ -145,7 +146,7 @@ export function InventoryWorkspace({ onBack, onOrphans, onSelect, apps }: {
   return createPortal(<div className="inspection-layer" style={{ zIndex: dialogLayer.overview }}>
     <div ref={dialog} className="inspection" role="dialog" aria-modal="true" aria-label={L.inventoryTitle}>
       <header><button disabled={busy === "write"} onClick={onBack}>← {L.backSoftware}</button>
-        <strong>{L.inventoryTitle}</strong>
+        <strong><ToolGlyph name="compare" size={21} />{L.inventoryTitle}</strong>
         <button disabled={!!busy} onClick={() => void refresh()}>{L.refreshEvidence}</button>
       </header>
       <div className="inspection-grid">

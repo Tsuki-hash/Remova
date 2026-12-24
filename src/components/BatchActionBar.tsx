@@ -28,7 +28,7 @@ export function BatchActionBar({ apps, filtered, multi, batching, blocked, onCan
     names.add(app.name);
   }
   const busy = batching || blocked;
-  return <section style={{ padding: "10px 14px", borderTop: "1px solid var(--border)", background: "var(--surface-2)",
+  return <section className="software-batch" style={{ padding: "10px 14px",
     maxHeight: "44%", overflow: "auto", flexShrink: 0 }} aria-label={L.batchUninstall}>
     <details>
       <summary style={{cursor: "pointer", fontWeight: 600}}>{L.batchSelected(all.length, outside)}</summary>

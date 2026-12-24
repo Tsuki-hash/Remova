@@ -7,15 +7,16 @@
   padding: 20px;
 }
 .directory-dialog {
-  --directory-padding: 16px;
+  --directory-padding: 20px;
+  --detail-width: 100%;
   position: relative;
   box-sizing: border-box;
-  width: min(850px, 100%);
+  width: min(960px, 100%);
   max-height: 100%;
   overflow: auto;
   background: var(--surface);
   border: 1px solid var(--border-strong);
-  border-radius: 12px;
+  border-radius: 16px;
   box-shadow: var(--shadow-float);
   padding: var(--directory-padding);
 }
@@ -34,9 +35,26 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  margin-bottom: 14px;
+  margin: calc(-1 * var(--directory-padding)) calc(-1 * var(--directory-padding)) 18px;
+  padding: 16px var(--directory-padding);
+  border-bottom: 1px solid var(--border);
+  background: linear-gradient(105deg, var(--accent-soft), var(--surface));
 }
-.directory-heading h2 { flex: 1; margin: 0; font-size: 18px; }
+.directory-heading h2 { flex: 1; margin: 0; font: 650 20px var(--display); }
+.directory-heading > svg { color: var(--accent-text); }
+.directory-dialog .software-detail-actions > button:first-child { max-width: 320px; }
+.directory-dialog .install-compare { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(310px, 100%), 1fr)); }
+.directory-dialog .install-compare p { grid-column: 1 / -1; }
+.directory-dialog .install-record { margin-block: 4px; }
+.directory-dialog .software-detail-capacity { align-items: center; }
+.directory-dialog .software-detail-source { font-size: 13px; }
+.directory-dialog .software-detail-size { font-size: 26px; }
+.directory-dialog .software-detail-actions { gap: 10px; }
+@media (max-height: 640px) {
+  .directory-backdrop { padding: 10px; }
+  .directory-dialog { --directory-padding: 14px; }
+  .directory-heading { padding-block: 10px; margin-bottom: 12px; }
+}
 .folder-reference-form { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; }
 .folder-reference-form label { display: grid; gap: 5px; flex: 1 1 200px; }
 .folder-reference-form input { width: 100%; box-sizing: border-box; }
@@ -54,7 +72,7 @@
   gap: 10px;
   padding: 10px 12px;
 }
-.folder-reference-path { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; }
+.folder-reference-path { background: var(--accent-soft); color: var(--accent-text); border: 1px solid var(--border); border-radius: 8px; }
 .folder-reference-path code { flex: 1 1 180px; }
 .folder-reference-list { padding: 0; margin: 12px 0; }
 .folder-reference-list li { border-bottom: 1px solid var(--border); }
