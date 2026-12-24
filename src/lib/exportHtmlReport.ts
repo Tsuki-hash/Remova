@@ -1,5 +1,7 @@
+import { reportSizes } from "./reportSizes";
 import { escapeHtml } from "./format";
-import { reportReason, withholdLocation } from "./reportPrivacy";
+import { cleanupKindLabel } from "./cleanupPlan";
+import { reportReason, withholdLocation, uninstallStatus } from "./reportPrivacy";
 import { currentLang, t } from "../i18n";
 import type { FullCleanupReport } from "../types";
 
@@ -50,10 +52,15 @@ export function exportHtmlReport(r: FullCleanupReport, L: Strings) {
     unknown: labels.backendDetailUnavailable,
   };
   const displayReason = (message: string) => reasons[reportReason(message)];
+  const outcome = {
+    observing: labels.rvObserving, reboot_required: r.uninstall_ok ? labels.backendRebootRequired : labels.rvRestartVerify,
+    reboot_initiated: labels.backendRebootInitiated, unknown: labels.batchUnknown, failed: L.batchFailed,
+    not_run: labels.batchNotRun, ok: L.batchOk, skipped: L.batchSkipped,
+  }[uninstallStatus(r)];
   const rows = (r.item_details || [])
     .map(
       (d) =>
-        `<tr><td>${escapeHtml(d.kind)}</td><td>${escapeHtml(d.status)}</td><td>${escapeHtml(withholdLocation(d.message) ? "<withheld>" : d.path)}</td><td>${escapeHtml(displayReason(d.message))}</td></tr>`,
+        `<tr><td>${escapeHtml(cleanupKindLabel(d, labels))}</td><td>${escapeHtml(d.status)}</td><td>${escapeHtml(withholdLocation(d.message) ? "<withheld>" : d.path)}</td><td>${escapeHtml(displayReason(d.message))}</td></tr>`,
     )
     .join("\n");
   const lang = currentLang() === "en" ? "en" : "zh-CN";
@@ -61,7 +68,8 @@ export function exportHtmlReport(r: FullCleanupReport, L: Strings) {
 <style>body{font:14px/1.5 system-ui,sans-serif;margin:24px;color:#111}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccc;padding:6px 8px;text-align:left;vertical-align:top}th{background:#eef}</style>
 </head><body><h1>Remova — ${escapeHtml(r.app_name)}</h1>
 <p>${r.dry_run ? L.dryRunSummary : L.batchSummary} · ${L.batchOk}: ${r.deleted} · ${L.batchFailed}: ${r.failed} · ${L.batchSkipped}: ${r.skipped}${r.aborted ? ` · ${L.reportAborted}` : ""}</p>
-<p>${escapeHtml(displayReason(r.uninstall_message || ""))}</p>
+<p>${escapeHtml(outcome)}</p>
+<p>${escapeHtml(reportSizes(r))}</p>
 <p>${L.reportBackup}: ${escapeHtml(r.backup_dir || "")}</p>
 <table><tr><th>${L.reportKind}</th><th>${L.reportStatus}</th><th>${L.reportPath}</th><th>${L.reportMessage}</th></tr>${rows}</table>
 <details><summary>${escapeHtml(labels.backendTechnicalDetails)}</summary><pre>${escapeHtml([r.restore_point_msg, ...r.errors].filter(Boolean).map(displayReason).join("\n"))}</pre></details>

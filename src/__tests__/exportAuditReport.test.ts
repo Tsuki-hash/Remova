@@ -200,3 +200,27 @@ it.each([true,false])("never exposes unverified locations in either format (path
     expect(text.match(/unverified/g)?.length).toBeGreaterThanOrEqual(3);
   }
 });
+
+it.each(["observing","reboot_required","reboot_initiated","failed","ok","not_run","skipped"] as const)(
+  "preserves structured vendor status %s and withholds unverified locations", status => {
+    const r=report({uninstall_status: status,uninstall_ok:false,uninstall_message:"diagnostic",
+      item_details:[
+        {path:"private-key",kind:"registry",status:"skipped",message:"registry source could not be verified against backup"},
+        {path:"private-path",kind:"path",scope:"Machine",status:"skipped",message:"PATH scope could not be verified against backup"},
+      ]});
+    const options={includeUserPaths:true,summaryOnly:false};
+    const json=buildAuditJson(r,0,null,options);
+    expect(json.report.uninstall_status).toBe(status);
+    for (const text of [JSON.stringify(json),buildAuditMarkdown(r,0,null,options)]) {
+      expect(text).not.toMatch(/private-key|private-path|diagnostic/);
+      expect(text).toContain("Machine");
+    }
+  });
+
+it("distinguishes unknown measurements from zero and lower bounds",()=>{
+  const r=report({reclaimed_kb:0,kept_kb:512,delayed_kb:0,
+    size_incomplete:{reclaimed:true,kept:true,delayed:false}});
+  const md=buildAuditMarkdown(r,0,null);
+  expect(md).toContain("Deleted unknown · Protected ≥ 512 KB · Deferred 0 KB");
+  expect(buildAuditJson(r,0,null).report.size_incomplete).toEqual(r.size_incomplete);
+});

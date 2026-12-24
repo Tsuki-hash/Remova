@@ -149,3 +149,17 @@ it("keeps the exit toggle after unchecking the final visible selection", () => {
   fireEvent.click(screen.getByRole("button", { name: t().onlySelected }));
   expect(screen.getAllByRole("checkbox")).toHaveLength(2);
 });
+
+it.each(["zh","en"] as const)("identifies same-text PATH selections by scope in %s", lang=>{
+  setLang(lang);
+  const toggle=vi.fn();
+  const entries=["Machine","User"].map(scope=>({...item("C:\\App\\bin","file","other"),
+    kind:"path" as const,reason:"PATH entry ("+scope+")"}));
+  render(<ScanLeftoversView scan={{app_name:"sample",items:entries}} scanning={false}
+    selectedPaths={new Set()} evidence={null} aiNotes={{}} orphanLabel="orphans"
+    onEvidence={()=>{}} onTogglePath={toggle}/>);
+  [t().rvScopeMachine,t().rvScopeUser].forEach((scope,i)=>{
+    fireEvent.click(screen.getByRole("checkbox",{name:scope+" · "+entries[i]!.path}));
+    expect(toggle).toHaveBeenLastCalledWith(cleanupItemKey(entries[i]!));
+  });
+});

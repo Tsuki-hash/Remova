@@ -132,3 +132,20 @@ it.each([41,80,300,500,2000])("preserves tail results without mounting a collaps
   fireEvent.click(summary);
   await waitFor(()=>expect(container.querySelectorAll("li")).toHaveLength(0));
 });
+
+it("retains hits in a failing view until a complete read replaces that view",async()=>{
+  const r=report();
+  const source=(root:string,state:"complete"|"failed"|"timeout"|"truncated")=>({root,state,scanned:1});
+  const hit={key:"B\\Demo",name:"Demo",detail:"top_level"};
+  const first={scanned:3,timed_out:false,truncated:false,hits:[hit],
+    sources:[source("A","complete"),source("B","failed"),source("C","complete")]};
+  const reader=vi.spyOn(api,"reviewRegistrySources").mockResolvedValueOnce(first);
+  await reviewRegistry(r);
+  for(const state of ["failed","timeout","truncated","complete"] as const) {
+    reader.mockResolvedValueOnce({...first,sources:[source("B",state)],
+      hits:state==="truncated"?[{...hit,key:"B\\DEMO"}]:[]});
+    await reviewRegistry(r,true);
+    expect(auditEvidence(r).registry).toMatchObject({hits:state==="complete"?0:1,round:1});
+    expect(reader.mock.calls.at(-1)?.[1]).toEqual(["B"]);
+  }
+});

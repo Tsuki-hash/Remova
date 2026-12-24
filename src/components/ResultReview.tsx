@@ -1,3 +1,4 @@
+import { cleanupKindLabel } from "../lib/cleanupPlan";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { t } from "../i18n";
 import type { FullCleanupReport } from "../types";
@@ -59,7 +60,7 @@ export function ResultReview({report, deep=false}:{report:FullCleanupReport; dee
       <ol key={page} start={start+1} style={{maxHeight:210,overflow:"auto",paddingLeft:25}}>
         {rows.slice(start,start+64).map(i=>{
           const item=report.item_details[i]!;
-          const scope=item.scope==="User" ? L.rvScopeUser : item.scope==="Machine" ? L.rvScopeMachine : item.kind;
+          const scope=cleanupKindLabel(item,L);
           return <li key={i}>
             <strong>{results[i]==="removed" ? L.verifyRemoved : results[i]==="present" ? L.verifyStillPresent : L.rvUnknown}</strong>
             {" · "}{scope} · <code>{item.path}</code>

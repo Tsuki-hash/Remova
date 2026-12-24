@@ -9,6 +9,7 @@ export type Review = {
   round: number;
   results: Record<number, Status>;
   prior?: Record<number, Status>;
+  totals?: { removed: number; present: number };
   deep?: RegistryCheckResult;
   deepPhase: Phase;
   deepRound: number;
@@ -24,8 +25,15 @@ type Store = {
 };
 
 const stores = new WeakMap<FullCleanupReport, Store>();
+// Reports are immutable. Preserve original indices even for mixed outcomes.
+const deletedRows = new WeakMap<FullCleanupReport, readonly number[]>();
 export function deletedIds(report: FullCleanupReport) {
-  return (report.item_details ?? []).flatMap((d,i) => d.status === "deleted" ? [i] : []);
+  let rows = deletedRows.get(report);
+  if (!rows) {
+    rows = (report.item_details ?? []).flatMap((d,i) => d.status === "deleted" ? [i] : []);
+    deletedRows.set(report, rows);
+  }
+  return rows;
 }
 
 export function reviewStore(report: FullCleanupReport): Store {
@@ -94,7 +102,8 @@ export async function verifyReport(report: FullCleanupReport, retry = false) {
   store.job = job;
   const pending = rows.filter(i => !retry || !old.results[i] || old.results[i] === "unknown");
   const results = retry ? {...old.results} : {} as Review["results"];
-  publish(store,{ phase:"running", results:{...results}, round: retry && old.round ? old.round : old.round + 1,
+  const totals = retry ? {...(old.totals ?? countResults(rows, old.results))} : {removed:0, present:0};
+  publish(store,{ phase:"running", totals:{...totals}, results:{...results}, round: retry && old.round ? old.round : old.round + 1,
     prior: retry ? old.prior : old.phase === "complete" ? old.results : undefined });
   try {
     for (let i = 0; i < pending.length; i += 64) {
@@ -104,12 +113,15 @@ export async function verifyReport(report: FullCleanupReport, retry = false) {
       if (response.length !== chunk.length || response.some((r,j) => r.row !== chunk[j] || !["removed","present","unknown"].includes(r.state))) {
         throw new Error("review:invalid");
       }
-      for (const r of response) results[r.row] = r.state;
-      publish(store,{results:{...results}});
+      for (const r of response) {
+        results[r.row] = r.state;
+        if (r.state !== "unknown") totals[r.state]++;
+      }
+      publish(store,{results:{...results}, totals:{...totals}});
     }
-    publish(store,{phase:rows.every(i => results[i] !== "unknown") ? "complete" : "partial"});
+    publish(store,{phase:totals.removed + totals.present === rows.length ? "complete" : "partial"});
   } catch (error) {
-    publish(store,{phase:failed(error,job,Object.values(results).some(s=>s!=="unknown"))});
+    publish(store,{phase:failed(error,job,totals.removed + totals.present > 0)});
   } finally {store.job = undefined;}
 }
 
@@ -125,10 +137,17 @@ export async function reviewRegistry(report:FullCleanupReport, retry = false) {
   try {
     const result = await withScan(job,scan=>api.reviewRegistrySources(id,sources,scan));
     if (store.deepJob !== job) return;
-    if (!result.sources?.length || (!sources.length && result.sources.length !== 3) || (sources.length && sources.some(root=>!result.sources?.some(s=>s.root===root)))) throw new Error("review:invalid");
-    const retained = deep?.sources?.filter(s=>sources.length && !sources.includes(s.root)) ?? [];
-    const all=[...retained,...result.sources];
-    const hits = [...(deep?.hits.filter(h=>retained.some(s=>h.key.startsWith(s.root+"\\"))) ?? []),...result.hits];
+    const reads = new Map(result.sources?.map(source => [source.root, source]));
+    if (reads.size !== (sources.length || 3) || reads.size !== result.sources?.length ||
+        sources.some(root => !reads.has(root))) throw new Error("review:invalid");
+    const all = sources.length && deep?.sources
+      ? deep.sources.map(source => reads.get(source.root) ?? source)
+      : [...reads.values()];
+    // A partial read can add evidence. Only a complete view can retire prior hits.
+    const replaced = [...reads.values()].filter(s => s.state === "complete").map(s => s.root.toUpperCase()+"\\");
+    const retained = sources.length ? deep?.hits.filter(hit =>
+      !replaced.some(prefix => hit.key.toUpperCase().startsWith(prefix))) ?? [] : [];
+    const hits = [...new Map([...retained, ...result.hits].map(h => [h.key.toUpperCase(),h])).values()];
     publish(store,{
       deep:{sources:all,hits,scanned:all.reduce((sum,s)=>sum+s.scanned,0),
         truncated:result.truncated,timed_out:result.timed_out},
@@ -139,10 +158,18 @@ export async function reviewRegistry(report:FullCleanupReport, retry = false) {
   } finally { store.deepJob = undefined; }
 }
 
+function countResults(rows: readonly number[], results: Review["results"]) {
+  const totals = {removed:0, present:0};
+  for (const row of rows) {
+    const status = results[row];
+    if (status && status !== "unknown") totals[status]++;
+  }
+  return totals;
+}
+
 export function reviewCounts(report: FullCleanupReport, state:Review) {
   const rows = deletedIds(report);
-  const removed = rows.filter(i=>state.results[i]==="removed").length;
-  const present = rows.filter(i=>state.results[i]==="present").length;
+  const {removed,present} = state.totals ?? countResults(rows,state.results);
   const unknown = Math.max(report.deleted, rows.length) - removed - present;
   const agreement = state.phase !== "complete" || !state.prior ? "unknown"
     : rows.some(i=>state.prior![i]!==state.results[i]) ? "changed" : present ? "stable" : "empty";

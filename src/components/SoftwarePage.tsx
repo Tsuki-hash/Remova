@@ -184,7 +184,7 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
   // report whose app had already left the list.
   const reportIdentity = report ? `${report.app_name}\u0000${report.app_key ?? ""}` : "";
   const reportApp =
-    liveReportApp ??
+    (report && reviewSessionFor(report)?.target) ?? liveReportApp ??
     (report ? cachedReportApp(reportIdentity) : undefined);
   const reportReceipt = report && "uninstall_review" in report ? report.uninstall_review : undefined;
   const reportReview = reportReceipt === undefined ? undefined : p.uninstallReviews.find(review =>
@@ -192,7 +192,7 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
     (!reportApp || sameReviewApp(review.app, reportApp)));
   const rescanTarget = report && (reportReceipt !== undefined || shouldRescanAfterUninstall(report))
     ? reportReview && (canRescanReview(reportReview) || reportReview.rescan.phase === "scanning") ? reportReview.app : undefined
-    : reportApp;
+    : liveReportApp ?? reportApp;
   useEffect(() => {
     if (liveReportApp && reportIdentity) {
       cacheReportApp(reportIdentity, liveReportApp);

@@ -5,7 +5,7 @@ export class BeforeDispatch extends Error {}
 
 export function installIdentity(app: InstalledApp) {
   return JSON.stringify([app.registry_key, app.source, app.name, app.version, app.publisher,
-    app.install_location, app.uninstall_string, app.quiet_uninstall_string]);
+    app.install_location, app.install_date, app.uninstall_string, app.quiet_uninstall_string]);
 }
 
 /** Scope uses the entire filtered inventory, never the rendered viewport. */

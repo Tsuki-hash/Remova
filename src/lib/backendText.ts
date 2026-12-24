@@ -21,6 +21,7 @@ export function backendText(raw: string, context: "cleanup" | "scan" = "cleanup"
   if (raw === "batch:state") return L.batchBusy;
   if (raw === "batch:partial") return L.batchPartial;
   if (raw === "batch:running") return L.batchPending;
+  if (raw === "registry entry missing") return L.reasonPathMissing;
   if (raw === "batch:expired") return L.batchMissing;
   if (raw === "vendor:timeout") return L.batchMonitor;
   if (raw === "vendor:wait") return L.batchUnclear;

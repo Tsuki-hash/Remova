@@ -4,7 +4,8 @@ import { useEffect, useId, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { BackButton } from "./ui/BackButton";
 import { Deco } from "./ui/Glyph";
-import { t, formatSize } from "../i18n";
+import { reportSizes } from "../lib/reportSizes";
+import { t } from "../i18n";
 import { cssStyles as css } from "../styles";
 import { formatError } from "../lib/format";
 import { toast } from "../lib/toast";
@@ -149,7 +150,7 @@ export function ReportPanel({
   const planned = report.dry_run ? ("deleted_planned" in report ? report.deleted_planned : report.deleted) : null;
   const result = !report.dry_run && "deleted" in report ? report : null;
   const nextStep = result && cleanupReportNextStep(result, L);
-  const reportSize = (kb?: number) => kb === undefined ? L.reportSizeUnknown : kb === 0 ? "0 KB" : formatSize(kb);
+  const sizes = result && reportSizes(result);
   const detailsRef = useRef<HTMLDetailsElement>(null);
   const detailsId = useId();
   const showDetails = (outcome: CleanupDetailOutcome | null) => {
@@ -225,14 +226,7 @@ export function ReportPanel({
           {residualRestart === "required" ? L.backendRebootRequired : L.backendUninstallRebootBeforeVerify}
         </div>
       )}
-      {result && (result.reclaimed_kb || result.kept_kb || result.delayed_kb) ? (
-        <div style={{ ...css.muted, marginTop: 6, fontSize: 12 }}>
-          {L.reportReclaimedKept(reportSize(result.reclaimed_kb), reportSize(result.kept_kb))}
-          {(result.delayed || result.delayed_kb)
-            ? ` · ${L.reportPendingKb(reportSize(result.delayed_kb))}`
-            : null}
-        </div>
-      ) : null}
+      {sizes && <div style={{ ...css.muted, marginTop: 6, fontSize: 12 }}>{sizes}</div>}
       {nextStep && (
         <div style={{ display: "flex", alignItems: "center", gap: "6px 12px", flexWrap: "wrap", marginTop: 8 }}>
           <div aria-live="polite" style={{ flex: "1 1 240px", lineHeight: 1.5 }}>

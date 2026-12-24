@@ -1,4 +1,4 @@
-import { cleanupItemKey } from "../lib/cleanupPlan";
+import { cleanupItemKey, cleanupKindLabel } from "../lib/cleanupPlan";
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CloseGlyph, Deco } from "./ui/Glyph";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -79,7 +79,7 @@ const LeftoverRow = memo(function LeftoverRow({
       <div>
         <input
           type="checkbox"
-          aria-label={it.path}
+          aria-label={it.kind === "path" ? [cleanupKindLabel(it, L), it.path].join(" · ") : it.path}
           checked={checked}
           disabled={disabled}
           onChange={() => { if (!disabled) onTogglePath(cleanupItemKey(it)); }}
@@ -120,7 +120,7 @@ const LeftoverRow = memo(function LeftoverRow({
         )}
       </div>
       <div className="software-leftover-types">
-        <span style={css.sourceBadge}>{it.kind === "path" && it.reason === "PATH entry (User)" ? L.rvScopeUser : it.kind === "path" && it.reason === "PATH entry (Machine)" ? L.rvScopeMachine : L.kindLabel(it.kind)}</span>
+        <span style={css.sourceBadge}>{cleanupKindLabel(it, L)}</span>
         {it.shared && (
           <span
             style={{

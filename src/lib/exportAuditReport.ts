@@ -1,4 +1,5 @@
-import { reportReason, withholdLocation } from "./reportPrivacy";
+import { reportSizes } from "./reportSizes";
+import { reportReason, withholdLocation, uninstallStatus } from "./reportPrivacy";
 import { auditEvidence } from "./resultReview";
 import type { FullCleanupReport } from "../types";
 import { hasHistorySaveWarning } from "./cleanupFeedback";
@@ -60,16 +61,6 @@ function redactReport<T>(report: T, profileRoot?: string): T {
   return redactDeep(report, profile) as T;
 }
 
-function uninstallStatus(report: FullCleanupReport) {
-  if (report.dry_run) return "not_run";
-  if (report.uninstall_ok) return "ok";
-  if (["skipped", "no items", "no uninstall string"].includes(report.uninstall_message)) return "skipped";
-  // The executor marks the official-uninstaller failure branch separately
-  // from early exits during backup, cancellation, or the reboot check.
-  if (report.aborted && !report.errors.includes("official uninstaller failed; leftover cleanup skipped")) return "not_run";
-  return "failed";
-}
-
 function summarizeReport(report: FullCleanupReport) {
   return {
     dry_run: report.dry_run,
@@ -83,6 +74,7 @@ function summarizeReport(report: FullCleanupReport) {
     delayed: report.delayed,
     reclaimed_kb: report.reclaimed_kb,
     kept_kb: report.kept_kb,
+    size_incomplete: report.size_incomplete,
     delayed_kb: report.delayed_kb,
     aborted: report.aborted,
     reboot_pending: report.reboot_pending,
@@ -163,7 +155,9 @@ function reviewLine(
   return `- Review: ${converged ? REVIEW_TEXT.converged : REVIEW_TEXT.open} (${rounds} rounds)`;
 }
 
-const markdownUninstallStatus = { ok: "ok", failed: "failed", skipped: "skipped", not_run: "not run" };
+const markdownUninstallStatus = {
+  observing: "still observing", reboot_required: "reboot required", reboot_initiated: "reboot initiated", unknown: "unknown",
+  ok: "ok", failed: "failed", skipped: "skipped", not_run: "not run" };
 
 function markdownInline(value: string) {
   return value.replace(/\r\n|[\r\n\u2028\u2029]/g, " ↵ ")
@@ -184,12 +178,14 @@ export function buildAuditMarkdown(
   const backupStatus = !r.backup_dir ? "none" : r.backup_verified === true ? "verified" : "unverified";
   const backupLocation = !summaryOnly && r.backup_dir ? ` · ${markdownInline(r.backup_dir)}` : "";
   const review = options.evidence ?? auditEvidence(report);
+  const sizes = reportSizes(report, true);
   const head = [
     summaryOnly ? "# Remova audit summary" : `# Remova audit — ${markdownInline(r.app_name)}`,
     "",
     `- Exported: ${options.capturedAt ?? new Date().toISOString()}`,
     `- Uninstall: ${markdownUninstallStatus[uninstallStatus(report)]}${r.dry_run ? " (dry run)" : ""}`,
     `- Deleted: ${r.deleted} · Failed: ${r.failed} · Skipped: ${r.skipped}${r.delayed ? ` · Reboot-delayed: ${r.delayed}` : ""}`,
+    ...(sizes ? ["- " + sizes] : []),
     `- Backup: ${backupStatus}${backupLocation}`,
     ...(hasHistorySaveWarning(report) ? ["- Cleanup history could not be saved."] : []),
     reviewLine(reviewRounds, reviewConverged, reviewReason),

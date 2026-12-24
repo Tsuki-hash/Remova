@@ -1,3 +1,4 @@
+import type { Strings } from "../i18n";
 import type { CleanupItem } from "../types";
 
 /**
@@ -57,4 +58,12 @@ export function summarizeScanTotal(items: CleanupItem[]) {
     else unknown++;
   }
   return { knownKb, unknown };
+}
+
+export function cleanupKindLabel(item: {kind:string; scope?:string; reason?:string}, L: Strings) {
+  if (item.kind === "dir") return L.rvDirectory;
+  if (item.kind !== "path") return L.kindLabel(item.kind);
+  if (item.scope === "User" || item.reason === "PATH entry (User)") return L.rvScopeUser;
+  if (item.scope === "Machine" || item.reason === "PATH entry (Machine)") return L.rvScopeMachine;
+  return L.rvScopeUnknown;
 }

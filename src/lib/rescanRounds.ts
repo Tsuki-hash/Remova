@@ -1,13 +1,13 @@
-import type { CleanupReport, FullCleanupReport } from "../types";
+import type { CleanupReport, FullCleanupReport, InstalledApp } from "../types";
 import { compareConvergence, type ConvergenceRound } from "./residueConvergence";
 
 const MAX_ROUNDS = 3;
-export type ReviewSession = { readonly rounds: ConvergenceRound[] };
+export type ReviewSession = { readonly rounds: ConvergenceRound[]; readonly target?: InstalledApp };
 const reviewByReport = new WeakMap<FullCleanupReport, ReviewSession>();
 
 /** Each cleanup report owns its evidence even when a later run has the same app key. */
-export function startReportReview(report: FullCleanupReport): void {
-  reviewByReport.set(report, { rounds: [] });
+export function startReportReview(report: FullCleanupReport, app?: InstalledApp): void {
+  reviewByReport.set(report, { rounds: [], target: app && {...app} });
 }
 
 export function reviewSessionFor(report: CleanupReport | FullCleanupReport): ReviewSession | undefined {

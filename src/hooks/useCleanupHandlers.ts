@@ -1,12 +1,13 @@
 import { beginReview } from "../lib/resultReview";
 import { confirmVendor } from "../lib/vendorReview";
-import { cleanupItemKey } from "../lib/cleanupPlan";
+import { cleanupItemKey, cleanupKindLabel } from "../lib/cleanupPlan";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, type FullCleanupOptions } from "../lib/api";
 import type { CleanupItem, CleanupReport, FullCleanupReport, InstalledApp, ScanResult } from "../types";
 import type { Strings } from "../i18n";
 import { t } from "../i18n";
 import { formatError, prettyAppName } from "../lib/format";
+import { startReportReview } from "../lib/rescanRounds";
 import { requestConfirmEx } from "../lib/confirm";
 import { isAppIgnored } from "../lib/ignoreApps";
 import { toast } from "../lib/toast";
@@ -240,6 +241,7 @@ export function useCleanupHandlers({
               ? (target.source.toLowerCase() as "orphan" | "monitor")
               : "force",
         });
+        startReportReview(report, target);
         if (report.aborted) {
           const message = cleanupAbortText(report, L);
           toast.error(message);
@@ -344,6 +346,7 @@ export function useCleanupHandlers({
               ? "orphan"
               : !useOfficial && !residualFromUninstall ? "force" : "uninstall",
       });
+      startReportReview(r, selected);
       setReport(r);
       const review = runOfficial && uninstallReviewFromResult(selected, {
         ok: r.uninstall_ok, message: r.uninstall_message, reboot: r.reboot_pending, receipt: r.uninstall_review,
@@ -498,6 +501,14 @@ export function useCleanupHandlers({
     message = `${message}${formatRiskNote(buildCleanupRiskBits(picked, L), L.riskNoteTitle)}`;
     if (picked.some((it) => /\\common files\\/i.test(it.path))) {
       message = `${message}\n\n${L.confirmCommonFilesHint}`;
+    }
+    if (picked.some(item => item.kind === "path")) {
+      const counts = new Map<string,number>();
+      for (const item of picked) {
+        const label = cleanupKindLabel(item, L);
+        counts.set(label, (counts.get(label) ?? 0) + 1);
+      }
+      message += "\n\n" + Array.from(counts, ([label, count]) => label + " × " + count).join("\n");
     }
     if (aiEnabled && selected && aiRisk) {
       message = `${message}\n\n${L.aiRiskTitle}: ${aiRisk.slice(0, 160)}`;

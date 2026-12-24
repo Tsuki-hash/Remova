@@ -1,7 +1,26 @@
+import type { FullCleanupReport } from "../types";
+
+export function uninstallStatus(report: FullCleanupReport): NonNullable<FullCleanupReport["uninstall_status"]> {
+  if (report.dry_run) return "not_run";
+  if (report.uninstall_status) return report.uninstall_status;
+  // Legacy reports use stable native result codes. Never infer terminal
+  // failure from an arbitrary error string or an aborted cleanup.
+  const message = report.uninstall_message;
+  if (message === "vendor:timeout" || message === "vendor:wait") return "observing";
+  if (message === "uninstall requires reboot before verification" || message.startsWith("uninstaller finished (reboot required): ")) return "reboot_required";
+  if (message === "official uninstaller initiated reboot; residual cleanup skipped") return "reboot_initiated";
+  if (report.uninstall_ok) return "ok";
+  if (["skipped", "no items", "no uninstall string"].includes(message)) return "skipped";
+  if (report.errors.includes("official uninstaller failed; leftover cleanup skipped")) return "failed";
+  if (message.startsWith("backup failed") || ["cleanup cancelled","backup session failed","system reboot pending; uninstall skipped"].includes(message)) return "not_run";
+  return "unknown";
+}
+
 /** Only these categories can leave the local diagnostic view. Never echo a native error. */
 export function reportReason(message: string) {
   if (!message) return "";
   if (/PATH scope unreadable|cleanup object no longer matches the scan|backup source could not be verified|orphan ownership could not be verified/i.test(message)) return "unverified";
+  if (/^(PATH scope|registry source) could not be verified against backup\b/i.test(message)) return "unverified";
   if (/personal data check incomplete|protected scope changed|personal:changed/i.test(message)) return "unverified";
   if (/personal data|user[ _]data|user[ _]library|sync[ _]conflict|personal:review|用户资料|用户数据/i.test(message)) return "personal_data";
   if (/another installation|shared|service data directory/i.test(message)) return "shared";
@@ -10,7 +29,7 @@ export function reportReason(message: string) {
   if (/os error (32|33)\b|sharing violation|being used by another process|另一个进程|另一进程/i.test(message)) return "busy";
   if (/read.only attribute|readonly attribute|只读属性/i.test(message)) return "read_only";
   if (/os error 5\b|access is denied|permission denied|拒绝访问/i.test(message)) return "access_denied";
-  if (/path missing|os error (2|3)\b|not found in path/i.test(message)) return "missing";
+  if (/registry entry missing|path missing|os error (2|3)\b|not found in path/i.test(message)) return "missing";
   if (/reboot|restart required/i.test(message)) return "reboot";
   if (/backup|named data stream/i.test(message)) return "backup";
   if (/cancel/i.test(message)) return "cancelled";

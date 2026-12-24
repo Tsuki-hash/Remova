@@ -110,7 +110,7 @@ export default function App() {
   const [showInventory, setShowInventory] = useState(false);
   const [orphanReport, setOrphanReport] = useState<FullCleanupReport | null>(null);
   const coreSetReport = useCallback((value: CleanupReport | FullCleanupReport | null) => {
-    if (value && "deleted" in value && !value.dry_run) startReportReview(value);
+    if (value && "deleted" in value && !value.dry_run && !reviewSessionFor(value)) startReportReview(value);
     rawSetReport(value);
   }, [rawSetReport]);
 

@@ -399,6 +399,8 @@ export type CleanupReport = {
 };
 
 export type FullCleanupReport = {
+  uninstall_status?: "not_run" | "skipped" | "observing" | "reboot_required" | "reboot_initiated" | "ok" | "failed" | "unknown";
+  backup_cancelled?: boolean;
   report_id?: string;
   app_name: string;
   /** Stable scan identity; absent on older/synthetic reports. */
@@ -418,6 +420,7 @@ export type FullCleanupReport = {
   /** size actually deleted, kept by the gate, and scheduled for reboot. */
   reclaimed_kb?: number;
   kept_kb?: number;
+  size_incomplete?: { reclaimed: boolean; kept: boolean; delayed: boolean };
   delayed_kb?: number;
   aborted: boolean;
   /** MSI 1641 / global reboot gate: deletion postponed until restart. */
