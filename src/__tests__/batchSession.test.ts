@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { BatchItemResult } from "../components/BatchPanels";
-import type { InstalledApp } from "../types";
+import type { InstalledApp, FullCleanupReport } from "../types";
 import { appKey } from "../lib/appKey";
 import { candidates, checkedList, confirmAttempt, mergeAttempt, observation } from "../lib/batchSession";
 import { api } from "../lib/api";
@@ -65,10 +65,26 @@ describe("session batches", () => {
       expect(action).not.toHaveBeenCalled();
     } finally { check.mockRestore(); ask.mockRestore(); action.mockRestore(); }
   });
+  it("keeps the last executed report across repeated pre-write aborts", () => {
+    const app=apps[1]!;
+    const original={report_id:"executed",deleted:1,failed:1,aborted:false} as FullCleanupReport;
+    const aborted={report_id:"stopped",deleted:0,aborted:true} as FullCleanupReport;
+    let rows:BatchItemResult[]=[{...row(app,"failed"), number:4, operationId:33, report:original}];
+    for (const attempt of [2,3]) {
+      rows=mergeAttempt(rows,[app],[{...row(app,"failed"),operationId:32+attempt,report:aborted}],attempt);
+      expect(rows[0]?.previous).toBe(original);
+      expect(rows[0]).toMatchObject({report:aborted, number:4,operationId:32+attempt});
+    }
+    rows=mergeAttempt(rows,[app],[row(app,"failed")],4);
+    expect(rows[0]?.previous).toBe(original);
+  });
   it("late exit is read-only and can only update an unknown row", () => {
     const later={ok:true,had_command:true,message:"uninstaller finished: verified"};
     const updated=observation(row(apps[1]!,"unknown"),null,later);
     expect(updated.readOnly).toBe(true);
+    const prior={...row(apps[1]!,"unknown"),report:{uninstall_status:"observing"} as FullCleanupReport};
+    expect(observation(prior,null,later).report?.uninstall_status).toBe("ok");
+    expect(prior.report.uninstall_status).toBe("observing");
     expect(observation(initial[0]!,null,later)).toBe(initial[0]!);
     expect(candidates([updated],"retry")).toEqual([]);
   });

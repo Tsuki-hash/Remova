@@ -1181,6 +1181,28 @@ describe("App orchestration", () => {
     expect(software().uninstallReviews[0]?.receipt).toBe(42);
   });
 
+  it("allows withdrawal during the final batch check and blocks competing dialogs", async () => {
+    const ready={states:["ready"],account:"current",rules:"unchanged"};
+    let finish!:()=>void;
+    native.prepareBatch.mockResolvedValueOnce(ready).mockImplementationOnce(()=>new Promise(resolve=>{
+      finish=()=>resolve(ready);
+    }));
+    native.requestConfirmEx.mockResolvedValueOnce({ok:true,checked:true});
+    await mount();
+    act(()=>software().toggleMulti(appKey(demo)));
+    act(()=>software().batchCleanup());
+    await waitFor(()=>expect(native.prepareBatch).toHaveBeenCalledTimes(2));
+    expect(software().batchCurrent).toBe(i18n.t().batchChecking);
+    act(()=>{ software().onShowInspector?.(); software().onShowInventory?.(); });
+    act(()=>software().cancelBatch());
+    await act(async()=>finish());
+    expect(software().batching).toBe(false);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(native.fullCleanup).not.toHaveBeenCalled();
+    expect(native.beginCleanupOperation).not.toHaveBeenCalled();
+    expect(software().multi.has(appKey(demo))).toBe(true);
+  });
+
   it("protects unload during a batch and releases it when the batch completes", async () => {
     let finish!: (value: FullCleanupReport) => void;
     native.fullCleanup.mockReturnValueOnce(new Promise<FullCleanupReport>((resolve) => { finish = resolve; }));

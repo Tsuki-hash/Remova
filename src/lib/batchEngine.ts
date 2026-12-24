@@ -185,13 +185,19 @@ export async function runBatchCleanup(
         const emptyResidual = report.aborted && !items.length && !runOfficial
           && report.uninstall_message === "no items" && report.errors.every(isLegacyHistoryWarning);
         // Stopping the queue does not imply that the current action was cancelled.
-        if (report.aborted && report.uninstall_message === "cleanup cancelled") {
+        // Older reports have only the exact cancellation code from the backup stage.
+        const backupStopped = report.backup_cancelled ?? (
+          /^backup failed for \d+ item\(s\); aborted$/.test(report.uninstall_message)
+          && report.errors.some(error => error === "cleanup cancelled during backup" || error === "backup metadata read cancelled")
+          && report.errors.every(error => error === "cleanup cancelled during backup" || error === "backup metadata read cancelled" || isLegacyHistoryWarning(error))
+        );
+        if (report.aborted && (report.uninstall_message === "cleanup cancelled" || backupStopped)) {
           record({
             key,
             name: app.name,
             status: "skipped",
             skipReason: "cancelled",
-            detail: backendText(report.uninstall_message) || L.batchCancelled,
+            detail: backupStopped ? L.backendCleanupCancelledBackup : backendText(report.uninstall_message) || L.batchCancelled,
             officialDone,
           });
           // Results are published once after the queue stops: spreading the

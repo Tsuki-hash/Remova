@@ -1,6 +1,6 @@
 import { CleanupResultDetails } from "./CleanupResultDetails";
 import { ResultReview } from "./ResultReview";
-import { targetLabel, eligible } from "../lib/batchSession";
+import { targetLabel, eligible, lastExecution } from "../lib/batchSession";
 import type { FullCleanupReport, OfficialUninstallResult, InstalledApp } from "../types";
 import { t } from "../i18n";
 import { cssStyles as css } from "../styles";
@@ -164,10 +164,11 @@ export function BatchSummaryPanel({
             {actions && r.status === "unknown" && r.operationId &&
               <button style={css.btnGhost} onClick={() => void actions.check(r)}>{L.batchRefresh}</button>}
             {launch && actions && !r.readOnly && r.app && (r.status === "review" || eligible(r,"resume")) &&
-              <button style={css.btnGhost} onClick={() => void actions.single(r, launch)}>{L.batchSeparate}</button>}
+              <button style={css.btnGhost} aria-label={L.batchSeparate + " · " + targetLabel(r.app)} onClick={() => void actions.single(r, launch)}>{L.batchSeparate}</button>}
             {r.detail ? <span style={css.muted}> · {r.detail}</span> : null}
-            {r.report ? <AttemptReport report={r.report} previous={false} /> :
-              r.previous && <AttemptReport report={r.previous} previous />}
+            {r.report && <AttemptReport key="current" report={r.report} previous={false} />}
+            {r.previous && lastExecution(r) === r.previous &&
+              <AttemptReport key="previous" report={r.previous} previous />}
             {r.historyWarning ? <span style={css.muted}> · {r.historyWarning}</span> : null}
             {r.reviewRecordFailed && <span style={css.muted}> · {L.pendingReviewSaveFailed}</span>}
           </div>
@@ -181,6 +182,7 @@ function AttemptReport({ report, previous }: { report: FullCleanupReport; previo
   const L = t();
   return <details>
     <summary style={{ cursor: "pointer" }}>{previous ? L.batchPreviousReport : L.rvRecord}</summary>
+    {previous && <strong>{L.rvLastExecution} · </strong>}
     {L.cleanupOutcome(report.deleted, report.failed, report.skipped, report.delayed ?? 0)}
     <ResultReview report={report} deep />
     <CleanupResultDetails items={report.item_details} title={L.cleanupReportDetails} />

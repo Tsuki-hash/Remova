@@ -1,3 +1,4 @@
+import { targetLabel } from "../lib/batchSession";
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePopupMenu } from "../hooks/usePopupMenu";
 import { Deco } from "./ui/Glyph";
@@ -262,7 +263,7 @@ function AppRowImpl({
           }}
           onClick={(e) => e.stopPropagation()}
           style={{ accentColor: "var(--accent)", cursor: "pointer", margin: 0 }}
-          aria-label={prettyAppName(a.name, a.source)}
+          aria-label={variantCount > 1 ? targetLabel(a) : prettyAppName(a.name, a.source)}
         />
       </td>
       <td style={{ ...css.td, paddingTop: 6, paddingBottom: 6 }}>

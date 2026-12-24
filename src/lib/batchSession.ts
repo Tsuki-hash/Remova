@@ -18,6 +18,13 @@ export type Session = {
   stop: boolean;
 };
 
+/** A pre-write abort must not obscure an earlier, verifiable operation. */
+export function lastExecution(row: BatchItemResult) {
+  const report = row.report;
+  return report && (!report.aborted || report.deleted || report.delayed || report.uninstall_ok)
+    ? report : row.previous;
+}
+
 export function targetLabel(app: InstalledApp) {
   return [prettyAppName(app.name, app.source), app.version, sourceLabel(app.source, t()),
     app.install_location, app.registry_key.split("\\").at(-1)]
@@ -71,19 +78,26 @@ export function mergeAttempt(original: BatchItemResult[], queue: InstalledApp[],
     const { app, row } = update;
     if (!row || row.key !== appKey(app)) return { ...old, status: "unknown" as const, attempt, detail: t().batchUnclear };
     if (old.status === "failed" && row.status === "not_run") return old;
-    return { ...row, app, attempt, number: old.number, previous: old.report || old.previous };
+    return { ...row, app, attempt, number: old.number, previous: lastExecution(old) };
   });
 }
 
 export function observation(row: BatchItemResult, report: FullCleanupReport | null, late: OfficialUninstallResult | null): BatchItemResult {
   if (row.status !== "unknown" || !row.app) return row;
   const L = t();
-  if (late) return {
-    ...row, status: late.reboot_initiated || uninstallNeedsRestart(late.message) ? "reboot" : late.ok ? "ok" : "review",
-    officialDone: late.ok, readOnly: true, report: report ?? row.report,
-    detail: [L.batchAfterExit, backendText(late.message), late.reboot_gate_persisted === false && L.rebootGateNotPersisted,
-      late.review_record_failed && L.pendingReviewSaveFailed].filter(Boolean).join(" "),
-  };
+  if (late) {
+    const observed = report ?? row.report;
+    return {
+      ...row, status: late.reboot_initiated || uninstallNeedsRestart(late.message) ? "reboot" : late.ok ? "ok" : "review",
+      officialDone: late.ok, readOnly: true, report: observed && {
+        ...observed, uninstall_message: late.message, uninstall_ok: late.ok,
+        uninstall_status: late.reboot_initiated ? "reboot_initiated" : uninstallNeedsRestart(late.message)
+          ? "reboot_required" : late.ok ? "ok" : "failed",
+      },
+      detail: [L.batchAfterExit, backendText(late.message), late.reboot_gate_persisted === false && L.rebootGateNotPersisted,
+        late.review_record_failed && L.pendingReviewSaveFailed].filter(Boolean).join(" "),
+    };
+  }
   if (!report || report.app_key !== row.key || report.uninstall_message.startsWith("vendor:")) return row;
   return { ...row, report, readOnly: true, officialDone: report.uninstall_ok || row.officialDone,
     status: report.reboot_pending || uninstallNeedsRestart(report.uninstall_message) ? "reboot" :
@@ -130,13 +144,13 @@ export async function confirmAttempt(targets: Target[], intent: Intent, session:
     if (!valid()) { toast.info(L.cleanupSelectionChanged); return; }
     if (ok) backup = checked;
     const fresh = await inspect();
+    if (!valid()) return;
     if (fresh.account !== review.account) throw new Error("batch:state");
     if (changed || JSON.stringify(fresh) !== JSON.stringify(review)) {
       review = fresh;
       toast.info(L.cleanupSelectionChanged);
       continue;
     }
-    if (!valid()) return;
     return { queue: permitted.map(x => x.app), backup, stop, account: review.account, excluded,
       receipts: new Map(permitted.flatMap(x => x.receipt === undefined ? [] : [[appKey(x.app),x.receipt] as const])) };
   }

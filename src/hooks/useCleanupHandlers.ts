@@ -21,7 +21,7 @@ import {
 } from "../lib/decision";
 import { appKey, scanMatchesApp } from "../lib/appKey";
 import { backendText, uninstallNeedsRestart } from "../lib/backendText";
-import { candidates, confirmAttempt, mergeAttempt, observation, type Session, type Intent } from "../lib/batchSession";
+import { candidates, confirmAttempt, lastExecution, mergeAttempt, observation, type Session, type Intent } from "../lib/batchSession";
 import { BeforeDispatch, selectedApps, installIdentity } from "../lib/batchSelection";
 import { runBatchCleanup } from "../lib/batchEngine";
 import { cleanupAbortText, cleanupAccomplishedSomething, cleanupFeedback, cleanupNothingText, cleanupOutcomeText } from "../lib/cleanupFeedback";
@@ -134,6 +134,9 @@ export function useCleanupHandlers({
   const [sessions, setSessions] = useState<Session[]>([]);
   const sequence = useRef(0);
   const starting = useRef(false);
+  const preflight = useRef<symbol | null>(null);
+  const [checking, setChecking] = useState(false);
+  useLayoutEffect(() => () => { preflight.current = null; }, []);
   const currentId = useRef<number>(0);
   const currentBatch = sessions[0];
   const batchResults = currentBatch?.rows ?? EMPTY_RESULTS;
@@ -572,17 +575,27 @@ export function useCleanupHandlers({
     }));
     const targets = candidates(ledger, intent);
     if (!targets.length) { toast.info(intent === "new" ? L.selectRowHint : L.batchNone); return; }
+    const ticket = Symbol();
     const valid = () => {
-      if (busyRef.current || batchView.current.listUpdating) return false;
+      if (preflight.current !== ticket || busyRef.current || batchView.current.listUpdating) return false;
       if (original) return currentId.current === original.id;
       const expected = targets.filter(x => canProcessBatchApp(x.app));
       const live = selection();
       return live.length === expected.length && live.every((app, i) => installIdentity(app) === installIdentity(expected[i]!.app));
     };
     starting.current = true;
+    let dispatched = false;
+    preflight.current = ticket;
+    setChecking(true);
+    setBatchIndex(0);
+    setBatchTotal(targets.length);
+    setBatchCurrent(L.batchChecking);
     try {
       const approved = await confirmAttempt(targets, intent, original, canProcessBatchApp, valid);
       if (!approved || !valid()) return;
+      dispatched = true;
+      preflight.current = null;
+      setChecking(false);
       const {queue, receipts, account, backup, stop, excluded} = approved;
       const attempt = ++sequence.current;
       const id = original?.id ?? attempt;
@@ -638,15 +651,30 @@ export function useCleanupHandlers({
         busyRef.current = false;
       }
     } catch (error) {
-      const message = formatError(error, "cleanup");
-      toast.error(message);
-      setError(message);
-    } finally { starting.current = false; }
+      if (preflight.current === ticket || dispatched) {
+        const message = formatError(error, "cleanup");
+        toast.error(message);
+        setError(message);
+      }
+    } finally {
+      if (preflight.current === ticket || dispatched) {
+        preflight.current = null;
+        setChecking(false);
+        starting.current = false;
+      }
+    }
   }, [L, currentBatch, setMulti, setError, busyRef, batchUseOfficial, batching, refreshApps, runControlledCleanup, canProcessBatchApp]);
 
   const batchCleanup = useCallback((includeOutside = false) => startBatch("new", includeOutside), [startBatch]);
 
   const cancelBatch = useCallback(() => {
+    if (preflight.current) {
+      preflight.current = null;
+      setChecking(false);
+      starting.current = false;
+      toast.info(L.batchCancelled);
+      return;
+    }
     const batch = activeBatch.current;
     if (!batch || batch.id !== batchId) return;
     batch.current = true;
@@ -718,7 +746,7 @@ export function useCleanupHandlers({
           const reboot = result.reboot_initiated || uninstallNeedsRestart(result.message);
           const unknown = result.message.startsWith("vendor:");
           update(row, { ...row, attempt: ++sequence.current, dispatched: true, operationId,
-            previous: row.report ?? row.previous, report: undefined,
+            previous: lastExecution(row), report: undefined,
             status: reboot ? "reboot" : unknown ? "unknown" : result.ok ? "ok" : "failed",
             detail: backendText(result.message), officialDone: result.ok, uninstallReview: reboot ? undefined : result.uninstall_review,
             readOnly: unknown, reviewRecordFailed: result.review_record_failed });
@@ -735,7 +763,7 @@ export function useCleanupHandlers({
     cleaning,
     canCancelCleanup: cleanupId !== undefined && cancelRequestedId !== cleanupId,
     previewStale: previewSelection !== null && (previewSelection.scan !== scan || previewSelection.keys !== selectedPaths),
-    batching,
+    batching: batching || checking,
     batchIndex,
     batchTotal,
     batchCurrent,

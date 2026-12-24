@@ -128,6 +128,20 @@ beforeEach(() => {
 });
 
 describe("runBatchCleanup", () => {
+  it.each([
+    [true, ["cleanup cancelled during backup"], "skipped"],
+    [undefined, ["backup metadata read cancelled"], "skipped"],
+    [false, ["backup metadata read cancelled"], "failed"],
+    [undefined, ["backup metadata read cancelled", "disk full"], "failed"],
+  ] as const)("classifies backup exit independently of a queue stop (%s, %s)", async (cancelled,errors,status) => {
+    analyze.mockResolvedValue(scan("A", []));
+    fullCleanup.mockResolvedValue(report({aborted:true,deleted:0,uninstall_ok:false,backup_cancelled:cancelled,
+      uninstall_message:"backup failed for 1 item(s); aborted",errors:[...errors]}));
+    const cb=makeCb();
+    await runBatchCleanup([app("A"),app("B")],true,keyOf,cb,true,new Map(),true);
+    expect(fullCleanup).toHaveBeenCalledOnce();
+    expect(cb.onResults.mock.calls.at(-1)?.[0]).toMatchObject([{status},{status:"not_run"}]);
+  });
   it.each(["lost", "vendor:timeout", "vendor:wait"])("never advances after uncertain dispatch %s", async reason => {
     analyze.mockResolvedValue(scan("A", []));
     if (reason === "lost") fullCleanup.mockRejectedValue(new Error("transport"));
