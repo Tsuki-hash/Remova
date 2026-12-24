@@ -92,3 +92,43 @@ it("rechecks a failed registry view alone, preserving earlier hits", async()=>{
   expect(auditEvidence(r).registry).toMatchObject({phase:"complete",hits:1,round:1});
   expect(reviewStore(r).value.deep?.scanned).toBe(8);
 });
+
+it("keeps completed sources when a targeted retry is cancelled", async()=>{
+  const r=report("retry",0);
+  const first:RegistryCheckResult={scanned:8,timed_out:false,truncated:false,hits:[{key:"A\\Demo",name:"Demo",detail:"top_level"}],
+    sources:["A","B","C"].map(root=>({root,scanned:root==="B"?0:4,state:root==="B"?"failed":"complete"}))};
+  const read=vi.spyOn(api,"reviewRegistrySources").mockResolvedValueOnce(first).mockImplementationOnce(async()=>{
+    cancelReview(r,true);throw new Error("scan:cancelled");
+  }).mockResolvedValueOnce({...first,scanned:4,hits:[],sources:[{root:"B",scanned:4,state:"complete"}]});
+  render(<ResultReview report={r} deep/>);
+  fireEvent.click(screen.getByText(t().deepRegistryCheck));
+  fireEvent.click(await screen.findByText(t().rvFailedOnly));
+  await waitFor(()=>expect(auditEvidence(r).registry.phase).toBe("cancelled"));
+  expect(auditEvidence(r).registry.hits).toBe(1);
+  fireEvent.click(screen.getByText(t().rvFailedOnly));
+  await waitFor(()=>expect(auditEvidence(r).registry.phase).toBe("complete"));
+  expect(read.mock.calls.map(call=>call[1])).toEqual([[],["B"],["B"]]);
+  expect(auditEvidence(r).registry).toMatchObject({hits:1,round:1});
+});
+
+it.each([41,80,300,500,2000])("preserves tail results without mounting a collapsed report of %i rows",async count=>{
+  const r=report("pages",count);
+  vi.spyOn(api,"verifyCleanupReport").mockImplementation(async(_,ids)=>ids.map(row=>({
+    row,state:row===count-1?"unknown" as const:row===count-2?"present" as const:"removed" as const,
+  })));
+  const {container}=render(<ResultReview report={r}/>);
+  await screen.findByText(t().rvFailedOnly);
+  expect(container.querySelectorAll("li")).toHaveLength(0);
+  const summary=container.querySelector("summary")!;
+  fireEvent.click(summary);
+  await waitFor(()=>expect(container.querySelectorAll("li")).toHaveLength(Math.min(64,count)));
+  for(let offset=64;offset<count;offset+=64)fireEvent.click(screen.getByText(t().vectorsNextPage));
+  const last=container.querySelectorAll("li");
+  expect(last.length).toBeLessThanOrEqual(64);
+  expect(last[last.length-1]!.textContent).toContain(t().rvUnknown);
+  expect(last[last.length-1]!.textContent).toContain("file"+(count-1));
+  expect(last[last.length-2]!.textContent).toContain(t().verifyStillPresent);
+  expect(auditEvidence(r)).toMatchObject({removed:count-2,present:1,unknown:1});
+  fireEvent.click(summary);
+  await waitFor(()=>expect(container.querySelectorAll("li")).toHaveLength(0));
+});

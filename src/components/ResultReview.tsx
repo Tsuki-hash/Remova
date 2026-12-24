@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { t } from "../i18n";
 import type { FullCleanupReport } from "../types";
 import { cssStyles as css } from "../styles";
@@ -42,15 +42,22 @@ export function ResultReview({report, deep=false}:{report:FullCleanupReport; dee
   const counts=reviewCounts(report,state);
   const deepResult=state.deep;
   const rows=deletedIds(report);
+  const [opened,setOpened]=useState<FullCleanupReport>();
+  const expanded=opened===report;
+  const [page,setPage]=useState(0);
+  const start=page*64;
+  const incomplete=deepResult?.sources?.some(s=>s.state!=="complete");
+  const retrySources=Boolean(incomplete && ["partial","cancelled","failed"].includes(deepPhase));
   if (phase==="legacy") return <p style={css.muted}>{L.rvLegacy}</p>;
   return <section style={{fontSize:13, lineHeight:1.65, padding:"10px 0", overflowWrap:"anywhere"}} aria-label={L.verifyChecklist}>
     <strong>{L.verifyChecklist}</strong>
     <div role="status">{phase==="empty" ? L.rvNone : evidenceSummary(report,state)}</div>
     {counts.agreement!=="unknown" && <div>{counts.agreement==="stable" ? L.rvStable : counts.agreement==="empty" ? L.rvEmpty : L.rvChanged}</div>}
-    {rows.length>0 && <details>
+    {rows.length>0 && <details key={report.report_id} onToggle={event=>{setOpened(event.currentTarget.open ? report : undefined);setPage(0);}}>
       <summary style={{cursor:"pointer"}}>{L.cleanupReportDetails} · {rows.length}</summary>
-      <ol style={{maxHeight:210,overflow:"auto",paddingLeft:25}}>
-        {rows.map(i=>{
+      {expanded && <>
+      <ol key={page} start={start+1} style={{maxHeight:210,overflow:"auto",paddingLeft:25}}>
+        {rows.slice(start,start+64).map(i=>{
           const item=report.item_details[i]!;
           const scope=item.scope==="User" ? L.rvScopeUser : item.scope==="Machine" ? L.rvScopeMachine : item.kind;
           return <li key={i}>
@@ -59,6 +66,12 @@ export function ResultReview({report, deep=false}:{report:FullCleanupReport; dee
           </li>;
         })}
       </ol>
+      {rows.length>64 && <div>
+        <button type="button" style={css.btnGhost} disabled={!page} onClick={()=>setPage(page-1)}>{L.vectorsPreviousPage}</button>
+        <span role="status">{page+1} / {Math.ceil(rows.length/64)}</span>
+        <button type="button" style={css.btnGhost} disabled={start+64>=rows.length} onClick={()=>setPage(page+1)}>{L.vectorsNextPage}</button>
+      </div>}
+      </>}
     </details>}
     {phase==="running" ? <button type="button" style={css.btnGhost} onClick={()=>cancelReview(report)}>{L.cancel}</button>
       : (retry || phase==="complete") && rows.length===report.deleted && rows.length>0 &&
@@ -67,9 +80,10 @@ export function ResultReview({report, deep=false}:{report:FullCleanupReport; dee
     {deep && <div style={{borderTop:"1px solid var(--border)",paddingTop:6,marginTop:6}}>
       <span style={css.muted}>{L.deepRegistryReadOnly}</span>{" "}
       {deepPhase==="running" ? <button type="button" style={css.btnGhost} onClick={()=>cancelReview(report,true)}>{L.cancel}</button> :
-        deepPhase!=="expired" && <button type="button" style={css.btnGhost} onClick={()=>void reviewRegistry(report,deepPhase==="partial")}>
-          {deepPhase==="partial" ? L.rvFailedOnly : L.deepRegistryCheck}
+        deepPhase!=="expired" && <button type="button" style={css.btnGhost} onClick={()=>void reviewRegistry(report,retrySources)}>
+          {retrySources ? L.rvFailedOnly : L.deepRegistryCheck}
         </button>}
+      {retrySources && <button type="button" style={css.btnGhost} onClick={()=>void reviewRegistry(report,false)}>{L.rvAgain}</button>}
       {deepPhase!=="ready" && <div role="status">{phaseLabel(deepPhase)} · {L.rvRound} {state.deepRound}</div>}
       {deepResult && <>
         <strong>{L.rvSources}</strong>
