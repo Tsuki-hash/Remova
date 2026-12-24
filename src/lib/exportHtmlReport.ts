@@ -51,7 +51,10 @@ export function exportHtmlReport(r: FullCleanupReport, L: Strings) {
     deleted: labels.reportDeleted,
     unknown: labels.backendDetailUnavailable,
   };
-  const displayReason = (message: string) => reasons[reportReason(message)];
+  const displayReason = (message: string) => message === "PATH entry removed" ? labels.pathEntryRemoved
+    : message === "not found in PATH" ? L.reasonNotInPath : reasons[reportReason(message)];
+  const statuses=new Map([["deleted",labels.reportDeleted],["failed",labels.reportFailed],
+    ["skipped",labels.reportSkipped],["delayed",labels.batchReboot],["planned",labels.dryRunSummary]]);
   const outcome = {
     observing: labels.rvObserving, reboot_required: r.uninstall_ok ? labels.backendRebootRequired : labels.rvRestartVerify,
     reboot_initiated: labels.backendRebootInitiated, unknown: labels.batchUnknown, failed: L.batchFailed,
@@ -60,7 +63,7 @@ export function exportHtmlReport(r: FullCleanupReport, L: Strings) {
   const rows = (r.item_details || [])
     .map(
       (d) =>
-        `<tr><td>${escapeHtml(cleanupKindLabel(d, labels))}</td><td>${escapeHtml(d.status)}</td><td>${escapeHtml(withholdLocation(d.message) ? "<withheld>" : d.path)}</td><td>${escapeHtml(displayReason(d.message))}</td></tr>`,
+        `<tr><td>${escapeHtml(cleanupKindLabel(d, labels))}</td><td>${escapeHtml(statuses.get(d.status) ?? labels.rvUnknown)}</td><td>${escapeHtml(withholdLocation(d.message) ? "<withheld>" : d.path)}</td><td>${escapeHtml(displayReason(d.message))}</td></tr>`,
     )
     .join("\n");
   const lang = currentLang() === "en" ? "en" : "zh-CN";

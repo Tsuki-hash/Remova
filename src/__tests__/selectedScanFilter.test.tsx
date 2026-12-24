@@ -64,7 +64,7 @@ it("toggles a row once, keeps evidence independent and blocks selection during s
   fireEvent.click(box);
   expect(box.checked).toBe(false);
   expect(toggle).toHaveBeenCalledTimes(2);
-  fireEvent.click(screen.getByRole("button", { name: `${t().orphanEvidenceTitle}: ${items[0]!.path}` }));
+  fireEvent.click(screen.getByRole("button", { name: `${t().orphanEvidenceTitle}: ${t().kindLabel("file")} — ${items[0]!.path}` }));
   expect(evidence).toHaveBeenCalledOnce();
   expect(toggle).toHaveBeenCalledTimes(2);
   view.rerender(<Harness scanning />);
@@ -84,7 +84,7 @@ it("renders evidence in the active language after switching a memoized row", () 
   }
   setLang("zh");
   const view = render(<Harness />);
-  fireEvent.click(screen.getByRole("button", { name: `${t().orphanEvidenceTitle}: ${sample.path}` }));
+  fireEvent.click(screen.getByRole("button", { name: `${t().orphanEvidenceTitle}: ${t().kindLabel("registry")} — ${sample.path}` }));
   expect(screen.getByText("Classes 注册项名称匹配软件 (35) — xiaomi-mimo")).toBeTruthy();
   setLang("en");
   view.rerender(<Harness />);
@@ -102,21 +102,22 @@ it.each(["zh", "en"] as const)("switches identical evidence by action and restor
       onTogglePath={() => {}} onEvidence={setEvidence} />;
   }
   render(<Harness />);
-  const [first, second] = screen.getAllByRole("button", { name: `${t().orphanEvidenceTitle}: ${dir.path}` });
-  fireEvent.click(first!);
-  expect(first!.getAttribute("aria-expanded")).toBe("true");
-  expect(screen.getByRole("region").id).toBe(first!.getAttribute("aria-controls"));
+  const first=screen.getByRole("button",{name:`${t().orphanEvidenceTitle}: ${t().rvDirectory} — ${dir.path}`});
+  const second=screen.getByRole("button",{name:`${t().orphanEvidenceTitle}: ${t().rvScopeUnknown} — ${dir.path}`});
+  fireEvent.click(first);
+  expect(first.getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByRole("region").id).toBe(first.getAttribute("aria-controls"));
   expect(document.activeElement).toBe(screen.getByRole("region"));
-  fireEvent.click(second!);
-  expect(first!.getAttribute("aria-expanded")).toBe("false");
-  expect(second!.getAttribute("aria-expanded")).toBe("true");
+  fireEvent.click(second);
+  expect(first.getAttribute("aria-expanded")).toBe("false");
+  expect(second.getAttribute("aria-expanded")).toBe("true");
   expect(screen.getByText("same evidence", { selector: "[role=region]" })).toBeTruthy();
   fireEvent.keyDown(screen.getByRole("region"), { key: "Escape" });
   expect(document.activeElement).toBe(second);
   expect(screen.queryByRole("region")).toBeNull();
-  fireEvent.click(second!);
-  fireEvent.click(second!);
-  expect(second!.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(second);
+  fireEvent.click(second);
+  expect(second.getAttribute("aria-expanded")).toBe("false");
 });
 
 it.each(["zh", "en"] as const)("keeps hidden selection and combines Selected only with the type filter in %s", lang => {
@@ -159,6 +160,7 @@ it.each(["zh","en"] as const)("identifies same-text PATH selections by scope in 
     selectedPaths={new Set()} evidence={null} aiNotes={{}} orphanLabel="orphans"
     onEvidence={()=>{}} onTogglePath={toggle}/>);
   [t().rvScopeMachine,t().rvScopeUser].forEach((scope,i)=>{
+    expect(screen.getByRole("button",{name:`${t().orphanEvidenceTitle}: ${scope} — ${entries[i]!.path}`})).toBeTruthy();
     fireEvent.click(screen.getByRole("checkbox",{name:scope+" · "+entries[i]!.path}));
     expect(toggle).toHaveBeenLastCalledWith(cleanupItemKey(entries[i]!));
   });

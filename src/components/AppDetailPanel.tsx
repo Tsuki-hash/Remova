@@ -99,9 +99,9 @@ export function AppDetailPanel({
   ];
 
   return (
-    <aside style={{ ...css.panelShell, width: "var(--detail-width, clamp(340px, 30vw, 440px))", borderRadius: 14 }} className="software-detail" aria-label={name}
+    <aside style={{ ...css.panelShell, overflow: "hidden auto", width: "var(--detail-width, clamp(340px, 30vw, 440px))", borderRadius: 14 }} className="software-detail" aria-label={name}
       data-priority={hasPriority || undefined}>
-      <div className="software-detail-identity" style={{ ...css.panelHeader, padding: hasPriority ? "6px 14px" : "20px 18px" }}>
+      <div className="software-detail-identity" data-long={name.length > 30 && onClose ? true : undefined} style={{ ...css.panelHeader, ...(name.length > 30 && onClose ? {display:"grid",gridTemplateColumns:"46px minmax(0, 1fr)",gap:8}:{}), padding: hasPriority ? "6px 14px" : "20px 18px" }}>
         <span className="software-badge"><InstalledAppIcon app={app} /></span>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontWeight: 650, fontSize: 16, lineHeight: 1.4, overflowWrap: "anywhere" }}>{name}</div>
@@ -112,7 +112,7 @@ export function AppDetailPanel({
         {onClose && <BackButton className="software-detail-back" onClick={onClose} label={scan ? L.navBack : L.returnSoftwareList} />}
       </div>
 
-      <div style={{ ...css.panelBody, padding: hasPriority ? "8px 14px" : "18px" }}>
+      <div style={{ ...css.panelBody, flex: "0 0 auto", overflow: "visible", padding: hasPriority ? "8px 14px" : "18px" }}>
         <div className="software-detail-capacity">
           <div className="software-detail-metrics">
             <span className="software-detail-caption">{measuredSize ? L.detailMeasuredSize : L.detailRegisteredSize}</span>

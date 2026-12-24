@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { t } from "../i18n";
+import { setLang, t } from "../i18n";
 import { exportHtmlReport } from "../lib/exportHtmlReport";
 import type { FullCleanupReport } from "../types";
 
@@ -88,6 +88,7 @@ beforeEach(() => {
   (URL as unknown as { revokeObjectURL: unknown }).revokeObjectURL = () => {};
 
   (globalThis as { document: unknown }).document = {
+    documentElement: { lang:"zh-CN" },
     createElement: (_tag: string) => ({
       href: "",
       download: "",
@@ -147,6 +148,21 @@ describe("exportHtmlReport (real module)", () => {
     expect(captured.html.split(t().rvUnknown).length - 1).toBe(4);
   });
 
+  it.each(["zh","en"] as const)("localizes PATH outcomes and drops unknown status strings in %s",async lang=>{
+    vi.stubGlobal("localStorage",{setItem:vi.fn()});
+    setLang(lang);
+    try {
+      const labels=t();
+      exportHtmlReport(report({item_details:[
+        {kind:"path",scope:"Machine",path:"C:\\Shared",status:"deleted",message:"PATH entry removed"},
+        {kind:"path",scope:"User",path:"C:\\Shared",status:"skipped",message:"not found in PATH"},
+        {kind:"path",path:"other",status:"raw-internal-state",message:"raw-internal-status"},
+      ]}),labels);
+      await vi.waitFor(()=>expect(captured.clicked).toBe(true));
+      for(const label of [labels.pathEntryRemoved,labels.reportDeleted,labels.reportSkipped,labels.reasonNotInPath,labels.rvScopeMachine,labels.rvScopeUser]) expect(captured.html).toContain(label);
+      expect(captured.html).not.toContain("raw-internal");
+    }finally{setLang("zh");vi.unstubAllGlobals();}
+  });
   it("shows dry-run label and aborted marker", async () => {
     exportHtmlReport(
       report({

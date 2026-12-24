@@ -225,6 +225,7 @@ function ConfirmBody({ opts }: { opts: NonNullable<ReturnType<typeof getConfirm>
       {opts.message && (
         <div
           id={descriptionId}
+          tabIndex={opts.sections ? 0 : undefined}
           style={{
             fontSize: 13,
             lineHeight: 1.55,
@@ -236,7 +237,9 @@ function ConfirmBody({ opts }: { opts: NonNullable<ReturnType<typeof getConfirm>
           {opts.message}
         </div>
       )}
-      <div style={opts.sections ? { display: "flex", flexDirection: "column", gap: 12,
+      <div role={opts.sections ? "region" : undefined} aria-label={opts.sections ? opts.title : undefined}
+        tabIndex={opts.sections ? 0 : undefined}
+        style={opts.sections ? { display: "flex", flexDirection: "column", gap: 12,
         overflow: "auto", minHeight: 0, padding: 3 } : {display:"contents"}}>
       {opts.sections && <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(245px, 100%), 1fr))", gap: 10 }}>
         {opts.sections.map(({ heading, text, caution }) => <section key={heading}
@@ -310,7 +313,7 @@ function ConfirmBody({ opts }: { opts: NonNullable<ReturnType<typeof getConfirm>
         <button
           type="button"
           style={css.btnGhost}
-          data-initial-focus={opts.actions ? "" : undefined}
+          data-initial-focus={opts.actions || opts.sections ? "" : undefined}
           onClick={() => settleConfirm(false, opts.id)}
         >
           {opts.cancelLabel || L.cancel}

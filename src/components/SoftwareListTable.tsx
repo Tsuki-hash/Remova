@@ -65,7 +65,9 @@ export function SoftwareListTable({
   selectedRef.current = selected;
   const ensureSelected = useCallback(
     (app: InstalledApp) => {
-      if (!selectedRef.current) setSelected(app);
+      // In the single-pane layout, selecting a row replaces the list.
+      // A batch checkbox must leave both the viewport and focus in place.
+      if (!selectedRef.current && !window.matchMedia?.("(max-width: 1020px)").matches) setSelected(app);
     },
     [setSelected],
   );

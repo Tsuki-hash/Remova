@@ -14,6 +14,7 @@
 .software-detail-identity {
   background: linear-gradient(125deg, var(--accent-soft), var(--surface) 95%);
 }
+.software-detail-identity[data-long] .software-detail-back { grid-row: 1; grid-column: 1 / -1; justify-self: end; }
 .software-detail-subtitle {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -42,7 +43,7 @@
 .software-detail { font-variant-numeric: tabular-nums; }
 .remova-shell[data-page="software"] .remova-workspace { display: flex; flex-direction: column; }
 .remova-shell[data-page="software"] .remova-workspace > * { flex-shrink: 0; }
-.software-filter-panel { flex: none; padding: 10px 14px; max-height: 44%; overflow-y: auto; }
+.software-filter-panel { flex: none; padding: 10px 14px; max-height: min(44dvh, 320px); overflow-y: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; margin-bottom: 10px; }
 .software-inventory, .software-analysis { display: flex; gap: 12px; flex: 1; min-height: 300px; align-items: stretch; }
 .software-analysis { min-height: 348px; }
 .software-analysis > div { min-width: 0; }

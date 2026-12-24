@@ -1,7 +1,7 @@
 import { cachedReportApp, cacheReportApp } from "../lib/reportAppCache";
 import { cleanupItemKey } from "../lib/cleanupPlan";
 import type { ReactNode } from "react";
-import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type {
   CleanupReport,
   FullCleanupReport,
@@ -160,18 +160,36 @@ export type SoftwarePageProps = {
 export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
   const L = t();
   const [smartFilterOpen, setSmartFilterOpen] = useState(false);
+  const filterId=useId();
+  const filterButton=useRef<HTMLButtonElement>(null);
+  const filterPanel=useRef<HTMLDivElement>(null);
+  useLayoutEffect(()=>{
+    if (smartFilterOpen) filterPanel.current?.querySelector("input")?.focus();
+  },[smartFilterOpen]);
   const [inventoryRefreshing, setInventoryRefreshing] = useState(false);
   const inventoryRef = useRef<HTMLDivElement>(null);
   const softwareSearch = useRef<HTMLInputElement>(null);
   const lastListFocus = useRef<HTMLElement | null>(null);
   const hasInventoryDetail = !p.scan && Boolean(p.selected && p.detailPanel);
   useLayoutEffect(() => {
-    if (hasInventoryDetail && window.matchMedia?.("(max-width: 1020px)").matches) {
-      inventoryRef.current?.querySelector<HTMLButtonElement>(".software-detail-back")?.focus();
-    } else if (!hasInventoryDetail && lastListFocus.current) {
-      if (lastListFocus.current.isConnected) lastListFocus.current.focus({ preventScroll: true });
-      lastListFocus.current = null;
-    }
+    const compact=window.matchMedia?.("(max-width: 1020px)");
+    const adjust=()=>{
+      const root=inventoryRef.current;
+      const back=root?.querySelector<HTMLButtonElement>(".software-detail-back");
+      const current=document.activeElement;
+      if (hasInventoryDetail && compact?.matches) {
+        if (current instanceof HTMLElement && current.closest(".software-inventory-list")) lastListFocus.current=current;
+        back?.focus();
+      } else if (lastListFocus.current && (!hasInventoryDetail || current===back)) {
+        const previous=lastListFocus.current;
+        if (previous.isConnected) previous.focus({ preventScroll:true });
+        else softwareSearch.current?.focus();
+        lastListFocus.current=null;
+      }
+    };
+    adjust();
+    compact?.addEventListener?.("change",adjust);
+    return ()=>compact?.removeEventListener?.("change",adjust);
   }, [hasInventoryDetail]);
   const report = p.report;
   const liveReportApp = report ? findReportApp(report, p.apps, p.selected) : undefined;
@@ -217,12 +235,30 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
         scanning={p.scanning}
         aiEnabled={p.aiEnabled}
         smartFilterOpen={smartFilterOpen}
+        filterId={filterId} filterRef={filterButton}
         onQuery={p.onQuery}
         onCategory={p.onCategory}
         onStopEstimate={p.onStopEstimate}
         onOpenAi={p.onOpenAi}
         onToggleSmartFilter={() => setSmartFilterOpen((v) => !v)}
       />
+      {smartFilterOpen && (
+        <div className="software-filter-panel" id={filterId} ref={filterPanel}
+          onKeyDown={event=>{
+            if (event.key!=="Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
+            event.stopPropagation();
+            setSmartFilterOpen(false);
+            filterButton.current?.focus();
+          }}>
+          <CopilotPanel
+            apps={p.apps}
+            inventory={p.inventory}
+            aiEnabled={p.aiEnabled}
+            onApplyFilter={p.onCopilotApplyFilter}
+            onAnalyze={(app) => p.listAnalyze(app)}
+          />
+        </div>
+      )}
       {p.uninstallStage !== "idle" && <UninstallStageBar stage={p.uninstallStage} />}
       <PendingUninstallReviews busy={p.busy || Boolean(p.uninstallingKey)} onGoOrphans={p.onGoOrphans} />
       {visibleReviews.length > 0 && (
@@ -455,17 +491,6 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
                     {inventoryRefreshing ? L.loadingGeneric : L.retry}
                   </button>
                 )}
-              </div>
-            )}
-            {smartFilterOpen && (
-              <div className="software-filter-panel">
-                <CopilotPanel
-                  apps={p.apps}
-                  inventory={p.inventory}
-                  aiEnabled={p.aiEnabled}
-                  onApplyFilter={p.onCopilotApplyFilter}
-                  onAnalyze={(app) => p.listAnalyze(app)}
-                />
               </div>
             )}
             {(!p.inventoryIncomplete || p.apps.length > 0) && <SoftwareListTable

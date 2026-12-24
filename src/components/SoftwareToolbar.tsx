@@ -21,6 +21,8 @@ export function SoftwareToolbar({
   scanning,
   aiEnabled,
   smartFilterOpen,
+  filterId,
+  filterRef,
   onShowInspector,
   onShowInventory,
   onQuery,
@@ -39,6 +41,8 @@ export function SoftwareToolbar({
   scanning: boolean;
   aiEnabled: boolean;
   smartFilterOpen: boolean;
+  filterId?:string;
+  filterRef?:Ref<HTMLButtonElement>;
   onShowInspector?: () => void;
   onShowInventory?: () => void;
   onQuery: (v: string) => void;
@@ -94,6 +98,8 @@ export function SoftwareToolbar({
       </button>}
       <button
         type="button"
+        ref={filterRef}
+        aria-controls={smartFilterOpen ? filterId : undefined}
         onClick={onToggleSmartFilter}
         title={L.smartFilterHint}
         aria-expanded={smartFilterOpen}

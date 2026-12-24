@@ -190,8 +190,7 @@ const LeftoverRow = memo(function LeftoverRow({
       <div style={{ display: "flex", justifyContent: "center" }}>
         <button
           style={{ ...css.btnGhost, display: "inline-flex", alignItems: "center", justifyContent: "center", height: 20, width: 32, padding: 0, borderColor: "transparent", color: "var(--muted)" }}
-          aria-label={`${L.orphanEvidenceTitle}: ${it.path}`}
-          aria-description={L.kindLabel(it.kind)}
+          aria-label={`${L.orphanEvidenceTitle}: ${cleanupKindLabel(it,L)} — ${it.path}`}
           aria-expanded={evidenceExpanded}
           aria-controls={evidenceId}
           onClick={(event) => onEvidence(cleanupItemKey(it), event.currentTarget)}
@@ -509,7 +508,7 @@ export function ScanLeftoversView({
           id={evidenceId}
           ref={evidenceRef}
           role="region"
-          aria-label={evidenceItem ? `${L.orphanEvidenceTitle}: ${L.kindLabel(evidenceItem.kind)} — ${evidenceItem.path}` : L.orphanEvidenceTitle}
+          aria-label={evidenceItem ? `${L.orphanEvidenceTitle}: ${cleanupKindLabel(evidenceItem,L)} — ${evidenceItem.path}` : L.orphanEvidenceTitle}
           hidden={!evidenceItem}
           tabIndex={-1}
           onKeyDown={event => {

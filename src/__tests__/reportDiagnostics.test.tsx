@@ -457,7 +457,7 @@ it.each(["zh", "en"] as const)("names evidence buttons by action and path in %s"
     kind: "file", score: 90, confidence: "confirmed", risk: "low", reason: "fixture", evidence: [] }] }}
     scanning={false} selectedPaths={new Set()} evidence={null} aiNotes={{}} orphanLabel="Orphans"
     onTogglePath={() => {}} onEvidence={onEvidence} />);
-  fireEvent.click(screen.getByRole("button", { name: `${t().orphanEvidenceTitle}: fixture-path` }));
+  fireEvent.click(screen.getByRole("button", { name: `${t().orphanEvidenceTitle}: ${t().kindLabel("file")} — fixture-path` }));
   expect(onEvidence).toHaveBeenCalledWith(cleanupItemKey({ kind: "file", path: "fixture-path" }));
 });
 
@@ -472,7 +472,7 @@ it.each(["zh", "en"] as const)("uses translated evidence in both leftover surfac
     selectedPaths: new Set<string>(), aiNotes: {}, orphanLabel: "Orphans", onTogglePath: () => {}, onEvidence };
   const view = render(<ScanLeftoversView {...props}
     evidence={null} />);
-  fireEvent.click(screen.getByRole("button", { name: `${t().orphanEvidenceTitle}: fixture-path` }));
+  fireEvent.click(screen.getByRole("button", { name: `${t().orphanEvidenceTitle}: ${t().rvDirectory} — fixture-path` }));
   view.rerender(<ScanLeftoversView {...props} evidence={cleanupItemKey(item)} />);
   expect(screen.getByRole("region").textContent).toContain(`${t().orphanEvNoOwner} (30)`);
   view.unmount();
