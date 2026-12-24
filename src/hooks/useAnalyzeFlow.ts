@@ -1,3 +1,4 @@
+import { installIdentity } from "../lib/batchSelection";
 import { vendorOptions } from "../lib/vendorReview";
 import { cleanupItemKey } from "../lib/cleanupPlan";
 import { useCallback, useEffect, useRef } from "react";
@@ -66,12 +67,14 @@ function notifyUninstall(result: OfficialUninstallResult, L: ReturnType<typeof t
 
 /** Deep-analyze + official uninstall flow used by list rows and detail drawer. */
 export function useAnalyzeFlow({
+  apps,
   goNav,
   flow,
   refreshApps,
   busyRef,
 }: {
   goNav: (n: "software") => void;
+  apps?: InstalledApp[];
   flow: AnalyzeFlowSetters;
   refreshApps: () => Promise<void>;
   busyRef: { current: boolean };
@@ -93,6 +96,8 @@ export function useAnalyzeFlow({
     setEvidence,
   } = flow;
   const analyzeSeqRef = useRef(0);
+  const inventory = useRef(apps);
+  useEffect(() => { inventory.current = apps; }, [apps]);
   const { run: runScan, runReadOnly, cancel: cancelScan, progress: scanProgress } = useAssociationScan();
   useEffect(() => () => { analyzeSeqRef.current++; }, []);
   // Only the holder of the foreground slot calls this. Official uninstall
@@ -124,6 +129,14 @@ export function useAnalyzeFlow({
       try {
         const r = await runScan(app, receipt);
         if (seq !== analyzeSeqRef.current) return false;
+        const bound = opts?.reviewSession?.target;
+        const expected = bound && installIdentity(bound);
+        const current = inventory.current?.find(row => appKey(row) === appKey(app));
+        if (expected && (installIdentity(app) !== expected || (current && installIdentity(current) !== expected))) {
+          if (afterUninstall) updateUninstallRescan({ app, receipt, rescan: {phase:"incomplete"} });
+          setError(t().batchItemChanged);
+          return false;
+        }
         setScan(r, app, receipt);
         reviewRound = {
           items: r.items,
@@ -211,7 +224,7 @@ export function useAnalyzeFlow({
   }, [setReport, setScan, setSelectedPaths, setUninstallReview]);
 
   const runVendor = useCallback(
-    async (app: InstalledApp, deep: boolean, onDispatch?: (id: number) => void, onApproved?: () => void) => {
+    async (app: InstalledApp, deep: boolean, onDispatch?: (id: number) => void, onApproved?: () => void, current: () => boolean = () => true) => {
       if (busyRef.current) return;
       const strings = t();
       busyRef.current = true;
@@ -220,6 +233,7 @@ export function useAnalyzeFlow({
       let outcome: OfficialUninstallResult | undefined;
       try {
         const review = await runReadOnly(id => api.reviewBeforeUninstall(app, id), value => value.locations.length);
+        if (!current()) return;
         if (!review.id) throw new Error(strings.reviewIdentity);
         const options = vendorOptions(app, review, false);
         const rescan = loadRescanAfterUninstall();
@@ -227,7 +241,7 @@ export function useAnalyzeFlow({
           ...options,
           checkbox: { label: strings.uninstallRescanAfter, defaultChecked: rescan },
         }) : { ok: await requestConfirm(options), checked: rescan };
-        if (!ok) return;
+        if (!ok || !current()) return;
         onApproved?.();
         if (deep) saveRescanAfterUninstall(checked);
         setSelected(app);
@@ -253,6 +267,7 @@ export function useAnalyzeFlow({
         await refreshApps();
         return r;
       } catch (e) {
+        if (!dispatched && !current()) return;
         if (!scanCancelled(e)) {
           setError(formatError(e, "cleanup"));
           toast.error(formatError(e, "cleanup"), { channel: "analyze-flow" });
@@ -267,8 +282,8 @@ export function useAnalyzeFlow({
     [scanApp, refreshApps, setSelected, setScan, setSelectedPaths, rememberUninstall,
       runReadOnly, setUninstallingKey, setUninstallStage, setError, busyRef],
   );
-  const startUninstall = useCallback((app: InstalledApp, onDispatch?: (id: number) => void, onApproved?: () => void) =>
-    runVendor(app, true, onDispatch, onApproved), [runVendor]);
+  const startUninstall = useCallback((app: InstalledApp, onDispatch?: (id: number) => void, onApproved?: () => void, current?: () => boolean) =>
+    runVendor(app, true, onDispatch, onApproved, current), [runVendor]);
   const openDeepFromDrawer = useCallback((app: InstalledApp) => { void startUninstall(app); }, [startUninstall]);
   const openOfficialOnly = useCallback((app: InstalledApp) => runVendor(app, false), [runVendor]);
 

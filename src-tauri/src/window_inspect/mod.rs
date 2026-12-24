@@ -251,13 +251,19 @@ pub(crate) async fn pick_window(
             if s.scan_id != scan_id {
                 return Err(CHANGED.into());
             }
-            s.candidates.truncate(256);
-            s.candidates.push(row);
+            prepend_pick(&mut s.candidates, row);
             Ok(display)
         })
     })
     .await
 }
+// Match the displayed order: newest pick first, then the first 256
+// rows of the previous list. Evict only the last visible ID.
+fn prepend_pick<T>(candidates: &mut Vec<T>, picked: T) {
+    candidates.insert(0, picked);
+    candidates.truncate(257);
+}
+
 fn candidate(s: &Session, id: &str) -> Result<Candidate, String> {
     s.candidates
         .iter()
@@ -470,6 +476,17 @@ pub(crate) async fn set_window_startup_enabled(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn picking_twice_keeps_every_visible_candidate() {
+        for count in [255, 256] {
+            let mut rows: Vec<_> = (0..count).collect();
+            prepend_pick(&mut rows, 300);
+            prepend_pick(&mut rows, 301);
+            assert_eq!(&rows[..2], &[301, 300]);
+            assert_eq!(rows[2..], (0..255).collect::<Vec<_>>());
+        }
+    }
 
     #[test]
     fn cancelled_openings_and_replaced_sessions_cannot_publish() {

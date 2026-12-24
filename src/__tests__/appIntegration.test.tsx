@@ -1647,6 +1647,29 @@ describe("read-only workspaces in the software page", () => {
     await screen.findByTestId("startup");
     expect(native.officialUninstall).not.toHaveBeenCalled();
   });
+  it.each(["button","escape","reject"])("withdraws a pending window review before a late response (%s)",async mode=>{
+    const {api}=await import("../lib/api");
+    let finish!:()=>void;
+    vi.mocked(api.reviewBeforeUninstall).mockImplementationOnce(()=>new Promise((resolve,reject)=>{
+      finish=()=>mode==="reject" ? reject(new Error("stale review")) :
+        resolve({id:"late",locations:[],siblings:[],reasons:[]});
+    }));
+    await mount();
+    await identify();
+    fireEvent.click(screen.getByText(i18n.t().winReview));
+    await waitFor(()=>expect(api.reviewBeforeUninstall).toHaveBeenCalledOnce());
+    if(mode==="escape") fireEvent.keyDown(document,{key:"Escape"});
+    else fireEvent.click(screen.getByRole("button",{name:i18n.t().cancel}));
+    expect(screen.queryByText(i18n.t().winReview)).toBeNull();
+    fireEvent.click(screen.getByText("DemoHelper.exe"));
+    await screen.findByText(i18n.t().winReview);
+    await act(async()=>finish());
+    await waitFor(()=>expect(software().uninstallingKey).toBeNull());
+    expect(native.requestConfirmEx).not.toHaveBeenCalled();
+    expect(native.officialUninstall).not.toHaveBeenCalled();
+    expect(native.fullCleanup).not.toHaveBeenCalled();
+    expect(document.activeElement?.tagName).toBe("H1");
+  });
   it("requires separate uninstall consent after the navigation check",async()=>{
     await mount();await identify();
     fireEvent.click(screen.getByText(i18n.t().winReview));

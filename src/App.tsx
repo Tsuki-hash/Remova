@@ -496,6 +496,7 @@ export default function App() {
     openAnalyzeFromDrawer,
     selectApp,
   } = useAnalyzeFlow({
+    apps,
     goNav,
     flow: analyzeFlow,
     refreshApps,
@@ -1093,9 +1094,9 @@ export default function App() {
       </Shell>
       {showInspector && <Suspense fallback={null}>
         <WindowInspector apps={apps} onManage={() => { setShowInspector(false); goNav("startup"); }} onBack={() => setShowInspector(false)}
-          onSelect={(app, review) => {
+          onSelect={(app, review, current) => {
             if (taskNavigationBlocked()) return;
-            if (review) return startUninstall(app, undefined, () => setShowInspector(false));
+            if (review) return startUninstall(app, undefined, () => setShowInspector(false), current);
             setShowInspector(false);
             selectApp(app);
           }} />

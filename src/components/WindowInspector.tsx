@@ -53,29 +53,43 @@ function References({ value }: { value: FolderReferences | null }) {
 
 function useIcons(session: string, rows: WindowChoice[]) {
   const [icons, setIcons] = useState<Record<string,string>>({});
+  const pool = useRef({ pending: new Set<string>(), queue: [] as string[], active: 0 });
   useEffect(() => {
-    let live = true;
-    const queue = rows.filter(r => !r.denied);
+    setIcons({});
+    return () => { pool.current = { pending: new Set(), queue: [], active: 0 }; };
+  }, [session]);
+  useEffect(() => {
+    const cache = pool.current;
+    const ids = new Set(rows.filter(r => !r.denied).map(r => r.id));
+    // The session owns both in-flight requests and completed (even empty)
+    // icons. Picking a window only adds work for previously unseen IDs.
+    for (const id of cache.pending) if (!ids.has(id)) cache.pending.delete(id);
+    setIcons(old => Object.fromEntries(Object.entries(old).filter(([id]) => ids.has(id))));
+    cache.queue = [...ids].filter(id => !cache.pending.has(id));
     async function worker() {
-      while (live && queue.length) {
-        const item = queue.shift()!;
-        try {
-          const data = await api.windowIcon(session, item.id);
-          if (live && data) setIcons(previous => ({ ...previous, [item.id]: data }));
-        } catch { /* The program label remains usable. */ }
-      }
+      cache.active++;
+      try {
+        while (pool.current === cache && cache.queue.length) {
+          const id = cache.queue.shift()!;
+          cache.pending.add(id);
+          try {
+            const data = await api.windowIcon(session, id);
+            if (pool.current === cache && cache.pending.has(id) && data)
+              setIcons(old => ({ ...old, [id]: data }));
+          } catch { cache.pending.delete(id); }
+        }
+      } finally { cache.active--; }
     }
     const timer = setTimeout(() => {
-      setIcons({});
-      void worker(); void worker();
+      while (cache.active < 2 && cache.queue.length) void worker();
     }, 60);
-    return () => { live = false; clearTimeout(timer); };
+    return () => clearTimeout(timer);
   }, [rows,session]);
   return icons;
 }
 
 export function WindowInspector({ apps, onBack, onSelect, onManage }: {
-  apps: InstalledApp[]; onManage: () => void; onBack: () => void; onSelect: (app: InstalledApp, review: boolean) => void | Promise<unknown>;
+  apps: InstalledApp[]; onManage: () => void; onBack: () => void; onSelect: (app: InstalledApp, review: boolean, current?: () => boolean) => void | Promise<unknown>;
 }) {
   const L = t();
   const flow = useWindowInspector(apps);
@@ -92,6 +106,8 @@ export function WindowInspector({ apps, onBack, onSelect, onManage }: {
   const capture = useRef<{ element: HTMLButtonElement; id: number } | null>(null);
   const [gone, setGone] = useState<Set<string>>(() => new Set());
   const [reviewing, setReviewing] = useState(false);
+  const handoff = useRef(0);
+  const withdraw = () => { handoff.current++; setReviewing(false); };
   const reviewButton = useRef<HTMLButtonElement>(null);
   const focusRow = (n: number, step = 1) => {
     for (let i = n; i >= 0 && i < rows.length; i += step) {
@@ -101,15 +117,17 @@ export function WindowInspector({ apps, onBack, onSelect, onManage }: {
     if (!buttons.current.some(button => button && !button.disabled)) listHeading.current?.focus();
   };
   const review = async () => {
+    const ticket = ++handoff.current;
+    const current = () => handoff.current === ticket && !!dialog.current?.isConnected;
     await flow.recheck(async app => {
       setReviewing(true);
-      try { await onSelect(app, true); }
-      finally { setReviewing(false); }
+      try { await onSelect(app, true, current); }
+      finally { if (current()) setReviewing(false); }
       // A cancelled handoff leaves this inspector mounted. Verify the old
       // window before offering its actions again.
-      if (dialog.current?.isConnected) {
+      if (current()) {
         await flow.recheck(() => {});
-        requestAnimationFrame(() => reviewButton.current?.focus());
+        requestAnimationFrame(() => { if (current()) reviewButton.current?.focus(); });
       }
     });
   };
@@ -120,13 +138,16 @@ export function WindowInspector({ apps, onBack, onSelect, onManage }: {
   };
   const leave = () => { if (writing || reviewing) return; release(); flow.retire(); onBack(); };
   const back = () => {
-    setStartup(false); release(); flow.reset();
-    requestAnimationFrame(() => { if (dialog.current) focusRow(index); });
+    withdraw(); setStartup(false); release(); flow.reset();
+    const ticket = handoff.current;
+    requestAnimationFrame(() => {
+      if (dialog.current && handoff.current === ticket) focusRow(index);
+    });
   };
   const picking = phase === "pick";
   const viewing = !!choice && error !== "window:gone";
   useDialogFocus(true, dialog, dialogLayer.popup, () => {
-    if (writing || reviewing) return;
+    if (writing) return;
     if (startup) { setStartup(false); return; }
     if (choice || picking || error) back(); else leave();
   });
@@ -159,7 +180,7 @@ export function WindowInspector({ apps, onBack, onSelect, onManage }: {
       <header>
         <button type="button" disabled={writing || reviewing} onClick={leave}>← {L.winBack}</button>
         <strong>{L.windowIdentify}</strong>
-        <button type="button" disabled={writing || reviewing || picking} onClick={() => { setStartup(false); setIndex(0); flow.refresh(); }}>↻ {L.refreshEvidence}</button>
+        <button type="button" disabled={writing || reviewing || picking} onClick={() => { withdraw(); setStartup(false); setIndex(0); flow.refresh(); }}>↻ {L.refreshEvidence}</button>
       </header>
       <div className="inspection-grid">
         <aside>
@@ -171,7 +192,7 @@ export function WindowInspector({ apps, onBack, onSelect, onManage }: {
               try { e.currentTarget.setPointerCapture(e.pointerId); }
               catch { flow.fail("window:picker"); return; }
               capture.current = { element: e.currentTarget, id: e.pointerId };
-              setStartup(false); void flow.select();
+              withdraw(); setStartup(false); void flow.select();
             }}
             onPointerCancel={back}
             onClick={e => { if (e.detail === 0) focusRow(index); }}>
@@ -192,7 +213,7 @@ export function WindowInspector({ apps, onBack, onSelect, onManage }: {
                 const n = ({ArrowDown:i+1, ArrowUp:i-1, Home:0, End:rows.length-1} as Record<string,number>)[e.key];
                 if (n !== undefined) { e.preventDefault(); focusRow(n, e.key === "ArrowUp" || e.key === "End" ? -1 : 1); }
               }}
-              onClick={() => { setStartup(false); setIndex(i); void flow.select(row); }}>
+              onClick={() => { withdraw(); setStartup(false); setIndex(i); void flow.select(row); }}>
               <span className="window-icon" aria-hidden="true">{icons[row.id] ? <img alt="" src={icons[row.id]} /> :
                 <svg width="20" height="20" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.6">
                   <rect x="2" y="4" width="20" height="16" rx="3"/><path d="M2 9h20M6 7h1"/>

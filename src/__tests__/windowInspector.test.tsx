@@ -171,7 +171,30 @@ it("moves focus to the next candidate if the window closes during review", async
   fireEvent.click(await screen.findByText(row.label));
   fireEvent.click(await screen.findByText(t().winReview));
   await waitFor(() => expect(api.inspectWindow).toHaveBeenCalledTimes(3));
-  expect(select).toHaveBeenCalledWith(app, true);
+  expect(select).toHaveBeenCalledWith(app, true, expect.any(Function));
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "chrome.exe" })));
   expect(screen.queryByText(t().winReview)).toBeNull();
+});
+
+it("reuses empty icons and retries only failed requests until refresh",async()=>{
+  const icons=vi.mocked(api.windowIcon);
+  icons.mockRejectedValueOnce("unavailable");
+  open();
+  await waitFor(()=>expect(icons).toHaveBeenCalledTimes(2));
+  const picker=screen.getByText(t().winPick);
+  Object.assign(picker,{setPointerCapture:vi.fn()});
+  for(const id of ["first","second"]){
+    vi.mocked(api.pickWindow).mockResolvedValueOnce({...row,id,label:id+".exe"});
+    vi.mocked(api.inspectWindow).mockResolvedValueOnce({...selected,candidate_id:id});
+    const event=new Event("pointerdown",{bubbles:true});
+    Object.assign(event,{pointerType:"mouse",button:0,pointerId:1,isPrimary:true});
+    fireEvent(picker,event);
+    await waitFor(()=>expect(icons).toHaveBeenCalledWith("session",id));
+  }
+  const ids=()=>icons.mock.calls.map(([,id])=>id);
+  expect(ids().filter(id=>id==="a")).toHaveLength(2);
+  expect(ids().filter(id=>id==="b")).toHaveLength(1);
+  expect(ids().filter(id=>id==="first")).toHaveLength(1);
+  fireEvent.click(screen.getByText(t().refreshEvidence,{exact:false}));
+  await waitFor(()=>expect(ids().filter(id=>id==="b")).toHaveLength(2));
 });

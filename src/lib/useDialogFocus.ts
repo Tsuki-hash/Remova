@@ -32,10 +32,12 @@ function firstSummary(details: Element | null) {
 }
 
 function focusableItems(element: HTMLElement) {
+  const hasLayout = element.getClientRects().length > 0;
   return Array.from(element.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((item) => {
     const nativeSummary = !item.hasAttribute("tabindex") && firstSummary(item.parentElement) === item;
     if ((!nativeSummary && item.tabIndex < 0) || item.matches(":disabled") ||
       item.closest('[hidden], [inert], [aria-hidden="true"]')) return false;
+    if (hasLayout && (!item.getClientRects().length || getComputedStyle(item).visibility !== "visible")) return false;
     for (let details = item.closest("details:not([open])"); details;
       details = details.parentElement?.closest("details:not([open])") ?? null) {
       if (!firstSummary(details)?.contains(item)) return false;
@@ -66,12 +68,11 @@ function handleKeyDown(event: KeyboardEvent) {
   // Programmatic focus on a result heading should enter its own controls.
   if (index < 0 && active && top.element.contains(active) && active !== top.element) {
     const direction = event.shiftKey ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
-    const adjacent = (event.shiftKey ? [...items].reverse() : items).find(item =>
-      Boolean(active.compareDocumentPosition(item) & direction));
-    if (adjacent) {
+    for (const item of event.shiftKey ? [...items].reverse() : items) {
+      if (!(active.compareDocumentPosition(item) & direction)) continue;
       event.preventDefault();
-      adjacent.focus();
-      return;
+      item.focus();
+      if (document.activeElement === item) return;
     }
   }
   if (index < 0 || (event.shiftKey ? index === 0 : index === items.length - 1)) {

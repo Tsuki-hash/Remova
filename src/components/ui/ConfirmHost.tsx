@@ -207,6 +207,7 @@ function ConfirmBody({ opts }: { opts: NonNullable<ReturnType<typeof getConfirm>
       style={{
         outline: "none",
         width: opts.sections ? "min(660px, calc(100vw - 32px))" : "min(440px, calc(100vw - 32px))",
+        boxSizing: "border-box",
         maxHeight: "calc(100dvh - 32px)",
         overflow: "auto",
         overflowWrap: "anywhere",
@@ -229,11 +230,14 @@ function ConfirmBody({ opts }: { opts: NonNullable<ReturnType<typeof getConfirm>
             lineHeight: 1.55,
             color: "var(--muted)",
             whiteSpace: "pre-wrap" as const,
+            ...(opts.sections && { maxHeight: "22dvh", overflow: "auto", flexShrink: 0 }),
           }}
         >
           {opts.message}
         </div>
       )}
+      <div style={opts.sections ? { display: "flex", flexDirection: "column", gap: 12,
+        overflow: "auto", minHeight: 0, padding: 3 } : {display:"contents"}}>
       {opts.sections && <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(245px, 100%), 1fr))", gap: 10 }}>
         {opts.sections.map(({ heading, text, caution }) => <section key={heading}
           style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 9, padding: "10px 12px",
@@ -292,8 +296,10 @@ function ConfirmBody({ opts }: { opts: NonNullable<ReturnType<typeof getConfirm>
       {opts.checkbox?.status && <div role="status" style={{ fontSize: 12, color: "var(--muted)", lineHeight: 1.5 }}>
         {opts.checkbox.status(checked)}
       </div>}
+      </div>
       <div
         style={{
+          flexShrink: 0,
           display: "flex",
           justifyContent: "flex-end",
           flexWrap: "wrap",
