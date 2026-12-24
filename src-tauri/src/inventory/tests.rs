@@ -270,3 +270,36 @@ fn baseline_lifecycle_matches_only_present_scan_evidence() {
     });
     storage::TEST_FILE.with(|f| f.replace(None));
 }
+
+#[test]
+fn renamed_product_code_in_another_view_vetoes_missing_and_old_location() {
+    let mut previous = app("Old");
+    previous.registry_key = r"HKLM64\Uninstall\{0DECBE0C-422D-46B2-BBF6-190E11CB1FAB}".into();
+    let baseline = rows(std::slice::from_ref(&previous)).entries;
+    for name in ["Old x86", "新版程序"] {
+        let mut current = app(name);
+        current.source = "HKLM32".into();
+        current.registry_key = previous.registry_key.replacen("64", "32", 1).to_lowercase();
+        for hidden in [false, true] {
+            if hidden {
+                current.uninstall_string.clear();
+            }
+            let raw = std::slice::from_ref(&current);
+            assert!(differences(&baseline, &rows(raw))
+                .iter()
+                .all(|c| c.kind == Kind::Review));
+            assert!(!still_missing(
+                &baseline[0],
+                &baseline,
+                raw,
+                &IgnoreList::default()
+            ));
+        }
+    }
+    assert!(still_missing(
+        &baseline[0],
+        &baseline,
+        &[app("Other")],
+        &IgnoreList::default()
+    ));
+}

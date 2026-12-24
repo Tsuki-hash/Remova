@@ -203,10 +203,30 @@ impl Index {
     }
 }
 
+// A product code crossing views can veto "missing", even if the product
+// was renamed. It does not by itself prove the two installs are identical.
+fn product_code(key: &str) -> Option<String> {
+    let id = leaf(key);
+    crate::shared::first_guid(id)
+        .filter(|guid| guid.eq_ignore_ascii_case(id))
+        .map(|_| id.to_ascii_lowercase())
+}
+
 fn differences(old: &[Entry], capture: &Capture) -> Vec<Change> {
     let current = &capture.entries;
     let (prev, next) = (Index::build(old), Index::build(current));
     let mut changes = vec![];
+    let previous_codes: HashSet<_> = old
+        .iter()
+        .flat_map(Entry::keys)
+        .filter_map(|key| product_code(&key))
+        .collect();
+    let current_codes: HashSet<_> = current
+        .iter()
+        .flat_map(Entry::keys)
+        .chain(capture.other_keys.iter().cloned())
+        .filter_map(|key| product_code(&key))
+        .collect();
     let mut unmatched = Vec::new();
     let mut unpaired_names = HashSet::new();
     for row in old {
@@ -257,6 +277,10 @@ fn differences(old: &[Entry], capture: &Capture) -> Vec<Change> {
         let kind = if next.conflict(row)
             || prev.roots.contains_key(&normalized(&row.location))
             || unpaired_names.contains(&name)
+            || row
+                .keys()
+                .filter_map(|key| product_code(&key))
+                .any(|id| previous_codes.contains(&id))
             || capture.other_roots.contains(&normalized(&row.location))
         {
             Kind::Review
@@ -271,6 +295,10 @@ fn differences(old: &[Entry], capture: &Capture) -> Vec<Change> {
             Kind::Information
         } else if prev.conflict(row)
             || new_names.contains(&row.name.to_lowercase())
+            || row
+                .keys()
+                .filter_map(|key| product_code(&key))
+                .any(|id| current_codes.contains(&id))
             || next.roots.contains_key(&normalized(&row.location))
             || capture.other_roots.contains(&normalized(&row.location))
             || row.keys().any(|k| capture.other_keys.contains(&k))

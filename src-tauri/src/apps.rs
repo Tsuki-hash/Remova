@@ -812,9 +812,8 @@ fn merge_app_fields(keep: &mut InstalledApp, other: &InstalledApp) {
     if keep.display_icon.trim().is_empty() {
         keep.display_icon = extra.display_icon.clone();
     }
-    if keep.install_date.trim().is_empty() {
-        keep.install_date = extra.install_date.clone();
-    }
+    // Installation date participates in the execution identity, even when
+    // absent. Never substitute the other view's date for the selected row.
 }
 
 #[cfg(windows)]
@@ -2576,6 +2575,18 @@ mod tests {
         assert_eq!(keep.version, "1.2");
         assert_eq!(keep.estimated_size_kb, 99);
         assert_eq!(keep.source, "HKLM64");
+
+        let mut primary = keep.clone();
+        primary.install_date.clear();
+        let mut twin = primary.clone();
+        twin.source = "HKLM32".into();
+        twin.registry_key = twin.registry_key.replace("64", "32");
+        twin.install_date = "2025-02-01".into();
+        for (mut first, second) in [(primary.clone(), &twin), (twin.clone(), &primary)] {
+            merge_app_fields(&mut first, second);
+            assert!(crate::protection::same_registration(&primary, &first));
+            assert!(first.install_date.is_empty());
+        }
     }
 
     /// .7 regression: EstimatedSize is REG_DWORD and must leave size_kb > 0.
