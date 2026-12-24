@@ -37,7 +37,13 @@ h3 { font-size: 21px; }
 .button:hover { background: #a7efc3; transform: translateY(-2px); }
 .button:active { transform: translateY(1px); }
 .product-frame { display: block; overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: #f6f6f6; box-shadow: 0 24px 70px #0a101066; transition: transform 160ms ease; }
-.product-frame:hover { transform: translateY(-2px); }
+a.product-frame:hover { transform: translateY(-2px); }
+.hero .preview-note, .report .preview-note { max-width: 40ch; margin-block: 12px 24px; color: var(--muted); font-size: .9rem; }
+video.product-frame { width: 100%; height: auto; background: #141b20; }
+video:focus-visible { outline: 2px solid var(--green); outline-offset: 4px; }
+.report.preview { background: #172321; }
+.report.preview .report-inner { min-height: auto; }
+.preview .report-inner + .report-inner { padding-top: 0; }
 .report { border-block: 1px solid var(--line); background: #1a2426; }
 .report-inner, .download-inner { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); gap: clamp(26px, 6vw, 82px); align-items: center; min-height: max(580px, 100svh); padding-block: clamp(56px, 8vw, 100px); }
 .download-inner { align-items: start; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
@@ -65,9 +71,9 @@ footer { border-top: 1px solid var(--line); }
   .hero-inner { padding-top: 105px; }
   .report-inner, .download-inner { min-height: 0; }
 }
-@media (max-width: 445px) {
+@media (max-width: 565px) {
   .header-inner { gap: 12px; flex-wrap: wrap; padding-top: 8px; }
-  nav { width: 100%; justify-content: space-between; }
+  nav { width: 100%; justify-content: space-between; gap: 6px; font-size: clamp(12px, 3.4vw, 16px); }
   .hero-inner, .report-inner, .download-inner { padding-block: 36px; }
   .hero-inner { padding-top: 147px; }
   .footer-inner { gap: 4px 14px; }

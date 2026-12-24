@@ -21,15 +21,27 @@
 
 ---
 
+## Software changes in the 1.6.0 development preview
+
+What else appeared when you installed a converter? Open **Software changes** and preview the desktop registrations before saving a single local list. On your next visit, compare new registrations, version or folder changes and entries that no longer appear. Two programs appearing together does not establish who installed them.
+
+![A fictional example with one new registration, one update and one missing entry](website/assets/install-changes-en.png)
+
+**Already uninstalled the app in Windows?** Use its previous folder to filter a new orphan scan. Small configuration folders, nested folders and custom locations can fall outside the scan. You can also check for orphans without saving a list.
+
+**Want to stop a pop-up at sign-in?** Use **Identify window** with the crosshair or select a window with the arrow keys and Enter. Check the version, account and folder. Confirm one verified current-user Run entry at a time. You can enable it again with a separate confirmation. The running app stays open.
+
+[Watch the 28-second silent example in Chinese](website/assets/sign-in-example.mp4) · [See why a shared updater can be ambiguous](website/assets/shared-program-en.png)
+
+The examples use fictional data and show features in development. [Download the current stable version](#download).
+
 ## Why Remova
 
-After uninstalling an app, its cache and settings can still be on disk. Remova shows why each leftover was flagged and puts the ones that need a decision first. The screenshot uses example data in the real interface.
+After uninstalling an app, its cache and settings can still be on disk. Remova explains why each leftover was flagged and puts the ones that need a decision first. The screenshot uses example data.
 
 ![Remova leftover review with example data](website/assets/leftover-evidence.png)
 
-Stock uninstallers leave registry keys, services, PATH entries, CLSIDs, and cross-drive caches. Generic “cleaners” often delete *your* files by mistake.
-
-Deep uninstall runs the app's uninstaller first and scans for leftovers after verifying that Windows no longer lists the app. Review the results and choose whether to make a backup before confirming cleanup.
+Deep uninstall runs the app’s uninstaller first and scans for leftovers after verifying that Windows no longer lists the app. Review the results and choose whether to make a backup before confirming cleanup.
 
 | Capability | What you get |
 |---|---|
@@ -57,7 +69,7 @@ Deep uninstall runs the app's uninstaller first and scans for leftovers after ve
 - Home shows the most recent cleanup. The pending-work button opens reboot checks, expiring backups, directory migrations and install tracking. Settings & help can open Remova directly on the app list.
 
 ### Installed apps
-- Sources: HKLM64 / HKLM32 / HKCU / Microsoft Store (MSIX), deduplicated
+- Sources: HKLM64 / HKLM32 / HKCU / Microsoft Store (MSIX). Conflicting registrations remain available for review.
 - Icons come from Windows app packages, uninstall records, MSI products, or matching local shortcuts and executables.
 - In Software, preview and save one local list of desktop registrations. Compare changes and filter a new orphan scan by a previous installation folder. Sparse, nested and custom folders may be missed. Review any cleanup independently on the Orphans page.
 - Smart filters preserve selections. Review or deselect apps in the batch bar. Only selected matches are included unless you explicitly choose all selected apps.
@@ -65,6 +77,12 @@ Deep uninstall runs the app's uninstaller first and scans for leftovers after ve
 - Search, sort, virtualized list; drop exe or install folder to analyze
 - Review the app names before confirming a batch uninstall. Ignoring an app name or publisher removes the matching apps from the selection.
 - Open Disk Radar from the app list, or drop an unfamiliar folder to check local installation records, Desktop and Start menu shortcuts, and service program paths. The result calls out sources that could not be fully checked.
+
+### Batch tasks and personal data in the 1.6.0 preview
+
+- Reopen a batch summary during the same session to continue only items that never started. Retry confirmed failures separately. Check any pending result before trying the app again.
+- If a folder may contain conversations or keys, or cannot be fully checked, the batch leaves that app for individual review. Remova keeps protected folders and their parents. The vendor uninstaller may still delete personal data. If you have only one copy, cancel and export your data first.
+- The report separates completed operations from subsequent checks. After eight deletions, six items might be confirmed absent, one still present and one inaccessible. Rechecking is read-only.
 
 ### Deep uninstall flow
 1. **Identify** install type and associations  
