@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { CleanupResultDetails } from "./CleanupResultDetails";
 import { ResultReview } from "./ResultReview";
 import { targetLabel, eligible, lastExecution } from "../lib/batchSession";
@@ -14,6 +15,7 @@ export type BatchItemResult = {
   attempt?: number;
   dispatched?: boolean;
   operationId?: number;
+  stamp?: string;
   readOnly?: boolean;
   report?: FullCleanupReport;
   previous?: FullCleanupReport;
@@ -180,11 +182,14 @@ export function BatchSummaryPanel({
 
 function AttemptReport({ report, previous }: { report: FullCleanupReport; previous: boolean }) {
   const L = t();
-  return <details>
+  const [open,setOpen]=useState(false);
+  return <details onToggle={event=>setOpen(event.currentTarget.open)}>
     <summary style={{ cursor: "pointer" }}>{previous ? L.batchPreviousReport : L.rvRecord}</summary>
+    {open && <>
     {previous && <strong>{L.rvLastExecution} · </strong>}
     {L.cleanupOutcome(report.deleted, report.failed, report.skipped, report.delayed ?? 0)}
     <ResultReview report={report} deep />
     <CleanupResultDetails items={report.item_details} title={L.cleanupReportDetails} />
+    </>}
   </details>;
 }

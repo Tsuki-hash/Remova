@@ -4,7 +4,7 @@ import { BackButton } from "./ui/BackButton";
 import { t } from "../i18n";
 import { VirtualList } from "./ui/VirtualList";
 import { cssStyles as css } from "../styles";
-import { historyRecordDetail, historyWhen } from "../lib/historyRecord";
+import { historyIndex, historyRecordDetail, historyWhen } from "../lib/historyRecord";
 
 export type HistoryRow = {
   id: string;
@@ -54,6 +54,7 @@ export function HistoryPanel({
   const L = t();
   const empty = history.length === 0 && corruptRows === 0;
   const q = histQ.trim().toLowerCase();
+  const index = useMemo(()=>historyIndex(history,L),[history,L]);
   const rows = useMemo(() => history.filter(h => !q || h.app_name.toLowerCase().includes(q)), [history, q]);
   const search = useRef<HTMLInputElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
@@ -194,7 +195,7 @@ export function HistoryPanel({
                   else deleteButtons.current.delete(u.h.id);
                 }}
                 style={{ ...css.btnGhost, height: 26, padding: "0 8px", color: "var(--danger-text)" }}
-                aria-label={L.deleteHistoryFor(u.h.app_name, historyRecordDetail(u.h, history, L))}
+                aria-label={L.deleteHistoryFor(u.h.app_name, historyRecordDetail(u.h, history, L,index))}
                 disabled={mutating}
                 onClick={({ currentTarget }) => {
                   deletionFocus.current = currentTarget.ownerDocument.activeElement === currentTarget

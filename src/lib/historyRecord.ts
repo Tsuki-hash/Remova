@@ -31,22 +31,36 @@ export function historyWhen(raw?: string): string {
  * on both, or has no time at all, also gets its backup folder — or, without
  * one, a stable part of its record ID.
  */
+function detailKey(row:RecordLike) {
+  return JSON.stringify([row.app_name,historyWhen(row.created_at),row.deleted,row.failed]);
+}
+function suffix(row:RecordLike,L:Strings) {
+  return (row.backup_dir ?? "").split(/[\\/]/).pop() || L.historyRecordRef(String(row.id ?? "").slice(-6));
+}
+export function historyIndex(history: readonly RecordLike[],L:Strings) {
+  const counts=new Map<string,number>();
+  const labels=new Map<string,number>();
+  for(const row of history) {
+    const key=detailKey(row);
+    const label=key+suffix(row,L);
+    counts.set(key,(counts.get(key)??0)+1);
+    labels.set(label,(labels.get(label)??0)+1);
+  }
+  return {counts,labels};
+}
 export function historyRecordDetail(
   row: RecordLike,
   history: readonly RecordLike[],
   L: Strings,
+  index=historyIndex(history,L),
 ): string {
   const when = historyWhen(row.created_at);
   const parts = [when, L.histRow(row.deleted, row.failed)].filter(Boolean);
-  const twin = (other: RecordLike) =>
-    other !== row
-    && other.app_name === row.app_name
-    && historyWhen(other.created_at) === when
-    && other.deleted === row.deleted
-    && other.failed === row.failed;
-  if (history.some(twin)) {
-    const folder = (row.backup_dir ?? "").split(/[\\/]/).pop();
-    parts.push(folder || L.historyRecordRef(String(row.id ?? "").slice(-6)));
+  const key=detailKey(row);
+  if ((index.counts.get(key)??0)>1) {
+    const label=suffix(row,L);
+    parts.push(label);
+    if ((index.labels.get(key+label)??0)>1 && row.id) parts.push(L.historyRecordRef(row.id));
   }
   return parts.join(" · ");
 }
