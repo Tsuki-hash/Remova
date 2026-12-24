@@ -1365,6 +1365,9 @@ async fn run_full_cleanup(
         let _history = history_dir.as_deref().map(history::use_history_dir);
         #[cfg(test)]
         let _inventory = inventory.map(apps::inventory_test_support::Fixture::enter);
+        if let Some(id) = operation_id {
+            executor::dispatch::start(id, &app)?;
+        }
         let work = || executor::run_full_cleanup_for_scan(&app, &items, &options, scan.as_ref());
         let mut report = match request {
             Some(request) => request.run(work),
@@ -1383,10 +1386,13 @@ async fn run_full_cleanup(
             eprintln!("cleanup history could not be saved: {error}");
             report.history_save_failed = true;
         }
-        report
+        if let Some(id) = operation_id {
+            executor::dispatch::finish(id, &report);
+        }
+        Ok(report)
     })
     .await
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -2283,6 +2289,8 @@ pub fn run() {
         // `match_previous_install`
         // `close_inventory`
         // `review_before_uninstall`
+        // `prepare_batch`
+        // `inspect_cleanup_request`
         // `list_installed_apps`
         // `app_icon_data`
         // `estimate_dir_size_kb`
@@ -2398,6 +2406,8 @@ pub fn run() {
             inventory::match_previous_install,
             inventory::close_inventory,
             protection::vendor::review_before_uninstall,
+            executor::dispatch::prepare_batch,
+            executor::dispatch::inspect_cleanup_request,
             list_installed_apps,
             app_icon_data,
             estimate_dir_size_kb,

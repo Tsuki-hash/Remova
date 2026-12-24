@@ -12,6 +12,28 @@ type EnDict = {
 };
 
 export const dict: EnDict = {
+    batchResume: "Continue unstarted items",
+    batchUnknown: "Outcome unknown",
+    batchPending: "A task is still running. Later actions are paused.",
+    batchMonitor: "The wait timed out. Check the vendor window. Remova will continue watching for exit.",
+    batchUnclear: "No reliable result received. Check the outcome before taking further action.",
+    batchRefresh: "Check outcome",
+    batchSeparate: "Review separately",
+    batchStopped: "Pause after first failure",
+    batchOther: "Excluded from this run",
+    batchItemChanged: "Installation changed or no longer listed",
+    batchPartial: "Could not verify the full installation list or account. This batch has stopped.",
+    batchBusy: "The batch changed. Review it again.",
+    batchMissing: "The request expired. Only the original record is available.",
+    batchOpen: "Reopen batch summary",
+    batchEarlier: "Batches in this session",
+    batchNone: "No eligible items",
+    batchResidualOnly: "Leftovers only. Do not run the vendor again.",
+    batchAfterExit: "Vendor exit observed. Review the result only.",
+    batchExcluded: "Removed from this confirmation",
+    batchRemoveOne: "Remove from this run",
+    batchMode: "Vendor uninstall, then review leftovers",
+    batchRunningItem: "Running",
     batchReview: "Review separately",
     reviewVendorTitle: "Review before uninstalling",
     reviewVendorTarget: "Uninstall this copy",
@@ -450,7 +472,7 @@ export const dict: EnDict = {
     langToggle: "中文",
     backendAppIgnored: "An app on the ignore list was skipped.",
     batchConfirm: (n: number, official?: boolean) =>
-      `Process ${n} selected apps one at a time${official ? ", using their official uninstallers when available" : ""}. Only confirmed leftovers will be selected. If an app fails, the remaining apps stay untouched. Backup is optional and applies to the whole batch. Continue?`,
+      `Process ${n} selected apps one at a time${official ? ", using their official uninstallers when available" : ""}. Only confirmed leftovers will be selected. Personal data warnings pause the queue. Backup is optional and applies to the whole batch. Continue?`,
     cleanupConfirm: (n: number, official: boolean) =>
       `Clean ${n} items${official ? " with official uninstaller" : ""} (no backup by default). Confirm?`,
     restoreConfirm: (name: string) => `Restore files and registry from backup "${name}"? Existing files and directories will be kept.`,

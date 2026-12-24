@@ -11,7 +11,7 @@ import type {
 import type { CategoryId, SortCol, SortSoftware } from "../lib/categories";
 import type { LinkedBucketId } from "../lib/linkedItems";
 import type { UninstallStage } from "../components/UninstallStageBar";
-import type { BatchItemResult } from "../components/BatchPanels";
+import type { BatchActions, BatchItemResult, Launcher } from "../components/BatchPanels";
 import type { VerifyRow } from "../lib/api";
 import type { SoftwarePageProps } from "../components/SoftwarePage";
 import type { Strings } from "../i18n";
@@ -82,6 +82,8 @@ export type SoftwareControllerInput = {
   batchTotal: number;
   batchCurrent: string;
   batchResults: BatchItemResult[];
+  batchActions?: BatchActions;
+  batchLaunch?: Launcher;
   showBatchSummary: boolean;
   setShowBatchSummary: (v: boolean) => void;
   retryFailedBatch: () => void;
@@ -236,6 +238,8 @@ export function useSoftwareController(input: SoftwareControllerInput): SoftwareP
         batchTotal: input.batchTotal,
         batchCurrent: input.batchCurrent,
         batchResults: input.batchResults,
+        batchActions: input.batchActions,
+        batchLaunch: input.batchLaunch,
         showBatchSummary: input.showBatchSummary,
         setShowBatchSummary: input.setShowBatchSummary,
         retryFailedBatch: input.retryFailedBatch,
@@ -327,6 +331,8 @@ export function useSoftwareController(input: SoftwareControllerInput): SoftwareP
       input.batchTotal,
       input.batchCurrent,
       input.batchResults,
+      input.batchActions,
+      input.batchLaunch,
       input.showBatchSummary,
       input.setShowBatchSummary,
       input.retryFailedBatch,

@@ -5,7 +5,7 @@ import { api, type FullCleanupOptions } from "../lib/api";
 import type { CleanupItem, CleanupReport, FullCleanupReport, InstalledApp, ScanResult } from "../types";
 import type { Strings } from "../i18n";
 import { t } from "../i18n";
-import { formatError, prettyAppName, sourceLabel } from "../lib/format";
+import { formatError, prettyAppName } from "../lib/format";
 import { requestConfirmEx } from "../lib/confirm";
 import { isAppIgnored } from "../lib/ignoreApps";
 import { toast } from "../lib/toast";
@@ -18,28 +18,18 @@ import {
   riskTierLabel,
 } from "../lib/decision";
 import { appKey, scanMatchesApp } from "../lib/appKey";
-import { selectedApps, installIdentity } from "../lib/batchSelection";
+import { backendText, uninstallNeedsRestart } from "../lib/backendText";
+import { candidates, confirmAttempt, mergeAttempt, observation, type Session, type Intent } from "../lib/batchSession";
+import { BeforeDispatch, selectedApps, installIdentity } from "../lib/batchSelection";
 import { runBatchCleanup } from "../lib/batchEngine";
 import { cleanupAbortText, cleanupAccomplishedSomething, cleanupFeedback, cleanupNothingText, cleanupOutcomeText } from "../lib/cleanupFeedback";
-import type { BatchItemResult } from "../components/BatchPanels";
+import type { BatchActions, BatchItemResult } from "../components/BatchPanels";
 import { loadRestorePointPref } from "../lib/restorePointPref";
 import { rescanFailure, uninstallReviewFromResult, type UninstallReview } from "../lib/uninstallReview";
 
-type BatchControl = { id: symbol; current: boolean };
+type BatchControl = { id: symbol; current: boolean; dispatch: (app: InstalledApp, id: number) => void };
+const EMPTY_RESULTS: BatchItemResult[] = [];
 const NO_IGNORE_RULES: readonly string[] = [];
-
-function batchTargetNames(apps: InstalledApp[], L: Strings) {
-  const names = apps.map(app => prettyAppName(app.name, app.source));
-  const counts = new Map<string, number>();
-  for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
-  return apps.map((app, i) => {
-    const name = names[i]!;
-    const label = counts.get(name) === 1 ? name : [
-      name, app.version, sourceLabel(app.source, L), app.install_location || app.registry_key,
-    ].filter(Boolean).join(" · ");
-    return label.replace(/[\r\n\t\u2028\u2029]/g, " ");
-  });
-}
 
 /** Grouped cleanup setters. */
 export type CleanupFlowSetters = {
@@ -141,7 +131,12 @@ export function useCleanupHandlers({
   const [batchIndex, setBatchIndex] = useState(0);
   const [batchTotal, setBatchTotal] = useState(0);
   const [batchCurrent, setBatchCurrent] = useState("");
-  const [batchResults, setBatchResults] = useState<BatchItemResult[]>([]);
+  const [sessions, setSessions] = useState<Session[]>([]);
+  const sequence = useRef(0);
+  const starting = useRef(false);
+  const currentId = useRef<number>(0);
+  const currentBatch = sessions[0];
+  const batchResults = currentBatch?.rows ?? EMPTY_RESULTS;
   const [showBatchSummary, setShowBatchSummary] = useState(false);
   const [batchId, setBatchId] = useState<symbol | null>(null);
   const activeBatch = useRef<BatchControl | null>(null);
@@ -150,7 +145,6 @@ export function useCleanupHandlers({
   useLayoutEffect(() => {
     batchView.current = { apps, filtered, multi, listUpdating };
   }, [apps, filtered, multi, listUpdating]);
-  const batchQueueRef = useRef<InstalledApp[]>([]);
   const batchIgnoreRules = useRef<{ publishers: readonly string[]; names: readonly string[] } | null>(null);
   useLayoutEffect(() => {
     batchIgnoreRules.current = { publishers: ignorePub, names: ignoreName };
@@ -181,14 +175,18 @@ export function useCleanupHandlers({
   const runControlledCleanup = useCallback(async (
     app: InstalledApp, items: CleanupItem[], options: FullCleanupOptions, batch?: BatchControl,
   ) => {
-    const id = await api.beginCleanupOperation();
+    const id = await api.beginCleanupOperation().catch(error => {
+      if (batch) throw new BeforeDispatch(formatError(error, "cleanup"));
+      throw error;
+    });
     activeWrite.current = { id, batch };
     if (!batch) {
       setCleanupId(id);
       setCancelRequestedId(undefined);
     }
     try {
-      if (batch?.current) throw new Error("cleanup cancelled");
+      if (batch?.current) throw new BeforeDispatch("cleanup cancelled");
+      batch?.dispatch(app, id);
       return await api.fullCleanup(app, items, options, id);
     } catch (error) {
       // A failed invocation may have left the reservation unclaimed.
@@ -566,102 +564,102 @@ export function useCleanupHandlers({
     intent,
   ]);
 
-  const startBatch = useCallback(
-    async (queueOverride?: InstalledApp[], reviewReceipts: ReadonlyMap<string, number> = new Map(), includeOutside = false) => {
-      const selection = () => {
-        const view = batchView.current;
-        const rows = selectedApps(view.apps, view.filtered, view.multi);
-        return includeOutside ? rows.all : rows.current;
-      };
-      if (batchView.current.listUpdating) { toast.info(L.cleanupSelectionChanged); return; }
-      let queue = (queueOverride ?? selection()).filter(canProcessBatchApp);
-      if (!queue.length) {
-        toast.info(L.selectRowHint);
-        return;
-      }
-      if (busyRef.current || batching) return;
-      let backup = false;
-      while (queue.length) {
-        const { ok, checked } = await requestConfirmEx({
-          title: L.batchUninstall,
-          message: [
-            L.batchConfirm(queue.length, queue.some(app => !reviewReceipts.has(appKey(app)))),
-            ...batchTargetNames(queue, L).map(name => `• ${name}`),
-          ].join("\n"),
-          confirmLabel: L.batchUninstall,
-          danger: true,
-          checkbox: { label: L.confirmBackupBeforeCleanup, defaultChecked: backup, status: L.cleanupBackupStatus },
+  const startBatch = useCallback(async (intent: Intent, includeOutside = false) => {
+    if (busyRef.current || starting.current || batching) return;
+    const original = intent === "new" ? undefined : currentBatch;
+    const selection = () => {
+      const view = batchView.current;
+      const rows = selectedApps(view.apps, view.filtered, view.multi);
+      return (includeOutside ? rows.all : rows.current).filter(canProcessBatchApp);
+    };
+    const ledger: BatchItemResult[] = original?.rows ?? selection().map((app, i) => ({
+      key: appKey(app), app, number: i + 1, name: app.name, status: "not_run", detail: "",
+    }));
+    const targets = candidates(ledger, intent);
+    if (!targets.length) { toast.info(intent === "new" ? L.selectRowHint : L.batchNone); return; }
+    const valid = () => {
+      if (busyRef.current || batchView.current.listUpdating) return false;
+      if (original) return currentId.current === original.id;
+      const expected = targets.filter(x => canProcessBatchApp(x.app));
+      const live = selection();
+      return live.length === expected.length && live.every((app, i) => installIdentity(app) === installIdentity(expected[i]!.app));
+    };
+    starting.current = true;
+    try {
+      const approved = await confirmAttempt(targets, intent, original, canProcessBatchApp, valid);
+      if (!approved || !valid()) return;
+      const {queue, receipts, account, backup, stop, excluded} = approved;
+      const attempt = ++sequence.current;
+      const id = original?.id ?? attempt;
+      currentId.current = id;
+      const skips = new Map(excluded.map(x => [installIdentity(x.app), x]));
+      const initial = ledger.map(row => {
+        const skip = row.app && skips.get(installIdentity(row.app));
+        if (!skip) return row;
+        return { ...row, name: skip.hidden ? L.backendAppIgnored : row.name, app: skip.hidden ? undefined : row.app,
+          status: "skipped" as const, skipReason: "protected" as const, detail: skip.detail, attempt };
+      });
+      const ids = new Map<string,number>();
+      const control: BatchControl = {id: Symbol(), current: false, dispatch: (app, operation) => {
+        ids.set(installIdentity(app), operation);
+      }};
+      const save = (results: BatchItemResult[]) => {
+        if (activeBatch.current !== control) return;
+        const rows = mergeAttempt(initial, queue, results, attempt).map(row => {
+          const operationId = row.app && ids.get(installIdentity(row.app));
+          return operationId === undefined ? row : { ...row, operationId, dispatched: true };
         });
-        if (!ok || busyRef.current) return;
-        backup = checked;
-        const stillEligible = queue.filter(canProcessBatchApp);
-        const live = queueOverride ? stillEligible : selection().filter(canProcessBatchApp);
-        if (batchView.current.listUpdating || live.length !== stillEligible.length ||
-          live.some((app, index) => installIdentity(app) !== installIdentity(stillEligible[index]!))) {
-          toast.info(L.cleanupSelectionChanged);
-          return;
-        }
-        if (stillEligible.length === queue.length) break;
-        queue = stillEligible;
-        toast.info(L.backendAppIgnored);
-      }
-      if (!queue.length) return;
+        const updated = { id, account, backup, stop, rows };
+        setSessions(all => [updated, ...all.filter(x => x.id !== id)]);
+      };
       setBatchTotal(queue.length);
-      batchQueueRef.current = queue;
-      const control = { id: Symbol(), current: false };
       activeBatch.current = control;
       setBatchId(control.id);
+      busyRef.current = true;
+      let published = false;
       try {
-        busyRef.current = true;
-        await runBatchCleanup(
-          queue,
-          batchUseOfficial,
-          appKey,
-          {
-            onIndex: setBatchIndex,
-            onCurrent: setBatchCurrent,
-            onResults: setBatchResults,
-            onShowSummary: setShowBatchSummary,
-            onSetBatching: setBatching,
-            onDoneKeys: (keys) => {
- // remove finished keys without clearing failed multi selections.
-              setMulti((m) => {
-                const okSet = new Set(keys);
-                const n = new Set(m);
-                for (const k of okSet) n.delete(k);
-                return n;
-              });
-            },
-            cancelRef: control,
-            canProcessApp: canProcessBatchApp,
-            runCleanup: (app, items, options) => runControlledCleanup(app, items, options, control),
-          },
-          backup,
-          reviewReceipts,
-          true,
-        );
- // List must reflect uninstalled apps immediately.
+        await runBatchCleanup(queue, batchUseOfficial, appKey, {
+          onIndex: setBatchIndex,
+          onCurrent: setBatchCurrent,
+          onResults: rows => { if (rows.length) { save(rows); published = true; } },
+          onShowSummary: setShowBatchSummary,
+          onSetBatching: setBatching,
+          onDoneKeys: keys => setMulti(m => {
+            const next = new Set(m);
+            for (const key of keys) next.delete(key);
+            return next;
+          }),
+          cancelRef: control,
+          canProcessApp: canProcessBatchApp,
+          runCleanup: (app, items, options) => runControlledCleanup(app, items, options, control),
+        }, backup, receipts, stop);
         await refreshApps();
-      } catch (e) {
-        setError(formatError(e, "cleanup"));
       } finally {
+        if (!published) { save([]); setShowBatchSummary(true); }
         activeBatch.current = null;
         setBatchId(null);
         busyRef.current = false;
       }
-    },
-    [L, setMulti, setError, busyRef, batchUseOfficial, batching, refreshApps, runControlledCleanup, canProcessBatchApp],
-  );
+    } catch (error) {
+      const message = formatError(error, "cleanup");
+      toast.error(message);
+      setError(message);
+    } finally { starting.current = false; }
+  }, [L, currentBatch, setMulti, setError, busyRef, batchUseOfficial, batching, refreshApps, runControlledCleanup, canProcessBatchApp]);
 
-  const batchCleanup = useCallback((includeOutside = false) =>
-    startBatch(undefined, undefined, includeOutside), [startBatch]);
+  const batchCleanup = useCallback((includeOutside = false) => startBatch("new", includeOutside), [startBatch]);
 
   const cancelBatch = useCallback(() => {
     const batch = activeBatch.current;
     if (!batch || batch.id !== batchId) return;
     batch.current = true;
     const write = activeWrite.current;
-    if (write?.batch === batch) void api.cancelCleanup(write.id).catch(() => {});
+    if (write?.batch === batch && !write.cancelRequested) {
+      write.cancelRequested = true;
+      void api.cancelCleanup(write.id).then(accepted => {
+        if (!accepted && activeWrite.current === write) toast.info(L.cleanupCancelTooLate);
+      }).catch(error => toast.error(formatError(error, "cleanup")));
+    }
     toast.info(L.batchCancelHint);
   }, [L, batchId]);
 
@@ -681,18 +679,56 @@ export function useCleanupHandlers({
     });
   }, [cleanupId]);
 
-  const retryFailedBatch = useCallback(() => {
-    const failed = batchResults.filter((r) => r.status === "failed");
-    if (!failed.length) return;
-    const keys = new Set(failed.filter(r => !r.officialDone || r.uninstallReview !== undefined).map(r => r.key));
-    if (!keys.size) {
-      toast.info(L.uninstallReviewExpired);
-      return;
-    }
-    const queue = batchQueueRef.current.filter(a => keys.has(appKey(a)));
-    const receipts = new Map(failed.flatMap(r => r.uninstallReview === undefined ? [] : [[r.key, r.uninstallReview] as const]));
-    void startBatch(queue, receipts).catch(e => setError(formatError(e, "cleanup")));
-  }, [batchResults, startBatch, setError, L]);
+  const retryFailedBatch = useCallback(() => { void startBatch("retry"); }, [startBatch]);
+  const batchActions = useMemo<BatchActions>(() => {
+    const update = (row: BatchItemResult, next: BatchItemResult) => {
+      // Keep the generation and row identity captured at the time of dispatch.
+      setSessions(all => all.map(session => session.id !== currentBatch?.id ? session : {
+        ...session, rows: session.rows.map(old => old === row ? next : old),
+      }));
+    };
+    return {
+      ids: sessions.map(x => x.id), current: currentBatch?.id,
+      choose: id => {
+        if (busyRef.current || starting.current) return;
+        currentId.current = id;
+        setSessions(all => [...all.filter(x => x.id === id), ...all.filter(x => x.id !== id)]);
+        setShowBatchSummary(true);
+      },
+      resume: () => { void startBatch("resume"); },
+      check: async row => {
+        if (!row.operationId || !row.app || row.status !== "unknown") return;
+        try {
+          const result = await api.inspectCleanupRequest(row.operationId, row.app);
+          if (row.operationId !== result.operation_id) return;
+          const next = observation(row, result.report, result.late);
+          if (next === row) toast.info(L.batchPending);
+          else update(row, next);
+        } catch (err) { toast.error(formatError(err, "cleanup")); }
+      },
+      single: async (row, launch) => {
+        if (!row.app || row.readOnly || !["not_run","review"].includes(row.status) || busyRef.current || starting.current) return;
+        starting.current = true;
+        try {
+          const fresh = await api.prepareBatch([{app: row.app}]);
+          if (fresh.account !== currentBatch?.account || fresh.states[0] !== "ready" || !canProcessBatchApp(row.app)) {
+            toast.info(L.reviewIdentity);
+            return;
+          }
+          const result = await launch(row.app);
+          if (!result) return;
+          const reboot = result.reboot_initiated || uninstallNeedsRestart(result.message);
+          const unknown = result.message.startsWith("vendor:");
+          update(row, { ...row, attempt: ++sequence.current, dispatched: true,
+            status: reboot ? "reboot" : unknown ? "unknown" : result.ok ? "ok" : "failed",
+            detail: backendText(result.message), officialDone: result.ok, uninstallReview: reboot ? undefined : result.uninstall_review,
+            readOnly: unknown, reviewRecordFailed: result.review_record_failed });
+          setMulti(old => {const next=new Set(old); next.delete(row.key); return next;});
+        } catch (err) { toast.error(formatError(err, "cleanup")); }
+        finally { starting.current = false; setShowBatchSummary(true); }
+      },
+    };
+  }, [sessions, currentBatch, busyRef, startBatch, L, canProcessBatchApp, setMulti]);
 
   return {
     forceBusy,
@@ -716,5 +752,6 @@ export function useCleanupHandlers({
     cancelBatch,
     cancelCleanup,
     retryFailedBatch,
+    batchActions,
   };
 }

@@ -1,6 +1,8 @@
 import type { InstalledApp } from "../types";
 import { appKey } from "./appKey";
 
+export class BeforeDispatch extends Error {}
+
 export function installIdentity(app: InstalledApp) {
   return JSON.stringify([app.registry_key, app.source, app.name, app.version, app.publisher,
     app.install_location, app.uninstall_string, app.quiet_uninstall_string]);

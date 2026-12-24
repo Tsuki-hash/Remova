@@ -69,6 +69,8 @@ export type CleanupSourceId =
   | "installer"
   | "toolcache";
 
+export type BatchCheck = "ready" | "ignored" | "expired" | "reviewed" | "changed";
+export type BatchPreflight = { account: string; rules: string; states: BatchCheck[] };
 export type VendorReview = {
   id: string;
   reasons: ("accounts" | "keys" | "connections" | "messages" | "database" | "saves" | "external" | "shared" | "unverified")[];
@@ -186,6 +188,10 @@ export const api = {
     notifyHistoryChanged();
     return report;
   },
+  prepareBatch: (targets: { app: InstalledApp; receipt?: number }[]) =>
+    invoke<BatchPreflight>("prepare_batch", { targets }),
+  inspectCleanupRequest: (operationId: number, app: InstalledApp) =>
+    invoke<{ operation_id: number; report: FullCleanupReport | null; late: OfficialUninstallResult | null }>("inspect_cleanup_request", { operationId, app }),
   reviewBeforeUninstall: (app: InstalledApp, scanId: number) =>
     invoke<VendorReview>("review_before_uninstall", { app, scanId }),
   officialUninstall: (app: InstalledApp, vendorReview?: string) =>

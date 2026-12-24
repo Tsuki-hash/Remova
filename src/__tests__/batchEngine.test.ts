@@ -24,6 +24,7 @@ vi.mock("../i18n", () => ({
     cleanupNothingRemoved: (s: number) => (s > 0 ? `refused ${s}` : "nothing to clean"),
     cleanupHistorySaveFailed: "history was not saved",
     batchCancelled: "cancelled",
+    batchUnclear: "unknown",
     reviewNeeded: "review needed",
     batchReboot: "waiting for restart",
     batchDone: "done",
@@ -126,6 +127,17 @@ beforeEach(() => {
 });
 
 describe("runBatchCleanup", () => {
+  it.each(["lost", "vendor:timeout", "vendor:wait"])("never advances after uncertain dispatch %s", async reason => {
+    analyze.mockResolvedValue(scan("A", []));
+    if (reason === "lost") fullCleanup.mockRejectedValue(new Error("transport"));
+    else fullCleanup.mockResolvedValue(report({ aborted:true,uninstall_message:reason,uninstall_ok:false }));
+    const cb = makeCb();
+    await runBatchCleanup([app("A"),app("B")],true,keyOf,cb);
+    expect(fullCleanup).toHaveBeenCalledOnce();
+    expect(cb.onResults.mock.calls.at(-1)?.[0]).toMatchObject([
+      {status:"unknown",dispatched:true},{status:"not_run"},
+    ]);
+  });
   it("pauses before a risky vendor even when it has zero residue", async () => {
     analyze.mockResolvedValue(scan("A", []));
     fullCleanup.mockResolvedValue(report({ aborted: true, uninstall_ok: false, uninstall_message: "personal:review" }));

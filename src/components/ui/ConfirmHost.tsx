@@ -235,6 +235,21 @@ function ConfirmBody({ opts }: { opts: NonNullable<ReturnType<typeof getConfirm>
           {opts.message}
         </div>
       )}
+      {opts.remove && opts.remove.length > 1 && (
+        <details style={{ fontSize: 12 }}>
+          <summary style={{ cursor: "pointer" }}>{L.batchRemoveOne}</summary>
+          {opts.remove.map((choice, i) => (
+            <button key={i} type="button" style={{ ...css.btnGhost, textAlign: "left", height: "auto", whiteSpace: "normal" }}
+              onClick={() => { choice.run(); settleConfirm(false, opts.id); }}>
+              {L.batchRemoveOne} · {choice.label}
+            </button>
+          ))}
+        </details>
+      )}
+      {opts.toggle && <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13 }}>
+        <input type="checkbox" defaultChecked={opts.toggle.initial} onChange={event => opts.toggle?.onChange(event.currentTarget.checked)} />
+        {opts.toggle.label}
+      </label>}
       {opts.actions?.map((action, i) => (
         <button key={i} type="button" onClick={action.run}
           style={{ ...css.btnGhost, height: "auto", textAlign: "left", whiteSpace: "normal", overflowWrap: "anywhere" }}>

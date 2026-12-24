@@ -34,6 +34,15 @@ pub(super) fn fail_next_verification() {
     FAIL_NEXT_VERIFY.set(true);
 }
 
+pub(super) fn has_review(app: &InstalledApp) -> bool {
+    reviews().lock().map_or(true, |reviews| {
+        reviews
+            .by_app
+            .get(&app_key(app))
+            .is_some_and(|review| crate::protection::same_registration(app, &review.scanned.app))
+    })
+}
+
 pub(super) fn retire(app: &InstalledApp) {
     if let Ok(mut reviews) = reviews().lock() {
         reviews.by_app.remove(&app_key(app));

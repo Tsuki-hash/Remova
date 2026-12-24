@@ -1,0 +1,75 @@
+import { describe, expect, it, vi } from "vitest";
+import type { BatchItemResult } from "../components/BatchPanels";
+import type { InstalledApp } from "../types";
+import { appKey } from "../lib/appKey";
+import { candidates, checkedList, confirmAttempt, mergeAttempt, observation } from "../lib/batchSession";
+import { api } from "../lib/api";
+import * as confirm from "../lib/confirm";
+
+const apps = ["A","B","C","D"].map(key => ({
+  name: ["C","D"].includes(key) ? "Same" : key, version:"1", source:"HKLM64",
+  registry_key:key, install_location:"C:\\Apps\\" + key, uninstall_string:key+".exe",
+} as InstalledApp));
+function row(app:InstalledApp,status:"not_run" | "ok" | "review" | "failed" | "unknown"):BatchItemResult {
+  return { app, key:appKey(app),name:app.name,status,detail:"",dispatched:status!=="not_run" };
+}
+const initial = apps.map((app,i) => row(app, (["ok","failed","not_run","not_run"] as const)[i]!));
+const state = { account:"same", rules:"v1", states:["ready","changed"] as ("ready"|"changed")[] };
+const ids = (list: {app:InstalledApp}[]) => list.map(x=>x.app.registry_key);
+describe("session batches", () => {
+  it.each([true,false])("preserves the other group and never repeats success, retry first %s", retryFirst => {
+    let rows = initial;
+    const done = new Set(["A"]);
+    const order: ("retry"|"resume")[] = retryFirst ? ["retry","resume"] : ["resume","retry"];
+    for (const intent of order) {
+      const targets = candidates(rows,intent);
+      expect(ids(targets)).toEqual(intent==="retry" ? ["B"] : ["C","D"]);
+      const attempt=targets.map(x=>x.app);
+      for (const target of attempt) {
+        expect(done.has(target.registry_key)).toBe(false);
+        done.add(target.registry_key);
+      }
+      rows=mergeAttempt(rows,attempt,attempt.map(app=>row(app,"ok")),2);
+    }
+    expect(rows.map(x=>x.status)).toEqual(["ok","ok","ok","ok"]);
+    expect(mergeAttempt(rows,[apps[1]!],[row(apps[1]!,"failed")],1)).toEqual(rows);
+  });
+  it("does not transfer receipts, a manual review or an unknown result into the resume group", () => {
+    let rows=mergeAttempt(initial,apps.slice(2),[row(apps[2]!,"review"),initial[3]!],1);
+    expect(ids(candidates(rows,"resume"))).toEqual(["D"]);
+    expect(ids(candidates(rows,"retry"))).toEqual(["B"]);
+    rows=mergeAttempt(rows,[apps[3]!],[],2);
+    expect(rows[3]!.status).toBe("unknown");
+    expect(candidates(rows,"resume")).toEqual([]);
+    const receipt={...initial[3]!,uninstallReview:42};
+    expect(candidates([receipt],"resume")).toEqual([]);
+    expect(candidates([{...initial[1]!,officialDone:true}],"retry")).toEqual([]);
+    expect(ids(candidates([...initial,initial[3]!],"resume"))).toEqual(["C","D"]);
+    const fresh=checkedList(candidates(initial,"resume"),state);
+    expect(ids(fresh.accepted)).toEqual(["C"]);
+    expect(ids(fresh.excluded)).toEqual(["D"]);
+    expect(()=>checkedList([],state,"changed")).toThrow();
+    expect(()=>checkedList(candidates(initial,"resume"),state,"other")).toThrow();
+  });
+  it("makes a new confirmation after a change and keeps cancellation read-only", async () => {
+    const check=vi.spyOn(api,"prepareBatch").mockResolvedValueOnce({...state,states:["ready","ready"]}).mockResolvedValue(state);
+    const ask=vi.spyOn(confirm,"requestConfirmEx").mockResolvedValueOnce({ok:true,checked:false}).mockResolvedValue({ok:false,checked:false});
+    const action=vi.spyOn(api,"fullCleanup");
+    try {
+      const result=await confirmAttempt(candidates(initial,"resume"),"resume",undefined,()=>true,()=>true);
+      expect(result).toBeUndefined();
+      expect(ask).toHaveBeenCalledTimes(2);
+      const message=ask.mock.calls[1]![0].message!;
+      expect(message).toContain("C:\\Apps\\C");
+      expect(message).toContain("C:\\Apps\\D");
+      expect(action).not.toHaveBeenCalled();
+    } finally { check.mockRestore(); ask.mockRestore(); action.mockRestore(); }
+  });
+  it("late exit is read-only and can only update an unknown row", () => {
+    const later={ok:true,had_command:true,message:"uninstaller finished: verified"};
+    const updated=observation(row(apps[1]!,"unknown"),null,later);
+    expect(updated.readOnly).toBe(true);
+    expect(observation(initial[0]!,null,later)).toBe(initial[0]!);
+    expect(candidates([updated],"retry")).toEqual([]);
+  });
+});

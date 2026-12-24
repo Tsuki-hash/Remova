@@ -238,13 +238,17 @@ export function useAnalyzeFlow({
       setUninstallingKey(key);
       setSelected(app);
       busyRef.current = true;
+      let dispatched = false;
+      let outcome: OfficialUninstallResult | undefined;
       try {
         const review = await confirmVendor(app, false, runReadOnly);
         if (!review) return;
         setUninstallStage("official");
+        dispatched = true;
         const r = await api.officialUninstall(app, review);
+        outcome = r;
         setUninstallStage("idle");
-        const rebootPending = Boolean(r.had_command && r.ok && r.reboot_initiated);
+        const rebootPending = Boolean(r.reboot_initiated || uninstallNeedsRestart(r.message));
         notifyUninstall(r, strings);
         rememberUninstall(app, r);
         // MSI 1641 already started a restart: scanning is harmless, but offering
@@ -253,9 +257,11 @@ export function useAnalyzeFlow({
           await scanApp(app, { uninstallReview: r.uninstall_review });
         }
         await refreshApps();
+        return r;
       } catch (e) {
         setError(formatError(e, "cleanup"));
         toast.error(formatError(e, "cleanup"), { channel: "analyze-flow" });
+        if (dispatched) return outcome ?? {ok:false,had_command:true,message:"vendor:wait"};
       } finally {
         setUninstallStage("idle");
         busyRef.current = false;
@@ -298,13 +304,17 @@ const openOfficialOnly = useCallback(
       setUninstallingKey(key);
       setSelected(app);
       busyRef.current = true;
+      let dispatched = false;
+      let outcome: OfficialUninstallResult | undefined;
       try {
         const review = await confirmVendor(app, false, runReadOnly);
         if (!review) return;
         setUninstallStage("official");
+        dispatched = true;
         const r = await api.officialUninstall(app, review);
+        outcome = r;
         setUninstallStage("idle");
-        const rebootPending = Boolean(r.had_command && r.ok && r.reboot_initiated);
+        const rebootPending = Boolean(r.reboot_initiated || uninstallNeedsRestart(r.message));
         notifyUninstall(r, strings);
         rememberUninstall(app, r);
  // default-on rescan after successful official uninstall only.
@@ -312,9 +322,11 @@ const openOfficialOnly = useCallback(
           await scanApp(app, { uninstallReview: r.uninstall_review });
         }
         await refreshApps();
+        return r;
       } catch (e) {
         setError(formatError(e, "cleanup"));
         toast.error(formatError(e, "cleanup"));
+        if (dispatched) return outcome ?? {ok:false,had_command:true,message:"vendor:wait"};
       } finally {
         setUninstallStage("idle");
         busyRef.current = false;

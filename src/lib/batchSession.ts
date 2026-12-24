@@ -1,0 +1,141 @@
+import type { BatchItemResult } from "../components/BatchPanels";
+import type { InstalledApp, FullCleanupReport, OfficialUninstallResult } from "../types";
+import { t } from "../i18n";
+import { api, type BatchPreflight, type BatchCheck } from "./api";
+import { appKey } from "./appKey";
+import { installIdentity } from "./batchSelection";
+import { backendText, uninstallNeedsRestart } from "./backendText";
+import { sourceLabel, prettyAppName } from "./format";
+import { requestConfirmEx } from "./confirm";
+import { toast } from "./toast";
+
+export type Intent = "new" | "retry" | "resume";
+export type Session = {
+  id: number;
+  account: string;
+  rows: BatchItemResult[];
+  backup: boolean;
+  stop: boolean;
+};
+
+export function targetLabel(app: InstalledApp) {
+  return [prettyAppName(app.name, app.source), app.version, sourceLabel(app.source, t()), app.install_location || app.registry_key]
+    .filter(Boolean).join(" · ").replace(/[\r\n\t\u2028\u2029]/g, " ");
+}
+
+export function eligible(r: BatchItemResult, intent: Intent) {
+  if (intent === "new") return true;
+  if (intent === "resume") return r.status === "not_run" && !r.dispatched && !r.operationId && !r.officialDone && r.uninstallReview === undefined;
+  return r.status === "failed" && (!r.officialDone || r.uninstallReview !== undefined);
+}
+
+export function candidates(rows: BatchItemResult[], intent: Intent) {
+  const seen = new Set<string>();
+  return rows.flatMap(row => {
+    if (!row.app || !eligible(row, intent)) return [];
+    const id = installIdentity(row.app);
+    if (seen.has(id)) return [];
+    seen.add(id);
+    return [{ app: row.app, receipt: intent === "retry" ? row.uninstallReview : undefined }];
+  });
+}
+
+type Target = { app: InstalledApp; receipt?: number };
+function exclusion(reason: BatchCheck) {
+  const L = t();
+  return reason === "expired" ? L.uninstallReviewExpired : reason === "reviewed" ? L.batchResidualOnly :
+    reason === "ignored" ? L.backendAppIgnored : L.batchItemChanged;
+}
+
+export function checkedList(targets: Target[], check: BatchPreflight, account?: string) {
+  if (!check.account || !check.rules || check.states.length !== targets.length || (account && check.account !== account))
+    throw new Error("batch:state");
+  const accepted: Target[] = [];
+  const excluded: { app: InstalledApp; detail: string; hidden: boolean }[] = [];
+  targets.forEach((target, index) => {
+    const state = check.states[index]!;
+    if (state === "ready") accepted.push(target);
+    else excluded.push({ app: target.app, detail: exclusion(state), hidden: state === "ignored" });
+  });
+  return { accepted, excluded, account: check.account, rules: check.rules };
+}
+
+/** Child attempts never replace unrelated rows. An unstarted retry still belongs
+ * to the failed group, even if a previous retry stopped the new queue early. */
+export function mergeAttempt(original: BatchItemResult[], queue: InstalledApp[], rows: BatchItemResult[], attempt: number) {
+  const updates = new Map(queue.map((app, index) => [installIdentity(app), { app, row: rows[index] }]));
+  return original.map(old => {
+    const update = old.app && updates.get(installIdentity(old.app));
+    if (!update || (old.attempt ?? 0) > attempt) return old;
+    const { app, row } = update;
+    if (!row || row.key !== appKey(app)) return { ...old, status: "unknown" as const, attempt, detail: t().batchUnclear };
+    if (old.status === "failed" && row.status === "not_run") return old;
+    return { ...row, app, attempt, number: old.number, previous: old.report || old.previous };
+  });
+}
+
+export function observation(row: BatchItemResult, report: FullCleanupReport | null, late: OfficialUninstallResult | null): BatchItemResult {
+  if (row.status !== "unknown" || !row.app) return row;
+  const L = t();
+  if (late) return {
+    ...row, status: late.reboot_initiated || uninstallNeedsRestart(late.message) ? "reboot" : late.ok ? "ok" : "review",
+    officialDone: late.ok, readOnly: true, report: report ?? row.report,
+    detail: [L.batchAfterExit, backendText(late.message), late.reboot_gate_persisted === false && L.rebootGateNotPersisted,
+      late.review_record_failed && L.pendingReviewSaveFailed].filter(Boolean).join(" "),
+  };
+  if (!report || report.app_key !== row.key || report.uninstall_message.startsWith("vendor:")) return row;
+  return { ...row, report, readOnly: true, officialDone: report.uninstall_ok || row.officialDone,
+    status: report.reboot_pending || uninstallNeedsRestart(report.uninstall_message) ? "reboot" :
+      report.aborted || report.failed ? "review" : "ok",
+    detail: backendText(report.uninstall_message) || L.batchRefresh };
+}
+
+export async function confirmAttempt(targets: Target[], intent: Intent, session: Session | undefined,
+  visible: (app: InstalledApp) => boolean, valid: () => boolean) {
+  const L = t();
+  let backup = session?.backup ?? false;
+  let stop = session?.stop ?? true;
+  const removed = new Set<string>();
+  const inspect = async () => {
+    const check = await api.prepareBatch(targets);
+    check.states = check.states.map((state, i) => visible(targets[i]!.app) ? state : "ignored");
+    return checkedList(targets, check, session?.account);
+  };
+  let review = await inspect();
+  while (valid()) {
+    const permitted = review.accepted.filter(target => !removed.has(installIdentity(target.app)));
+    const excluded = [...review.excluded, ...review.accepted.filter(x => removed.has(installIdentity(x.app)))
+      .map(({app}) => ({ app, detail: L.batchExcluded, hidden: false }))];
+    const reasons = excluded.map(x => x.hidden ? x.detail : targetLabel(x.app) + " · " + x.detail);
+    if (!permitted.length) { toast.info([L.batchNone, ...new Set(reasons)].join("\n")); return; }
+    const title = intent === "new" ? L.batchUninstall : intent === "retry" ? L.batchRetryFailed : L.batchResume;
+    const names = permitted.map(x => targetLabel(x.app) + " · " + (x.receipt === undefined ? L.batchMode : L.batchResidualOnly));
+    let changed = false;
+    const { ok, checked } = await requestConfirmEx({
+      title, confirmLabel: title, danger: true,
+      message: [
+        L.batchConfirm(permitted.length, permitted.some(x => x.receipt === undefined)),
+        ...names.map(name => "• " + name),
+        ...(reasons.length ? ["", L.batchOther, ...new Set(reasons)] : []),
+      ].join("\n"),
+      checkbox: { label: L.confirmBackupBeforeCleanup, defaultChecked: backup, status: L.cleanupBackupStatus },
+      toggle: { label: L.batchStopped, initial: stop, onChange: value => { stop = value; } },
+      remove: permitted.map(({app}, index) => ({ label: names[index]!, run: () => {
+        removed.add(installIdentity(app)); changed = true;
+      } })),
+    });
+    if (!ok && !changed) return;
+    if (!valid()) { toast.info(L.cleanupSelectionChanged); return; }
+    if (ok) backup = checked;
+    const fresh = await inspect();
+    if (fresh.account !== review.account) throw new Error("batch:state");
+    if (changed || JSON.stringify(fresh) !== JSON.stringify(review)) {
+      review = fresh;
+      toast.info(L.cleanupSelectionChanged);
+      continue;
+    }
+    if (!valid()) return;
+    return { queue: permitted.map(x => x.app), backup, stop, account: review.account, excluded,
+      receipts: new Map(permitted.flatMap(x => x.receipt === undefined ? [] : [[appKey(x.app),x.receipt] as const])) };
+  }
+}

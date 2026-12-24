@@ -368,11 +368,8 @@ fn uninstaller_exit_ok(code: Option<i32>) -> bool {
     matches!(code, Some(0 | 3010 | 1641))
 }
 
-/// Stable classification of one uninstaller exit, per the MSI exit-code table
-/// (SOP §9.7): the 1600 range is not one lump of "failure" — 1605/1610/1612
-/// mean "there is nothing left to uninstall", which for a broken-record
-/// cleanup is the success it is, while 1603 with a live directory is a real
-/// fatal error. Pure so every code is testable without spawning msiexec.
+/// Diagnostic classification only for Windows Installer. Errors never grant
+/// permission to remove residual files, even if the registration is missing.
 fn classify_uninstaller_exit(code: Option<i32>) -> &'static str {
     match code {
         Some(0) => "ok",
@@ -412,7 +409,7 @@ fn record_reboot_exit(code: Option<i32>, app: &crate::apps::InstalledApp) -> (bo
     (initiated, persisted)
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RegistrationState {
     Removed,
     Present,
@@ -494,15 +491,29 @@ pub(super) fn check_registration(
     RegistrationState::Unverified
 }
 
+fn is_system_msi(exe: &str) -> bool {
+    system_uninstall_tool("msiexec.exe").is_some_and(|path| exe.eq_ignore_ascii_case(&path))
+}
+
+pub(super) fn restart_required(message: &str) -> bool {
+    message == "uninstall requires reboot before verification"
+        || message.starts_with("uninstaller finished (reboot required): ")
+}
+
 fn uninstall_result_after_exit(
     code: Option<i32>,
     executable: &str,
     app: &crate::apps::InstalledApp,
     verify: impl FnOnce() -> RegistrationState,
 ) -> OfficialUninstallResult {
-    let (reboot_initiated, reboot_gate_persisted) = record_reboot_exit(code, app);
-    let (ok, message) = if !uninstaller_exit_ok(code) {
-        let class = classify_uninstaller_exit(code);
+    let msi = is_system_msi(executable);
+    let (reboot_initiated, reboot_gate_persisted) = record_reboot_exit(code.filter(|_| msi), app);
+    let (ok, message) = if !uninstaller_exit_ok(code) || (!msi && code != Some(0)) {
+        let class = if msi {
+            classify_uninstaller_exit(code)
+        } else {
+            "vendor_failure"
+        };
         (false, format!("uninstaller exited with {code:?} [{class}]"))
     } else {
         // Invalidate pre-uninstall caches even if the product is still listed.
@@ -517,11 +528,9 @@ fn uninstall_result_after_exit(
             match (state, code) {
                 (RegistrationState::Removed, Some(3010)) => (
                     true,
-                    format!("uninstaller finished (reboot required): {executable}"),
+                    "uninstaller finished (reboot required): msiexec.exe".into(),
                 ),
-                (RegistrationState::Removed, _) => {
-                    (true, format!("uninstaller finished: {executable}"))
-                }
+                (RegistrationState::Removed, _) => (true, "uninstaller finished: verified".into()),
                 (_, Some(3010)) => (
                     false,
                     "uninstall requires reboot before verification".into(),
@@ -565,6 +574,9 @@ pub(crate) fn run_reviewed_uninstall(
     review: Option<&str>,
 ) -> Result<OfficialUninstallResult, String> {
     let _guard = super::CLEANUP_LOCK.lock().map_err(|_| "cleanup:busy")?;
+    if super::dispatch::waiting() {
+        return Err("batch:running".into());
+    }
     crate::protection::vendor::validate(app, review, true)?;
     Ok(run_official_uninstall_locked(
         app,
@@ -605,6 +617,57 @@ pub(crate) fn run_official_uninstall_locked(
         || run_official_uninstall_unchecked(app, elevated),
         pending_result(),
     )
+}
+
+fn finish_vendor(
+    code: Option<i32>,
+    exe: &str,
+    scanned: &crate::apps::ScannedApp,
+    argv: &[String],
+) -> OfficialUninstallResult {
+    let mut result = uninstall_result_after_exit(code, exe, &scanned.app, || {
+        check_registration(scanned, argv)
+    });
+    if result.reboot_initiated || restart_required(&result.message) {
+        #[cfg(not(test))]
+        if super::pending_review::remember(scanned).is_err() {
+            result.review_record_failed = true;
+        }
+    } else if result.ok {
+        result.uninstall_review = super::uninstall_review::issue(scanned.clone(), argv.to_vec());
+    }
+    result
+}
+
+fn observe_remaining(
+    mut child: std::process::Child,
+    exe: String,
+    scanned: crate::apps::ScannedApp,
+    argv: Vec<String>,
+    message: &str,
+) -> OfficialUninstallResult {
+    let request = super::dispatch::begin_wait();
+    // The original child handle identifies the process even if the PID gets reused.
+    // If a worker cannot be started, leave the gate closed for this session.
+    let _observer = std::thread::Builder::new()
+        .name("uninstall-observer".into())
+        .spawn(move || loop {
+            if let Ok(Some(status)) = child.try_wait() {
+                let result = finish_vendor(status.code(), &exe, &scanned, &argv);
+                super::dispatch::observed(request, &scanned.app, result);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        });
+    OfficialUninstallResult {
+        ok: false,
+        message: message.into(),
+        had_command: true,
+        reboot_initiated: false,
+        reboot_gate_persisted: true,
+        review_record_failed: false,
+        uninstall_review: None,
+    }
 }
 
 fn run_official_uninstall_unchecked(
@@ -739,24 +802,7 @@ fn run_official_uninstall_unchecked(
                     loop {
                         match child.try_wait() {
                             Ok(Some(status)) => {
-                                let mut result = uninstall_result_after_exit(
-                                    status.code(),
-                                    &exe,
-                                    &scanned.app,
-                                    || check_registration(&scanned, &argv),
-                                );
-                                #[cfg(not(test))]
-                                if matches!(status.code(), Some(1641 | 3010))
-                                    && super::pending_review::remember(&scanned).is_err()
-                                {
-                                    eprintln!("could not save the pending uninstall review");
-                                    result.review_record_failed = true;
-                                }
-                                if result.ok && !result.reboot_initiated {
-                                    result.uninstall_review =
-                                        super::uninstall_review::issue(scanned, argv);
-                                }
-                                return result;
+                                return finish_vendor(status.code(), &exe, &scanned, &argv);
                             }
                             Ok(None) => {
                                 // Cancellation never kills a running vendor
@@ -770,30 +816,18 @@ fn run_official_uninstall_unchecked(
                                     );
                                 }
                                 if start.elapsed() >= timeout {
-                                    let _ = child.kill();
-                                    let _ = child.wait();
-                                    return OfficialUninstallResult {
-                                        ok: false,
-                                        message: format!("uninstaller timed out (5m): {}", argv[0]),
-                                        had_command: true,
-                                        reboot_initiated: false,
-                                        reboot_gate_persisted: true,
-                                        review_record_failed: false,
-                                        uninstall_review: None,
-                                    };
+                                    return observe_remaining(
+                                        child,
+                                        exe,
+                                        scanned,
+                                        argv,
+                                        "vendor:timeout",
+                                    );
                                 }
                                 std::thread::sleep(std::time::Duration::from_millis(200));
                             }
-                            Err(e) => {
-                                return OfficialUninstallResult {
-                                    ok: false,
-                                    message: format!("uninstall wait failed: {e}"),
-                                    had_command: true,
-                                    reboot_initiated: false,
-                                    reboot_gate_persisted: true,
-                                    review_record_failed: false,
-                                    uninstall_review: None,
-                                };
+                            Err(_) => {
+                                return observe_remaining(child, exe, scanned, argv, "vendor:wait")
                             }
                         }
                     }
@@ -1112,7 +1146,7 @@ mod tests {
                 0,
                 vec![Some(false), Some(false)],
                 true,
-                "uninstaller finished: fixture.exe",
+                "uninstaller finished: verified",
             ),
             (
                 3010,
@@ -1124,22 +1158,118 @@ mod tests {
                 3010,
                 vec![Some(false)],
                 true,
-                "uninstaller finished (reboot required): fixture.exe",
+                "uninstaller finished (reboot required): msiexec.exe",
             ),
         ] {
-            let result = uninstall_result_after_exit(Some(code), "fixture.exe", &app, || {
-                registration_state(reads)
-            });
+            let result = uninstall_result_after_exit(
+                Some(code),
+                &system_uninstall_tool("msiexec.exe").unwrap(),
+                &app,
+                || registration_state(reads),
+            );
             assert_eq!((result.ok, result.message.as_str()), (ok, message));
             assert!(!result.reboot_initiated);
             assert!(!crate::executor::reboot::any_pending());
         }
-        let result = uninstall_result_after_exit(Some(1641), "fixture.exe", &app, || {
-            panic!("restart already initiated")
-        });
+        let exe = system_uninstall_tool("msiexec.exe").unwrap();
+        for state in [
+            RegistrationState::Present,
+            RegistrationState::Removed,
+            RegistrationState::Unverified,
+        ] {
+            for code in [0, 1603, 1605, 1610, 1612, 3010, 1641] {
+                let result = uninstall_result_after_exit(Some(code), &exe, &app, || state);
+                assert_eq!(
+                    result.ok,
+                    code == 1641
+                        || (matches!(code, 0 | 3010) && state == RegistrationState::Removed)
+                );
+                assert_eq!(result.reboot_initiated, code == 1641);
+                assert_eq!(restart_required(&result.message), code == 3010);
+                assert!(result.uninstall_review.is_none());
+                crate::executor::reboot::reset_for_test();
+            }
+        }
+        for code in [1603, 1605, 1610, 1612, 3010, 1641] {
+            for exe in ["fixture.exe", r"C:\Tools\msiexec.exe"] {
+                let result = uninstall_result_after_exit(Some(code), exe, &app, || {
+                    panic!("unverified executable")
+                });
+                assert!(
+                    !result.ok
+                        && !result.reboot_initiated
+                        && result.message.ends_with("[vendor_failure]")
+                );
+                assert!(!crate::executor::reboot::any_pending());
+            }
+        }
+        let result = uninstall_result_after_exit(
+            Some(1641),
+            &system_uninstall_tool("msiexec.exe").unwrap(),
+            &app,
+            || panic!("restart already initiated"),
+        );
         assert!(result.ok && result.reboot_initiated);
         assert!(crate::executor::reboot::any_pending());
         crate::executor::reboot::reset_for_test();
+    }
+
+    #[test]
+    #[ignore = "uses the process-wide waiting gate and a private delayed child"]
+    fn late_vendor_exit_is_bound_to_the_request_and_never_killed() {
+        use crate::executor::dispatch;
+        use std::os::windows::process::CommandExt;
+        let tmp = crate::test_support::TempDir::new("vendor-late");
+        let image = system_uninstall_tool(r"WindowsPowerShell\v1.0\powershell.exe").unwrap();
+        let app = crate::apps::InstalledApp {
+            name: "Late".into(),
+            version: "1".into(),
+            source: "HKLM64".into(),
+            registry_key: r"HKLM64\Late".into(),
+            install_location: tmp.to_string_lossy().into_owned(),
+            publisher: String::new(),
+            uninstall_string: String::new(),
+            quiet_uninstall_string: String::new(),
+            display_icon: String::new(),
+            install_date: String::new(),
+            estimated_size_kb: 0,
+        };
+        let child = std::process::Command::new(&image)
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Start-Sleep -Milliseconds 450; exit 1603",
+            ])
+            .creation_flags(0x08000000)
+            .spawn()
+            .unwrap();
+        dispatch::start(901, &app).unwrap();
+        let outcome = observe_remaining(
+            child,
+            image.clone(),
+            crate::apps::ScannedApp {
+                app: app.clone(),
+                registration_aliases: vec![],
+            },
+            vec![image],
+            "vendor:timeout",
+        );
+        assert!(!outcome.ok && dispatch::waiting());
+        let mut other = app.clone();
+        other.version = "2".into();
+        assert!(dispatch::inspect_cleanup_request(901, other).is_err());
+        let start = std::time::Instant::now();
+        while dispatch::waiting() && start.elapsed().as_secs() < 12 {
+            std::thread::sleep(std::time::Duration::from_millis(40));
+        }
+        assert!(!dispatch::waiting());
+        let observed =
+            serde_json::to_value(dispatch::inspect_cleanup_request(901, app).unwrap()).unwrap();
+        assert_eq!(
+            observed["late"]["message"],
+            "uninstaller exited with Some(1603) [vendor_failure]"
+        );
     }
 
     #[test]

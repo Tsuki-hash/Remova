@@ -18,7 +18,7 @@ import { canRescanReview, sameReviewApp, uninstallRescanText, type UninstallRevi
 import { prettyAppName } from "../lib/format";
 import type { AnalyzeOptions } from "../hooks/useAnalyzeFlow";
 import type { UninstallStage } from "./UninstallStageBar";
-import type { BatchItemResult } from "./BatchPanels";
+import type { BatchActions, BatchItemResult, Launcher } from "./BatchPanels";
 import type { VerifyRow } from "../lib/api";
 import { t } from "../i18n";
 import { cssStyles as css } from "../styles";
@@ -138,6 +138,8 @@ export type SoftwarePageProps = {
   batchTotal: number;
   batchCurrent: string;
   batchResults: BatchItemResult[];
+  batchActions?: BatchActions;
+  batchLaunch?: Launcher;
   showBatchSummary: boolean;
   setShowBatchSummary: (v: boolean) => void;
   retryFailedBatch: () => void;
@@ -364,9 +366,16 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
         <BatchProgress index={p.batchIndex} total={p.batchTotal} current={p.batchCurrent} />
       )}
 
-      {p.showBatchSummary && p.batchResults.length > 0 && (
+      {!p.batching && !p.showBatchSummary && p.batchResults?.length > 0 && (
+        <button type="button" style={{...css.btnGhost, alignSelf: "flex-start"}} onClick={() => p.setShowBatchSummary(true)}>
+          {L.batchOpen} · {p.batchResults.length}
+        </button>
+      )}
+      {!p.batching && p.showBatchSummary && p.batchResults.length > 0 && (
         <BatchSummaryPanel
           results={p.batchResults}
+          actions={p.batchActions}
+          launch={p.batchLaunch}
           onRetryFailed={p.retryFailedBatch}
           onDismiss={() => p.setShowBatchSummary(false)}
         />

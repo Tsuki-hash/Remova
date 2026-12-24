@@ -18,6 +18,12 @@ export function backendText(raw: string, context: "cleanup" | "scan" = "cleanup"
   if (raw === "manage:query_truncated") return L.manageQueryTruncated;
   if (raw === "manage:query_failed") return L.manageQueryFailed;
   if (!raw) return "";
+  if (raw === "batch:state") return L.batchBusy;
+  if (raw === "batch:partial") return L.batchPartial;
+  if (raw === "batch:running") return L.batchPending;
+  if (raw === "batch:expired") return L.batchMissing;
+  if (raw === "vendor:timeout") return L.batchMonitor;
+  if (raw === "vendor:wait") return L.batchUnclear;
   if (raw === "personal:identity") return L.reviewIdentity;
   if (raw === "personal:review") return L.reviewNeeded;
   if (raw === "personal:changed" || raw === "protected scope changed") return L.reviewChanged;

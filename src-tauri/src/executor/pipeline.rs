@@ -816,6 +816,9 @@ fn run_full_cleanup_with_preflight(
         return ignore_read_abort(app, opts.dry_run, "cleanup cancelled".into());
     };
     super::begin_cleanup_control();
+    if super::dispatch::waiting() && !opts.dry_run {
+        return ignore_read_abort(app, false, "batch:running".into());
+    }
     let source = cleanup_source_from_opts(opts);
     let originals;
     let items = if let Some(scope) = source.specialty_scope() {
@@ -1023,6 +1026,21 @@ fn run_full_cleanup_with_preflight(
         uninstall_review = official.uninstall_review;
         // MSI 1641 means the uninstaller initiated a reboot. Postpone further
         // cleanup until restart so a shutdown cannot interrupt deletion.
+        if super::uninstall::restart_required(&official.message) {
+            let mut report = aborted_report(
+                app,
+                backup_dir,
+                backup_verified,
+                official.ok,
+                official.message,
+                false,
+                restore_point_ok,
+                restore_point_msg,
+                vec![],
+            );
+            report.review_record_failed = review_record_failed;
+            return report;
+        }
         if official.reboot_initiated {
             // Distinct from the 3010 "reboot required" message: this one
             // tells the user residual deletion was skipped on purpose.
@@ -1590,6 +1608,31 @@ mod tests {
             scope_revision: None,
             uninstall_review: None,
         };
+        for ok in [false, true] {
+            let result = run_full_cleanup_with_preflight(
+                &app,
+                &[],
+                &opts,
+                None,
+                || panic!("no deletion phase after MSI 3010"),
+                |_, _| super::super::OfficialUninstallResult {
+                    ok,
+                    message: if ok {
+                        "uninstaller finished (reboot required): msiexec.exe"
+                    } else {
+                        "uninstall requires reboot before verification"
+                    }
+                    .into(),
+                    had_command: true,
+                    uninstall_review: None,
+                    reboot_initiated: false,
+                    reboot_gate_persisted: true,
+                    review_record_failed: false,
+                },
+            );
+            assert!(result.aborted && !result.reboot_pending && result.uninstall_review.is_none());
+            assert_eq!((result.deleted, result.delayed), (0, 0));
+        }
         for reboot_initiated in [false, true] {
             let result = run_full_cleanup_with_preflight(
                 &app,

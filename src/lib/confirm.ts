@@ -16,6 +16,8 @@ export type ConfirmOptions = {
   /** Action-specific label for a hold-to-confirm button. */
   holdLabel?: string;
   cancelLabel?: string;
+  toggle?: { label: string; initial: boolean; onChange: (value: boolean) => void };
+  remove?: { label: string; run: () => void }[];
   actions?: { label: string; run: () => void }[];
   danger?: boolean;
   /** Hold duration for danger confirm (ms). 0 = single click. */

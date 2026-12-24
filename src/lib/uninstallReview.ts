@@ -26,7 +26,7 @@ export function uninstallReviewFromResult(
   if (!ok && !needsRestart) return undefined;
   return {
     app,
-    ...(receipt !== undefined && ok && !reboot && { receipt }),
+    ...(receipt !== undefined && ok && !needsRestart && !reboot && { receipt }),
     ...(needsRestart && { restart: ok ? "required" : "before_verification" }),
     rescan: reboot ? { phase: "reboot" } : message === "uninstall review could not verify installation"
       ? { phase: "unverified" } : { phase: "not_started" },

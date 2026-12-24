@@ -25,6 +25,7 @@ vi.mock("../lib/api", () => ({
     aiRiskBrief: vi.fn(),
     verifyLeftovers: vi.fn(async () => []),
     dryRun: vi.fn(),
+    prepareBatch: vi.fn(async (targets: unknown[]) => ({states: targets.map(() => "ready"), account:"current", rules:"unchanged"})),
     beginCleanupOperation: vi.fn(async () => 51),
     cancelCleanup: vi.fn(async () => true),
   },

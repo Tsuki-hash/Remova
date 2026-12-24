@@ -20,7 +20,7 @@ import type { AppDetailPanel } from "../components/AppDetailPanel";
 import type { CleanupReport, FullCleanupReport, InstalledApp, InstalledAppsSnapshot, OfficialUninstallResult, ScanResult } from "../types";
 
 const native = vi.hoisted(() => ({
-  listApps: vi.fn(), analyze: vi.fn(), dryRun: vi.fn(), fullCleanup: vi.fn(), officialUninstall: vi.fn(),
+  prepareBatch: vi.fn(), listApps: vi.fn(), analyze: vi.fn(), dryRun: vi.fn(), fullCleanup: vi.fn(), officialUninstall: vi.fn(),
   orphanScan: vi.fn(), beginCleanupOperation: vi.fn(), cancelCleanup: vi.fn(),
   openPath: vi.fn(), elevateRestart: vi.fn(), takePendingAnalyze: vi.fn(),
   ignorePublisher: vi.fn(), ignoreAppName: vi.fn(),
@@ -204,6 +204,7 @@ beforeEach(() => {
   native.analyze.mockResolvedValue(scan);
   native.dryRun.mockResolvedValue(dryReport);
   native.fullCleanup.mockResolvedValue(report);
+  native.prepareBatch.mockImplementation(async (targets: unknown[]) => ({states: targets.map(() => "ready"), account:"current", rules:"unchanged"}));
   native.beginCleanupOperation.mockResolvedValue(51);
   native.cancelCleanup.mockResolvedValue(true);
   native.installMonitorStatus.mockResolvedValue("idle");
@@ -1113,7 +1114,7 @@ describe("App orchestration", () => {
     await nav("software");
     const queue = within(screen.getByRole("region", { name: L.uninstallReviewList }));
     expect(queue.getByText(notice)).toBeTruthy();
-    expect(queue.queryByRole("button") !== null).toBe(verified);
+    expect(queue.queryByRole("button")).toBeNull();
     expect(native.analyze).not.toHaveBeenCalled();
   });
 
@@ -1172,7 +1173,7 @@ describe("App orchestration", () => {
     ["zh", "name"], ["en", "name"], ["zh", "publisher"], ["en", "publisher"],
   ] as const)("only confirms and processes eligible batch targets (%s, %s)", async (lang, rule) => {
     i18n.setLang(lang);
-    const visible = { ...other, publisher: "Other publisher" };
+    const visible = { ...other, publisher: "Other publisher", install_location: "C:\\Apps\\Other" };
     native.listApps.mockResolvedValue(inventory(demo, visible));
     native.analyze.mockResolvedValue({ app_name: visible.name, app_key: appKey(visible), items: [] });
     await mount();
@@ -1201,7 +1202,7 @@ describe("App orchestration", () => {
   });
 
   it("reconfirms when an ignored target disappears while the batch prompt is open", async () => {
-    const visible = { ...other, publisher: "Other publisher" };
+    const visible = { ...other, publisher: "Other publisher", install_location: "C:\\Apps\\Other" };
     native.listApps.mockResolvedValue(inventory(demo, visible));
     native.analyze.mockResolvedValue({ app_name: visible.name, app_key: appKey(visible), items: [] });
     let confirmFirst!: (reply: { ok: boolean; checked: boolean }) => void;
@@ -1209,7 +1210,7 @@ describe("App orchestration", () => {
     await mount();
     act(() => { software().toggleMulti(appKey(demo)); software().toggleMulti(appKey(visible)); });
     act(() => software().batchCleanup());
-    expect(native.requestConfirmEx.mock.calls[0]?.[0].message).toContain(demo.name);
+    await waitFor(() => expect(native.requestConfirmEx.mock.calls[0]?.[0].message).toContain(demo.name));
     act(() => software().listIgnoreApp(demo));
     await waitFor(() => expect([...software().multi]).toEqual([appKey(visible)]));
     native.requestConfirmEx.mockResolvedValueOnce({ ok: true, checked: true });

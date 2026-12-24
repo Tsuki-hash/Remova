@@ -30,6 +30,8 @@ const COMMAND_KEYS = [
   "associationScanProgress",
   "dryRun",
   "fullCleanup",
+  "prepareBatch",
+  "inspectCleanupRequest",
   "reviewBeforeUninstall",
   "officialUninstall",
   "verifyLeftovers",

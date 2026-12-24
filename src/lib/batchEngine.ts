@@ -1,5 +1,6 @@
 /** Batch cleanup loop extracted from App (pure control flow + callbacks). */
 import { api } from "./api";
+import { BeforeDispatch } from "./batchSelection";
 import { t } from "../i18n";
 import { formatError, prettyAppName } from "../lib/format";
 import { backendText, uninstallNeedsRestart } from "./backendText";
@@ -65,6 +66,7 @@ export async function runBatchCleanup(
       const app = queue[i];
       if (!app) continue;
       const key = appKey(app);
+      let dispatched = false;
       let receipt = reviewReceipts.get(key);
       const runOfficial = useOfficial && receipt === undefined;
       let officialDone = receipt !== undefined;
@@ -122,6 +124,7 @@ export async function runBatchCleanup(
         const items = r.items.filter(defaultSelectable);
  // do not skip the whole app when there are no default-selectable leftovers.
  // Official uninstall still runs (batchUseOfficial); residual delete is a no-op.
+        dispatched = true;
         const report = await cb.runCleanup(app, items, {
           dry_run: false,
           skip_official_uninstall: !runOfficial,
@@ -136,7 +139,7 @@ export async function runBatchCleanup(
         receipt = report.uninstall_review ?? receipt;
         const historyWarning = hasHistorySaveWarning(report) ? L.cleanupHistorySaveFailed : undefined;
         if (report.review_record_failed) toast.error(L.pendingReviewSaveFailed);
-        const record = (result: BatchItemResult) => results.push({ ...result,
+        const record = (result: BatchItemResult) => results.push({ ...result, report, dispatched,
           ...(historyWarning && { historyWarning }),
           ...(report.review_record_failed && { reviewRecordFailed: true }),
           ...(receipt !== undefined && { uninstallReview: receipt }),
@@ -169,6 +172,11 @@ export async function runBatchCleanup(
           );
           break;
         }
+        if (report.uninstall_message.startsWith("vendor:") || report.uninstall_message === "batch:running") {
+          paused = backendText(report.uninstall_message);
+          record({ key, name: app.name, status: "unknown", detail: paused, officialDone, readOnly: true });
+          break;
+        }
         if (runOfficial && report.aborted && report.uninstall_message.startsWith("personal:")) {
           paused = backendText(report.uninstall_message);
           record({ key, name: app.name, status: "review", detail: paused, officialDone });
@@ -190,7 +198,7 @@ export async function runBatchCleanup(
           break;
         }
         const needsRestart = uninstallNeedsRestart(report.uninstall_message);
-        if (runOfficial && report.aborted && needsRestart) {
+        if (runOfficial && needsRestart) {
           record({ key, name: app.name, status: "reboot", detail: backendText(report.uninstall_message), officialDone });
           continue;
         }
@@ -245,6 +253,11 @@ export async function runBatchCleanup(
           okKeys.add(key);
         }
       } catch (e) {
+        if (dispatched && !(e instanceof BeforeDispatch)) {
+          paused = L.batchUnclear;
+          results.push({ key, name: app.name, status: "unknown", dispatched, officialDone, detail: paused, readOnly: true });
+          break;
+        }
         if (cb.cancelRef.current) {
           results.push({
             key,

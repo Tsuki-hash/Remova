@@ -38,6 +38,13 @@ static REQUESTS: Mutex<Requests> = Mutex::new(Requests {
     entries: BTreeMap::new(),
 });
 
+pub(super) fn active() -> bool {
+    REQUESTS.lock().map_or(true, |mut requests| {
+        requests.expire_unclaimed(Instant::now());
+        !requests.entries.is_empty()
+    })
+}
+
 pub(crate) fn begin() -> Result<u32, String> {
     let mut requests = REQUESTS.lock().map_err(|_| BUSY)?;
     let now = Instant::now();

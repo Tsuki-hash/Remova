@@ -10,11 +10,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Reopen batch summaries in this session and continue only unstarted items after a fresh identity check. Failed items and uncertain outcomes are tracked separately.
 - Check for personal data before opening the vendor uninstaller. Review other installations, inspect verified locations and keep protected or unverified folders. Batch tasks pause for individual review, even if no cleanup items were selected.
 - Compare desktop registrations with one list you explicitly save on this PC. Review version changes and filter a fresh orphan scan by a missing registration’s previous folder. A match cannot authorize cleanup.
 
 ### Changed
 
+- Wait for slow uninstallers without terminating them. A verified MSI restart requirement postpones that item, while an initiated restart stops the queue.
 - Recheck directory membership, object identity and other owners before backing up and deleting. A vendor exit cannot expand the confirmed selection or authorize removal of unselected parents.
 - Scan explanations, risk briefs and report summaries run only when requested. Changing language or model clears stale text without sending a request.
 - Smart filters no longer send matches to batch uninstall or forced cleanup. Review selected apps in the batch bar. The default scope excludes hidden selections.

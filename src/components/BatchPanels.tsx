@@ -1,10 +1,20 @@
+import { targetLabel, eligible } from "../lib/batchSession";
+import type { FullCleanupReport, OfficialUninstallResult, InstalledApp } from "../types";
 import { t } from "../i18n";
 import { cssStyles as css } from "../styles";
 
-export type BatchStatus = "ok" | "failed" | "skipped" | "reboot" | "not_run" | "review";
+export type BatchStatus = "ok" | "failed" | "skipped" | "reboot" | "not_run" | "review" | "unknown" | "running";
 type SkipReason = "cancelled" | "protected" | "no-leftovers";
 export type BatchItemResult = {
   key: string;
+  app?: InstalledApp;
+  number?: number;
+  attempt?: number;
+  dispatched?: boolean;
+  operationId?: number;
+  readOnly?: boolean;
+  report?: FullCleanupReport;
+  previous?: FullCleanupReport;
   name: string;
   detail: string;
   historyWarning?: string;
@@ -13,6 +23,16 @@ export type BatchItemResult = {
   officialDone?: boolean;
   uninstallReview?: number;
 } & ({ status: "skipped"; skipReason: SkipReason } | { status: Exclude<BatchStatus, "skipped"> });
+
+export type Launcher = (app: InstalledApp) => Promise<OfficialUninstallResult | undefined>;
+export type BatchActions = {
+  ids: number[];
+  current?: number;
+  choose: (id: number) => void;
+  resume: () => void;
+  check: (row: BatchItemResult) => Promise<void>;
+  single: (row: BatchItemResult, launch: Launcher) => Promise<void>;
+};
 
 export function BatchProgress({
   index,
@@ -61,11 +81,13 @@ export function BatchProgress({
 }
 
 export function BatchSummaryPanel({
-  results,
+  results, actions, launch,
   onRetryFailed,
   onDismiss,
 }: {
   results: BatchItemResult[];
+  actions?: BatchActions;
+  launch?: Launcher;
   onRetryFailed: () => void;
   onDismiss: () => void;
 }) {
@@ -77,8 +99,13 @@ export function BatchSummaryPanel({
   };
   return (
     <div style={{ ...css.card, marginBottom: 12, padding: 12, fontSize: 13 }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 8 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", marginBottom: 8 }}>
         <strong>{L.batchSummary}</strong>
+        {actions && actions.ids.length > 1 && (
+          <select aria-label={L.batchEarlier} value={actions.current} onChange={e => actions.choose(Number(e.target.value))}>
+            {actions.ids.map(id => <option key={id} value={id}>{L.batchSummary} #{id}</option>)}
+          </select>
+        )}
         <span style={css.muted}>
           {L.batchOk} {results.filter((r) => r.status === "ok").length} · {L.batchFailed}{" "}
           {results.filter((r) => r.status === "failed").length} · {L.batchReboot}{" "}
@@ -87,7 +114,10 @@ export function BatchSummaryPanel({
           {results.filter((r) => r.status === "not_run").length} · {L.batchReview} {results.filter(r => r.status === "review").length}
         </span>
         <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
-          {results.some((r) => r.status === "failed") && (
+          {actions && results.some(r => eligible(r, "resume")) && (
+            <button style={{ ...css.btnGhost, height: 32 }} onClick={actions.resume}>{L.batchResume}</button>
+          )}
+          {results.some((r) => eligible(r, "retry")) && (
             <button style={{ ...css.btnGhost, height: 32 }} onClick={onRetryFailed}>
               {L.batchRetryFailed}
             </button>
@@ -99,7 +129,7 @@ export function BatchSummaryPanel({
       </div>
       <div style={{ maxHeight: 180, overflow: "auto" }}>
         {results.map((r) => (
-          <div key={r.key} style={{ padding: "4px 0", borderBottom: "1px solid var(--border)" }}>
+          <div key={r.number ?? r.key} style={{ overflowWrap: "anywhere", padding: "7px 0", borderBottom: "1px solid var(--border)" }}>
             <span
               style={{
                 color:
@@ -113,7 +143,7 @@ export function BatchSummaryPanel({
                 marginRight: 8,
               }}
             >
-              {r.status === "review" ? L.batchReview : r.status === "skipped"
+              {r.status === "unknown" ? L.batchUnknown : r.status === "running" ? L.batchRunningItem : r.status === "review" ? L.batchReview : r.status === "skipped"
                 ? skipLabels[r.skipReason]
                 : r.status === "ok"
                   ? L.batchOk
@@ -123,7 +153,11 @@ export function BatchSummaryPanel({
                       ? L.batchReboot
                       : L.batchNotRun}
             </span>
-            {r.name}
+            {r.number && <span style={css.muted}>{r.number}. </span>}{r.app ? targetLabel(r.app) : r.name}
+            {actions && r.status === "unknown" && r.operationId &&
+              <button style={css.btnGhost} onClick={() => void actions.check(r)}>{L.batchRefresh}</button>}
+            {launch && actions && !r.readOnly && r.app && (r.status === "review" || eligible(r,"resume")) &&
+              <button style={css.btnGhost} onClick={() => void actions.single(r, launch)}>{L.batchSeparate}</button>}
             {r.detail ? <span style={css.muted}> · {r.detail}</span> : null}
             {r.historyWarning ? <span style={css.muted}> · {r.historyWarning}</span> : null}
             {r.reviewRecordFailed && <span style={css.muted}> · {L.pendingReviewSaveFailed}</span>}
