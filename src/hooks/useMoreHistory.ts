@@ -56,6 +56,12 @@ export function useMoreHistory(onError: (msg: string) => void) {
    * appended in the meantime must still reach it.
    */
   const viewing = useRef(false);
+  const announcing = useRef(false);
+  const announceChange = useCallback(() => {
+    announcing.current = true;
+    try { notifyHistoryChanged(); }
+    finally { announcing.current = false; }
+  }, []);
   useEffect(() => () => { ++loadSequence.current; }, []);
 
   /**
@@ -113,9 +119,9 @@ export function useMoreHistory(onError: (msg: string) => void) {
       const revision = getHistoryRevision();
       if (revision === seen) return;
       seen = revision;
-      // A closed panel reads afresh when it opens. A write in progress owns
-      // the next list and re-reads by itself; a read that overlaps it waits.
-      if (!viewing.current || isWriting()) return;
+      // Ignore our own broadcast only. External changes invalidate even a
+      // post-delete read. The newest read waits for the writer to release.
+      if (!viewing.current || announcing.current) return;
       void readHistory(false);
     });
   }, [readHistory]);
@@ -151,7 +157,7 @@ export function useMoreHistory(onError: (msg: string) => void) {
           onError(formatError(e));
           return;
         }
-        if (removed > 0) notifyHistoryChanged();
+        if (removed > 0) announceChange();
         if (sequence !== loadSequence.current) return;
         try {
           const h = historyResult(await api.history(true));
@@ -175,7 +181,7 @@ export function useMoreHistory(onError: (msg: string) => void) {
         finish();
       }
     },
-    [history, onError],
+    [history, onError, announceChange],
   );
 
   const clearHistory = useCallback(async () => {
@@ -195,7 +201,7 @@ export function useMoreHistory(onError: (msg: string) => void) {
     setHistoryLoadError(null);
     try {
       await api.clearHistory();
-      notifyHistoryChanged();
+      announceChange();
       if (sequence !== loadSequence.current) return;
       setHistory([]);
       setHistoryCorruptRows(0);
@@ -205,7 +211,7 @@ export function useMoreHistory(onError: (msg: string) => void) {
     } finally {
       finish();
     }
-  }, [onError]);
+  }, [onError, announceChange]);
 
   const exportCsv = useCallback(async () => {
     if (isWriting()) return;

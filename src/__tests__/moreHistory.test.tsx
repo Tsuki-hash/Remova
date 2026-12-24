@@ -506,3 +506,22 @@ it.each(["delete","clear","refused"])("retires an older background read when a w
   expect(result.current.history).toHaveLength(action==="refused" ? 1 : 0);
   expect(onError).toHaveBeenCalledTimes(action==="refused" ? 1 : 0);
 });
+
+it("does not drop appends that race with the read after a deletion", async () => {
+  const later = {...demoEntry,id:"next"};
+  let finish!: () => void;
+  const read = vi.mocked(api.history).mockReset()
+    .mockResolvedValueOnce([demoEntry])
+    .mockImplementationOnce(()=>new Promise(resolve=>{finish=()=>resolve([]);}))
+    .mockResolvedValue([later]);
+  vi.mocked(requestConfirm).mockResolvedValue(true);
+  vi.mocked(api.deleteHistory).mockResolvedValueOnce(1);
+  const {result}=renderHook(()=>useMoreHistory(vi.fn()));
+  await act(async()=>result.current.loadHistory());
+  let write!: Promise<void>;
+  await act(async()=>{write=result.current.deleteHistory(demoEntry.id);});
+  expect(read).toHaveBeenCalledTimes(2);
+  await act(async()=>{notifyHistoryChanged();notifyHistoryChanged();finish();await write;});
+  await waitFor(()=>expect(result.current.history).toEqual([later]));
+  expect(read).toHaveBeenCalledTimes(3);
+});
