@@ -157,6 +157,15 @@ pub fn remember_uninstall_commands(apps: &[InstalledApp]) {
     remember_apps_exact(apps);
 }
 
+/// For navigation only. A recently removed installation cannot be selected again.
+pub(crate) fn current_app(key: &str) -> Option<InstalledApp> {
+    scanned_current()
+        .lock()
+        .ok()?
+        .get(key)
+        .map(|row| row.app.clone())
+}
+
 /// Resolve the client-supplied identity to the last server-scanned record.
 /// A caller may rewrite any field, but only `source + registry_key + name`
 /// identifies the app; all executable/root fields come from the server copy.

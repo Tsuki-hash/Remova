@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Compare versions, account scope and installation directories in app details, including conflicting and incomplete registrations.
 - Review only confirmed deletions, with separate results for user and system PATH entries, registry sources and subsequent scans. Audit exports use a single confirmed snapshot.
 - Reopen batch summaries in this session and continue only unstarted items after a fresh identity check. Failed items and uncertain outcomes are tracked separately.
 - Check for personal data before opening the vendor uninstaller. Review other installations, inspect verified locations and keep protected or unverified folders. Batch tasks pause for individual review, even if no cleanup items were selected.

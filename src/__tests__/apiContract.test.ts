@@ -14,7 +14,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
  */
 const COMMAND_KEYS = [
   "listApps",
-  "compareInventory", "updateBaseline", "matchPrevious", "closeInventory",
+  "compareInstallations", "compareInventory", "updateBaseline", "matchPrevious", "closeInventory",
   "analyze",
   "beginAssociationScan",
   "cancelAssociationScan",

@@ -1,5 +1,14 @@
 /** Language dictionary — keep zh/en key parity. */
 export const dict = {
+    installComparison: "安装对照",
+    installMatch: "✓ 与程序路径匹配",
+    installOther: "另一份安装 · 保留",
+    installSelected: "当前选择",
+    installConflict: "需要核对",
+    installReading: "正在对照本机登记…",
+    installHidden: "这个位置还涉及隐藏或未命名的登记，无法确定唯一归属。",
+    installCheck: "· 未核实",
+    installLimited: "未能核实完整登记或当前软件，请刷新清单后重试。",
     rvNone: "无待核实的清理项",
     rvLegacy: "旧报告没有可用的复核记录。",
     rvReady: "尚未核对",

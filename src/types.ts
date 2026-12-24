@@ -610,6 +610,16 @@ export type InventoryChange = {
   version_changed: boolean;
   moved: boolean;
 };
+export type InstallComparisonView = {
+  state: "matched" | "ambiguous" | "host_only" | "unregistered" | "unknown";
+  app_key: string | null;
+  coverage: ScanCompleteness;
+  hidden_conflict: boolean;
+  unresolved: boolean;
+  installs: Array<{ name: string; version: string; publisher: string; source: string; registration: string;
+    location: string; relation: "matches" | "other" | "conflict" | "selected" }>;
+};
+
 export type InventoryComparison = {
   id: string; state: "first" | "ready" | "different" | "damaged";
   captured_at: number; previous: number | null; path: string;

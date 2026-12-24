@@ -20,6 +20,7 @@ pub mod fsutil;
 pub mod history;
 pub mod icon;
 pub mod ignore;
+mod install_comparison;
 pub mod installers;
 pub mod installmon;
 mod inventory;
@@ -2293,6 +2294,7 @@ pub fn run() {
         // `inspect_cleanup_request`
         // `verify_cleanup_report`
         // `review_registry_sources`
+        // `compare_installations`
         // `list_installed_apps`
         // `app_icon_data`
         // `estimate_dir_size_kb`
@@ -2411,6 +2413,7 @@ pub fn run() {
             executor::dispatch::inspect_cleanup_request,
             recheck::verify_cleanup_report,
             recheck::review_registry_sources,
+            install_comparison::compare_installations,
             list_installed_apps,
             app_icon_data,
             estimate_dir_size_kb,

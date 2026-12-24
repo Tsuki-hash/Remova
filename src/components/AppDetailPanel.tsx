@@ -1,3 +1,5 @@
+import { DetailComparison } from "./InstallComparison";
+import { installIdentity } from "../lib/batchSelection";
 import { useRef, useState } from "react";
 import { usePopupMenu } from "../hooks/usePopupMenu";
 import { Deco } from "./ui/Glyph";
@@ -125,6 +127,7 @@ export function AppDetailPanel({
           </div>
           {!hasPriority && <span className="software-detail-source" title={`${L.detailSource}: ${source}`}>{source}</span>}
         </div>
+        <DetailComparison key={installIdentity(app)} rowKey={appKey(app)} />
         {hasPriority && <section className="software-detail-priority" aria-label={L.detailPriorityItems}>
           <h3 className="software-detail-section">{L.detailPriorityItems}</h3>
           {priorityItems.map(item => (

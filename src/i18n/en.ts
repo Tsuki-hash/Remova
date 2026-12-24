@@ -12,6 +12,15 @@ type EnDict = {
 };
 
 export const dict: EnDict = {
+    installComparison: "Compare installations",
+    installMatch: "✓ Matches program path",
+    installOther: "Other installation · Keep",
+    installSelected: "Selected",
+    installConflict: "Check ownership",
+    installReading: "Checking local registrations…",
+    installHidden: "A hidden or unnamed registration also uses this location. Ownership is uncertain.",
+    installCheck: "· Unverified",
+    installLimited: "Registration or app identity is incomplete. Refresh the inventory and try again.",
     rvNone: "No cleanup items to verify",
     rvLegacy: "No verification record is available for this older report.",
     rvReady: "Not yet checked",

@@ -126,7 +126,7 @@ pub fn cf_vendor_associated(app: &crate::apps::InstalledApp, path: &str) -> bool
 }
 
 /// Install roots that may act as association prefixes: deep enough, not a drive/library root.
-fn is_safe_install_root(install: &str) -> bool {
+pub(crate) fn is_safe_install_root(install: &str) -> bool {
     let norm = install.trim().replace('/', "\\");
     let p = norm.trim_end_matches('\\');
     if p.is_empty() {

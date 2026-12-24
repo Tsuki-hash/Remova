@@ -31,7 +31,7 @@ const READ_ONLY_COMMANDS = new Set([
   "list_top_dir_sizes",
   "list_dir_children",
   "inspect_folder_references",
-  "compare_install_inventory",
+  "compare_installations", "compare_install_inventory",
   "match_previous_install",
   "close_inventory",
   "app_icon_data",
