@@ -387,7 +387,12 @@ where
     R: Send,
 {
     if workers <= 1 || items.len() < 2 {
-        return items.iter().map(read).collect();
+        let watch = cancel_watch();
+        return items
+            .iter()
+            .take_while(|_| !watch.cancelled())
+            .map(read)
+            .collect();
     }
     // Every worker shares the reader and the watch; only the references move.
     let cancel = &cancel_watch();
@@ -543,9 +548,14 @@ pub(crate) mod checkpoint_log {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // These independent scenarios share the process-wide eight-slot queue.
+    // Keep their reservations separate, including on high core count hosts.
+    // Each race test still drives its own competing workers concurrently.
+    static RESERVATIONS: Mutex<()> = Mutex::new(());
 
     #[test]
     fn measured_progress_can_change_at_the_same_checkpoint_and_be_cleared() {
+        let _reservations = RESERVATIONS.lock().unwrap_or_else(|e| e.into_inner());
         let id = begin().unwrap();
         run(id, || {
             let mut work = WorkProgress {
@@ -569,6 +579,7 @@ mod tests {
 
     #[test]
     fn metadata_commit_and_cancel_have_a_single_winner() {
+        let _reservations = RESERVATIONS.lock().unwrap_or_else(|e| e.into_inner());
         let id = begin().unwrap();
         assert_eq!(
             run(id, || {
@@ -593,6 +604,7 @@ mod tests {
 
     #[test]
     fn newer_scope_task_does_not_cancel_an_inflight_commit() {
+        let _reservations = RESERVATIONS.lock().unwrap_or_else(|e| e.into_inner());
         let old = begin().unwrap();
         let (entered, waiting) = std::sync::mpsc::channel();
         let (proceed, released) = std::sync::mpsc::channel();
@@ -614,6 +626,7 @@ mod tests {
 
     #[test]
     fn cancelled_scan_cannot_publish_authorization() {
+        let _reservations = RESERVATIONS.lock().unwrap_or_else(|e| e.into_inner());
         let id = begin().unwrap();
         let result = run(id, || {
             cancel(id).unwrap();
@@ -624,6 +637,7 @@ mod tests {
 
     #[test]
     fn newer_scope_scan_blocks_older_publication_but_other_scopes_stay_valid() {
+        let _reservations = RESERVATIONS.lock().unwrap_or_else(|e| e.into_inner());
         let old = begin().unwrap();
         let result = run_scoped(old, "test-scoped-publication", || {
             std::thread::spawn(|| {
@@ -651,6 +665,7 @@ mod tests {
 
     #[test]
     fn newer_scan_cannot_overtake_an_inflight_publication() {
+        let _reservations = RESERVATIONS.lock().unwrap_or_else(|e| e.into_inner());
         let _guard = crate::scan_allow::test_lock();
         let old = begin().unwrap();
         let new = begin().unwrap();
@@ -687,6 +702,7 @@ mod tests {
 
     #[test]
     fn pending_cancel_rejects_late_worker_without_running_it() {
+        let _reservations = RESERVATIONS.lock().unwrap_or_else(|e| e.into_inner());
         let id = begin().unwrap();
         cancel(id).unwrap();
         assert_eq!(
@@ -698,6 +714,7 @@ mod tests {
 
     #[test]
     fn cancellation_is_local_and_partial_result_is_rejected() {
+        let _reservations = RESERVATIONS.lock().unwrap_or_else(|e| e.into_inner());
         let a = begin().unwrap();
         let b = begin().unwrap();
         assert_eq!(
@@ -736,6 +753,7 @@ mod tests {
     /// running the work, and nothing is left to cancel.
     #[test]
     fn an_unclaimed_reservation_expires_and_a_late_claim_is_refused() {
+        let _reservations = RESERVATIONS.lock().unwrap_or_else(|e| e.into_inner());
         let stale = begin().unwrap();
         assert!(age_reservation_for_test(
             stale,
@@ -795,6 +813,7 @@ mod tests {
 
     #[test]
     fn panic_releases_task_and_thread_context() {
+        let _reservations = RESERVATIONS.lock().unwrap_or_else(|e| e.into_inner());
         let id = begin().unwrap();
         assert!(std::panic::catch_unwind(|| run(id, || panic!("worker"))).is_err());
         assert!(!cancelled());
@@ -806,6 +825,7 @@ mod tests {
     /// still land — the short-circuit is a cache, not a filter.
     #[test]
     fn repeated_checkpoint_keeps_progress_and_still_reports_changes() {
+        let _reservations = RESERVATIONS.lock().unwrap_or_else(|e| e.into_inner());
         let id = begin().unwrap();
         run(id, || {
             assert!(checkpoint("files", 3));
@@ -834,6 +854,7 @@ mod tests {
     /// keeps a size walk running on a thread the scan no longer controls.
     #[test]
     fn cancel_watch_lets_a_worker_thread_observe_scan_cancellation() {
+        let _reservations = RESERVATIONS.lock().unwrap_or_else(|e| e.into_inner());
         let id = begin().unwrap();
         let result = run(id, || {
             let watch = cancel_watch();
@@ -869,6 +890,7 @@ mod tests {
     /// first slice that did not finish cuts the list, whatever the others read.
     #[test]
     fn read_all_stops_at_the_first_slice_cancelled() {
+        let _reservations = RESERVATIONS.lock().unwrap_or_else(|e| e.into_inner());
         let items: Vec<usize> = (0..400).collect();
         let id = begin().unwrap();
         run(id, || {
@@ -881,6 +903,25 @@ mod tests {
             assert_eq!(got, (0..=60).collect::<Vec<_>>());
         })
         .unwrap_err();
+    }
+
+    #[test]
+    fn serial_reads_stop_before_the_next_item_even_on_a_cache_hit() {
+        let _reservations = RESERVATIONS.lock().unwrap_or_else(|e| e.into_inner());
+        for (size, workers) in [(1, 8), (64, 1), (255, 1), (256, 0)] {
+            let id = begin().unwrap();
+            let calls = std::sync::atomic::AtomicUsize::new(0);
+            run(id, || {
+                let got = read_all(&vec![7; size], workers, |v| {
+                    calls.fetch_add(1, Ordering::Relaxed);
+                    cancel(id).unwrap();
+                    *v
+                });
+                assert_eq!(got, [7]);
+            })
+            .unwrap_err();
+            assert_eq!(calls.load(Ordering::Relaxed), 1);
+        }
     }
 
     #[test]

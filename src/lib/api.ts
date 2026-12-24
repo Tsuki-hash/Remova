@@ -155,8 +155,8 @@ export const api = {
   beginWindowInspection: (opening: string) => invoke<string>("begin_window_inspection", { opening }, true),
   closeWindowInspection: (opening: string, sessionId: string | null) =>
     invoke<void>("close_window_inspection", { opening, sessionId }, true),
-  listWindows: (sessionId: string, scanId: number) =>
-    invoke<WindowListing>("list_visible_windows", { sessionId, scanId }, true),
+  listWindows: (sessionId: string, scanId: number, current?:boolean) =>
+    invoke<WindowListing>("list_visible_windows", { sessionId, scanId, ...(current && {current}) }, true),
   pickWindow: (sessionId: string, scanId: number) =>
     invoke<WindowChoice>("pick_window", { sessionId, scanId }, true),
   windowIcon: (sessionId: string, candidateId: string) =>

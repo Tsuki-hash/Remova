@@ -52,16 +52,17 @@ function References({ value }: { value: FolderReferences | null }) {
   </section>;
 }
 
-function useIcons(session: string, rows: WindowChoice[]) {
+function useIcons(session: string, rows: WindowChoice[], gone: ReadonlySet<string>) {
   const [icons, setIcons] = useState<Record<string,string>>({});
-  const pool = useRef({ pending: new Set<string>(), queue: [] as string[], active: 0 });
+  const pool = useRef({ pending: new Set<string>(), queue: [] as string[], active: 0, expired: false });
   useEffect(() => {
     setIcons({});
-    return () => { pool.current = { pending: new Set(), queue: [], active: 0 }; };
+    return () => { pool.current = { pending: new Set(), queue: [], active: 0, expired: false }; };
   }, [session]);
   useEffect(() => {
     const cache = pool.current;
-    const ids = new Set(rows.filter(r => !r.denied).map(r => r.id));
+    if (cache.expired) return;
+    const ids = new Set(rows.filter(r => !r.denied && !gone.has(r.id)).map(r => r.id));
     // The session owns both in-flight requests and completed (even empty)
     // icons. Picking a window only adds work for previously unseen IDs.
     for (const id of cache.pending) if (!ids.has(id)) cache.pending.delete(id);
@@ -77,7 +78,15 @@ function useIcons(session: string, rows: WindowChoice[]) {
             const data = await api.windowIcon(session, id);
             if (pool.current === cache && cache.pending.has(id) && data)
               setIcons(old => ({ ...old, [id]: data }));
-          } catch { cache.pending.delete(id); }
+          } catch (error) {
+            const code = error instanceof Error ? error.message : String(error);
+            if (code === "window:expired") {
+              cache.expired = true;
+              cache.queue = [];
+              return;
+            }
+            if (!["window:gone", "window:changed", "window:denied"].includes(code)) cache.pending.delete(id);
+          }
         }
       } finally { cache.active--; }
     }
@@ -85,7 +94,7 @@ function useIcons(session: string, rows: WindowChoice[]) {
       while (cache.active < 2 && cache.queue.length) void worker();
     }, 60);
     return () => clearTimeout(timer);
-  }, [rows,session]);
+  }, [rows,session,gone]);
   return icons;
 }
 
@@ -96,7 +105,6 @@ export function WindowInspector({ apps, onBack, onSelect, onManage }: {
   const flow = useWindowInspector(apps);
   const { reset, sessionId, phase, listing, choice, error, target, slow, references } = flow;
   const rows = listing.items;
-  const icons = useIcons(sessionId, rows);
   const [index, setIndex] = useState(0);
   const [startup, setStartup] = useState(false);
   const [writing, setWriting] = useState(false);
@@ -106,6 +114,7 @@ export function WindowInspector({ apps, onBack, onSelect, onManage }: {
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
   const capture = useRef<{ element: HTMLButtonElement; id: number } | null>(null);
   const [gone, setGone] = useState<Set<string>>(() => new Set());
+  const icons = useIcons(sessionId,rows,gone);
   const [reviewing, setReviewing] = useState(false);
   const handoff = useRef(0);
   const withdraw = () => { handoff.current++; setReviewing(false); };
@@ -185,7 +194,7 @@ export function WindowInspector({ apps, onBack, onSelect, onManage }: {
       </header>
       <div className="inspection-grid">
         <aside>
-          <button type="button" className="window-pick" disabled={writing || reviewing || !sessionId || phase === "list"}
+          <button type="button" className="window-pick" disabled={writing || reviewing || !sessionId || phase === "list" || picking}
             onPointerDown={e => {
               if (e.button !== 0 || !e.isPrimary || e.pointerType !== "mouse") return;
               e.preventDefault();

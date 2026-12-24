@@ -214,8 +214,15 @@ async fn run<T: Send + 'static>(
 pub(crate) async fn list_visible_windows(
     session_id: String,
     scan_id: u32,
+    current: Option<bool>,
 ) -> Result<Listing, String> {
     run(session_id, scan_id, move |id| {
+        // A pick may have committed before its cancelled reply was discarded.
+        // Use the newer scan number as a fence and preserve the opaque IDs.
+        if current == Some(true) {
+            let items = with_session(id, |s| Ok(s.candidates.clone()))?;
+            return publish(id, scan_id, items, 0);
+        }
         with_session(id, |s| {
             s.candidates.clear();
             s.selected = None;
@@ -248,7 +255,7 @@ pub(crate) async fn pick_window(
             denied: false,
         };
         with_session(id, |s| {
-            if s.scan_id != scan_id {
+            if s.scan_id != scan_id || scan_task::cancelled() {
                 return Err(CHANGED.into());
             }
             prepend_pick(&mut s.candidates, row);

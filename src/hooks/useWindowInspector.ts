@@ -41,12 +41,27 @@ export function useWindowInspector(apps: InstalledApp[]) {
     setSlow(false);
     original.current = "";
   }, []);
+  const pendingPick = useRef(false);
+  const reconcile = useCallback(async (id:string) => {
+    const seq=next();
+    setPhase("list");
+    setListing(old=>({...old,items:[]}));
+    try {
+      const current=await runReadOnly(scan=>api.listWindows(id,scan,true),r=>r.items.length);
+      if (isCurrent(seq)) setListing(old=>({...old,items:current.items}));
+    } catch {
+      if (isCurrent(seq)) setError("window:expired");
+    } finally { if (isCurrent(seq)) setPhase(null); }
+  },[isCurrent,next,runReadOnly]);
   const reset = useCallback(() => {
     invalidate();
     void cancel().catch(() => {});
     clear();
-    setPhase(null);
-  }, [cancel, clear, invalidate]);
+    if (pendingPick.current && session.current?.id) {
+      pendingPick.current=false;
+      void reconcile(session.current.id);
+    } else setPhase(null);
+  }, [cancel, clear, invalidate,reconcile]);
   const retire = useCallback(() => {
     invalidate();
     if (session.current) close(session.current);
@@ -94,18 +109,27 @@ export function useWindowInspector(apps: InstalledApp[]) {
     setPhase(null);
   }
   async function select(row?: WindowChoice) {
-    if (!sessionId) return;
+    if (!sessionId || pendingPick.current || phase==="list") return;
     const seq = next();
     clear();
     try {
       if (!row) {
+        pendingPick.current=true;
         setPhase("pick");
         const picked = await runReadOnly(scan => api.pickWindow(sessionId, scan), () => 1);
         if (!isCurrent(seq)) return;
+        pendingPick.current=false;
         setListing(l => ({...l, items: [picked, ...l.items.slice(0,256)]}));
         await resolve(picked, seq);
       } else await resolve(row, seq);
-    } catch (e) { if (isCurrent(seq)) fail(e); }
+    } catch (e) {
+      if (!isCurrent(seq)) return;
+      fail(e);
+      if (pendingPick.current) {
+        pendingPick.current=false;
+        void reconcile(sessionId);
+      }
+    }
   }
   async function recheck(onValid: (app: InstalledApp) => void | Promise<unknown>) {
     if (phase || target?.state !== "matched" || !choice) return;
