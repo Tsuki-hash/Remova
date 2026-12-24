@@ -23,6 +23,8 @@ export function ScanActionsBar({
   onCleanup,
   onCancelCleanup,
   onAiExplain,
+  onAiRisk,
+  riskBusy,
   onOpenSettings,
   aiNote,
 }: {
@@ -42,6 +44,8 @@ export function ScanActionsBar({
   onCleanup: () => void;
   onCancelCleanup?: () => void;
   onAiExplain: () => void;
+  onAiRisk?: () => void;
+  riskBusy?: boolean;
   onOpenSettings?: () => void;
   aiNote?: string | null;
 }) {
@@ -158,6 +162,9 @@ export function ScanActionsBar({
               )}
             </div>
           </details>
+          {aiEnabled && onAiRisk && <button type="button" style={css.btnSm}
+            className="scan-actions-ai" disabled={busy || riskBusy || selectedPaths.size === 0}
+            onClick={onAiRisk}>{riskBusy ? L.aiRiskPending : L.generateRisk}</button>}
           {aiEnabled ? (
             <button
               style={{ ...css.btnSm, borderColor: "transparent", color: "var(--accent-text)" }}
@@ -166,7 +173,7 @@ export function ScanActionsBar({
               title={L.aiSettingsHint}
               onClick={onAiExplain}
             >
-              {aiBusy ? L.aiExplaining : L.conclusionRefreshAi}
+              {aiBusy ? L.aiExplaining : aiNote ? L.conclusionRefreshAi : L.aiExplain}
             </button>
           ) : (
             onOpenSettings && (

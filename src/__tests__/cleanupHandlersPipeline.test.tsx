@@ -187,7 +187,7 @@ describe("useCleanupHandlers confirm / force pipeline", () => {
       apps: [], multi: new Set(), flow, refreshApps: async () => {}, busyRef,
     }), { initialProps: { paths: new Set([cleanupItemKey(first)]) } });
     let pending!: Promise<void>;
-    act(() => { pending = hook.result.current.handleCleanupConfirm(); });
+    act(() => { pending = stage === "ai" ? hook.result.current.runAiRisk() : hook.result.current.handleCleanupConfirm(); });
     if (stage === "ai") expect(api.aiRiskBrief).toHaveBeenCalled();
     else expect(requestConfirmEx).toHaveBeenCalledTimes(1);
     hook.rerender({ paths: new Set([cleanupItemKey(other)]) });
@@ -199,7 +199,7 @@ describe("useCleanupHandlers confirm / force pipeline", () => {
     expect(fullCleanup).not.toHaveBeenCalled();
     if (stage === "ai") expect(requestConfirmEx).not.toHaveBeenCalled();
     expect(busyRef.current).toBe(false);
-    expect(toast.info).toHaveBeenCalledWith(t().cleanupSelectionChanged);
+    if (stage === "confirm") expect(toast.info).toHaveBeenCalledWith(t().cleanupSelectionChanged);
   });
   it.each(["dir", "path"] as const)("previews and executes only the selected %s action at a shared path", async kind => {
     const directory = scan().items[0]!;
@@ -515,17 +515,35 @@ describe("useCleanupHandlers deep pipeline", () => {
     expect(busyRef.current).toBe(false);
   });
 
-  it("handleCleanupConfirm says the AI brief is unavailable when the backend returns null", async () => {
-    // `ai_risk_brief` returns Ok(None) when the feature is disabled, and
-    // the dialog used to drop the AI line without saying anything.
-    (api.aiRiskBrief as unknown as { mockResolvedValue: (v: unknown) => void }).mockResolvedValue(null);
-    requestConfirmEx.mockResolvedValue({ ok: false, checked: false });
-    const { result } = setupDeep({ aiEnabled: true });
-    await act(async () => {
-      await result.current.handleCleanupConfirm();
-    });
-    const message = vi.mocked(requestConfirmEx).mock.calls[0]![0].message ?? "";
-    expect(message).toContain(t().aiRiskBriefFailed);
+  it("opens local confirmation with zero model requests and never waits for a pending brief", async () => {
+    const ai = vi.mocked(api.aiRiskBrief);
+    ai.mockReset();
+    requestConfirmEx.mockResolvedValue({ok:false,checked:false});
+    const data = scan();
+    const setAiRisk = vi.fn();
+    const hook = renderHook(({ revision, enabled }) => useCleanupHandlers({
+      L:t(), selected:app(), scan:data, selectedPaths:new Set([cleanupItemKey(data.items[0]!)]),
+      residualFromUninstall:false, useOfficial:true, aiEnabled:enabled, aiRevision:revision, aiRisk:null,
+      apps:[], multi:new Set(), flow:{...flow,setAiRisk}, refreshApps:async () => {}, busyRef:{current:false},
+    }), {initialProps:{revision:"en/0",enabled:true}});
+    await act(async () => {await hook.result.current.handleCleanupConfirm();});
+    expect(ai).not.toHaveBeenCalled();
+    expect(requestConfirmEx).toHaveBeenCalledOnce();
+    let finish!: (v:string) => void;
+    ai.mockReturnValueOnce(new Promise(resolve => {finish=resolve;}));
+    act(() => {void hook.result.current.runAiRisk(); void hook.result.current.runAiRisk();});
+    expect(ai).toHaveBeenCalledOnce();
+    await act(async () => {await hook.result.current.handleCleanupConfirm();});
+    expect(requestConfirmEx).toHaveBeenCalledTimes(2);
+    hook.rerender({revision:"zh/1",enabled:false});
+    hook.rerender({revision:"zh/1",enabled:true});
+    await act(async () => {finish("old brief");});
+    expect(setAiRisk).not.toHaveBeenCalledWith("old brief");
+    expect(ai).toHaveBeenCalledOnce();
+    ai.mockResolvedValueOnce(null);
+    await act(async () => {await hook.result.current.runAiRisk();});
+    expect(toast.info).toHaveBeenCalledWith(t().aiRiskBriefFailed);
+    expect(hook.result.current.riskBusy).toBe(false);
   });
 
   it("handleCleanupConfirm with empty selection only hints", async () => {

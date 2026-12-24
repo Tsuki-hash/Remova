@@ -22,7 +22,7 @@ const pending: (ReturnType<typeof deferred> & { language: string; input: ReportB
 const report: FullCleanupReport = { app_name: "Fixture", dry_run: false, backup_dir: "", uninstall_ok: false,
   uninstall_message: "", deleted: 1, failed: 0, skipped: 0, delayed: 0, aborted: false,
   restore_point_ok: false, restore_point_msg: "", errors: [], item_details: [] };
-type Props = { report: FullCleanupReport | CleanupReport | null; enabled: boolean; revision: number; scan?: ScanResult | null };
+type Props = { report: FullCleanupReport | CleanupReport | null; enabled: boolean; revision: number; model?:number; scan?: ScanResult | null };
 const chrome = { clearAiSummary: vi.fn(), clearRiskFilter: vi.fn() };
 const setAiSummaryNote = vi.fn();
 let latest: ReturnType<typeof useAiScanNarrative> & ReturnType<typeof useAiPanelState>;
@@ -30,7 +30,7 @@ let latest: ReturnType<typeof useAiScanNarrative> & ReturnType<typeof useAiPanel
 function Harness(props: Props) {
   const state = useAiPanelState();
   const narrative = useAiScanNarrative({ scan: props.scan ?? null, selected: null, report: props.report,
-    aiEnabled: props.enabled, aiBusy: state.aiBusy, aiReportBusy: state.aiReportBusy,
+    aiEnabled: props.enabled, aiConfigVersion:props.model, aiBusy: state.aiBusy, aiReportBusy: state.aiReportBusy,
     langVer: props.revision, L: t(), setAiBusy: state.setAiBusy, setAiNotes: state.setAiNotes,
     setAiSummaryNote, setAiReportBusy: state.setAiReportBusy, setAiReportNote: state.setAiReportNote,
     scanUi: chrome, aiActions: state.actions });
@@ -59,10 +59,14 @@ const switches = (["zh", "en"] as const).flatMap(from =>
 it.each(switches)("keeps report ownership on $from to $to when the old request $outcome settles $order the new one", async ({ from, to, outcome, order }) => {
   setLang(from);
   const view = render(<Harness report={report} enabled revision={0} />);
+  expect(pending).toHaveLength(0);
+  act(() => { void latest.runAiReport(); });
   expect(pending).toHaveLength(1);
   expect(latest.aiReportBusy).toBe(true);
   setLang(to);
   view.rerender(<Harness report={report} enabled revision={1} />);
+  expect(pending).toHaveLength(1);
+  act(() => { void latest.runAiReport(); });
   expect(pending.map(request => request.language)).toEqual([from, to]);
   expect(screen.getByRole<HTMLButtonElement>("button", { name: t().aiReportBusy }).disabled).toBe(true);
   await act(async () => { await latest.runAiReport(); });
@@ -88,6 +92,8 @@ it.each(switches)("keeps report ownership on $from to $to when the old request $
 
 it("keeps only the newest report across repeated language switches and same-turn manual retries", async () => {
   const view = render(<Harness report={report} enabled revision={0} />);
+  expect(pending).toHaveLength(0);
+  act(() => { void latest.runAiReport(); });
   for (const [revision, lang] of [[1, "en"], [2, "zh"], [3, "en"]] as const) {
     setLang(lang);
     view.rerender(<Harness report={report} enabled revision={revision} />);
@@ -106,8 +112,10 @@ it("keeps only the newest report across repeated language switches and same-turn
   expect(latest.aiReportBusy).toBe(false);
 });
 
-it.each(["resolve", "reject"] as const)("retires a report on disable and restarts once on enable after old %s", async outcome => {
+it.each(["resolve", "reject"] as const)("retires a report on disable and waits for a manual retry on enable after old %s", async outcome => {
   const view = render(<Harness report={report} enabled revision={0} />);
+  expect(pending).toHaveLength(0);
+  act(() => { void latest.runAiReport(); });
   view.rerender(<Harness report={report} enabled={false} revision={0} />);
   expect(latest.aiReportBusy).toBe(false);
   expect(latest.aiReportNote).toBeNull();
@@ -116,6 +124,8 @@ it.each(["resolve", "reject"] as const)("retires a report on disable and restart
   await act(async () => { await latest.runAiReport(); });
   expect(pending).toHaveLength(1);
   view.rerender(<Harness report={report} enabled revision={1} />);
+  expect(pending).toHaveLength(1);
+  act(() => { void latest.runAiReport(); });
   expect(pending.map(request => request.language)).toEqual(["zh", "en"]);
   await act(async () => {
     if (outcome === "resolve") pending[0]!.resolve("disabled old result");
@@ -130,8 +140,12 @@ it.each(["resolve", "reject"] as const)("retires a report on disable and restart
 
 it("ties a request to the current report and ignores completion after dismissal", async () => {
   const view = render(<Harness report={report} enabled revision={0} />);
+  expect(pending).toHaveLength(0);
+  act(() => { void latest.runAiReport(); });
   const other = { ...report, app_name: "Other", deleted: 2 };
   view.rerender(<Harness report={other} enabled revision={0} />);
+  expect(pending).toHaveLength(1);
+  act(() => { void latest.runAiReport(); });
   expect(pending.map(request => [request.input.appName, request.input.deleted])).toEqual([["Fixture", 1], ["Other", 2]]);
   await act(async () => { pending[0]!.resolve("wrong report"); });
   expect(latest.aiReportBusy).toBe(true);
@@ -145,6 +159,7 @@ it("ties a request to the current report and ignores completion after dismissal"
 
 it.each(["resolve", "reject"] as const)("finishes the same-language request on %s and allows one manual regeneration", async outcome => {
   render(<Harness report={report} enabled revision={0} />);
+  act(() => {void latest.runAiReport();});
   await act(async () => {
     if (outcome === "resolve") pending[0]!.resolve("initial");
     else pending[0]!.reject(new Error("provider failed"));
@@ -162,11 +177,15 @@ it.each(["resolve", "reject"] as const)("finishes the same-language request on %
 
 it("does not retire an unchanged report when the residual scan changes", async () => {
   const view = render(<Harness report={report} enabled revision={0} />);
+  expect(pending).toHaveLength(0);
+  act(() => { void latest.runAiReport(); });
   const scan: ScanResult = { app_name: "Fixture", items: [{ path: "C:\\Apps\\Fresh", kind: "dir",
     score: 90, confidence: "confirmed", risk: "low", reason: "", evidence: [] }] };
   view.rerender(<Harness report={report} enabled revision={0} scan={scan} />);
   await act(async () => { pending[0]!.resolve("same report"); });
   expect(pending).toHaveLength(1);
+  expect(api.aiExplain).not.toHaveBeenCalled();
+  await act(async () => { await Promise.all([latest.runAiExplain(), latest.runAiExplain()]); });
   expect(api.aiExplain).toHaveBeenCalledOnce();
   expect(latest.aiReportBusy).toBe(false);
   expect(latest.aiReportNote).toBe("same report");
@@ -183,8 +202,12 @@ it("does not request an AI summary for a preview", async () => {
 
 it("releases a failed current-language request and lets the report button retry", async () => {
   const view = render(<Harness report={report} enabled revision={0} />);
+  expect(pending).toHaveLength(0);
+  act(() => { void latest.runAiReport(); });
   setLang("en");
   view.rerender(<Harness report={report} enabled revision={1} />);
+  expect(pending).toHaveLength(1);
+  act(() => { void latest.runAiReport(); });
   await act(async () => { pending[1]!.reject(new Error("current provider failed")); });
   expect(latest.aiReportBusy).toBe(false);
   expect(latest.aiReportNote).toBeNull();
@@ -198,4 +221,24 @@ it("releases a failed current-language request and lets the report button retry"
   await act(async () => { pending[2]!.resolve("retried in English"); });
   expect(latest.aiReportBusy).toBe(false);
   expect(screen.getByText("retried in English")).toBeTruthy();
+});
+
+it.each([true,false])("invalidates only outstanding work on model changes and re-enable (reject=%s)", async fail => {
+  const scan: ScanResult = { app_name:"Editor", items:[{path:"Cache",kind:"dir",score:90,confidence:"confirmed",risk:"low",reason:"",evidence:[]}] };
+  const view = render(<Harness report={report} enabled scan={scan} revision={0} />);
+  const job = deferred();
+  vi.mocked(api.aiExplain).mockImplementationOnce(async () => {
+    await job.promise;
+    return [{path:"Cache",summary:"old model",suggest_check:false}];
+  });
+  expect(api.aiExplain).not.toHaveBeenCalled();
+  act(() => {void latest.runAiExplain();void latest.runAiExplain();});
+  view.rerender(<Harness report={report} enabled model={1} scan={scan} revision={0} />);
+  view.rerender(<Harness report={report} enabled={false} model={1} scan={scan} revision={1} />);
+  view.rerender(<Harness report={report} enabled model={1} scan={scan} revision={1} />);
+  await act(async () => {if(fail)job.reject(new Error("old model"));else job.resolve("old model");});
+  expect(api.aiExplain).toHaveBeenCalledOnce();
+  expect(pending).toHaveLength(0);
+  expect(latest.aiNotes).toEqual({});
+  expect(latest.aiBusy).toBe(false);
 });

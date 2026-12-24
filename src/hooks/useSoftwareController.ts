@@ -118,7 +118,9 @@ export type SoftwareControllerInput = {
   dryRun: () => Promise<void>;
   handleCleanupConfirm: () => Promise<void> | void;
   runAiExplain: () => Promise<void> | void;
-  runAiReport: (opts?: { force?: boolean }) => Promise<void>;
+  runAiReport: () => Promise<void>;
+  runAiRisk?: () => Promise<void>;
+  riskBusy?: boolean;
   checkupOrphanScan: () => void;
   batchCleanup: (includeOutside?: boolean) => Promise<void>;
   setQ: (v: string) => void;
@@ -199,11 +201,13 @@ export function useSoftwareController(input: SoftwareControllerInput): SoftwareP
         aiNotes: input.aiNotes,
         aiSummaryNote: input.aiSummaryNote,
         dryRunning: input.dryRunning,
-        busy: input.dryRunning || input.cleaning || input.forceBusy || input.batching || input.scanning || input.aiBusy,
+        busy: input.dryRunning || input.cleaning || input.forceBusy || input.batching || input.scanning,
         onBack: input.closePreview,
         onDryRun: () => void input.dryRun(),
         onCleanup: () => void input.handleCleanupConfirm(),
         onCancelCleanup: input.canCancelCleanup ? input.cancelCleanup : undefined,
+        riskBusy: input.riskBusy,
+        onAiRisk: () => void input.runAiRisk?.(),
         onAiExplain: () => void input.runAiExplain(),
         onRegenerateAiReport: () => void input.runAiReport(),
         error: input.error,
@@ -282,6 +286,8 @@ export function useSoftwareController(input: SoftwareControllerInput): SoftwareP
       input.forceBusy,
       input.batching,
       input.runAiReport,
+      input.runAiRisk,
+      input.riskBusy,
       input.aiEnabled,
       input.uninstallStage,
       input.showDetail,

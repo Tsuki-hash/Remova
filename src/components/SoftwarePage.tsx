@@ -98,6 +98,8 @@ export type SoftwarePageProps = {
   useOfficial: boolean;
   setUseOfficial: (v: boolean) => void;
   aiBusy: boolean;
+  onAiRisk?: () => void;
+  riskBusy?: boolean;
   aiRisk: string | null;
   setAiRisk: (v: string | null) => void;
   aiNotes: Record<string, string>;
@@ -302,6 +304,8 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
           onCleanup={p.onCleanup}
           onCancelCleanup={p.onCancelCleanup}
           onAiExplain={p.onAiExplain}
+          onAiRisk={p.onAiRisk}
+          riskBusy={p.riskBusy}
           onOpenSettings={p.onOpenSettings}
           aiNote={p.aiSummaryNote}
         />

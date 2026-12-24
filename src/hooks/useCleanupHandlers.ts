@@ -66,6 +66,7 @@ export function useCleanupHandlers({
   uninstallReviewReceipt,
   useOfficial,
   aiEnabled,
+  aiRevision = "",
   aiRisk,
   apps,
   filtered = apps,
@@ -88,6 +89,7 @@ export function useCleanupHandlers({
   uninstallReviewReceipt?: number;
   useOfficial: boolean;
   aiEnabled: boolean;
+  aiRevision?: string;
   aiRisk?: string | null;
   apps: InstalledApp[];
   filtered?: InstalledApp[];
@@ -438,6 +440,55 @@ export function useCleanupHandlers({
     invalidateReview,
   ]);
 
+  const riskRequest = useRef<symbol | null>(null);
+  const [riskBusy, setRiskBusy] = useState(false);
+  useLayoutEffect(() => {
+    setRiskBusy(false);
+    setAiRisk(null);
+    return () => { riskRequest.current = null; };
+  }, [intent, aiEnabled, aiRevision, setAiRisk]);
+
+  const runAiRisk = useCallback(async () => {
+    if (!aiEnabled || !selected || !scan || riskRequest.current || busyRef.current || currentIntent.current !== intent) return;
+    const picked = scan.items.filter(it => selectedPaths.has(cleanupItemKey(it)));
+    if (!picked.length) return;
+    const id = Symbol();
+    riskRequest.current = id;
+    setRiskBusy(true);
+    try {
+      const kinds: Record<string, number> = {};
+      for (const it of picked) {
+        kinds[it.kind] = (kinds[it.kind] || 0) + 1;
+      }
+      const brief = await api.aiRiskBrief({
+        appName: selected.name,
+        publisher: selected.publisher || "",
+        action: residualFromUninstall ? "residual_cleanup" : "cleanup",
+        itemCount: picked.length,
+        kindCounts: kinds,
+        hasService: picked.some((it) => it.kind.toLowerCase().includes("service")),
+        hasRunKey: picked.some(
+          (it) =>
+            it.path.toLowerCase().includes("\\run") || it.kind.toLowerCase().includes("run"),
+        ),
+        hasSharedHint: picked.some((it) => it.shared),
+      });
+      if (riskRequest.current !== id) return;
+      setAiRisk(brief || null);
+      if (!brief) toast.info(L.aiRiskBriefFailed);
+    } catch {
+      if (riskRequest.current === id) {
+        setAiRisk(null);
+        toast.info(L.aiRiskBriefFailed);
+      }
+    } finally {
+      if (riskRequest.current === id) {
+        riskRequest.current = null;
+        setRiskBusy(false);
+      }
+    }
+  }, [aiEnabled, selected, scan, selectedPaths, intent, busyRef, residualFromUninstall, setAiRisk, L]);
+
   /** Confirm vault + compressed key risks (full narrative lives in scan conclusion). */
   const handleCleanupConfirm = useCallback(async () => {
     if (!scan || !selected) return;
@@ -445,7 +496,7 @@ export function useCleanupHandlers({
       toast.info(L.taskBusy);
       return;
     }
- // Hold busyRef across AI brief + confirm so execReal cannot silently no-op.
+    // A pending optional brief never holds the write lock.
     busyRef.current = true;
     const stillCurrent = () => currentIntent.current === intent;
     let transferred = false;
@@ -469,46 +520,6 @@ export function useCleanupHandlers({
     }
     if (aiEnabled && selected && aiRisk) {
       message = `${message}\n\n${L.aiRiskTitle}: ${aiRisk.slice(0, 160)}`;
-    } else if (aiEnabled && selected) {
-      try {
-        const kinds: Record<string, number> = {};
-        for (const it of picked) {
-          kinds[it.kind] = (kinds[it.kind] || 0) + 1;
-        }
-        const brief = await api.aiRiskBrief({
-          appName: selected.name,
-          publisher: selected.publisher || "",
-          action: residualFromUninstall ? "residual_cleanup" : "cleanup",
-          itemCount: n,
-          kindCounts: kinds,
-          hasService: picked.some((it) => it.kind.toLowerCase().includes("service")),
-          hasRunKey: picked.some(
-            (it) =>
-              it.path.toLowerCase().includes("\\run") || it.kind.toLowerCase().includes("run"),
-          ),
-          hasSharedHint: picked.some((it) => it.shared),
-        });
-        if (!stillCurrent()) {
-          toast.info(L.cleanupSelectionChanged);
-          return;
-        }
-        if (brief) {
-          setAiRisk(brief);
-          message = `${message}\n\n${L.aiRiskTitle}: ${brief.slice(0, 160)}`;
-        } else {
-          // `ai_risk_brief` returns Ok(None) when the feature is off, so
-          // the confirm dialog silently lacked the AI line. Say it is absent.
-          setAiRisk(null);
-          message = `${message}\n\n${L.aiRiskBriefFailed}`;
-        }
-      } catch (e) {
-        if (!stillCurrent()) return;
- // the AI brief used to fail silently, so a missing model line read as
- // "AI already assessed this". Drop any stale brief and say the brief is absent.
-        setAiRisk(null);
-        message = `${message}\n\n${L.aiRiskBriefFailed}`;
-        toast.error(formatError(e, "analyze"));
-      }
     }
     if (!stillCurrent()) return;
     const highRiskCount = picked.filter(isKeepItem).length;
@@ -541,12 +552,10 @@ export function useCleanupHandlers({
     scan,
     selected,
     selectedPaths,
-    residualFromUninstall,
     runOfficial,
     aiEnabled,
     aiRisk,
     L,
-    setAiRisk,
     execReal,
     busyRef,
     intent,
@@ -696,6 +705,8 @@ export function useCleanupHandlers({
     forceClean,
     dryRun,
     handleCleanupConfirm,
+    riskBusy,
+    runAiRisk,
     batchCleanup,
     cancelBatch,
     cancelCleanup,

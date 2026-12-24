@@ -338,10 +338,14 @@ describe("App orchestration", () => {
     await nav("more");
     act(() => more().onAiEnabledChange?.(true));
     await nav("software");
+    expect(requests).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: i18n.t().aiReportSummary }));
     expect(requests).toHaveLength(1);
     expect(screen.getByRole<HTMLButtonElement>("button", { name: i18n.t().aiReportBusy }).disabled).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: i18n.t().langToggle }));
     expect(i18n.currentLang()).toBe(to);
+    expect(requests).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: i18n.t().aiReportSummary }));
     expect(requests).toHaveLength(2);
     await act(async () => {
       if (outcome === "resolve") requests[0]!.resolve("old-language result");
@@ -459,6 +463,9 @@ describe("App orchestration", () => {
     await analyzeDemo();
     native.aiSummarizeReport.mockResolvedValueOnce("Previous summary");
     act(() => software().onCleanup());
+    await waitFor(() => expect(software().report).not.toBeNull());
+    expect(software().aiReportNote).toBeNull();
+    act(() => software().onRegenerateAiReport());
     await waitFor(() => expect(software().aiReportNote).toBe("Previous summary"));
     await analyzeDemo();
     let resolveVerify!: (rows: { path: string; kind: string; still_there: boolean }[]) => void;
@@ -466,7 +473,6 @@ describe("App orchestration", () => {
     act(() => software().onCleanup());
     await waitFor(() => expect(native.verifyLeftovers).toHaveBeenCalledTimes(2));
     await nav("more");
-    native.aiSummarizeReport.mockRejectedValueOnce(new Error("summary failed"));
     act(() => more().onLastReport?.({ ...report, app_name: "New tool report" }));
     await act(async () => resolveVerify([{ path: "old-path", kind: "file", still_there: true }]));
     await nav("software");

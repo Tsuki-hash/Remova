@@ -9,6 +9,7 @@
 | 项目 | 说明 |
 |---|---|
 | 默认状态 | **关闭**。不配置就完全不发送任何请求。 |
+| 何时生成 | 扫描解释、清理前风险简报与报告总结须分别点击。切换语言、模型或重新启用时不会主动生成。 |
 | 可配置字段 | 启用开关、服务商标识、基础 URL、模型名、API Key |
 | 基础 URL | 使用服务来源和路径，例如 `https://api.openai.com/v1`。用户名、密码、查询参数和片段需移除，凭据填写在 API Key 栏。旧配置中的这类地址会被遮盖，请重新填写。 |
 | 本地保存位置 | 当前 Windows 用户的 LocalAppData Known Folder 下的 `Remova\ai-config.json`（通常为 `%LOCALAPPDATA%\Remova\ai-config.json`）。API Key 由 Windows DPAPI 加密 |

@@ -335,7 +335,7 @@ export function ReportPanel({
             style={{ ...css.btnGhost, height: 36, alignSelf: "center" }}
             disabled={aiReportBusy}
  // regenerate goes through the hook's seq-guarded
- // runAiReport — the old inline path raced the auto effect.
+ // The handler rejects repeated clicks for the same pending report.
             onClick={onRegenerate}
           >
             {aiReportBusy ? L.aiReportBusy : L.aiReportSummary}

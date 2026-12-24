@@ -12,6 +12,8 @@ type EnDict = {
 };
 
 export const dict: EnDict = {
+    aiRiskPending: "Generating risk brief…",
+    generateRisk: "Generate risk brief",
     batchScope: "Batch scope",
     batchAllSelected: "All selected apps",
     batchCurrentOnly: "Selected in current results only",
@@ -1107,14 +1109,14 @@ export const dict: EnDict = {
     aiNeverDelete: "Smart explanations only analyze and plan — they never delete files",
     aiSave: "Save",
     aiSaved: "Smart settings saved",
-    aiExplain: "Smart explain",
+    aiExplain: "Explain scan in current language",
     aiExplaining: "Explaining…",
     aiDisclaimer: "Model suggestion — trust the evidence",
     aiRiskTitle: "Risk summary",
     // the AI brief used to fail into `catch { // non-blocking }`, so the
     // confirm dialog showed no AI line and the user could not tell whether the
     // model had assessed anything. Name the failure instead of implying success.
-    aiRiskBriefFailed: "Could not fetch the AI risk summary, so this confirmation carries no model conclusion — rely on the local rules and risk labels.",
+    aiRiskBriefFailed: "Risk brief unavailable. Check the local risk labels.",
     aiFailed: "Smart explanation unavailable",
     aiErrHttp: "AI endpoint unreachable — check your network and base URL",
     aiErrEndpointUserInfo: "Enter a service URL without a username or password. Use the API key field for credentials.",
@@ -1144,7 +1146,7 @@ export const dict: EnDict = {
     orphanEvDays: (n: number) => `${n} days ago`,
     orphanEvRecentLabel: "Recently written (active data)",
     orphanEvRecent: (n: number) => n === 0 ? "Written to less than a day ago" : `Written to ${n} day(s) ago`,
-    aiReportSummary: "Smart report summary",
+    aiReportSummary: "Summarize in current language",
     aiReportBusy: "Summarizing…",
     badgeNew: "New",
     badgeRunning: "Running",

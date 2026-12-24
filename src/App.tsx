@@ -450,6 +450,8 @@ export default function App() {
     dryRun,
     handleCleanupConfirm,
     batchCleanup,
+    riskBusy,
+    runAiRisk,
     cancelBatch,
     cancelCleanup,
     retryFailedBatch,
@@ -465,6 +467,7 @@ export default function App() {
     useOfficial,
     aiEnabled,
     aiRisk,
+    aiRevision: langVer + "/" + aiConfigVersion,
     apps,
     filtered,
     listUpdating: deferredQ !== q || loading || inventoryIncomplete,
@@ -538,7 +541,7 @@ export default function App() {
   const { runAiExplain, runAiReport } = useAiScanNarrative({
     aiConfigVersion,
     scan,
-    selected,
+    selected: core.scanTarget ?? selected,
     report,
     aiEnabled,
     aiBusy,
@@ -550,8 +553,8 @@ export default function App() {
     setAiSummaryNote,
     setAiReportBusy,
     setAiReportNote,
-    scanUi: { clearAiSummary: scanUi.clearAiSummary, clearRiskFilter: scanUi.clearRiskFilter },
-    aiActions: { clearAiScanState: aiActions.clearAiScanState },
+    scanUi,
+    aiActions,
   });
 
   const checkUpdate = useAppBoot({
@@ -828,6 +831,8 @@ export default function App() {
     handleCleanupConfirm,
     runAiExplain,
     runAiReport,
+    riskBusy,
+    runAiRisk,
     checkupOrphanScan,
     batchCleanup,
     setQ,

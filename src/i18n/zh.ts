@@ -1,5 +1,7 @@
 /** Language dictionary — keep zh/en key parity. */
 export const dict = {
+    aiRiskPending: "正在生成风险简报…",
+    generateRisk: "生成风险简报",
     batchScope: "本次处理范围",
     batchAllSelected: "处理全部已选项",
     batchCurrentOnly: "仅处理当前结果中的已选项",
@@ -1096,14 +1098,14 @@ export const dict = {
     aiNeverDelete: "智能解释只分析与规划，不会删除文件",
     aiSave: "保存",
     aiSaved: "智能设置已保存",
-    aiExplain: "智能解释",
+    aiExplain: "用当前语言解释扫描",
     aiExplaining: "解释中…",
     aiDisclaimer: "模型建议，以证据为准",
     aiRiskTitle: "风险说明",
     // the AI brief used to fail into `catch { // non-blocking }`, so the
     // confirm dialog showed no AI line and the user could not tell whether the
     // model had assessed anything. Name the failure instead of implying success.
-    aiRiskBriefFailed: "智能风险说明获取失败，本次确认框不含模型结论；请以本地规则与风险标记为准。",
+    aiRiskBriefFailed: "未能生成风险简报。请核对本地风险标记。",
     aiFailed: "智能解释暂时不可用",
     aiErrHttp: "AI 服务连接失败，请检查网络与端点地址",
     aiErrKeyEmpty: "未配置 AI API Key，请到 AI 设置中填写",
@@ -1130,7 +1132,7 @@ export const dict = {
     orphanEvDays: (n: number) => `${n} 天前`,
     orphanEvRecentLabel: "近期仍有写入（活跃数据）",
     orphanEvRecent: (n: number) => n === 0 ? "不到 1 天前有写入" : `${n} 天前有写入`,
-    aiReportSummary: "智能解读报告",
+    aiReportSummary: "用当前语言总结报告",
     aiReportBusy: "解读中…",
     copilotParse: "生成计划",
     copilotParsing: "理解中…",
