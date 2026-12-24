@@ -19,6 +19,7 @@ import type { FolderInspection } from "./components/DirectoryWorkspace";
 import type { MorePageHandle, ToolboxRequest } from "./components/MorePage";
 import type { LinkedBucketId } from "./lib/linkedItems";
 import { appKey, scanMatchesApp } from "./lib/appKey";
+import { hasPendingNativeWrites } from "./lib/nativeActivity";
 import { getConfirm, requestConfirm } from "./lib/confirm";
 import { useSizeEstimate } from "./hooks/useSizeEstimate";
 import { useAppFilter } from "./hooks/useAppFilter";
@@ -63,6 +64,7 @@ const ManageListPage = lazy(() =>
   import("./components/ManageListPage").then((m) => ({ default: m.ManageListPage })),
 );
 const MorePage = lazy(() => import("./components/MorePage").then((m) => ({ default: m.MorePage })));
+const WindowInspector = lazy(() => import("./components/WindowInspector").then(m => ({ default: m.WindowInspector })));
 const InventoryWorkspace = lazy(() => import("./components/InventoryWorkspace").then(m => ({ default: m.InventoryWorkspace })));
 const DirectoryWorkspace = lazy(() =>
   import("./components/DirectoryWorkspace").then((module) => ({ default: module.DirectoryWorkspace })),
@@ -105,6 +107,7 @@ export default function App() {
     closePreviewCore: coreClosePreview,
   } = core;
   const currentReport = useRef<CleanupReport | FullCleanupReport | null>(null);
+  const [showInspector, setShowInspector] = useState(false);
   const [showInventory, setShowInventory] = useState(false);
   const [orphanReport, setOrphanReport] = useState<FullCleanupReport | null>(null);
   const coreSetReport = useCallback((value: CleanupReport | FullCleanupReport | null) => {
@@ -601,7 +604,7 @@ export default function App() {
   }, [batching, dryRunning, cleaning]);
 
   usePendingAnalyze({
-    blocked: showInventory || directoryOpen || loading || scanning || batching || cleaning || dryRunning || uninstallingKey !== null,
+    blocked: showInspector || showInventory || directoryOpen || loading || scanning || batching || cleaning || dryRunning || uninstallingKey !== null,
     busyRef,
     apps,
     analyze,
@@ -611,10 +614,10 @@ export default function App() {
     apps,
     preferFolder: directoryOpen,
     analyze: (a) => {
-      if (!showInventory && !getConfirm()) void analyze(a);
+      if (!showInspector && !showInventory && !getConfirm()) void analyze(a);
     },
     onUnmatched: path => {
-      if (!showInventory && !directoryCacheBusy.current && !busyRef.current && !scanning && !getConfirm()) {
+      if (!showInspector && !showInventory && !directoryCacheBusy.current && !busyRef.current && !scanning && !getConfirm()) {
         setInspection(current => ({ path, returnToRadar: current?.returnToRadar }));
       }
     },
@@ -1071,6 +1074,7 @@ export default function App() {
               <ScanProgressBar progress={scanProgress} onCancel={cancelScan} />
               <SoftwarePage
                 {...softwareProps}
+                onShowInspector={() => { if (!taskNavigationBlocked() && !loading && !hasPendingNativeWrites()) setShowInspector(true); }}
                 onShowInventory={() => { if (!taskNavigationBlocked()) setShowInventory(true); }}
                 inventoryIncomplete={inventoryIncomplete}
                 refreshInventory={refreshApps}
@@ -1080,6 +1084,15 @@ export default function App() {
           )}
         </Suspense>
       </Shell>
+      {showInspector && <Suspense fallback={null}>
+        <WindowInspector apps={apps} onBack={() => setShowInspector(false)}
+          onSelect={(app, review) => {
+            if (taskNavigationBlocked()) return;
+            setShowInspector(false);
+            selectApp(app);
+            if (review) openDeepFromDrawer(app);
+          }} />
+      </Suspense>}
       {showInventory && <Suspense fallback={null}>
         <InventoryWorkspace apps={apps} onBack={() => setShowInventory(false)}
           onOrphans={() => { setShowInventory(false); goNav("orphans"); }}

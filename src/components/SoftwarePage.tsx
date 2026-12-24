@@ -40,6 +40,7 @@ import { SoftwareListTable } from "./SoftwareListTable";
 import { BatchActionBar } from "./BatchActionBar";
 
 export type SoftwarePageProps = {
+  onShowInspector?: () => void;
   onShowInventory?: () => void;
  // list
   apps: InstalledApp[];
@@ -206,6 +207,7 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
     <>
       <SoftwareToolbar
         searchRef={softwareSearch}
+        onShowInspector={!p.scan && !p.busy ? p.onShowInspector : undefined}
         onShowInventory={!p.scan && !p.busy ? p.onShowInventory : undefined}
         q={p.q}
         category={p.category}

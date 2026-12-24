@@ -131,6 +131,28 @@ pub(crate) fn inspect_scoped(path: &str, scan_id: u32) -> Result<InspectionOutco
     }
 }
 
+/// Window results already show visible owners from the unmerged registration scan.
+/// Add only service and shortcut evidence here, without publishing a folder scan.
+pub(crate) fn for_window(
+    path: &str,
+    rules: &crate::ignore::IgnoreList,
+) -> Result<FolderReferences, String> {
+    let root = key(path).ok_or("folder:unavailable")?;
+    if crate::ignore::should_skip_leftover_path(rules, path)
+        || !fsutil::local_scan_is_dir(Path::new(path))
+    {
+        return Err("folder:unavailable".into());
+    }
+    let mut result = inspect_sources(&root, &mut Vec::new(), &[Source::Service, Source::Shortcut])?;
+    let count = result.references.len();
+    result.references.retain(|r| {
+        !crate::ignore::is_app_ignored(rules, &r.name, "", &r.target)
+            && !crate::ignore::should_skip_leftover_path(rules, &r.location)
+    });
+    result.omitted += count - result.references.len();
+    Ok(result)
+}
+
 fn inspect(path: &str, checked: &mut Vec<Source>) -> Result<FolderReferences, String> {
     let path = path.trim();
     let root = key(path).ok_or("folder:unavailable")?;

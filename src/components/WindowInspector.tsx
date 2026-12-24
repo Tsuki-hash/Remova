@@ -1,0 +1,220 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useWindowInspector } from "../hooks/useWindowInspector";
+import { t } from "../i18n";
+import { api } from "../lib/api";
+import { dialogLayer, useDialogFocus } from "../lib/useDialogFocus";
+import type { FolderReferences, InstalledApp, WindowChoice, WindowTarget } from "../types";
+import { InstallComparison, scopeLabel } from "./InstallComparison";
+import "./Inspection.css";
+import "./WindowInspector.css";
+
+function describe(target: WindowTarget) {
+  const L = t();
+  switch (target.state) {
+    case "matched": {
+      const app = target.installs[0]!;
+      return [app.name, L.winMatched, L.winMatches(scopeLabel(app.source), app.version || L.unknownField)];
+    }
+    case "ambiguous": return [L.winAmbiguous, L.installCheck.replace(/^· /, ""), L.winMany];
+    case "host_only": return [L.winHost, L.winUnknown, L.winHostNote];
+    case "unregistered": return [L.winNone, L.winUnknown, L.winNoneNote];
+    default: return [L.winUnknown, "", L.installLimited];
+  }
+}
+
+function failure(error: string) {
+  const L = t();
+  switch (error) {
+    case "window:denied": return L.winDenied;
+    case "window:changed": return L.winChange;
+    case "window:gone": return L.winGone;
+    case "window:expired": return L.winExpired;
+    case "window:picker": return L.winPickFailed;
+    default: return L.winError;
+  }
+}
+
+function References({ value }: { value: FolderReferences | null }) {
+  const L = t();
+  if (!value) return <p role="status">{L.folderInspectFailed}</p>;
+  return <section aria-label={L.folderInspectTitle}>
+    {value.references.map((row,i) => <div className="inspect-record" key={i}>
+      <strong>{row.name}</strong><span>{row.source === "service" ? L.folderInspectService : L.folderInspectShortcut}</span>
+      <code dir="auto">{row.target}</code>
+    </div>)}
+    <p role="status">{value.incomplete.length || value.omitted ? L.winRefIncomplete + " " +
+      value.incomplete.map(s => s === "service" ? L.folderInspectService : L.folderInspectShortcut).join(" · ")
+      : !value.references.length && L.folderInspectEmpty}</p>
+  </section>;
+}
+
+function useIcons(session: string, rows: WindowChoice[]) {
+  const [icons, setIcons] = useState<Record<string,string>>({});
+  useEffect(() => {
+    let live = true;
+    const queue = rows.filter(r => !r.denied);
+    async function worker() {
+      while (live && queue.length) {
+        const item = queue.shift()!;
+        try {
+          const data = await api.windowIcon(session, item.id);
+          if (live && data) setIcons(previous => ({ ...previous, [item.id]: data }));
+        } catch { /* The program label remains usable. */ }
+      }
+    }
+    const timer = setTimeout(() => {
+      setIcons({});
+      void worker(); void worker();
+    }, 60);
+    return () => { live = false; clearTimeout(timer); };
+  }, [rows,session]);
+  return icons;
+}
+
+export function WindowInspector({ apps, onBack, onSelect }: {
+  apps: InstalledApp[]; onBack: () => void; onSelect: (app: InstalledApp, review: boolean) => void;
+}) {
+  const L = t();
+  const flow = useWindowInspector(apps);
+  const { reset, sessionId, phase, listing, choice, error, target, slow, references } = flow;
+  const rows = listing.items;
+  const icons = useIcons(sessionId, rows);
+  const [index, setIndex] = useState(0);
+  const dialog = useRef<HTMLDivElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const listHeading = useRef<HTMLHeadingElement>(null);
+  const buttons = useRef<(HTMLButtonElement | null)[]>([]);
+  const capture = useRef<{ element: HTMLButtonElement; id: number } | null>(null);
+  const focusRow = (n: number) => {
+    const i = Math.min(rows.length - 1, Math.max(0, n));
+    setIndex(Math.max(i,0));
+    (buttons.current[i] ?? listHeading.current)?.focus();
+  };
+  const release = () => {
+    const held = capture.current;
+    capture.current = null;
+    if (held?.element.hasPointerCapture?.(held.id)) held.element.releasePointerCapture(held.id);
+  };
+  const leave = () => { release(); flow.retire(); onBack(); };
+  const back = () => {
+    release(); flow.reset();
+    requestAnimationFrame(() => { if (dialog.current) focusRow(index); });
+  };
+  const picking = phase === "pick";
+  const viewing = !!choice && error !== "window:gone";
+  useDialogFocus(true, dialog, dialogLayer.popup, () => {
+    if (choice || picking || error) back(); else leave();
+  });
+  useLayoutEffect(() => {
+    if (choice) heading.current?.focus();
+  }, [choice]);
+  useLayoutEffect(() => {
+    if (error === "window:gone") {
+      const targetIndex = rows.findIndex(item => item.id === choice?.id);
+      const next = buttons.current[targetIndex+1] ?? buttons.current[targetIndex-1];
+      (next && !next.disabled ? next : listHeading.current)?.focus();
+    }
+  }, [choice, error, rows]);
+  useEffect(() => {
+    if (!picking) { release(); return; }
+    const cancel = () => reset();
+    window.addEventListener("blur", cancel);
+    return () => { window.removeEventListener("blur", cancel); release(); };
+  }, [picking, reset]);
+  const [name, badge, detail] = target ? describe(target) : [];
+  const busy = !!phase;
+  const status = picking ? L.winDrag : slow ? L.winSlow :
+    phase === "opening" || phase === "list" ? L.winReading : L.winVerify;
+
+  return createPortal(<div className="inspection-layer" style={{ zIndex: dialogLayer.popup }}>
+    <div className="inspection window-inspector" ref={dialog} role="dialog" aria-modal="true"
+      aria-label={L.windowIdentify} data-viewing={viewing || undefined}>
+      <header>
+        <button type="button" onClick={leave}>← {L.winBack}</button>
+        <strong>{L.windowIdentify}</strong>
+        <button type="button" disabled={picking} onClick={() => { setIndex(0); flow.refresh(); }}>↻ {L.refreshEvidence}</button>
+      </header>
+      <div className="inspection-grid">
+        <aside>
+          <button type="button" className="window-pick" disabled={!sessionId || phase === "list"}
+            onPointerDown={e => {
+              if (e.button !== 0 || !e.isPrimary || e.pointerType !== "mouse") return;
+              e.preventDefault();
+              e.currentTarget.focus();
+              try { e.currentTarget.setPointerCapture(e.pointerId); }
+              catch { flow.fail("window:picker"); return; }
+              capture.current = { element: e.currentTarget, id: e.pointerId };
+              void flow.select();
+            }}
+            onPointerCancel={back}
+            onClick={e => { if (e.detail === 0) focusRow(index); }}>
+            <svg width="25" height="25" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6">
+              <circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="1"/>
+              <path d="M12 1v6m0 10v6M1 12h6m10 0h6"/>
+            </svg>{picking ? L.winDrag : L.winPick}
+          </button>
+          <h2 ref={listHeading} tabIndex={-1}>{L.winList} · {rows.length}</h2>
+          {(!viewing && (error || busy)) && <p role="status">{error ? failure(error) : status}</p>}
+          {rows.length === 0 && !busy && !error && <p>{L.winEmpty}</p>}
+          <div className="window-options" role="group" aria-label={L.winList}>
+            {rows.map((row,i) => <button type="button" key={row.id} ref={el => { buttons.current[i] = el; }}
+              aria-pressed={choice?.id === row.id} tabIndex={index === i ? 0 : -1}
+              disabled={error === "window:gone" && row.id === choice?.id}
+              onFocus={() => setIndex(i)}
+              onKeyDown={e => {
+                const n = ({ArrowDown:i+1, ArrowUp:i-1, Home:0, End:rows.length-1} as Record<string,number>)[e.key];
+                if (n !== undefined) { e.preventDefault(); focusRow(n); }
+              }}
+              onClick={() => { setIndex(i); void flow.select(row); }}>
+              <span className="window-icon" aria-hidden="true">{icons[row.id] ? <img alt="" src={icons[row.id]} /> :
+                <svg width="20" height="20" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.6">
+                  <rect x="2" y="4" width="20" height="16" rx="3"/><path d="M2 9h20M6 7h1"/>
+                </svg>}</span>
+              <span><strong dir="auto">{row.label || L.unknownField}</strong>
+                {(row.title || row.denied) && <small dir="auto">{row.title || L.winUnknown}</small>}</span>
+            </button>)}
+          </div>
+          {listing.omitted > 0 && <p>{L.winOmitted(listing.omitted)}</p>}
+        </aside>
+        <article>
+          {viewing && <button className="window-list-back" onClick={back}>← {L.winChoose}</button>}
+          <div className="window-heading"><h1 tabIndex={-1} ref={heading}>{error ? L.winUnknown : name || choice?.label || L.winIntro}</h1>
+            {badge && <span data-match={target?.state === "matched"}>{target?.state === "matched" ? "✓ " : "ⓘ "}{badge}</span>}
+          </div>
+          {error ? <p role="alert" className="inspect-note">{failure(error)}</p> :
+            <p className="window-lead" aria-live="polite">{detail || (!choice && L.winIntroHint)}</p>}
+          {busy && <div className="window-progress" role="status">{status}
+            {phase !== "opening" && phase !== "list" && <button onClick={back}>{L.cancel}</button>}
+          </div>}
+          {target && choice && <>
+            <div className="window-trace">
+              <div><span>{L.winWindow}</span><strong dir="auto">{choice.label}</strong></div>
+              <div><span>{L.winImage}</span><code dir="auto">{target.image_path}</code></div>
+            </div>
+            {target.state === "host_only" ? /^(?:chrome|firefox|brave|msedge|opera|vivaldi)\.exe$/i.test(choice.label)
+              && <p className="inspect-note">{L.winBrowser}</p> : <>
+              {!!target.installs.length && <h2>{L.installComparison}</h2>}
+              <InstallComparison view={target} />
+            </>}
+            {target.state === "matched" && <>
+              <p>{L.winHelp}</p>
+              <div className="inspect-actions">
+                <button className="main" disabled={busy} onClick={() => void flow.recheck(a => onSelect(a,false))}>{L.folderInspectShowApp}</button>
+                <button disabled={busy} onClick={() => void flow.recheck(a => onSelect(a,true))}>{L.winReview}</button>
+              </div>
+            </>}
+            {(target.state === "unregistered" || target.state === "ambiguous") && <>
+              <button disabled={busy} onClick={() => void flow.checkReferences()}>{L.winCheckRef}</button>
+              {references !== undefined && <References value={references} />}
+            </>}
+          </>}
+          {error || target?.state !== "matched" && choice ? <div className="inspect-actions">
+            <button className="main" onClick={back}>{L.winRetry}</button>
+          </div> : null}
+          <p className="window-privacy">{L.winPrivacy}</p>
+        </article>
+      </div>
+    </div>
+  </div>, document.body);
+}

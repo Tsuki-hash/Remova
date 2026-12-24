@@ -19,6 +19,7 @@ export function SoftwareToolbar({
   scanning,
   aiEnabled,
   smartFilterOpen,
+  onShowInspector,
   onShowInventory,
   onQuery,
   onCategory,
@@ -36,6 +37,7 @@ export function SoftwareToolbar({
   scanning: boolean;
   aiEnabled: boolean;
   smartFilterOpen: boolean;
+  onShowInspector?: () => void;
   onShowInventory?: () => void;
   onQuery: (v: string) => void;
   onCategory: (id: CategoryId) => void;
@@ -95,6 +97,12 @@ export function SoftwareToolbar({
         onChange={(e) => onQuery(e.target.value)}
         aria-label={L.search}
       />
+      {onShowInspector && <button className="inspect-tool" type="button" onClick={onShowInspector}>
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          style={{ verticalAlign: "-3px", marginInlineEnd: 5 }} strokeWidth="1.7">
+          <circle cx="12" cy="12" r="7.5" /><path d="M12 1v6m0 10v6M1 12h6m10 0h6" />
+        </svg>{L.windowIdentify}
+      </button>}
       {onShowInventory && <button className="inspect-tool" type="button" onClick={onShowInventory}>{L.inventoryTitle}</button>}
       <button
         type="button"

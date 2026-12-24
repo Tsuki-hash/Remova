@@ -65,7 +65,7 @@ pub struct LockingProcess {
 }
 
 #[cfg(windows)]
-fn image_path_for(handle: windows::Win32::Foundation::HANDLE) -> Option<String> {
+pub(crate) fn image_path_for(handle: windows::Win32::Foundation::HANDLE) -> Option<String> {
     use windows::core::PWSTR;
     use windows::Win32::System::Threading::{QueryFullProcessImageNameW, PROCESS_NAME_WIN32};
 

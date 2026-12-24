@@ -610,6 +610,10 @@ export type InventoryChange = {
   version_changed: boolean;
   moved: boolean;
 };
+export type WindowChoice = { id: string; label: string; title: string | null; denied: boolean };
+export type WindowListing = { items: WindowChoice[]; omitted: number };
+export type WindowTarget = InstallComparisonView & { candidate_id: string; image_path: string };
+
 export type InstallComparisonView = {
   state: "matched" | "ambiguous" | "host_only" | "unregistered" | "unknown";
   app_key: string | null;

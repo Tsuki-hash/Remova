@@ -44,6 +44,7 @@ import type {
   HistoryRead,
   IgnoreSuggestion,
   InstalledApp,
+  WindowChoice, WindowListing, WindowTarget,
   InstallComparisonView,
   InventoryComparison,
   PreviousMatch,
@@ -151,6 +152,19 @@ type BrokenInstallInventory = InventoryScan<BrokenInstall> | BrokenInstall[];
 type ProductFamilyInventory = InventoryScan<ProductFamily> | ProductFamily[];
 
 export const api = {
+  beginWindowInspection: (opening: string) => invoke<string>("begin_window_inspection", { opening }, true),
+  closeWindowInspection: (opening: string, sessionId: string | null) =>
+    invoke<void>("close_window_inspection", { opening, sessionId }, true),
+  listWindows: (sessionId: string, scanId: number) =>
+    invoke<WindowListing>("list_visible_windows", { sessionId, scanId }, true),
+  pickWindow: (sessionId: string, scanId: number) =>
+    invoke<WindowChoice>("pick_window", { sessionId, scanId }, true),
+  windowIcon: (sessionId: string, candidateId: string) =>
+    invoke<string | null>("window_candidate_icon", { sessionId, candidateId }, true),
+  inspectWindow: (sessionId: string, candidateId: string, scanId: number, recheck: boolean) =>
+    invoke<WindowTarget>("inspect_window_target", { sessionId, candidateId, scanId, recheck }, true),
+  windowReferences: (sessionId: string, candidateId: string, scanId: number) =>
+    invoke<FolderReferences>("window_folder_references", { sessionId, candidateId, scanId }, true),
   compareInstallations: (appKey: string, scanId: number) => invoke<InstallComparisonView>("compare_installations", { appKey, scanId }, true),
   compareInventory: (scanId: number) => invoke<InventoryComparison>("compare_install_inventory", { scanId }, true),
   updateBaseline: (comparisonId: string, clear: boolean) => invoke<void>("update_install_baseline", { comparisonId, clear }),

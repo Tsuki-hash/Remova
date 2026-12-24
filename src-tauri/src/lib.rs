@@ -53,6 +53,7 @@ pub mod toolcache;
 pub mod toolchain_audit;
 pub mod triage;
 pub mod vectors;
+mod window_inspect;
 pub mod winsxs;
 pub mod yarn_classic;
 
@@ -2210,6 +2211,11 @@ pub fn run() {
                 }
             }
         }))
+        .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                window_inspect::reset();
+            }
+        })
         .setup(|app| {
             use tauri::menu::{Menu, MenuItem};
             use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -2295,6 +2301,13 @@ pub fn run() {
         // `verify_cleanup_report`
         // `review_registry_sources`
         // `compare_installations`
+        // `begin_window_inspection`
+        // `close_window_inspection`
+        // `list_visible_windows`
+        // `pick_window`
+        // `window_candidate_icon`
+        // `inspect_window_target`
+        // `window_folder_references`
         // `list_installed_apps`
         // `app_icon_data`
         // `estimate_dir_size_kb`
@@ -2414,6 +2427,13 @@ pub fn run() {
             recheck::verify_cleanup_report,
             recheck::review_registry_sources,
             install_comparison::compare_installations,
+            window_inspect::begin_window_inspection,
+            window_inspect::close_window_inspection,
+            window_inspect::list_visible_windows,
+            window_inspect::pick_window,
+            window_inspect::window_candidate_icon,
+            window_inspect::inspect_window_target,
+            window_inspect::window_folder_references,
             list_installed_apps,
             app_icon_data,
             estimate_dir_size_kb,
