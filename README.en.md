@@ -72,7 +72,7 @@ Deep uninstall runs the app’s uninstaller first and scans for leftovers after 
 - Sources: HKLM64 / HKLM32 / HKCU / Microsoft Store (MSIX). Conflicting registrations remain available for review.
 - Icons come from Windows app packages, uninstall records, MSI products, or matching local shortcuts and executables.
 - In Software, preview and save one local list of desktop registrations. Compare changes and filter a new orphan scan by a previous installation folder. Sparse, nested and custom folders may be missed. Review any cleanup independently on the Orphans page.
-- Smart filters preserve selections. Review or deselect apps in the batch bar. Only selected matches are included unless you explicitly choose all selected apps.
+- Smart filters preserve selections. Both online samples and local matches exclude apps ignored by name, publisher or location. Review or deselect apps in the batch bar. Only selected matches are included unless you explicitly choose all selected apps.
 - Decision chips: large / installed in the last 30 local calendar days / no uninstaller / store vs desktop
 - Search, sort, virtualized list; drop exe or install folder to analyze
 - Review the app names before confirming a batch uninstall. Ignoring an app name or publisher removes the matching apps from the selection.
@@ -93,8 +93,12 @@ Deep uninstall runs the app’s uninstaller first and scans for leftovers after 
 ### Clean & backup
 - Use Check cleanup plan to preview the operation. To make a backup, select Create backup before confirming cleanup. The option starts off.
 - Select folders and PATH entries separately, even when they show the same path. Check the cleanup plan again after changing the selection. If a specialty cleanup target changes, scan again and confirm the selection.
-- Toolbox → Restore backup recovers files and settings successfully backed up by Remova during cleanup. The app's own uninstaller runs before Remova's cleanup backup. Regenerable cache tools explain their cleanup process before confirmation.
-- Remova attempts to create a system restore point before cleaning. Turn this off under Settings & help.
+- **Step by step.** Run the vendor uninstaller first. Once removal is verified, scan for leftovers, choose whether to back them up and confirm cleanup separately.
+- **Combined uninstall and cleanup.** If selected, Remova backs up eligible selected leftovers before launching the vendor. A failed backup stops the operation before launch. After verified removal, cleanup runs automatically on the remaining eligible selection without another prompt.
+- **Batch uninstall.** Each app follows the combined sequence. With no eligible leftovers, there is no empty backup session and the vendor may still run. Some items pause for individual review. Check unknown outcomes in the summary before considering another attempt.
+- Toolbox → Restore backup recovers successfully backed up files and settings. A cleanup backup cannot reverse vendor changes. Save important data separately. Regenerable cache tools explain their cleanup process before confirmation.
+- Creating a sealed backup requires administrator rights. Run the vendor uninstaller for a per-user (HKCU) registration in the original account without elevation. If you need both, uninstall separately first, then scan again with administrator rights under the same account and verify the leftovers before backing them up. Keep any unverified files.
+- The system restore point setting is independent of backup. It defaults to on and can be changed under Settings & help.
 - Shared runtimes (VC++ / .NET, …) unchecked by default  
 - Backup root: `%PROGRAMDATA%\Remova\Backup\`
 

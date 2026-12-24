@@ -160,7 +160,22 @@ The draft contains NSIS, MSI and portable packages, `SHA256SUMS.txt` and
        @($records | Where-Object { $_.candidate_commit -cne $commit -or "v$($_.candidate_version)" -cne $tag }).Count) {
        throw 'Both launch records must match the candidate commit and release version.'
    }
-   `$updaterKey = gh variable get TAURI_UPDATER_PUBLIC_KEY --repo Tsuki-hash/Remova`
+   ```
+
+   **Manual downloads (five attachments).** After checking the inputs above, use this command for NSIS, MSI, portable ZIP, checksums and SBOM. Leave updater credentials unset.
+
+   ```powershell
+   $approval = & ./scripts/release-approval.ps1 -Tag $tag -Commit $commit `
+       -BundleDir 'D:/candidate' -LaunchRecord $launches `
+       -PackageExeReference 'D:/acceptance/package-exe-reference.json' `
+       -ReleaseMetadataPath 'D:/acceptance/release-metadata.json' `
+       -PrivateKeyPath 'D:/private/remova-release-approval/approval-private.pem' -Reviewed
+   ```
+
+   **Updater enabled (eight attachments).** Use this variant only with the two detached signatures and the update manifest. Read the repository key and stop if it is missing.
+
+   ```powershell
+   $updaterKey = gh variable get TAURI_UPDATER_PUBLIC_KEY --repo Tsuki-hash/Remova
    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($updaterKey)) {
        throw 'Could not read the repository updater public key.'
    }
@@ -170,12 +185,13 @@ The draft contains NSIS, MSI and portable packages, `SHA256SUMS.txt` and
        -ReleaseMetadataPath 'D:/acceptance/release-metadata.json' `
        -UpdaterPublicKey $updaterKey `
        -PrivateKeyPath 'D:/private/remova-release-approval/approval-private.pem' -Reviewed
-   gh workflow run publish-release.yml --ref main -f "tag=$tag" -f "approval=$approval"
    ```
 
-   The block above is the updater-enabled (eight-attachment) case. For a manual
-   download candidate with five attachments, omit the whole public key lookup
-   (`$updaterKey`) and the `-UpdaterPublicKey` argument; nothing else changes.
+   **Publication requires separate authorization.** Only after the release is approved, use the approval from the chosen procedure in the same shell.
+
+   ```powershell
+   gh workflow run publish-release.yml --ref main -f "tag=$tag" -f "approval=$approval"
+   ```
 
    A repository maintainer or administrator dispatches **Publish release draft** from `main`.
    The job applies the same CI gate as the tag workflow and checks the approval,

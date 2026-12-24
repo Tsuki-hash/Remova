@@ -6,7 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-## [1.6.0] - In development
+## [1.6.0] - Unreleased
+
+本版提供未签名 Windows 安装包。Windows 可能显示发布者或 SmartScreen 提示。
+
+### 下载与校验
+
+从此发布页下载所选发行包和 `SHA256SUMS.txt`。在下载目录打开 PowerShell，将示例文件名替换为实际下载的 EXE、MSI 或 ZIP 文件名。
+
+```powershell
+Get-FileHash -LiteralPath '.\Remova_1.6.0_x64-setup.exe' -Algorithm SHA256
+```
+
+将输出的 Hash 与 `SHA256SUMS.txt` 中同名文件的摘要比对。一致后再运行安装程序或解压便携版。
+
+请从官方发布页手动下载并校验同渠道的包。当前用户安装选 NSIS（EXE），全机安装选 MSI，便携用户选 ZIP，解压到新目录。附件还包括校验清单和软件物料清单 SBOM.cdx.json。
+
+升级前请等待卸载器完成，保存报告并处理待重启提醒。返回 1.5.3 时保留备份及迁移收据，旧版不会读取软件变化清单。详见[升级与恢复指南](https://github.com/Tsuki-hash/Remova/blob/v1.6.0/RECOVERY.md)。
 
 ### Added
 
@@ -29,6 +45,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Scan explanations, risk briefs and report summaries run only when requested. Changing language or model clears stale text without sending a request.
 - Smart filters no longer send matches to batch uninstall or forced cleanup. Review selected apps in the batch bar. The default scope excludes hidden selections.
 - Recent installs use the same 30 local calendar days in the list, overview, badges and offline filter. All matches are shown.
+
+### Fixed
+
+- Protect ignored subfolders and sync conflicts throughout a cleanup. Stop if the installed product changes after the scan.
+- Keep distinct registrations visible even when two products share a command or folder. Editing a batch preserves the selected backup option.
+- Check late uninstall results against the current request. Stopping a batch preserves known failures and restart requirements.
+- Exclude hidden installations from smart filters. Withhold unverified paths and raw diagnostics from shared reports.
+- Count storage only for files and folders. Checking or removing a PATH entry does not release the directory’s space.
 
 ### Removed
 
