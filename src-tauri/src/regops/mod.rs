@@ -441,7 +441,7 @@ pub(crate) use backed_path::{BackedPathPlan, BackedPathRestore, BackedPathResult
 #[cfg(windows)]
 mod backed_registry;
 #[cfg(windows)]
-pub(crate) use backed_registry::RegistrySource;
+pub(crate) use backed_registry::{registration_time, RegistrySource};
 
 fn path_segment_matches(segment: &str, expand: bool, needle: &str) -> bool {
     normalize_path_entry(segment).as_deref() == Some(needle)

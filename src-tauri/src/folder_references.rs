@@ -379,7 +379,7 @@ mod tests {
     }
 
     #[test]
-    fn installation_references_include_merged_and_unnamed_registrations() {
+    fn installation_references_include_distinct_roots_and_unnamed_registrations() {
         use crate::scan_contract::{ScanCompleteness, ScanStatus};
         let guid = "{11111111-1111-1111-1111-111111111111}";
         let primary = apps::InstalledApp {
@@ -425,7 +425,18 @@ mod tests {
                     },
                 )
             });
-            assert_eq!(apps::scan_install_owners().apps.len(), 1);
+            // The same product code at two different roots is ambiguous.
+            // Neither installation may mask the other's ownership.
+            let owners = apps::scan_install_owners();
+            assert_eq!(owners.apps.len(), 2);
+            assert!(owners
+                .apps
+                .iter()
+                .any(|a| a.registry_key == primary.registry_key));
+            assert!(owners
+                .apps
+                .iter()
+                .any(|a| a.registry_key == alternate.registry_key));
             let mut checked = Vec::new();
             let result = inspect_sources(
                 &key(r"d:\apps").unwrap(),

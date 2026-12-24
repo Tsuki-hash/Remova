@@ -42,6 +42,32 @@ impl Location {
     }
 }
 
+/// A fresh view of the uninstall key, including replacement with identical
+/// display fields. Do not hold registry handles across UI confirmation.
+pub(crate) fn registration_time(path: &str) -> Option<u64> {
+    let (root, sub, view) = parse(path)?;
+    let key = Location { root, sub, view }.open(KEY_QUERY_VALUE).ok()??;
+    let mut written = windows::Win32::Foundation::FILETIME::default();
+    let status = unsafe {
+        RegQueryInfoKeyW(
+            key.0,
+            PWSTR::null(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(&mut written),
+        )
+    };
+    (status == ERROR_SUCCESS)
+        .then_some((u64::from(written.dwHighDateTime) << 32) | u64::from(written.dwLowDateTime))
+}
+
 impl OpenKey {
     fn exists(&self) -> Result<bool, String> {
         let status = unsafe {

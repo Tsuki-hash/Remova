@@ -38,6 +38,11 @@ pub(crate) fn run_cleanup_dry_for_app_snapshot(
         Err(e) => return ignore_read_abort_dry(app.name.clone(), e),
     };
 
+    if let Some(snapshot) = scan {
+        if let Err(error) = snapshot.verify_registration() {
+            return ignore_read_abort_dry(app.name.clone(), error);
+        }
+    }
     let mut checks = crate::protection::Checks::default();
     let ownership = (source == crate::policy::CleanupSource::Orphan)
         .then(crate::orphans::CleanupOwnership::read);
@@ -54,7 +59,7 @@ pub(crate) fn run_cleanup_dry_for_app_snapshot(
         if let Some(message) = refused {
             skipped += 1;
             details.push(ItemDetail {
-                scope: None,
+                scope: crate::scanner::path_scope(it).map(str::to_owned),
                 path: it.path.clone(),
                 kind: format!("{:?}", it.kind).to_lowercase(),
                 status: "skipped".into(),
@@ -64,41 +69,29 @@ pub(crate) fn run_cleanup_dry_for_app_snapshot(
         }
         // align dry-run outcome probes with full delete: a probe error is
         // "cannot tell" and must not be planned as deletable.
-        match it.kind {
-            ItemKind::File | ItemKind::Dir => {
-                let message = match Path::new(&it.path).try_exists() {
-                    Ok(true) => None,
-                    Ok(false) => Some("path missing"),
-                    Err(_) => Some("access denied"),
-                };
-                if let Some(message) = message {
-                    skipped += 1;
-                    details.push(ItemDetail {
-                        scope: None,
-                        path: it.path.clone(),
-                        kind: format!("{:?}", it.kind).to_lowercase(),
-                        status: "skipped".into(),
-                        message: message.into(),
-                    });
-                    continue;
-                }
-            }
-            ItemKind::Path if !path_entry_in_system_path(&it.path) => {
-                skipped += 1;
-                details.push(ItemDetail {
-                    scope: None,
-                    path: it.path.clone(),
-                    kind: "path".into(),
-                    status: "skipped".into(),
-                    message: "not found in PATH".into(),
-                });
-                continue;
-            }
-            _ => {}
+        let reason = match it.kind {
+            ItemKind::File | ItemKind::Dir => match Path::new(&it.path).try_exists() {
+                Ok(true) => None,
+                Ok(false) => Some("path missing"),
+                Err(_) => Some("access denied"),
+            },
+            ItemKind::Path => path_refusal(it),
+            ItemKind::Registry => None,
+        };
+        if let Some(message) = reason {
+            skipped += 1;
+            details.push(ItemDetail {
+                scope: crate::scanner::path_scope(it).map(str::to_owned),
+                path: it.path.clone(),
+                kind: format!("{:?}", it.kind).to_lowercase(),
+                status: "skipped".into(),
+                message: message.into(),
+            });
+            continue;
         }
         deleted_planned += 1;
         details.push(ItemDetail {
-            scope: None,
+            scope: crate::scanner::path_scope(it).map(str::to_owned),
             path: it.path.clone(),
             kind: format!("{:?}", it.kind).to_lowercase(),
             status: "planned".into(),
@@ -142,19 +135,22 @@ pub fn run_cleanup_dry(app_name: &str, items: &[CleanupItem]) -> CleanupReport {
             ItemKind::File | ItemKind::Dir => Some(Path::new(&it.path).try_exists()),
             _ => None,
         };
+        let path_reason = (decision.is_allow() && matches!(it.kind, ItemKind::Path))
+            .then(|| path_refusal(it))
+            .flatten();
         let ok = decision.is_allow()
             && match path_probe {
                 Some(Ok(true)) => true,
                 Some(_) => false,
                 None => match it.kind {
-                    ItemKind::Path => path_entry_in_system_path(&it.path),
+                    ItemKind::Path => path_reason.is_none(),
                     _ => true,
                 },
             };
         if !ok {
             skipped += 1;
             details.push(ItemDetail {
-                scope: None,
+                scope: crate::scanner::path_scope(it).map(str::to_owned),
                 path: it.path.clone(),
                 kind: format!("{:?}", it.kind).to_lowercase(),
                 status: "skipped".into(),
@@ -162,11 +158,7 @@ pub fn run_cleanup_dry(app_name: &str, items: &[CleanupItem]) -> CleanupReport {
                     match path_probe {
                         Some(Ok(false)) => "path missing".into(),
                         Some(Err(_)) => "access denied".into(),
-                        _ if matches!(it.kind, ItemKind::Path)
-                            && !path_entry_in_system_path(&it.path) =>
-                        {
-                            "not found in PATH".into()
-                        }
+                        _ if path_reason.is_some() => path_reason.unwrap_or_default().into(),
                         _ => "failed safety gate".into(),
                     }
                 } else {
@@ -177,7 +169,7 @@ pub fn run_cleanup_dry(app_name: &str, items: &[CleanupItem]) -> CleanupReport {
         }
         deleted_planned += 1;
         details.push(ItemDetail {
-            scope: None,
+            scope: crate::scanner::path_scope(it).map(str::to_owned),
             path: it.path.clone(),
             kind: format!("{:?}", it.kind).to_lowercase(),
             status: "planned".into(),
@@ -198,9 +190,38 @@ pub fn run_cleanup_dry(app_name: &str, items: &[CleanupItem]) -> CleanupReport {
     }
 }
 
-/// True when a PATH leftover segment is present in User/Machine PATH (same source as scrub).
-fn path_entry_in_system_path(entry: &str) -> bool {
-    crate::regops::scrub_path_entry_ok(entry)
+fn path_refusal(item: &CleanupItem) -> Option<&'static str> {
+    let present = match crate::scanner::path_scope(item) {
+        Some(scope) => crate::regops::read_path_scope_public(scope)
+            .map(|value| crate::regops::path_contains_entry(&value, &item.path)),
+        None => crate::regops::path_entry_presence(&item.path),
+    };
+    match present {
+        Ok(true) => None,
+        Ok(false) => Some("not found in PATH"),
+        Err(_) => Some("PATH scope unreadable"),
+    }
+}
+
+#[test]
+fn path_preview_reads_only_the_selected_scope() {
+    use crate::regops::path_mock;
+    let _lock = path_mock::lock_mock();
+    let _reset = path_mock::reset_on_drop();
+    let mut item = crate::scan_allow::tests::cleanup_item(r"C:\FixtureTools\DemoTool\bin");
+    item.kind = ItemKind::Path;
+    path_mock::install("", &item.path);
+    item.reason = "PATH entry (User)".into();
+    assert_eq!(path_refusal(&item), Some("not found in PATH"));
+    path_mock::set_fail_scope_read(Some("User"));
+    assert_eq!(path_refusal(&item), Some("PATH scope unreadable"));
+    item.reason = "PATH entry (Machine)".into();
+    assert_eq!(path_refusal(&item), None);
+    path_mock::install(&item.path, &item.path);
+    path_mock::set_fail_scope_read(Some("Machine"));
+    assert_eq!(path_refusal(&item), Some("PATH scope unreadable"));
+    item.reason = "PATH entry (User)".into();
+    assert_eq!(path_refusal(&item), None);
 }
 
 /// A preview stops, like the real run, when the ignore list cannot be read.

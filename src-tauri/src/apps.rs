@@ -60,6 +60,38 @@ fn scanned_app_map(
         .collect()
 }
 
+/// Renderer input is just a proposed sample. An unrecognised or ambiguous
+/// name cannot establish that every matching installation is still visible.
+pub(crate) fn intent_sample(names: &[String]) -> Result<Vec<String>, String> {
+    let rules = crate::ignore::load_checked()?;
+    let current = scanned_current().lock().map_err(|_| "scan:busy")?;
+    Ok(visible_sample(
+        names,
+        current.values().map(|row| &row.app),
+        &rules,
+    ))
+}
+
+fn visible_sample<'a>(
+    names: &[String],
+    apps: impl Iterator<Item = &'a InstalledApp>,
+    rules: &crate::ignore::IgnoreList,
+) -> Vec<String> {
+    let mut allowed = HashMap::<String, bool>::new();
+    for app in apps {
+        let visible = crate::ignore::require_visible_app(rules, app).is_ok();
+        *allowed
+            .entry(app.name.trim().to_lowercase())
+            .or_insert(true) &= visible;
+    }
+    names
+        .iter()
+        .filter(|name| allowed.get(&name.trim().to_lowercase()) == Some(&true))
+        .take(40)
+        .cloned()
+        .collect()
+}
+
 fn scanned_recent() -> &'static Mutex<RecentApps> {
     SCANNED_RECENT.get_or_init(|| Mutex::new(HashMap::new()))
 }
@@ -404,6 +436,51 @@ pub(crate) fn scan_install_owners() -> InstallInventory {
     finish_inventory(apps, completeness)
 }
 
+/// Read a single live registration independently of the display caches.
+/// Compare the full raw action identity and reject a change during the read.
+pub(crate) fn registration_stamp(app: &InstalledApp) -> Option<u64> {
+    #[cfg(test)]
+    if let Some((rows, state)) = inventory_test_support::read() {
+        return (state.status == ScanStatus::Complete
+            && state.failed_roots.is_empty()
+            && rows
+                .iter()
+                .filter(|row| crate::protection::same_registration(row, app))
+                .count()
+                == 1)
+            .then_some(1);
+    }
+    if app.source == "Store" {
+        let (rows, complete) = crate::storeapps::scan_store_apps_with_completeness();
+        return (complete
+            && rows
+                .iter()
+                .any(|row| crate::protection::same_registration(row, app)))
+        .then_some(1);
+    }
+    let (hive, access) = match app.source.as_str() {
+        "HKCU" => (HKEY_CURRENT_USER, KEY_WOW64_64KEY),
+        "HKLM64" => (HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY),
+        "HKLM32" => (HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY),
+        _ => return None,
+    };
+    let stamp = crate::regops::registration_time(&app.registry_key)?;
+    let live = unsafe {
+        read_uninstall_entry(
+            hive,
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+            access,
+            &app.source,
+            key_leaf(&app.registry_key),
+            256,
+        )
+    }
+    .ok()?;
+    (crate::protection::same_registration(&live, app)
+        && crate::regops::registration_time(&app.registry_key) == Some(stamp))
+    .then_some(stamp)
+}
+
 /// Read the source rows before app-list filtering or product merging.
 pub(crate) fn scan_install_registrations() -> (Vec<InstalledApp>, ScanCompleteness) {
     #[cfg(test)]
@@ -569,48 +646,28 @@ fn finish_inventory(
     }
 }
 
-/// Sort by lowercase name and merge same-product twins within one hive class.
-///
-/// HKLM64/HKLM32 are the same machine-wide registration and may be merged.
-/// HKCU must never merge into HKLM: its commands and install root are writable
-/// by the unprivileged user, so adopting them would launder user-controlled
-/// executable fields into a machine-wide identity. Keeping
-/// the rows separate also preserves a per-user command when the per-machine
-/// entry has none.
-///
-/// A row is matched against every earlier row of its name, not only the
-/// previous one: another product with the same display name can sit between
-/// the two views of one product. Kept rows are indexed by the fields
-/// `same_product` compares, so a row only meets the ones that share its
-/// product code, command or install root.
+/// Fold only complete duplicate registry views. Commands and roots can
+/// identify possible reinstalls, but are not proof that two rows are one.
 fn dedup_same_products(out: &mut Vec<InstalledApp>) -> RegistrationAliases {
     let mut registrations = RegistrationAliases::new();
-    // Stable sort: same-name rows keep their scan order, so the surviving row
-    // and its key are the ones a neighbour-only pass kept.
     out.sort_by_key(|a| a.name.to_lowercase());
     let mut kept: Vec<InstalledApp> = Vec::with_capacity(out.len());
-    let mut index = EvidenceIndex::new();
+    let mut index: HashMap<String, Vec<usize>> = HashMap::new();
     for same_name in out.chunk_by(|a, b| a.name.to_lowercase() == b.name.to_lowercase()) {
         index.clear();
         for app in same_name {
-            match nearest_twin(&index, &kept, app) {
-                // The nearest earlier twin absorbs the row, as an adjacent pair did.
-                Some(position) => {
-                    let keep = &mut kept[position];
-                    let before = evidence_of(keep);
-                    merge_registration(keep, app, &mut registrations);
-                    let after = evidence_of(keep);
-                    reindex(&mut index, before, after, position);
-                }
-                None => {
-                    kept.push(app.clone());
-                    reindex(
-                        &mut index,
-                        [None, None, None],
-                        evidence_of(app),
-                        kept.len() - 1,
-                    );
-                }
+            let positions = index
+                .entry(key_leaf(&app.registry_key).to_ascii_lowercase())
+                .or_default();
+            if let Some(&pos) = positions
+                .iter()
+                .rev()
+                .find(|&&pos| crate::inventory::duplicate_views(&kept[pos], app))
+            {
+                merge_registration(&mut kept[pos], app, &mut registrations);
+            } else {
+                positions.push(kept.len());
+                kept.push(app.clone());
             }
         }
     }
@@ -638,99 +695,6 @@ fn merge_registration(
         aliases.push(alias.clone());
     }
     registrations.insert(app_key(keep), aliases);
-}
-
-/// Kept rows of one display name, by the fields `same_product` compares.
-type EvidenceIndex = HashMap<Evidence, Vec<usize>>;
-
-#[derive(Clone, PartialEq, Eq, Hash)]
-enum Evidence {
-    ProductCode(String),
-    Command(String),
-    Location(String),
-}
-
-/// The product code, command and install root of one row, in the form
-/// `same_product` compares them. A blank field is no evidence.
-fn evidence_of(app: &InstalledApp) -> [Option<Evidence>; 3] {
-    [
-        product_code(app).map(Evidence::ProductCode),
-        command_key(app).map(Evidence::Command),
-        location_key(app).map(Evidence::Location),
-    ]
-}
-
-fn carries(evidence: &[Option<Evidence>; 3], key: &Evidence) -> bool {
-    evidence.iter().flatten().any(|found| found == key)
-}
-
-/// File a kept row under the evidence a merge added and drop the buckets a
-/// merge emptied. A new row arrives with no earlier evidence.
-fn reindex(
-    index: &mut EvidenceIndex,
-    before: [Option<Evidence>; 3],
-    after: [Option<Evidence>; 3],
-    position: usize,
-) {
-    for key in after.iter().flatten() {
-        if !carries(&before, key) {
-            index.entry(key.clone()).or_default().push(position);
-        }
-    }
-    for key in before.into_iter().flatten() {
-        if !carries(&after, &key) {
-            if let Some(rows) = index.get_mut(&key) {
-                rows.retain(|&row| row != position);
-                if rows.is_empty() {
-                    index.remove(&key);
-                }
-            }
-        }
-    }
-}
-
-/// The latest kept row of the current display name that stands for this
-/// registration, if any.
-fn nearest_twin(index: &EvidenceIndex, kept: &[InstalledApp], app: &InstalledApp) -> Option<usize> {
-    let mut nearest = None;
-    for key in lookup_evidence(app).into_iter().flatten() {
-        for &position in index.get(&key).into_iter().flatten() {
-            if nearest.is_some_and(|found| found >= position) {
-                continue;
-            }
-            let earlier = &kept[position];
-            if same_hive(earlier, app) && same_product(earlier, app) {
-                nearest = Some(position);
-            }
-        }
-    }
-    nearest
-}
-
-/// The evidence a row can be recognized by. A generic display name leaves
-/// the product code alone, as in `same_product`.
-fn lookup_evidence(app: &InstalledApp) -> [Option<Evidence>; 3] {
-    let mut evidence = evidence_of(app);
-    if generic_name(&app.name) {
-        evidence[1] = None;
-        evidence[2] = None;
-    }
-    evidence
-}
-
-fn hive_class(app: &InstalledApp) -> String {
-    let upper = app.source.trim().to_ascii_uppercase();
-    if upper.starts_with("HKLM") {
-        "HKLM".into()
-    } else if upper.starts_with("HKCU") {
-        "HKCU".into()
-    } else {
-        upper
-    }
-}
-
-fn same_hive(a: &InstalledApp, b: &InstalledApp) -> bool {
-    hive_class(a) == hive_class(b)
 }
 
 /// Uninstall string comparable form: case-insensitive, no quotes/whitespace.
@@ -772,7 +736,7 @@ fn generic_name(name: &str) -> bool {
         || n.eq_ignore_ascii_case("setup")
 }
 
-/// True when two uninstall entries refer to the same installed product.
+/// Conservative match for a possible reinstall. Never use it to merge actions.
 pub fn same_product(a: &InstalledApp, b: &InstalledApp) -> bool {
     if !a.name.eq_ignore_ascii_case(&b.name) {
         return false;
@@ -797,40 +761,24 @@ pub fn same_product(a: &InstalledApp, b: &InstalledApp) -> bool {
     location_key(a).is_some() && location_key(a) == location_key(b)
 }
 
-/// Fill empty fields on `keep` from `drop` so the surviving row is more complete.
-/// Executable fields and the install root are adopted only within one hive
-/// class; a forged HKCU entry must never rewrite an HKLM identity.
-fn merge_app_fields(keep: &mut InstalledApp, drop: &InstalledApp) {
-    if same_hive(keep, drop) {
-        if keep.quiet_uninstall_string.trim().is_empty() {
-            keep.quiet_uninstall_string = drop.quiet_uninstall_string.clone();
-        }
-        if keep.uninstall_string.trim().is_empty() {
-            keep.uninstall_string = drop.uninstall_string.clone();
-        }
-        if keep.install_location.trim().is_empty() {
-            keep.install_location = drop.install_location.clone();
-        }
-    }
+/// Always keep one real source row for execution. Supplement display-only
+/// metadata, never a version, publisher, location or command.
+fn merge_app_fields(keep: &mut InstalledApp, other: &InstalledApp) {
+    let previous;
+    let extra = if keep.source == "HKLM32" && other.source == "HKLM64" {
+        previous = std::mem::replace(keep, other.clone());
+        &previous
+    } else {
+        other
+    };
     if keep.estimated_size_kb <= 0 {
-        keep.estimated_size_kb = drop.estimated_size_kb;
+        keep.estimated_size_kb = extra.estimated_size_kb;
     }
     if keep.display_icon.trim().is_empty() {
-        keep.display_icon = drop.display_icon.clone();
+        keep.display_icon = extra.display_icon.clone();
     }
     if keep.install_date.trim().is_empty() {
-        keep.install_date = drop.install_date.clone();
-    }
-    if keep.version.trim().is_empty() {
-        keep.version = drop.version.clone();
-    }
-    if keep.publisher.trim().is_empty() {
-        keep.publisher = drop.publisher.clone();
-    }
-    // Prefer 64-bit hive view as the canonical registry key for deletion.
-    if keep.source == "HKLM32" && drop.source == "HKLM64" {
-        keep.source = drop.source.clone();
-        keep.registry_key = drop.registry_key.clone();
+        keep.install_date = extra.install_date.clone();
     }
 }
 
@@ -1734,6 +1682,66 @@ mod tests {
     }
 
     #[test]
+    fn forced_cleanup_rechecks_the_analyzed_registration() {
+        let _lock = crate::scan_allow::test_lock();
+        for source in ["HKCU", "HKLM32", "HKLM64"] {
+            let app = registration("SideBySide", source, "Stable", r"C:\Editor", "original.exe");
+            let key = app_key(&app);
+            let mut item = crate::scan_allow::tests::cleanup_item(&app.registry_key);
+            item.kind = crate::scanner::ItemKind::Registry;
+            let items = std::slice::from_mut(&mut item);
+            let initial = app.clone();
+            let _rows = inventory_test_support::use_source(move || {
+                (vec![initial.clone()], ScanCompleteness::complete())
+            });
+            let revision = crate::scan_allow::remember_app(&app, items);
+            let scan = crate::scan_allow::resolve_app_files(&key, revision, items).unwrap();
+            assert!(scan.verify_registration().is_ok());
+            for current in [
+                InstalledApp {
+                    version: "2.0".into(),
+                    ..app.clone()
+                },
+                InstalledApp {
+                    quiet_uninstall_string: "changed.exe".into(),
+                    ..app.clone()
+                },
+                InstalledApp {
+                    install_location: r"C:\Moved".into(),
+                    ..app.clone()
+                },
+                InstalledApp {
+                    registry_key: "other".into(),
+                    ..app.clone()
+                },
+            ] {
+                let _changed = inventory_test_support::use_source(move || {
+                    (vec![current.clone()], ScanCompleteness::complete())
+                });
+                assert!(scan.verify_registration().is_err());
+                assert!(scan.verify_registry_target(&app.registry_key).is_err());
+                let options = crate::executor::FullCleanupOptions {
+                    vendor_review: None,
+                    dry_run: false,
+                    skip_official_uninstall: true,
+                    backup_enabled: false,
+                    restore_point: false,
+                    cleanup_source: Some("force".into()),
+                    scope_revision: revision,
+                    uninstall_review: None,
+                };
+                let report =
+                    crate::executor::run_full_cleanup_for_scan(&app, items, &options, Some(&scan));
+                assert!(report.aborted);
+                assert_eq!(report.deleted, 0);
+            }
+            let _missing =
+                inventory_test_support::use_source(|| (vec![], ScanCompleteness::complete()));
+            assert!(scan.verify_registration().is_err());
+        }
+    }
+
+    #[test]
     fn duplicate_product_guid_retains_each_registered_install_root() {
         let guid = "{11111111-1111-1111-1111-111111111111}";
         let mut first = sample_app("Same Product", r"C:\Vendor\Primary", "uninstall.exe");
@@ -1743,7 +1751,10 @@ mod tests {
         second.registry_key = format!(r"HKLM32\Uninstall\{guid}");
         second.install_location = r"D:\Vendor\Alternate".into();
         let inventory = finish_inventory(vec![first, second], ScanCompleteness::complete());
-        assert_eq!(inventory.apps.len(), 1);
+        // A common GUID cannot resolve conflicting installation locations.
+        assert_eq!(inventory.apps.len(), 2);
+        assert!(inventory.registration_aliases.is_empty());
+        assert_eq!(inventory.apps[1].install_location, r"D:\Vendor\Alternate");
         assert_eq!(inventory.apps[0].install_location, r"C:\Vendor\Primary");
         assert_eq!(
             inventory.install_roots,
@@ -1843,7 +1854,7 @@ mod tests {
         let mut v = vec![
             mk(
                 "Xftp 8",
-                "",
+                r"C:\Program Files (x86)\NetSarang\Xftp 8",
                 "HKLM64",
                 r"HKLM64\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Xftp 8",
                 r"C:\Program Files (x86)\NetSarang\Xftp 8\uninst.exe",
@@ -1854,7 +1865,7 @@ mod tests {
                 r"C:\Program Files (x86)\NetSarang\Xftp 8",
                 "HKLM32",
                 r"HKLM32\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Xftp 8",
-                r#""C:\Program Files (x86)\NetSarang\Xftp 8\uninst.exe""#,
+                r"C:\Program Files (x86)\NetSarang\Xftp 8\uninst.exe",
                 12345,
             ),
         ];
@@ -2043,6 +2054,42 @@ mod tests {
         }
     }
 
+    #[test]
+    fn samples_respect_current_rules_and_ambiguous_names_before_limiting() {
+        let mut apps: Vec<_> = (0..42)
+            .map(|index| {
+                registration(
+                    &format!("App {index}"),
+                    "HKCU",
+                    &index.to_string(),
+                    r"C:\public",
+                    "",
+                )
+            })
+            .collect();
+        apps[1].publisher = "Other".into();
+        apps.push(registration(
+            "APP 2",
+            "HKCU",
+            "private",
+            r"C:\Private\src",
+            "",
+        ));
+        let names: Vec<_> = std::iter::once("unknown".to_string())
+            .chain(apps.iter().map(|a| a.name.clone()))
+            .collect();
+        let rules = crate::ignore::IgnoreList {
+            publishers: vec!["other".into()],
+            names: vec!["app 0".into()],
+            paths: vec![r"C:\private".into()],
+        };
+        assert_eq!(visible_sample(&names, apps.iter(), &rules), names[4..43]);
+        assert_eq!(
+            visible_sample(&names, apps.iter(), &Default::default()),
+            names[1..41]
+        );
+    }
+
     /// One surviving row. The two views of a product quote the same command
     /// differently, so the command is compared in its executable form.
     fn described(app: &InstalledApp) -> String {
@@ -2118,7 +2165,7 @@ mod tests {
             "HKLM32",
             "A",
             r"C:\Program Files\Dual A",
-            "\"a-un.exe\"",
+            "a-un.exe",
         );
         let rows = [b64.clone(), a64.clone(), a32.clone()];
         let expected: MergedView = (
@@ -2173,7 +2220,7 @@ mod tests {
             "HKLM32",
             "A",
             r"C:\Program Files\Dual A",
-            "\"a-un.exe\"",
+            "a-un.exe",
         );
         let mut user = registration(
             "Dual",
@@ -2199,19 +2246,19 @@ mod tests {
     }
 
     #[test]
-    fn per_user_twins_merge_across_a_machine_row() {
+    fn independent_per_user_keys_never_share_commands_or_versions() {
         let machine = registration("Dual", "HKLM64", "M", r"C:\Program Files\Dual", "m.exe");
         let mut first = registration("Dual", "HKCU", "U1", r"C:\Users\me\Dual", "u.exe");
         let second = registration("Dual", "HKCU", "U2", r"C:\Users\me\Dual", "\"u.exe\"");
         first.version = String::new();
         let inventory = inventory_in_order(&[first.clone(), machine, second.clone()], [0, 1, 2]);
-        assert_eq!(inventory.apps.len(), 2);
+        assert_eq!(inventory.apps.len(), 3);
         let scanned = scanned_app_map(&inventory.apps, &inventory.registration_aliases);
-        let kept = &scanned[&app_key(&first)];
-        assert_eq!(kept.registration_aliases, [second.registry_key.as_str()]);
-        // Only the missing field comes from the twin; its command and root stay.
-        assert_eq!(kept.app.version, second.version);
-        assert_eq!(kept.app.registry_key, first.registry_key);
+        for app in [first, second] {
+            let kept = &scanned[&app_key(&app)];
+            assert!(kept.registration_aliases.is_empty());
+            assert!(crate::protection::same_registration(&kept.app, &app));
+        }
     }
 
     #[test]
@@ -2237,55 +2284,99 @@ mod tests {
     }
 
     #[test]
-    fn a_twin_is_found_by_a_field_the_surviving_row_adopted() {
-        // `y` shares only the command with `x`, `z` shares only the root with
-        // `y`. The root `x` adopted from `y` is what lets `z` find it.
-        let (rows, registrations) = merged(vec![
+    fn conflicting_rows_cannot_form_synthetic_registrations() {
+        let a = registration(
+            "Dual",
+            "HKLM64",
+            "{11111111-1111-1111-1111-111111111111}",
+            r"C:\One",
+            "u.exe",
+        );
+        let b = registration(
+            "Dual",
+            "HKLM32",
+            "{22222222-2222-2222-2222-222222222222}",
+            r"C:\One",
+            "u.exe",
+        );
+        let mut twin = a.clone();
+        twin.registry_key = a.registry_key.replace("HKLM64", "HKLM32");
+        twin.source = "HKLM32".into();
+        let mut cases = vec![
+            b.clone(),
+            InstalledApp {
+                install_location: r"C:\Two".into(),
+                ..b.clone()
+            },
+            InstalledApp {
+                uninstall_string: "other.exe".into(),
+                ..b
+            },
+            InstalledApp {
+                publisher: String::new(),
+                ..twin.clone()
+            },
+            InstalledApp {
+                quiet_uninstall_string: "quiet.exe".into(),
+                ..twin.clone()
+            },
+            InstalledApp {
+                version: "2".into(),
+                ..twin.clone()
+            },
+            InstalledApp {
+                install_location: r"C:\Two".into(),
+                ..twin.clone()
+            },
+        ];
+        for other in cases.drain(..) {
+            for raw in [
+                vec![a.clone(), other.clone()],
+                vec![other.clone(), a.clone()],
+            ] {
+                let (rows, aliases) = merged(raw.clone());
+                assert_eq!(rows.len(), 2);
+                assert!(aliases.is_empty());
+                for app in rows {
+                    assert_eq!(
+                        raw.iter()
+                            .filter(|r| crate::protection::same_registration(&app, r))
+                            .count(),
+                        1
+                    );
+                }
+            }
+        }
+        for raw in [vec![a.clone(), twin.clone()], vec![twin, a.clone()]] {
+            let (rows, aliases) = merged(raw);
+            assert_eq!(rows.len(), 1);
+            assert!(crate::protection::same_registration(&rows[0], &a));
+            assert_eq!(aliases[&app_key(&a)].len(), 1);
+        }
+    }
+
+    #[test]
+    fn shared_commands_and_roots_cannot_chain_unrelated_keys() {
+        let (rows, aliases) = merged(vec![
             registration("Chain", "HKLM64", "X", "", "u.exe"),
-            registration("Chain", "HKLM64", "Y", r"C:\Two", "\"u.exe\""),
+            registration("Chain", "HKLM64", "Y", r"C:\Two", "u.exe"),
             registration("Chain", "HKLM32", "Z", r"C:\Two", "v.exe"),
         ]);
-        assert_eq!(
-            registrations[&app_key(&rows[0])],
-            [
-                r"HKLM64\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Y",
-                r"HKLM32\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Z",
-            ]
-        );
+        assert_eq!(rows.len(), 3);
+        assert!(aliases.is_empty());
+        assert!(rows[0].install_location.is_empty());
     }
 
     #[test]
-    fn a_twin_is_found_by_the_product_code_the_surviving_row_took_over() {
-        // The 32-bit row comes first; merging the 64-bit view makes its key
-        // the surviving one, and the next 32-bit row shares that product code.
-        let (rows, registrations) = merged(vec![
-            registration("Switch", "HKLM32", "A", r"C:\One", "u.exe"),
-            registration("Switch", "HKLM64", "{G}", r"C:\One", "\"u.exe\""),
-            registration("Switch", "HKLM32", "{g}", r"C:\Three", "w.exe"),
-        ]);
-        assert_eq!(rows.len(), 1);
-        assert!(rows[0].registry_key.ends_with("\\{G}"));
-        assert_eq!(registrations[&app_key(&rows[0])].len(), 2);
-        assert_eq!(
-            registrations[&app_key(&rows[0])][1],
-            r"HKLM32\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{g}"
-        );
-    }
-
-    #[test]
-    fn generic_names_never_merge_without_a_product_code() {
+    fn generic_names_and_conflicting_fields_are_not_duplicates() {
         let (rows, registrations) = merged(vec![
             registration("Update", "HKLM64", "KB1", r"C:\One", "same.exe"),
-            registration("Update", "HKLM32", "KB2", r"C:\One", "\"same.exe\""),
+            registration("Update", "HKLM32", "KB2", r"C:\One", "same.exe"),
             registration("Setup", "HKLM64", "{G}", r"C:\One", "other.exe"),
             registration("Setup", "HKLM32", "{G}", r"C:\Two", "third.exe"),
         ]);
-        assert_eq!(rows.len(), 3, "{rows:?}");
-        assert_eq!(
-            registrations.len(),
-            1,
-            "only the shared product code merges"
-        );
+        assert_eq!(rows.len(), 4);
+        assert!(registrations.is_empty());
     }
 
     struct Noise(u64);
@@ -2313,8 +2404,7 @@ mod tests {
         for app in rows.iter() {
             let twin = kept.iter_mut().rev().find(|earlier| {
                 earlier.name.to_lowercase() == app.name.to_lowercase()
-                    && same_hive(earlier, app)
-                    && same_product(earlier, app)
+                    && crate::inventory::duplicate_views(earlier, app)
             });
             match twin {
                 Some(keep) => merge_registration(keep, app, &mut registrations),

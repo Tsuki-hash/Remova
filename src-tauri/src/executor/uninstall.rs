@@ -174,62 +174,96 @@ fn sid_is_privileged(sid: &str) -> bool {
     )
 }
 
-/// True when any allow ACE that applies to this object grants a non-privileged
-/// SID one of the write bits in `mask`.
+#[cfg(windows)]
+fn owner_can_rewrite_acl(owner: Option<&str>, explicit_owner_rights: bool) -> Result<bool, String> {
+    let owner = owner.ok_or("owner unavailable")?;
+    Ok(!sid_is_privileged(owner) && !explicit_owner_rights)
+}
+
+/// Inspect the owner and the DACL on the same handle. An applicable OWNER
+/// RIGHTS ACE replaces the owner's implicit grant. Explicit grants, including
+/// grants to OWNER RIGHTS itself, must still pass the normal mask check.
 #[cfg(windows)]
 fn object_grants_standard_write(path: &std::path::Path, mask: u32) -> Result<bool, String> {
-    use windows::core::PCWSTR;
-    use windows::Win32::Foundation::{LocalFree, HLOCAL};
-    use windows::Win32::Security::Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT};
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::{LocalFree, HANDLE, HLOCAL};
+    use windows::Win32::Security::Authorization::{GetSecurityInfo, SE_FILE_OBJECT};
     use windows::Win32::Security::{
-        GetAce, ACL, DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
+        GetAce, ACL, DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
+        PSID,
     };
-    let wide = crate::fsutil::wide_path_for_security(path);
+    use windows::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_READ_ATTRIBUTES, READ_CONTROL,
+    };
+    struct Descriptor(PSECURITY_DESCRIPTOR);
+    impl Drop for Descriptor {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = LocalFree(HLOCAL(self.0 .0));
+            }
+        }
+    }
+    let file = std::fs::OpenOptions::new()
+        .access_mode(READ_CONTROL.0 | FILE_READ_ATTRIBUTES.0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0 | FILE_FLAG_OPEN_REPARSE_POINT.0)
+        .open(path)
+        .map_err(|_| "security descriptor unavailable")?;
+    if file
+        .metadata()
+        .map_err(|_| "metadata unavailable")?
+        .file_attributes()
+        & FILE_ATTRIBUTE_REPARSE_POINT.0
+        != 0
+    {
+        return Err("unexpected link".into());
+    }
     unsafe {
+        let mut owner = PSID::default();
         let mut dacl: *mut ACL = std::ptr::null_mut();
         let mut descriptor = PSECURITY_DESCRIPTOR::default();
-        GetNamedSecurityInfoW(
-            PCWSTR(wide.as_ptr()),
+        GetSecurityInfo(
+            HANDLE(file.as_raw_handle()),
             SE_FILE_OBJECT,
-            DACL_SECURITY_INFORMATION,
-            None,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+            Some(&mut owner),
             None,
             Some(&mut dacl),
             None,
-            &mut descriptor,
+            Some(&mut descriptor),
         )
         .ok()
-        .map_err(|_| "security descriptor unavailable".to_string())?;
-        let mut writable = false;
+        .map_err(|_| "security descriptor unavailable")?;
+        let _sd = Descriptor(descriptor);
         if dacl.is_null() {
-            // A NULL DACL grants everyone full control. Not a clean slate.
-            let _ = LocalFree(HLOCAL(descriptor.0.cast()));
             return Ok(true);
         }
+        let owner = (!owner.0.is_null())
+            .then(|| crate::sysops::sid_to_string(owner))
+            .flatten();
+        let mut explicit_owner_rights = false;
         for index in 0..(*dacl).AceCount {
-            let mut ace: *mut core::ffi::c_void = std::ptr::null_mut();
-            if GetAce(dacl, index.into(), &mut ace).is_err() {
-                let _ = LocalFree(HLOCAL(descriptor.0.cast()));
-                return Err("access control entry unreadable".into());
-            }
+            let mut ace = std::ptr::null_mut();
+            GetAce(dacl, index.into(), &mut ace).map_err(|_| "access control entry unreadable")?;
             let header = &*(ace as *const windows::Win32::Security::ACE_HEADER);
-            // An inherit-only entry does not apply to this object. An allow
-            // entry that does apply is judged; deny entries are irrelevant to
-            // "who may write" and unknown shapes are not guessed.
-            if header.AceFlags & 0x08 != 0 || header.AceType != 0 {
+            if header.AceFlags & 0x08 != 0 {
                 continue;
             }
-            let allow = &*(ace as *const windows::Win32::Security::ACCESS_ALLOWED_ACE);
-            let sid = PSID(std::ptr::addr_of!(allow.SidStart).cast_mut().cast());
-            let privileged =
-                crate::sysops::sid_to_string(sid).is_some_and(|text| sid_is_privileged(&text));
-            if !privileged && allow.Mask & mask != 0 {
-                writable = true;
-                break;
+            // Ordinary access allow/deny ACEs share the same SID layout.
+            if !matches!(header.AceType, 0 | 1) {
+                return Err("unsupported access control entry".into());
+            }
+            let entry = &*(ace as *const windows::Win32::Security::ACCESS_ALLOWED_ACE);
+            let sid = PSID(std::ptr::addr_of!(entry.SidStart).cast_mut().cast());
+            let principal =
+                crate::sysops::sid_to_string(sid).ok_or("access principal unavailable")?;
+            explicit_owner_rights |= principal == "S-1-3-4";
+            if header.AceType == 0 && !sid_is_privileged(&principal) && entry.Mask & mask != 0 {
+                return Ok(true);
             }
         }
-        let _ = LocalFree(HLOCAL(descriptor.0.cast()));
-        Ok(writable)
+        owner_can_rewrite_acl(owner.as_deref(), explicit_owner_rights)
     }
 }
 
@@ -773,7 +807,6 @@ fn run_official_uninstall_unchecked(
         &scanned.app.quiet_uninstall_string,
         true,
     );
-    super::uninstall_review::retire(&scanned.app);
     match cmd {
         Some(argv) if !argv.is_empty() => {
             let mut parts = argv.iter();
@@ -793,7 +826,21 @@ fn run_official_uninstall_unchecked(
                 };
             }
             let rest: Vec<String> = parts.cloned().collect();
-            match std::process::Command::new(&exe).args(&rest).spawn() {
+            let Some(started) = super::cleanup_request::launch_vendor(|| {
+                super::uninstall_review::retire(&scanned.app);
+                std::process::Command::new(&exe).args(&rest).spawn()
+            }) else {
+                return OfficialUninstallResult {
+                    ok: false,
+                    message: "cleanup cancelled".into(),
+                    had_command: true,
+                    reboot_initiated: false,
+                    reboot_gate_persisted: true,
+                    review_record_failed: false,
+                    uninstall_review: None,
+                };
+            };
+            match started {
                 Ok(mut child) => {
                     let timeout =
                         std::time::Duration::from_secs(crate::constants::UNINSTALL_TIMEOUT_SECS);
@@ -944,6 +991,21 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn ownership_controls_implicit_dacl_access() {
+        for owner in [
+            "S-1-5-18",
+            "S-1-5-32-544",
+            "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+        ] {
+            assert!(!owner_can_rewrite_acl(Some(owner), false).unwrap());
+        }
+        assert!(owner_can_rewrite_acl(None, true).is_err());
+        assert!(owner_can_rewrite_acl(Some("S-1-5-21-1-2-3-1001"), false).unwrap());
+        assert!(!owner_can_rewrite_acl(Some("S-1-5-21-1-2-3-1001"), true).unwrap());
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn elevated_uninstall_checks_real_file_and_parent_acls_before_launch() {
         use std::cell::Cell;
         use std::path::Path;
@@ -955,23 +1017,41 @@ mod tests {
         let image = parent.join("uninstall.exe");
         std::fs::write(&image, b"inert").unwrap();
         let sid = crate::sysops::current_user_sid().unwrap();
-        let set_acl = |path: &Path, extra: u32| {
+        use std::os::windows::fs::OpenOptionsExt;
+        use std::os::windows::io::AsRawHandle;
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, WRITE_DAC};
+        // Reserve the fixture's cleanup handles before restricting its owner.
+        let control = |path: &Path| {
+            std::fs::OpenOptions::new()
+                .access_mode(WRITE_DAC.0)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0)
+                .open(path)
+                .unwrap()
+        };
+        let parent_handle = control(&parent);
+        let image_handle = control(&image);
+        let configure = |path: &Path, extra: u32, rights: &str| {
             use windows::core::PCWSTR;
             use windows::Win32::Foundation::{LocalFree, HLOCAL};
             use windows::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
             use windows::Win32::Security::{
-                SetFileSecurityW, DACL_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION,
-                PSECURITY_DESCRIPTOR,
+                SetKernelObjectSecurity, DACL_SECURITY_INFORMATION,
+                PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
             };
 
             // Replace the whole DACL, including any explicit grants on the
             // runner. Keep the test principal separate from the token owner.
             let sddl = format!(
-                "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FRFX;;;{sid})(A;;0x{:x};;;S-1-5-21-1-2-3-1001)",
+                "D:P(A;;FA;;;SY)(A;;FA;;;BA){rights}(A;;FRFX;;;{sid})(A;;0x{:x};;;S-1-5-21-1-2-3-1001)",
                 0x0012_0089 | extra
             );
             let wide: Vec<u16> = sddl.encode_utf16().chain(Some(0)).collect();
-            let target = crate::fsutil::wide_path_for_security(path);
+            let target = if path == parent {
+                &parent_handle
+            } else {
+                &image_handle
+            };
             let mut sd = PSECURITY_DESCRIPTOR::default();
             unsafe {
                 ConvertStringSecurityDescriptorToSecurityDescriptorW(
@@ -981,8 +1061,8 @@ mod tests {
                     None,
                 )
                 .unwrap();
-                let result = SetFileSecurityW(
-                    PCWSTR(target.as_ptr()),
+                let result = SetKernelObjectSecurity(
+                    HANDLE(target.as_raw_handle()),
                     DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
                     sd,
                 )
@@ -1011,6 +1091,9 @@ mod tests {
             }
             trust
         };
+        configure(&image, 0, "");
+        let implicit = object_grants_standard_write(&image, STANDARD_ACCOUNT_WRITE_MASK).unwrap();
+        let set_acl = |path: &Path, extra| configure(path, extra, "(A;;RC;;;OW)");
         set_acl(&image, 0);
         set_acl(&parent, 0);
         let protected = check();
@@ -1022,10 +1105,17 @@ mod tests {
         set_acl(&image, 0x02); // FILE_WRITE_DATA
         let writable = check();
         // Restore caller access before cleanup, including on a standard token.
+        configure(&parent, 0, "");
+        configure(&image, 0, "");
+        drop(image_handle);
+        drop(parent_handle);
         crate::backup::apply_private_acl(&parent).unwrap();
         crate::backup::apply_private_acl(&image).unwrap();
         std::fs::remove_file(&image).unwrap();
         let missing = check();
+        if !crate::sysops::is_elevated_for_gate() {
+            assert!(implicit);
+        }
         assert!(!root_writable);
         assert_eq!(protected, ElevatedImageTrust::Trusted);
         assert_eq!(deletable, ElevatedImageTrust::WritableByStandardAccount);

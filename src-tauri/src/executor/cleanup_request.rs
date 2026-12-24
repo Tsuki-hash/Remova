@@ -64,7 +64,17 @@ pub(crate) fn begin() -> Result<u32, String> {
     Ok(id)
 }
 
+// Serialize only the final process creation with cancellation. Release the
+// guard before waiting for the child so cancellation can still stop cleanup.
+static VENDOR_HANDOFF: Mutex<()> = Mutex::new(());
+
+pub(super) fn launch_vendor<T>(launch: impl FnOnce() -> T) -> Option<T> {
+    let _guard = VENDOR_HANDOFF.lock().unwrap_or_else(|e| e.into_inner());
+    (!super::cleanup_cancelled()).then(launch)
+}
+
 pub(crate) fn cancel(id: u32) -> bool {
+    let _guard = VENDOR_HANDOFF.lock().unwrap_or_else(|e| e.into_inner());
     let Ok(mut requests) = REQUESTS.lock() else {
         return false;
     };
@@ -120,6 +130,37 @@ impl Drop for CleanupRequest {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancellation_and_vendor_creation_have_one_order() {
+        let id = begin().unwrap();
+        CleanupRequest::claim(id).unwrap().run(|| {
+            assert!(std::thread::spawn(move || cancel(id)).join().unwrap());
+            assert_eq!(
+                launch_vendor(|| panic!("cancelled before launch")),
+                None::<()>
+            );
+            assert!(!super::super::enter_cleanup_deletion());
+        });
+        let id = begin().unwrap();
+        CleanupRequest::claim(id).unwrap().run(|| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let worker = launch_vendor(|| {
+                let (ready, started) = std::sync::mpsc::channel();
+                let worker = std::thread::spawn(move || {
+                    ready.send(()).unwrap();
+                    tx.send(cancel(id)).unwrap();
+                });
+                started.recv().unwrap();
+                assert!(rx.try_recv().is_err());
+                worker
+            })
+            .unwrap();
+            assert!(rx.recv().unwrap());
+            worker.join().unwrap();
+            assert!(!super::super::enter_cleanup_deletion());
+        });
+    }
 
     #[test]
     fn accepted_cancel_and_deletion_are_mutually_exclusive() {

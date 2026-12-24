@@ -41,7 +41,17 @@ struct Object {
     id: FileId,
     observed: Observation,
 }
-type AppPaths = HashMap<String, (u64, HashMap<String, Option<Object>>)>;
+#[derive(Clone)]
+struct Registration {
+    app: crate::apps::InstalledApp,
+    stamp: Option<u64>,
+}
+struct Analysis {
+    revision: u64,
+    items: HashMap<String, Option<Object>>,
+    registration: Option<Registration>,
+}
+type AppPaths = HashMap<String, Analysis>;
 type AppMaps = Mutex<AppPaths>;
 static APP_MAPS: OnceLock<AppMaps> = OnceLock::new();
 static APP_GENERATION: AtomicU64 = AtomicU64::new(0);
@@ -51,9 +61,31 @@ pub(crate) const APP_OBJECT_CHANGED: &str = "cleanup object no longer matches th
 
 /// Selected objects from a single server-side analysis. Hold it through the
 /// operation so another scan cannot replace the identities mid-cleanup.
-pub(crate) struct AppFileSnapshot(HashMap<String, Object>);
+pub(crate) struct AppFileSnapshot(HashMap<String, Object>, Option<Registration>);
 
 impl AppFileSnapshot {
+    pub(crate) fn verify_registration(&self) -> Result<(), String> {
+        if let Some(original) = &self.1 {
+            if original.stamp.is_none()
+                || crate::apps::registration_stamp(&original.app) != original.stamp
+            {
+                return Err(APP_OBJECT_CHANGED.into());
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn verify_registry_target(&self, path: &str) -> Result<(), String> {
+        if self
+            .1
+            .as_ref()
+            .is_some_and(|r| r.app.registry_key.eq_ignore_ascii_case(path))
+        {
+            self.verify_registration()?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn expected(&self, item: &CleanupItem) -> Option<FileId> {
         authorized_item_key(item).and_then(|key| self.0.get(&key).map(|item| item.id))
     }
@@ -114,14 +146,30 @@ fn item_key(path: &str, item: &CleanupItem) -> String {
 /// cleanup request.
 #[cfg(test)]
 pub fn remember_uninstall_items(app_key: &str, items: &[CleanupItem]) -> Option<u64> {
-    observe(app_key, &mut items.to_vec(), false)
+    observe(app_key, &mut items.to_vec(), false, None)
 }
 
 pub(crate) fn remember_for_display(app_key: &str, items: &mut [CleanupItem]) -> Option<u64> {
-    observe(app_key, items, true)
+    observe(app_key, items, true, None)
 }
 
-fn observe(app_key: &str, items: &mut [CleanupItem], display: bool) -> Option<u64> {
+pub(crate) fn remember_app(
+    app: &crate::apps::InstalledApp,
+    items: &mut [CleanupItem],
+) -> Option<u64> {
+    let registration = Registration {
+        app: app.clone(),
+        stamp: crate::apps::registration_stamp(app),
+    };
+    observe(&crate::apps::app_key(app), items, true, Some(registration))
+}
+
+fn observe(
+    app_key: &str,
+    items: &mut [CleanupItem],
+    display: bool,
+    registration: Option<Registration>,
+) -> Option<u64> {
     let mut budget = Budget::new();
     let normalized = items
         .iter_mut()
@@ -155,11 +203,20 @@ fn observe(app_key: &str, items: &mut [CleanupItem], display: bool) -> Option<u6
     crate::scan_task::publish(|| {
         let generation = APP_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
         if let Ok(mut g) = app_maps().lock() {
-            g.insert(app_key.to_string(), (generation, normalized));
+            g.insert(
+                app_key.to_string(),
+                Analysis {
+                    revision: generation,
+                    items: normalized,
+                    registration,
+                },
+            );
             revision = Some(generation);
             if g.len() > MAX_ANALYZED_APPS {
-                let mut keys: Vec<(u64, String)> =
-                    g.iter().map(|(k, (seen, _))| (*seen, k.clone())).collect();
+                let mut keys: Vec<(u64, String)> = g
+                    .iter()
+                    .map(|(k, scan)| (scan.revision, k.clone()))
+                    .collect();
                 keys.sort_unstable();
                 for (_, k) in keys.into_iter().take(g.len() - MAX_ANALYZED_APPS) {
                     g.remove(&k);
@@ -187,7 +244,7 @@ pub(crate) fn app_item_was_reported(app_key: &str, item: &CleanupItem) -> bool {
     authorized_item_key(item).is_some_and(|key| {
         app_maps().lock().is_ok_and(|maps| {
             maps.get(app_key)
-                .is_some_and(|(_, items)| items.contains_key(&key))
+                .is_some_and(|scan| scan.items.contains_key(&key))
         })
     })
 }
@@ -198,7 +255,7 @@ pub(crate) fn app_path_was_reported(app_key: &str, path: &str) -> bool {
         let prefix = format!("{path}\0");
         app_maps().lock().is_ok_and(|maps| {
             maps.get(app_key)
-                .is_some_and(|(_, items)| items.keys().any(|key| key.starts_with(&prefix)))
+                .is_some_and(|scan| scan.items.keys().any(|key| key.starts_with(&prefix)))
         })
     })
 }
@@ -209,7 +266,7 @@ pub(crate) fn app_revision(app_key: &str) -> Option<u64> {
         .lock()
         .ok()?
         .get(app_key)
-        .map(|(revision, _)| *revision)
+        .map(|scan| scan.revision)
 }
 
 pub(crate) fn resolve_app_files(
@@ -218,15 +275,18 @@ pub(crate) fn resolve_app_files(
     items: &[CleanupItem],
 ) -> Result<AppFileSnapshot, String> {
     let maps = app_maps().lock().map_err(|_| "scan:state")?;
-    let (_, originals) = maps
+    let analysis = maps
         .get(app_key)
-        .filter(|(current, _)| Some(*current) == revision)
+        .filter(|scan| Some(scan.revision) == revision)
         .ok_or("analysis must run before cleanup")?;
     let mut selected = HashMap::new();
     for item in items.iter().filter(|item| !item.path.trim().is_empty()) {
-        let Some((key, identity)) = authorized_item_key(item)
-            .and_then(|key| originals.get(&key).map(|identity| (key, identity.clone())))
-        else {
+        let Some((key, identity)) = authorized_item_key(item).and_then(|key| {
+            analysis
+                .items
+                .get(&key)
+                .map(|identity| (key, identity.clone()))
+        }) else {
             return Err(format!(
                 "cleanup item not from the latest analysis: {}",
                 item.path
@@ -236,7 +296,7 @@ pub(crate) fn resolve_app_files(
             selected.insert(key, id);
         }
     }
-    Ok(AppFileSnapshot(selected))
+    Ok(AppFileSnapshot(selected, analysis.registration.clone()))
 }
 
 /// Comparison key for an allow-list entry.

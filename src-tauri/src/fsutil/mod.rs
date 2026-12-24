@@ -1917,6 +1917,10 @@ impl PinnedLocalDeleteTree {
         expected: &crate::protection::tree::Tree,
     ) -> std::io::Result<()> {
         use crate::protection::tree::{Mark, CHANGED};
+        let rules = crate::ignore::load_checked().map_err(std::io::Error::other)?;
+        expected
+            .check_rules(&rules)
+            .map_err(std::io::Error::other)?;
         if expected.blocked().is_some() || self.objects.len() != expected.members.len() {
             return Err(std::io::Error::other(CHANGED));
         }

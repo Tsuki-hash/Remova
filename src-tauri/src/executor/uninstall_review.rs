@@ -121,6 +121,16 @@ fn found_installed(app: &InstalledApp, id: u64) -> String {
 }
 
 pub(crate) fn verify(app: &InstalledApp, id: u64) -> Result<InstalledApp, String> {
+    verify_with_inventory(app, id, None)
+}
+
+/// Only a single complete preflight may share this snapshot. Each receipt
+/// still checks the original registration and its aliases independently.
+pub(super) fn verify_with_inventory(
+    app: &InstalledApp,
+    id: u64,
+    rows: Option<&[InstalledApp]>,
+) -> Result<InstalledApp, String> {
     let review = find(app, id)?;
     #[cfg(test)]
     if FAIL_NEXT_VERIFY.replace(false) {
@@ -136,26 +146,27 @@ pub(crate) fn verify(app: &InstalledApp, id: u64) -> Result<InstalledApp, String
     let original = review.scanned.app;
     if original.source != "Store" {
         // A reinstall can register a new key or product code at the same root.
-        let inventory = crate::apps::scan_install_owners();
-        if inventory
-            .install_roots
-            .iter()
-            .any(|root| protects_installation(&original, root))
-            || inventory
-                .apps
+        let fresh;
+        let rows = if let Some(raw) = rows {
+            raw
+        } else {
+            let (raw, completeness) = crate::apps::scan_install_registrations();
+            if completeness
+                .failed_roots
                 .iter()
-                .any(|other| crate::apps::same_product(&original, other))
-        {
+                .any(|source| source != crate::apps::STORE_INVENTORY_ROOT)
+                || completeness.status == crate::scan_contract::ScanStatus::Cancelled
+            {
+                return Err("uninstall review could not verify installation".into());
+            }
+            fresh = raw;
+            &fresh
+        };
+        if rows.iter().any(|other| {
+            protects_installation(&original, &other.install_location)
+                || crate::apps::same_product(&original, other)
+        }) {
             return Err(found_installed(app, id));
-        }
-        if inventory
-            .completeness
-            .failed_roots
-            .iter()
-            .any(|source| source != crate::apps::STORE_INVENTORY_ROOT)
-            || inventory.completeness.status == crate::scan_contract::ScanStatus::Cancelled
-        {
-            return Err("uninstall review could not verify installation".into());
         }
     }
     Ok(original)

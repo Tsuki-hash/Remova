@@ -1242,7 +1242,11 @@ async fn analyze_associations(
                 result.app_key = apps::app_key(&app);
             }
             let key = executor::uninstall_review::analysis_key(&app, uninstall_review);
-            result.scope_revision = scan_allow::remember_for_display(&key, &mut result.items);
+            result.scope_revision = if uninstall_review.is_some() {
+                scan_allow::remember_for_display(&key, &mut result.items)
+            } else {
+                scan_allow::remember_app(&app, &mut result.items)
+            };
             result
         };
         match scan_id {
@@ -1333,12 +1337,22 @@ fn validate_cleanup_intent(
 async fn run_official_uninstall(
     app: InstalledApp,
     vendor_review: Option<String>,
+    operation_id: Option<u32>,
 ) -> Result<executor::OfficialUninstallResult, String> {
-    let app = apps::trusted_app(&app)
-        .filter(|live| protection::same_registration(live, &app))
-        .ok_or_else(|| "app is not from the latest scan".to_string())?;
+    let request = operation_id
+        .map(executor::cleanup_request::CleanupRequest::claim)
+        .transpose()?;
     tauri::async_runtime::spawn_blocking(move || {
-        executor::run_reviewed_uninstall(&app, vendor_review.as_deref())
+        let run = || {
+            let current = apps::trusted_app(&app)
+                .filter(|live| protection::same_registration(live, &app))
+                .ok_or_else(|| "app is not from the latest scan".to_string())?;
+            executor::run_reviewed_uninstall(&current, vendor_review.as_deref())
+        };
+        match (operation_id, request) {
+            (Some(id), Some(request)) => request.run(|| executor::dispatch::single(id, &app, run)),
+            _ => run(),
+        }
     })
     .await
     .map_err(|e| e.to_string())?

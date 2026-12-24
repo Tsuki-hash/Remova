@@ -206,6 +206,7 @@ pub(crate) struct Tree {
 }
 
 pub(crate) struct Budget<'a> {
+    rules: Option<crate::ignore::IgnoreList>,
     left: usize,
     depth: usize,
     stopped: Box<dyn Fn() -> bool + 'a>,
@@ -214,6 +215,7 @@ impl Budget<'_> {
     pub(crate) fn new() -> Self {
         let start = Instant::now();
         Self {
+            rules: crate::ignore::load_checked().ok(),
             left: MAX_ENTRIES,
             depth: MAX_DEPTH,
             stopped: Box::new(move || {
@@ -251,6 +253,22 @@ impl Tree {
     ) -> std::io::Result<()> {
         if (budget.stopped)() || depth > budget.depth {
             return Err(std::io::Error::other(UNKNOWN));
+        }
+        // The delete unit is the whole tree. A protected member must veto
+        // its ancestors even when the member has no separate scan row.
+        let name = path
+            .to_str()
+            .ok_or_else(|| std::io::Error::other(UNKNOWN))?;
+        let rules = budget
+            .rules
+            .as_ref()
+            .ok_or_else(|| std::io::Error::other(UNKNOWN))?;
+        if crate::safety::looks_like_sync_conflict(name)
+            || crate::safety::is_user_data_path(name)
+            || crate::ignore::should_skip_leftover_path(rules, name)
+        {
+            self.reasons.insert(Reason::Unverified);
+            return Ok(());
         }
         let before = fsutil::pin_metadata(pin)?;
         let label = path
@@ -294,6 +312,21 @@ impl Tree {
         }
         Ok(())
     }
+    pub(crate) fn check_rules(
+        &self,
+        rules: &crate::ignore::IgnoreList,
+    ) -> Result<(), &'static str> {
+        if !rules.paths.is_empty()
+            && self.members.keys().any(|path| {
+                path.to_str()
+                    .is_none_or(|p| crate::ignore::should_skip_leftover_path(rules, p))
+            })
+        {
+            return Err(CHANGED);
+        }
+        Ok(())
+    }
+
     pub(crate) fn blocked(&self) -> Option<&'static str> {
         if self.reasons.contains(&Reason::Shared) {
             Some(SHARED)
@@ -330,6 +363,44 @@ impl Tree {
 mod tests {
     use super::*;
     use crate::test_support::TempDir;
+
+    #[test]
+    fn member_rules_block_parent_before_copy_and_disposition() {
+        let tmp = TempDir::new("protected_member");
+        let root = tmp.subdir("Editor");
+        let cache = tmp.subdir("Editor/Cache");
+        let notes = tmp.subdir("Editor/ProtectedNotes");
+        std::fs::write(notes.join("draft.txt"), b"keep").unwrap();
+        crate::ignore::with_test_ignore_path(tmp.join("ignore.json"), || {
+            let before = Tree::inspect(&root, &mut Budget::new());
+            assert_eq!(before.blocked(), None);
+            crate::ignore::save(&crate::ignore::IgnoreList {
+                paths: vec![notes.to_str().unwrap().into()],
+                ..Default::default()
+            })
+            .unwrap();
+            assert!(Tree::inspect(&root, &mut Budget::new()).blocked().is_some());
+            assert!(Tree::inspect(&notes, &mut Budget::new())
+                .blocked()
+                .is_some());
+            assert_eq!(Tree::inspect(&cache, &mut Budget::new()).blocked(), None);
+            let dest = tmp.join("copy");
+            assert!(fsutil::PinnedLocalDeleteTree::copy_reviewed(&root, &dest, &before).is_err());
+            assert!(!dest.exists());
+            let pinned =
+                fsutil::PinnedLocalDeleteTree::with_entry_limit(&root, before.members.len())
+                    .unwrap();
+            assert!(pinned.check_reviewed(&before).is_err());
+            drop(pinned);
+            crate::ignore::remove_path(notes.to_str().unwrap()).unwrap();
+            assert_eq!(Tree::inspect(&root, &mut Budget::new()).blocked(), None);
+            let conflict = tmp.subdir("Editor/conflicts");
+            std::fs::write(conflict.join("draft.txt"), b"keep").unwrap();
+            assert!(Tree::inspect(&root, &mut Budget::new()).blocked().is_some());
+            assert_eq!(Tree::inspect(&cache, &mut Budget::new()).blocked(), None);
+            assert_eq!(std::fs::read(notes.join("draft.txt")).unwrap(), b"keep");
+        });
+    }
 
     #[test]
     fn keeps_mixed_tree_but_independent_cache_can_be_reviewed() {
@@ -380,6 +451,7 @@ mod tests {
         let root = tmp.subdir("Client");
         std::fs::write(root.join("first.bin"), b"x").unwrap();
         let budget = || Budget {
+            rules: Some(Default::default()),
             left: 1,
             depth: 1,
             stopped: Box::new(|| false),
@@ -404,6 +476,7 @@ mod tests {
         );
         let stop = std::cell::Cell::new(0);
         let mut cancelled = Budget {
+            rules: Some(Default::default()),
             left: 100,
             depth: 10,
             stopped: Box::new(|| {

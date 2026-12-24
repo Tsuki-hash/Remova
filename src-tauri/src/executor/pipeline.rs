@@ -98,7 +98,7 @@ fn plan_cleanup_items(
         };
         if let Some(message) = refused_reason {
             refused.push(ItemDetail {
-                scope: None,
+                scope: crate::scanner::path_scope(it).map(str::to_owned),
                 path: it.path.clone(),
                 kind: format!("{:?}", it.kind).to_lowercase(),
                 status: "skipped".into(),
@@ -119,6 +119,7 @@ fn try_backup_phase(
     app: &crate::apps::InstalledApp,
     plan: &CleanupPlan,
     opts: &FullCleanupOptions,
+    scan: Option<&crate::scan_allow::AppFileSnapshot>,
 ) -> BackupOutcome {
     let mut restore_point_ok = false;
     let mut restore_point_msg = String::new();
@@ -157,6 +158,9 @@ fn try_backup_phase(
             let receipt = BackupReceipt::capture(&plan.allowed);
             let (_ok, fail, errors) =
                 crate::backup::backup_reviewed(&plan.allowed, &session, Some(&plan.trees), &|| {
+                    if let Some(snapshot) = scan {
+                        snapshot.verify_registration()?;
+                    }
                     revalidate::for_backup(app, cleanup_source_from_opts(opts), plan)
                 });
             if fail > 0 {
@@ -416,7 +420,12 @@ fn delete_planned_items_with_native(
         &mut |path| {
             delete_registry_target(
                 path,
-                |path| receipt.map_or(Ok(true), |receipt| receipt.verify_registry(path)),
+                |path| {
+                    if let Some(snapshot) = scan {
+                        snapshot.verify_registry_target(path)?;
+                    }
+                    receipt.map_or(Ok(true), |receipt| receipt.verify_registry(path))
+                },
                 &mut *native_delete,
                 |key, value| match (value, receipt) {
                     (Some(_), Some(receipt)) => receipt
@@ -755,6 +764,36 @@ fn delete_planned_items_with_io(
     }
 }
 
+/// Only final filesystem dispositions can release space. PATH rows often
+/// contain exactly the same text as a selected directory.
+fn storage_totals(selected: &[CleanupItem], details: &[ItemDetail]) -> (u64, u64, u64) {
+    let outcomes: std::collections::HashMap<_, _> = details
+        .iter()
+        .filter(|d| matches!(d.kind.as_str(), "file" | "dir"))
+        .map(|d| ((d.kind.as_str(), d.path.as_str()), d.status.as_str()))
+        .collect();
+    let mut freed = Vec::new();
+    let mut kept = Vec::new();
+    let mut delayed = Vec::new();
+    for item in selected {
+        let kind = match item.kind {
+            ItemKind::File => "file",
+            ItemKind::Dir => "dir",
+            _ => continue,
+        };
+        match outcomes.get(&(kind, item.path.as_str())).copied() {
+            Some("deleted") => freed.push(item),
+            Some("delayed") => delayed.push(item),
+            _ => kept.push(item),
+        }
+    }
+    (
+        sum_sizes_without_nested(freed.into_iter()),
+        sum_sizes_without_nested(kept.into_iter()),
+        sum_sizes_without_nested(delayed.into_iter()),
+    )
+}
+
 /// Sum item sizes without double-counting a child when its parent is also in
 /// the set (both can be selected from different scan phases). Registry/path
 /// rows have no size and never contribute.
@@ -958,6 +997,11 @@ fn run_full_cleanup_with_preflight(
         }
     }
 
+    if let Some(snapshot) = scan {
+        if let Err(error) = snapshot.verify_registration() {
+            return ignore_read_abort(app, false, error);
+        }
+    }
     let selected: Vec<&CleanupItem> = items
         .iter()
         .filter(|it| !it.path.trim().is_empty())
@@ -1001,7 +1045,7 @@ fn run_full_cleanup_with_preflight(
     }
 
     let (backup_dir, receipt, restore_point_ok, restore_point_msg) =
-        match try_backup_phase(app, &plan, opts) {
+        match try_backup_phase(app, &plan, opts, scan) {
             BackupOutcome::Ready {
                 backup_dir,
                 receipt,
@@ -1189,6 +1233,25 @@ fn run_full_cleanup_with_preflight(
             ));
         }
     }
+    // An official removal may legitimately retire the registration. A
+    // residual-only request may not silently inherit a replacement.
+    if opts.skip_official_uninstall {
+        if let Some(snapshot) = scan {
+            if let Err(error) = snapshot.verify_registration() {
+                return aborted_report(
+                    app,
+                    backup_dir,
+                    backup_verified,
+                    false,
+                    error,
+                    false,
+                    restore_point_ok,
+                    restore_point_msg,
+                    vec![],
+                );
+            }
+        }
+    }
     revalidate::before_delete(
         app,
         source,
@@ -1224,36 +1287,7 @@ fn run_full_cleanup_with_preflight(
     );
     // An empty parent is deletable only as a separately authorized directory.
     // It goes through the identical pinned-tree path and gets its own report row.
-    // report what was actually freed and what the gate kept, by size.
-    let deleted_paths: std::collections::HashSet<&str> = del
-        .details
-        .iter()
-        .filter(|d| d.status == "deleted")
-        .map(|d| d.path.as_str())
-        .collect();
-    let reclaimed_kb = sum_sizes_without_nested(
-        plan.allowed
-            .iter()
-            .filter(|it| deleted_paths.contains(it.path.as_str())),
-    );
-    let allowed_paths: std::collections::HashSet<&str> =
-        plan.allowed.iter().map(|it| it.path.as_str()).collect();
-    let kept_kb = sum_sizes_without_nested(
-        owned_selected
-            .iter()
-            .filter(|it| !allowed_paths.contains(it.path.as_str())),
-    );
-    let delayed_paths: std::collections::HashSet<&str> = del
-        .details
-        .iter()
-        .filter(|d| d.status == "delayed")
-        .map(|d| d.path.as_str())
-        .collect();
-    let delayed_kb = sum_sizes_without_nested(
-        plan.allowed
-            .iter()
-            .filter(|it| delayed_paths.contains(it.path.as_str())),
-    );
+    let (reclaimed_kb, kept_kb, delayed_kb) = storage_totals(&owned_selected, &del.details);
     del.skipped += plan.refused.len() as u32;
     del.details.extend(plan.refused);
     let failed_lock_paths: Vec<(String, bool)> = del
@@ -1423,6 +1457,32 @@ mod tests {
             mk(r"HKCU\Software\Demo", None),
         ];
         assert_eq!(super::sum_sizes_without_nested(items.iter()), 110);
+        let mut entry = items[0].clone();
+        entry.kind = ItemKind::Path;
+        let selected = [items[0].clone(), entry];
+        let mut details = vec![ItemDetail {
+            path: items[0].path.clone(),
+            kind: "path".into(),
+            status: "deleted".into(),
+            scope: Some("User".into()),
+            message: String::new(),
+        }];
+        assert_eq!(storage_totals(&selected, &details), (0, 100, 0));
+        for (status, expected) in [
+            ("skipped", (0, 100, 0)),
+            ("failed", (0, 100, 0)),
+            ("delayed", (0, 0, 100)),
+            ("deleted", (100, 0, 0)),
+        ] {
+            details.push(ItemDetail {
+                kind: "dir".into(),
+                status: status.into(),
+                scope: None,
+                ..details[0].clone()
+            });
+            assert_eq!(storage_totals(&selected, &details), expected);
+            details.pop();
+        }
     }
 
     #[test]
@@ -2647,6 +2707,112 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_protected_descendant_blocks_the_parent_plan_but_not_a_separate_cache() {
+        let _backup_lock = crate::backup::lock_backup_env();
+        let _allow = crate::scan_allow::test_lock();
+        let fixture = crate::test_support::TempDir::new("guarded-parent");
+        let _env = crate::test_support::EnvVar::set("REMOVA_BACKUP_DIR", fixture.join("Backup"));
+        let _store = crate::path_seal::TestStore::new(fixture.join("seals"));
+        let install = fixture.subdir("FixtureEditor");
+        let app = crate::apps::InstalledApp {
+            name: "FixtureEditor".into(),
+            install_location: install.to_string_lossy().into_owned(),
+            source: "HKLM64".into(),
+            registry_key: "fixture-protected-parent".into(),
+            version: "1".into(),
+            publisher: String::new(),
+            uninstall_string: String::new(),
+            quiet_uninstall_string: String::new(),
+            estimated_size_kb: 0,
+            install_date: String::new(),
+            display_icon: String::new(),
+        };
+        let initial = app.clone();
+        let _rows = crate::apps::inventory_test_support::use_source(move || {
+            (
+                vec![initial.clone()],
+                crate::scan_contract::ScanCompleteness::complete(),
+            )
+        });
+        let key = crate::apps::app_key(&app);
+        crate::ignore::with_test_ignore_path(fixture.join("ignore.json"), || {
+            for backup in [false, true] {
+                for (kind, late) in [("conflicts", false), ("drafts", false), ("drafts", true)] {
+                    crate::ignore::save(&Default::default()).unwrap();
+                    let folder = install.join(format!("{kind}-{late}-{backup}"));
+                    let protected = folder.join(kind);
+                    std::fs::create_dir_all(&protected).unwrap();
+                    let draft = protected.join("draft.txt");
+                    std::fs::write(&draft, b"keep").unwrap();
+                    let ignore = || {
+                        crate::ignore::save(&crate::ignore::IgnoreList {
+                            paths: vec![protected.to_string_lossy().into_owned()],
+                            ..Default::default()
+                        })
+                        .unwrap()
+                    };
+                    if kind == "drafts" && !late {
+                        ignore();
+                    }
+                    let mut items = [crate::scan_allow::tests::cleanup_item(
+                        folder.to_str().unwrap(),
+                    )];
+                    let revision = crate::scan_allow::remember_app(&app, &mut items);
+                    let scan =
+                        crate::scan_allow::resolve_app_files(&key, revision, &items).unwrap();
+                    if late {
+                        ignore();
+                    }
+                    let options = FullCleanupOptions {
+                        vendor_review: None,
+                        dry_run: false,
+                        skip_official_uninstall: true,
+                        backup_enabled: backup,
+                        restore_point: false,
+                        cleanup_source: Some("force".into()),
+                        scope_revision: revision,
+                        uninstall_review: None,
+                    };
+                    let preview = run_cleanup_dry_for_app_snapshot(
+                        &app,
+                        &items,
+                        crate::policy::CleanupSource::Uninstall,
+                        Some(&scan),
+                    );
+                    assert_eq!(preview.deleted_planned, 0);
+                    let report = run_full_cleanup_for_scan(&app, &items, &options, Some(&scan));
+                    assert_eq!((report.deleted, report.delayed), (0, 0), "{report:?}");
+                    assert!(report.backup_dir.is_empty() && !report.backup_verified);
+                    assert_eq!(std::fs::read(&draft).unwrap(), b"keep");
+                }
+                let cache = install.join(format!("Cache-{backup}"));
+                std::fs::create_dir(&cache).unwrap();
+                std::fs::write(cache.join("index.tmp"), b"cache").unwrap();
+                let mut items = [crate::scan_allow::tests::cleanup_item(
+                    cache.to_str().unwrap(),
+                )];
+                let revision = crate::scan_allow::remember_app(&app, &mut items);
+                let scan = crate::scan_allow::resolve_app_files(&key, revision, &items).unwrap();
+                let options = FullCleanupOptions {
+                    vendor_review: None,
+                    dry_run: false,
+                    skip_official_uninstall: true,
+                    backup_enabled: backup,
+                    restore_point: false,
+                    cleanup_source: Some("force".into()),
+                    scope_revision: revision,
+                    uninstall_review: None,
+                };
+                let report = run_full_cleanup_for_scan(&app, &items, &options, Some(&scan));
+                assert_eq!(report.deleted, 1, "{report:?}");
+                assert_eq!(report.backup_verified, backup);
+                assert!(!cache.exists());
+            }
+        });
     }
 
     #[cfg(windows)]

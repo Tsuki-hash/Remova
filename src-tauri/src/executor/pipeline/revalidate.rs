@@ -74,6 +74,10 @@ pub(super) fn for_backup(
             return Err(tree::CHANGED.into());
         }
         if protection::is_fs(item) {
+            plan.trees
+                .get(&item.path)
+                .ok_or(tree::UNKNOWN)?
+                .check_rules(&ignore)?;
             if source == CleanupSource::Orphan {
                 orphan
                     .get_or_insert_with(crate::orphans::CleanupOwnership::read)
@@ -116,6 +120,12 @@ pub(super) fn before_delete(
                     return Err(tree::CHANGED);
                 }
             }
+            if protection::is_fs(it) {
+                plan.trees
+                    .get(&it.path)
+                    .ok_or(tree::UNKNOWN)?
+                    .check_rules(ignore)?;
+            }
             if protection::is_fs(it) && source != CleanupSource::Orphan {
                 owners
                     .get_or_insert_with(|| {
@@ -129,7 +139,7 @@ pub(super) fn before_delete(
         };
         if let Err(message) = refusal() {
             plan.refused.push(super::ItemDetail {
-                scope: None,
+                scope: crate::scanner::path_scope(it).map(str::to_owned),
                 path: it.path.clone(),
                 kind: format!("{:?}", it.kind).to_lowercase(),
                 status: "skipped".into(),

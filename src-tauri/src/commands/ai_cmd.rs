@@ -101,6 +101,7 @@ pub async fn ai_parse_intent(
     }
     let locale = locale.unwrap_or_default();
     tauri::async_runtime::spawn_blocking(move || {
+        let app_names = crate::apps::intent_sample(&app_names)?;
         ai::parse_nl_intent(&cfg, &text, &app_names, &locale)
     })
     .await
