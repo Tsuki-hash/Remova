@@ -1,0 +1,85 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { InventoryWorkspace } from "../components/InventoryWorkspace";
+import { api } from "../lib/api";
+import { getConfirm, settleConfirm } from "../lib/confirm";
+import { t } from "../i18n";
+import type { InventoryComparison } from "../types";
+
+vi.mock("../lib/api", () => ({
+  api: {
+    beginAssociationScan: vi.fn(async () => 42), cancelAssociationScan: vi.fn(async () => true),
+    associationScanProgress: vi.fn(async () => null), compareInventory: vi.fn(),
+    updateBaseline: vi.fn(async () => {}), matchPrevious: vi.fn(), closeInventory: vi.fn(async () => {}),
+  },
+}));
+const item = { source: "HKCU", registry_key: "HKCU\\Example", name: "Example", location: "C:\\Apps\\Example",
+  aliases: [], version: "1", publisher: "Sample" };
+const data: InventoryComparison = {
+  id: "first-read", state: "first", captured_at: 10000, previous: null, path: "fixture.json",
+  coverage: { status: "complete", roots_scanned: 4, failed_roots: [] }, items: [item], changes: [],
+};
+const comparison: InventoryComparison = { ...data, state: "ready", previous: 9000, items: [],
+  changes: [{ kind: "missing", before: item, after: null, moved: false, version_changed: false }] };
+const onOrphans = vi.fn();
+function open() {
+  return render(<InventoryWorkspace apps={[]} onSelect={vi.fn()} onOrphans={onOrphans} onBack={vi.fn()} />);
+}
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(api.compareInventory).mockResolvedValue(data);
+});
+afterEach(() => { cleanup(); settleConfirm(false); });
+
+it("allows declining the first save and independently opening orphans", async () => {
+  open();
+  await screen.findByText(t().inventoryFirstHint);
+  fireEvent.click(screen.getByRole("button", { name: t().inventoryFirst }));
+  expect(getConfirm()?.message).toContain(data.path);
+  await act(async () => settleConfirm(false));
+  fireEvent.click(screen.getByRole("button", { name: new RegExp(t().inventoryOrphans) }));
+  expect(onOrphans).toHaveBeenCalledOnce();
+  expect(api.updateBaseline).not.toHaveBeenCalled();
+});
+it("confirms the captured snapshot and reloads after saving", async () => {
+  open();
+  fireEvent.click(await screen.findByRole("button", { name: t().inventoryFirst }));
+  await act(async () => settleConfirm(true));
+  expect(api.updateBaseline).toHaveBeenCalledWith("first-read", false);
+  expect(api.compareInventory).toHaveBeenCalledTimes(2);
+  expect(api.closeInventory).toHaveBeenCalledWith("first-read");
+});
+it("matches a row by session only, and discloses lost clues before clearing", async () => {
+  vi.mocked(api.compareInventory).mockResolvedValueOnce(comparison);
+  vi.mocked(api.matchPrevious).mockResolvedValueOnce({ match: { candidate_id: "fresh" } });
+  open();
+  fireEvent.click(await screen.findByText(t().inventoryMatch));
+  await screen.findByText(t().inventoryMatchOk);
+  expect(api.matchPrevious).toHaveBeenCalledWith("first-read", 0, 42);
+  fireEvent.click(screen.getByText(t().inventoryClear));
+  expect(getConfirm()?.message).toContain(t().inventoryLost + " · 1");
+  await act(async () => settleConfirm(true));
+  expect(api.updateBaseline).toHaveBeenCalledWith("first-read", true);
+  expect(screen.queryByText(t().inventoryMatchOk)).toBeNull();
+});
+it("clears a previous result on unavailable sources and hides raw errors", async () => {
+  vi.mocked(api.compareInventory).mockResolvedValueOnce(comparison).mockRejectedValueOnce("private marker");
+  open();
+  await screen.findByText(t().inventoryMatch);
+  fireEvent.click(screen.getByText(t().refreshEvidence));
+  await screen.findByText(t().inventoryRetry);
+  expect(document.body.textContent).not.toContain(item.location);
+  expect(document.body.textContent).not.toContain("private marker");
+  expect(api.updateBaseline).not.toHaveBeenCalled();
+});
+it("retires a late session even after leaving", async () => {
+  let finish!: (data: InventoryComparison) => void;
+  const pending = new Promise<InventoryComparison>(resolve => { finish = resolve; });
+  vi.mocked(api.compareInventory).mockReturnValueOnce(pending);
+  const { unmount } = open();
+  await waitFor(() => expect(api.compareInventory).toHaveBeenCalled());
+  unmount();
+  finish(data);
+  await waitFor(() => expect(api.closeInventory).toHaveBeenCalledWith(data.id));
+});

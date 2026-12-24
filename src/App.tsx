@@ -63,6 +63,7 @@ const ManageListPage = lazy(() =>
   import("./components/ManageListPage").then((m) => ({ default: m.ManageListPage })),
 );
 const MorePage = lazy(() => import("./components/MorePage").then((m) => ({ default: m.MorePage })));
+const InventoryWorkspace = lazy(() => import("./components/InventoryWorkspace").then(m => ({ default: m.InventoryWorkspace })));
 const DirectoryWorkspace = lazy(() =>
   import("./components/DirectoryWorkspace").then((module) => ({ default: module.DirectoryWorkspace })),
 );
@@ -104,6 +105,7 @@ export default function App() {
     closePreviewCore: coreClosePreview,
   } = core;
   const currentReport = useRef<CleanupReport | FullCleanupReport | null>(null);
+  const [showInventory, setShowInventory] = useState(false);
   const [orphanReport, setOrphanReport] = useState<FullCleanupReport | null>(null);
   const coreSetReport = useCallback((value: CleanupReport | FullCleanupReport | null) => {
     if (value && "deleted" in value && !value.dry_run) startReportReview(value);
@@ -593,7 +595,7 @@ export default function App() {
   }, [batching, dryRunning, cleaning]);
 
   usePendingAnalyze({
-    blocked: directoryOpen || loading || scanning || batching || cleaning || dryRunning || uninstallingKey !== null,
+    blocked: showInventory || directoryOpen || loading || scanning || batching || cleaning || dryRunning || uninstallingKey !== null,
     busyRef,
     apps,
     analyze,
@@ -603,10 +605,10 @@ export default function App() {
     apps,
     preferFolder: directoryOpen,
     analyze: (a) => {
-      if (!getConfirm()) void analyze(a);
+      if (!showInventory && !getConfirm()) void analyze(a);
     },
     onUnmatched: path => {
-      if (!directoryCacheBusy.current && !busyRef.current && !scanning && !getConfirm()) {
+      if (!showInventory && !directoryCacheBusy.current && !busyRef.current && !scanning && !getConfirm()) {
         setInspection(current => ({ path, returnToRadar: current?.returnToRadar }));
       }
     },
@@ -1060,6 +1062,7 @@ export default function App() {
               <ScanProgressBar progress={scanProgress} onCancel={cancelScan} />
               <SoftwarePage
                 {...softwareProps}
+                onShowInventory={() => { if (!taskNavigationBlocked()) setShowInventory(true); }}
                 inventoryIncomplete={inventoryIncomplete}
                 refreshInventory={refreshApps}
                 previewStale={Boolean(report?.dry_run && previewStale)}
@@ -1068,6 +1071,11 @@ export default function App() {
           )}
         </Suspense>
       </Shell>
+      {showInventory && <Suspense fallback={null}>
+        <InventoryWorkspace apps={apps} onBack={() => setShowInventory(false)}
+          onOrphans={() => { setShowInventory(false); goNav("orphans"); }}
+          onSelect={app => { setShowInventory(false); selectApp(app); }} />
+      </Suspense>}
       {directoryOpen && (
         <Suspense fallback={null}>
           <DirectoryWorkspace

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type Ref } from "react";
+import "./Inspection.css";
 import { Deco } from "./ui/Glyph";
 import { t } from "../i18n";
 import { cssStyles as css } from "../styles";
@@ -18,6 +19,7 @@ export function SoftwareToolbar({
   scanning,
   aiEnabled,
   smartFilterOpen,
+  onShowInventory,
   onQuery,
   onCategory,
   onStopEstimate,
@@ -34,6 +36,7 @@ export function SoftwareToolbar({
   scanning: boolean;
   aiEnabled: boolean;
   smartFilterOpen: boolean;
+  onShowInventory?: () => void;
   onQuery: (v: string) => void;
   onCategory: (id: CategoryId) => void;
   onStopEstimate: () => void;
@@ -94,6 +97,7 @@ export function SoftwareToolbar({
         onChange={(e) => onQuery(e.target.value)}
         aria-label={L.search}
       />
+      {onShowInventory && <button className="inspect-tool" type="button" onClick={onShowInventory}>{L.inventoryTitle}</button>}
       <button
         type="button"
         onClick={onToggleSmartFilter}

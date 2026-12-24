@@ -47,6 +47,8 @@ import type {
   IdleScanResult,
   IgnoreSuggestion,
   InstalledApp,
+  InventoryComparison,
+  PreviousMatch,
   InventoryScan,
   InstalledAppsSnapshot,
   LockingProcess,
@@ -141,6 +143,11 @@ type BrokenInstallInventory = InventoryScan<BrokenInstall> | BrokenInstall[];
 type ProductFamilyInventory = InventoryScan<ProductFamily> | ProductFamily[];
 
 export const api = {
+  compareInventory: (scanId: number) => invoke<InventoryComparison>("compare_install_inventory", { scanId }, true),
+  updateBaseline: (comparisonId: string, clear: boolean) => invoke<void>("update_install_baseline", { comparisonId, clear }),
+  matchPrevious: (comparisonId: string, rowId: number, scanId: number) =>
+    invoke<PreviousMatch>("match_previous_install", { comparisonId, rowId, scanId }, true),
+  closeInventory: (comparisonId: string) => invoke<void>("close_inventory", { comparisonId }, true),
   onlineUpdateSupported: () => invoke<boolean>("online_update_supported"),
   setTrayLanguage: (lang: string) => invoke<void>("set_tray_language", { lang }),
   beginCleanupOperation: () => invoke<number>("begin_cleanup_operation"),

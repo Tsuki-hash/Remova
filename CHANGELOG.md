@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.6.0] - In development
+
+### Added
+
+- Compare desktop registrations with one list you explicitly save on this PC. Review version changes and filter a fresh orphan scan by a missing registration’s previous folder. A match cannot authorize cleanup.
+
 ## [1.5.3]
 
 本版提供未签名 Windows 安装包。Windows 可能显示发布者或 SmartScreen 提示。

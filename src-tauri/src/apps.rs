@@ -1094,7 +1094,7 @@ pub fn parse_display_icon(raw: &str) -> (String, i32) {
     (unquoted.to_string(), 0)
 }
 
-fn looks_system_update(name: &str) -> bool {
+pub(crate) fn looks_system_update(name: &str) -> bool {
     let n = name.trim();
     if n.is_empty() {
         return true;

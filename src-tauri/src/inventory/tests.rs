@@ -1,0 +1,242 @@
+use super::*;
+pub(super) fn app(name: &str) -> InstalledApp {
+    InstalledApp {
+        name: name.into(),
+        version: "1".into(),
+        publisher: "Publisher".into(),
+        install_location: format!(r"C:\Apps\{name}"),
+        uninstall_string: "unins.exe".into(),
+        quiet_uninstall_string: String::new(),
+        source: "HKLM64".into(),
+        registry_key: format!(r"HKLM64\Uninstall\{name}"),
+        estimated_size_kb: 0,
+        install_date: String::new(),
+        display_icon: String::new(),
+    }
+}
+fn rows(input: &[InstalledApp]) -> Capture {
+    capture(input, &IgnoreList::default())
+}
+#[test]
+fn two_snapshots_separate_upgrade_move_new_and_missing() {
+    let old = rows(&[app("Converter"), app("Editor")]);
+    let mut update = app("Editor");
+    update.version = "2".into();
+    update.install_location = r"D:\Apps\Editor".into();
+    let changes = differences(&old.entries, &rows(&[app("Assistant"), update]));
+    assert_eq!(
+        changes.iter().map(|c| c.kind).collect::<Vec<_>>(),
+        [Kind::Changed, Kind::New, Kind::Missing]
+    );
+    assert!(changes[0].moved && changes[0].version_changed);
+    assert!(!serde_json::to_string(&old.entries)
+        .unwrap()
+        .contains("unins.exe"));
+}
+#[test]
+fn raw_conflicts_before_aliases() {
+    let x = app("Editor");
+    let mut y = x.clone();
+    y.source = "HKLM32".into();
+    y.registry_key = y.registry_key.replace("64", "32");
+    let old = rows(&[x.clone(), y.clone()]);
+    assert_eq!(old.entries.len(), 1);
+    assert!(differences(&old.entries, &rows(&[y.clone(), x.clone()])).is_empty());
+    assert!(differences(&old.entries, &rows(std::slice::from_ref(&y))).is_empty());
+    y.registry_key.push_str("-other");
+    let conflict = rows(&[x.clone(), y.clone()]);
+    assert_eq!(conflict.entries.len(), 2);
+    assert!(differences(&old.entries, &conflict)
+        .iter()
+        .all(|c| c.kind == Kind::Review));
+    assert_eq!(differences(&old.entries, &rows(&[y]))[0].kind, Kind::Review);
+    let mut lost = x.clone();
+    lost.uninstall_string.clear();
+    assert_eq!(
+        differences(&old.entries, &rows(&[lost]))[0].kind,
+        Kind::Information
+    );
+    let mut hidden = x.clone();
+    hidden.name = "Private".into();
+    hidden.registry_key.push('2');
+    let current = capture(
+        &[hidden, x],
+        &IgnoreList {
+            names: vec!["Private".into()],
+            ..Default::default()
+        },
+    );
+    let result = differences(&old.entries, &current);
+    assert_eq!(result[0].kind, Kind::Review);
+    assert!(!serde_json::to_string(&result).unwrap().contains("Private"));
+}
+#[test]
+fn only_store_failure_permits_desktop_comparison() {
+    assert!(comparable(&ScanCompleteness::partial(
+        3,
+        vec!["Store".into()]
+    )));
+    for root in DESKTOP {
+        assert!(!comparable(&ScanCompleteness::partial(
+            3,
+            vec![root.into()]
+        )));
+    }
+    assert!(!comparable(&ScanCompleteness::cancelled(3)));
+    assert!(overlaps(r"C:\Foo", r"c:\foo\bar"));
+    assert!(!overlaps(r"C:\Foo", r"c:\foo2"));
+}
+#[test]
+fn compare_five_hundred() {
+    let raw = (0..500)
+        .map(|i| app(&format!("Item{i}")))
+        .collect::<Vec<_>>();
+    let before = rows(&raw);
+    let after = rows(&raw);
+    let mut times = Vec::new();
+    for round in 0..31 {
+        let start = std::time::Instant::now();
+        assert!(differences(&before.entries, &after).is_empty());
+        if round > 0 {
+            times.push(start.elapsed().as_micros())
+        }
+    }
+    times.sort();
+    eprintln!(
+        "500 rows 30 rounds us median={} p95={} max={}",
+        times[14], times[28], times[29]
+    );
+}
+
+#[test]
+fn previous_location_filters_a_fresh_scan_without_arming_it() {
+    use crate::scan_allow::{app_revision, ORPHAN_SCAN_KEY};
+    let _guard = crate::scan_allow::test_lock();
+    let dir = crate::test_support::TempDir::new("inventory_match");
+    let root = dir.subdir("Program Files");
+    let _roots = crate::orphans::use_test_roots(vec![root.clone()]);
+    let standard = dir.subdir("Program Files/Converter");
+    let few = dir.subdir("Program Files/Few");
+    let nested = dir.subdir("Program Files/Vendor/Nested");
+    let custom = dir.subdir("Other/Custom");
+    for p in [&standard, &nested, &custom] {
+        std::fs::write(p.join("helper.exe"), b"fixture").unwrap();
+    }
+    for f in ["a.json", "b.ini"] {
+        std::fs::write(few.join(f), b"fixture").unwrap();
+    }
+    let previous = app_revision(ORPHAN_SCAN_KEY);
+    let rules = IgnoreList::default();
+    let mut scan = crate::orphans::review_candidates(&[], &rules, &ScanCompleteness::complete());
+    assert_eq!(previous, app_revision(ORPHAN_SCAN_KEY));
+    assert!(!scan.cleanup_allowed && scan.scope_revision.is_none());
+    let mut old = Entry::from_app(&app("Converter"));
+    for path in [&few, &nested, &custom, &root.join("Conver")] {
+        old.location = path.display().to_string();
+        assert_eq!(
+            check_candidate(&old, &rules, &scan).unwrap(),
+            Association::NoMatch
+        );
+    }
+    old.location = standard.display().to_string();
+    assert!(matches!(
+        check_candidate(&old, &rules, &scan).unwrap(),
+        Association::Match { .. }
+    ));
+    assert!(occupied(&old, &[app("Converter")]));
+    let mut owner = app("Reused");
+    owner.install_location = format!("{}\\New", old.location);
+    assert!(occupied(&old, &[owner]));
+    scan.omitted = 1;
+    assert_eq!(
+        check_candidate(&old, &rules, &scan).unwrap(),
+        Association::Incomplete
+    );
+    scan.omitted = 0;
+    scan.items[0].shared = true;
+    assert_eq!(
+        check_candidate(&old, &rules, &scan).unwrap(),
+        Association::Occupied
+    );
+    assert_eq!(previous, app_revision(ORPHAN_SCAN_KEY));
+    assert_eq!(
+        std::fs::read(standard.join("helper.exe")).unwrap(),
+        b"fixture"
+    );
+    eprintln!("fixture coverage standard=1/1 few=0/1 nested=0/1 custom=0/1 correct=1/1");
+}
+
+#[test]
+#[ignore = "read-only measurement of local registration sources"]
+fn native_registration_time() {
+    let start = Instant::now();
+    let (raw, c) = apps::scan_install_registrations();
+    eprintln!(
+        "registration read {} rows, complete roots {}, failed roots {}, elapsed {:?}",
+        raw.len(),
+        c.roots_scanned,
+        c.failed_roots.len(),
+        start.elapsed()
+    );
+    assert!(comparable(&c));
+}
+
+#[test]
+fn baseline_lifecycle_matches_only_present_scan_evidence() {
+    use crate::apps::inventory_test_support::use_source;
+    let _lock = crate::scan_allow::test_lock();
+    let dir = crate::test_support::TempDir::new("comparison_workflow");
+    let root = dir.subdir("Program Files");
+    let _roots = crate::orphans::use_test_roots(vec![root]);
+    let folder = dir.subdir("Program Files/Converter");
+    std::fs::write(folder.join("helper.exe"), b"fixture").unwrap();
+    let file = dir.join("private/inventory-baseline.v1.json");
+    storage::TEST_FILE.with(|f| f.replace(Some(file.clone())));
+    let rules = dir.join("ignore.json");
+    let fresh = || ScanCompleteness {
+        roots_scanned: 4,
+        ..Default::default()
+    };
+    let mut first = app("Converter");
+    first.install_location = folder.display().to_string();
+    let _source = use_source(move || (vec![first.clone(), app("Editor")], fresh()));
+    ignore::with_test_ignore_path(rules.clone(), || {
+        let start = compare().unwrap();
+        assert_eq!(start.state, "first");
+        assert!(!file.exists());
+        change_file(&start.id, false).unwrap();
+        let original = std::fs::read(&file).unwrap();
+        assert!(change_file(&start.id, true).is_err());
+        let _later = use_source(move || {
+            let mut updated = app("Editor");
+            updated.version = "2".into();
+            (vec![updated, app("Assistant")], fresh())
+        });
+        let later = compare().unwrap();
+        assert_eq!(later.state, "ready");
+        assert_eq!(later.changes.len(), 3);
+        let id = later
+            .changes
+            .iter()
+            .position(|c| c.kind == Kind::Missing)
+            .unwrap();
+        assert!(matches!(
+            associate(&later.id, id),
+            Ok(Association::Match { .. })
+        ));
+        assert!(associate(&later.id, 0).is_err());
+        drop(_later);
+        assert_eq!(associate(&later.id, id).unwrap(), Association::Occupied);
+        assert!(change_file(&later.id, false).is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), original);
+        std::fs::write(&rules, br#"{"names":["Converter"]}"#).unwrap();
+        assert!(change_file(&later.id, true).is_err());
+        let changed = compare().unwrap();
+        assert_eq!(changed.state, "different");
+        assert!(changed.changes.is_empty());
+        change_file(&changed.id, true).unwrap();
+        assert!(!file.exists());
+        assert!(folder.join("helper.exe").exists());
+    });
+    storage::TEST_FILE.with(|f| f.replace(None));
+}

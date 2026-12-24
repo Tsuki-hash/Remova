@@ -617,3 +617,21 @@ export type ReportBriefRequest = {
   restorePointOk: boolean;
   topFailed: string[];
 };
+
+export type InventoryEntry = {
+  name: string; publisher: string; version: string; location: string;
+  source: string; registry_key: string; aliases: string[];
+};
+export type InventoryChange = {
+  kind: "new" | "missing" | "changed" | "information" | "review";
+  before: InventoryEntry | null;
+  after: InventoryEntry | null;
+  version_changed: boolean;
+  moved: boolean;
+};
+export type InventoryComparison = {
+  id: string; state: "first" | "ready" | "different" | "damaged";
+  captured_at: number; previous: number | null; path: string;
+  coverage: ScanCompleteness; items: InventoryEntry[]; changes: InventoryChange[];
+};
+export type PreviousMatch = { match: { candidate_id: string } } | "no_match" | "incomplete" | "occupied";

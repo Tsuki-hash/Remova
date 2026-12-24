@@ -373,7 +373,8 @@ fn extended_roots() -> Vec<std::path::PathBuf> {
                 // shared-vendor residue hides (`.gemini/<product>` etc.).
                 if matches!(
                     name.as_str(),
-                    "windows"
+                    "remova"
+                        | "windows"
                         | "program files"
                         | "program files (x86)"
                         | "programdata"
@@ -497,15 +498,35 @@ fn scan_orphans_in_roots(
     )
 }
 
+pub(crate) fn review_candidates(
+    raw: &[InstalledApp],
+    rules: &crate::ignore::IgnoreList,
+    coverage: &crate::scan_contract::ScanCompleteness,
+) -> OrphanScanResult {
+    let index = build_match_index(raw, install_locations(raw));
+    scan_candidates(&index, rules, orphan_roots(), &[], coverage, false)
+}
+
 /// `home_dotdirs` lists roots whose candidates are shared-vendor tooling —
 /// those rows are marked `shared` (never default-select; the dot-dir also
 /// carries the tool's own config/history).
 fn scan_orphans_in_roots_with(
+    index: &InstalledMatch,
+    rules: &crate::ignore::IgnoreList,
+    roots: Vec<PathBuf>,
+    home: &[PathBuf],
+    coverage: &crate::scan_contract::ScanCompleteness,
+) -> OrphanScanResult {
+    scan_candidates(index, rules, roots, home, coverage, true)
+}
+
+fn scan_candidates(
     match_index: &InstalledMatch,
     ignore: &crate::ignore::IgnoreList,
     roots: Vec<std::path::PathBuf>,
     home_dotdirs: &[std::path::PathBuf],
     inventory: &crate::scan_contract::ScanCompleteness,
+    publish: bool,
 ) -> OrphanScanResult {
     use crate::scan_contract::ScanStatus;
 
@@ -531,6 +552,10 @@ fn scan_orphans_in_roots_with(
                 scope_revision: None,
             };
         }
+        let Ok(_pins) = crate::fsutil::pin_local_scan_path(&root) else {
+            failed_roots.push(root.to_string_lossy().into_owned());
+            continue;
+        };
         let rd = match std::fs::read_dir(&root) {
             Ok(rd) => {
                 roots_scanned += 1;
@@ -566,7 +591,8 @@ fn scan_orphans_in_roots_with(
             // skip obvious system / installer cache folders
             if matches!(
                 name.to_lowercase().as_str(),
-                "windows"
+                "remova"
+                    | "windows"
                     | "windowsapps"
                     | "common files"
                     | "microsoft"
@@ -615,6 +641,9 @@ fn scan_orphans_in_roots_with(
                 scope_revision: None,
             };
         }
+        let Ok(_pins) = crate::fsutil::pin_local_scan_path(&p) else {
+            continue;
+        };
         // The expensive shape probe runs only for what the cap keeps.
         if !looks_like_app_dir(&p) {
             continue;
@@ -737,7 +766,11 @@ fn scan_orphans_in_roots_with(
     crate::scanner::fill_item_buckets(&mut out, "");
     // Replace the previous allow-list too: an older complete scan cannot
     // authorize a request after this scan encountered unreadable owners.
-    let scope_revision = remember_orphan_items(if cleanup_allowed { &out } else { &[] });
+    let scope_revision = if publish {
+        remember_orphan_items(if cleanup_allowed { &out } else { &[] })
+    } else {
+        None
+    };
     let completeness = if failed_roots.is_empty() {
         crate::scan_contract::ScanCompleteness {
             status: crate::scan_contract::ScanStatus::Complete,
@@ -751,7 +784,7 @@ fn scan_orphans_in_roots_with(
         items: out,
         omitted,
         completeness,
-        cleanup_allowed,
+        cleanup_allowed: publish && cleanup_allowed,
         scope_revision,
     }
 }

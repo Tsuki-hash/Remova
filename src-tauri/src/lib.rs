@@ -23,6 +23,7 @@ pub mod idle;
 pub mod ignore;
 pub mod installers;
 pub mod installmon;
+mod inventory;
 pub mod junction;
 pub mod locks;
 pub mod manage;
@@ -2282,6 +2283,10 @@ pub fn run() {
         // against generate_handler! below, so the cross-check runs in CI, where docs/ is
         // absent and the human-readable table is unavailable. Add one entry per command
         // when registering a new handler.
+        // `compare_install_inventory`
+        // `update_install_baseline`
+        // `match_previous_install`
+        // `close_inventory`
         // `list_installed_apps`
         // `app_icon_data`
         // `estimate_dir_size_kb`
@@ -2394,6 +2399,10 @@ pub fn run() {
         // `ai_parse_intent`
         // @commands:end
         .invoke_handler(tauri::generate_handler![
+            inventory::compare_install_inventory,
+            inventory::update_install_baseline,
+            inventory::match_previous_install,
+            inventory::close_inventory,
             list_installed_apps,
             app_icon_data,
             estimate_dir_size_kb,
