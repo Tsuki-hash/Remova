@@ -97,13 +97,25 @@ pub(super) fn load(file: &Path) -> Result<(Option<Stamp>, Option<Snapshot>), Str
         return Err(STORAGE.into());
     }
     let identity = fsutil::object_identity(&input).map_err(|_| STORAGE)?;
-    let mut bytes = vec![];
+    // Oversized old files can be acknowledged and replaced, but never
+    // decoded. Bind confirmation to the entire file, including its tail.
+    let size = input.metadata().map_err(|_| STORAGE)?.len();
+    if size > MAX_BYTES as u64 {
+        let mut reader = input.take(size);
+        let digest =
+            crate::path_seal::publication_reader_digest(&mut reader).map_err(|_| STORAGE)?;
+        if reader.limit() != 0 || reader.get_ref().metadata().map_err(|_| STORAGE)?.len() != size {
+            return Err(STALE.into());
+        }
+        return Ok((Some(Stamp { identity, digest }), None));
+    }
+    let mut bytes = Vec::with_capacity(size as usize);
     (&mut input)
         .take(MAX_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| STORAGE)?;
-    if bytes.len() > MAX_BYTES {
-        return Err(LIMIT.into());
+    if bytes.len() as u64 != size {
+        return Err(STALE.into());
     }
     let stamp = Stamp {
         identity,
@@ -217,6 +229,39 @@ mod tests {
         update(&p, &load(&p).unwrap().0, None).unwrap();
         assert!(!p.exists());
     }
+    #[test]
+    fn oversized_baseline_is_damaged_and_compares_the_last_byte_before_recovery() {
+        let dir = crate::test_support::TempDir::new("oversized-inventory");
+        let path = dir.join("baseline.json");
+        let mut bytes = snapshot().bytes().unwrap();
+        bytes.resize(MAX_BYTES, b' ');
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(load(&path).unwrap().1.is_some());
+        bytes.push(b' ');
+        std::fs::write(&path, &bytes).unwrap();
+        let (stamp, parsed) = load(&path).unwrap();
+        assert!(stamp.is_some() && parsed.is_none());
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        bytes[MAX_BYTES] = b'x';
+        std::fs::write(&path, &bytes).unwrap();
+        for new in [None, Some(&snapshot())] {
+            assert_eq!(update(&path, &stamp, new).unwrap_err(), STALE);
+        }
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        assert!(load(&path).is_err());
+        drop(held);
+        let current = load(&path).unwrap().0;
+        update(&path, &current, Some(&snapshot())).unwrap();
+        assert!(load(&path).unwrap().1.is_some());
+        std::fs::write(&path, &bytes).unwrap();
+        update(&path, &load(&path).unwrap().0, None).unwrap();
+        assert!(!path.exists());
+    }
+
     #[test]
     fn exact_limits_do_not_truncate() {
         let mut s = snapshot();

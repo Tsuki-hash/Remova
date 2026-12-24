@@ -83,3 +83,29 @@ it("retires a late session even after leaving", async () => {
   finish(data);
   await waitFor(() => expect(api.closeInventory).toHaveBeenCalledWith(data.id));
 });
+
+it("preserves the original change number and resolves a reversed alias without mounting a folded snapshot",async()=>{
+  const records=Array.from({length:52},(_,i)=>({...item,name:"Test "+i,registry_key:"key"+i,aliases:["alias"+i]}));
+  const apps=records.map(row=>({...row,registry_key:row.aliases[0]!,install_location:row.location,
+    display_icon:"",install_date:"",quiet_uninstall_string:"",uninstall_string:"",estimated_size_kb:0})).reverse();
+  const changes=records.map((after,i)=>({...comparison.changes[0]!,kind:i===51?"missing" as const:"changed" as const,
+    before:after,after:i===51?null:after}));
+  const select=vi.fn();
+  vi.mocked(api.compareInventory).mockResolvedValue({...comparison,items:records,changes});
+  vi.mocked(api.matchPrevious).mockResolvedValue("occupied");
+  const v=render(<InventoryWorkspace apps={apps} onSelect={select} onOrphans={onOrphans} onBack={vi.fn()}/>);
+  await screen.findByText(t().inventoryNext);
+  expect(v.baseElement.querySelectorAll("details .inspect-record")).toHaveLength(0);
+  fireEvent.click(screen.getByText(t().inventoryNext));
+  const buttons=screen.getAllByText(t().inventoryCurrentDetails);
+  fireEvent.click(buttons[0]!);
+  expect(select).toHaveBeenLastCalledWith(apps[51]);
+  fireEvent.click(buttons.at(-1)!);
+  expect(select).toHaveBeenLastCalledWith(apps[1]);
+  fireEvent.click(screen.getByText(t().inventoryMatch));
+  await waitFor(()=>expect(api.matchPrevious).toHaveBeenCalledWith(comparison.id,51,42));
+  fireEvent.click(v.baseElement.querySelector("summary")!);
+  await waitFor(()=>expect(v.baseElement.querySelectorAll("details .inspect-record")).toHaveLength(50));
+  fireEvent.click(screen.getByText(t().inventoryNext));
+  expect(v.baseElement.querySelectorAll("details .inspect-record")).toHaveLength(52);
+});

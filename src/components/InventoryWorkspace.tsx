@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useAssociationScan } from "../hooks/useAssociationScan";
 import { useRequestSeq } from "../hooks/useRequestSeq";
@@ -31,6 +31,22 @@ export function matchesEntry(app: InstalledApp, entry: InventoryEntry) {
       entry.aliases.includes(app.registry_key));
 }
 
+function currentInstallations(apps: InstalledApp[], view?: InventoryComparison) {
+  const byKey = new Map<string, InstalledApp[]>();
+  for (const app of apps) {
+    const group = byKey.get(app.registry_key);
+    if (group) group.push(app);
+    else byKey.set(app.registry_key, [app]);
+  }
+  return view?.changes.map(({after,kind}) => {
+    if (!after || kind === "review") return;
+    for (const key of [after.registry_key, ...after.aliases]) {
+      const app = byKey.get(key)?.find(candidate => matchesEntry(candidate, after));
+      if (app) return app;
+    }
+  });
+}
+
 function Entry({ item }: { item: InventoryEntry }) {
   const L = t();
   return <div className="inspect-record">
@@ -50,6 +66,9 @@ export function InventoryWorkspace({ onBack, onOrphans, onSelect, apps }: {
   const writing = useRef(false);
   const [view, setView] = useState<InventoryComparison>();
   const [limit, setLimit] = useState(50);
+  const [snapshotLimit, setSnapshotLimit] = useState(50);
+  const [showSnapshot, setShowSnapshot] = useState(false);
+  const installations = useMemo(() => currentInstallations(apps, view), [apps, view]);
   const [match, setMatch] = useState<{ row: number; result: PreviousMatch }>();
   const [busy, setBusy] = useState<"read" | "match" | "write" | null>("read");
   const [error, setError] = useState("");
@@ -66,6 +85,7 @@ export function InventoryWorkspace({ onBack, onOrphans, onSelect, apps }: {
     setView(undefined);
     setError("");
     setLimit(50);
+    setSnapshotLimit(50);
     setMatch(undefined);
     setBusy("read");
     try {
@@ -75,7 +95,7 @@ export function InventoryWorkspace({ onBack, onOrphans, onSelect, apps }: {
         else void api.closeInventory(result.id).catch(() => {});
         return result;
       }, result => result.items.length);
-      if (isCurrent(seq)) setView(data);
+      if (isCurrent(seq)) { setShowSnapshot(data.state !== "ready"); setView(data); }
     } catch (e) {
       if (isCurrent(seq)) setError(message(e));
     } finally {
@@ -157,7 +177,7 @@ export function InventoryWorkspace({ onBack, onOrphans, onSelect, apps }: {
                 <span key={kind}>{label} · {view.changes.filter(c => c.kind === kind).length}</span>)}</div>
               {!view.changes.length && <p>{L.inventorySame}</p>}
               {view.changes.slice(0, limit).map((change, row) => {
-                const app = change.after && change.kind !== "review" && apps.find(a => matchesEntry(a, change.after!));
+                const app = installations?.[row];
                 return <section className="inspect-block" key={row}>
                   <h2>{change.kind === "changed" ? [change.version_changed && L.inventoryVersion, change.moved && L.inventoryMoved].filter(Boolean).join(" · ") : labels[change.kind]}</h2>
                   {change.before && <Entry item={change.before} />}
@@ -171,11 +191,13 @@ export function InventoryWorkspace({ onBack, onOrphans, onSelect, apps }: {
                 </section>;
               })}
             </>}
-            <details open={view.state !== "ready"}>
+            <details open={showSnapshot} onToggle={event => setShowSnapshot(event.currentTarget.open)}>
               <summary>{L.inventorySnapshot} · {view.items.length}</summary>
-              {view.items.slice(0, limit).map((item, i) => <Entry item={item} key={i} />)}
+              {showSnapshot && view.items.slice(0, snapshotLimit).map((item, i) => <Entry item={item} key={i} />)}
+              {showSnapshot && view.items.length > snapshotLimit &&
+                <button onClick={() => setSnapshotLimit(n => n + 100)}>{L.inventoryNext}</button>}
             </details>
-            {Math.max(view.items.length, view.changes.length) > limit &&
+            {view.changes.length > limit &&
               <button onClick={() => setLimit(n => n + 100)}>{L.inventoryNext}</button>}
           </>}
         </article>
