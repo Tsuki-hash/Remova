@@ -319,7 +319,7 @@ function Get-AcceptanceChecks([ValidateSet('client', 'elevated')][string]$Suite)
             'portable' { 'Extract the portable package, start the extracted app and load the inventory' }
         }
         @{ id = "$channel-first-launch"; expected = $startup }
-        @{ id = "$channel-cleanup-restore"; expected = 'Analyze, preview, clean, back up and restore an isolated fixture with the expected permission behavior' }
+        @{ id = "$channel-cleanup-restore"; expected = 'Analyze an isolated fixture, choose Check cleanup plan and enable backup before confirming. With administrator rights, verify the sealed backup precedes cleanup and restore that session as the same administrator. Without sealing rights, expect cleanup to stop before deletion. Skip restore if backup failed or no session exists.' }
         @{ id = "$channel-migration-finish"; expected = 'Plan, copy, cut over and finish migration on an isolated fixture without data loss' }
         @{ id = "$channel-migration-rollback"; expected = 'Roll back a second fixture and verify pre- and post-cutover data' }
         @{ id = "$channel-upgrade-downgrade"; expected = 'Upgrade from the stable release and downgrade using the same channel; verify the configuration and data' }

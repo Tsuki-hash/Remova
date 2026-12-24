@@ -24,7 +24,7 @@ if (!$ExecutableOnly) {
         $distributionHashes[$name] = (Get-FileHash -LiteralPath (Join-Path $root.Path $name) -Algorithm SHA256).Hash.ToLowerInvariant()
     }
 }
-$base = (Resolve-Path -LiteralPath ([IO.Path]::GetTempPath())).Path
+$base = [IO.Path]::TrimEndingDirectorySeparator((Resolve-Path -LiteralPath ([IO.Path]::GetTempPath())).Path)
 $scratch = Join-Path $base ('remova-package-exe-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $scratch | Out-Null
 
@@ -128,9 +128,17 @@ try {
     }
     $reference | ConvertTo-Json -Depth 3
 } finally {
-    $actual = Get-Item -LiteralPath $scratch
-    if ($actual.Parent.FullName -eq $base -and $actual.Name -cmatch '^remova-package-exe-[a-f0-9]{32}$' -and
-        -not ($actual.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        Remove-Item -LiteralPath $actual.FullName -Recurse -Force
+    try {
+        $actual = Get-Item -LiteralPath $scratch -Force -ErrorAction Stop
+        if (!$actual.PSIsContainer -or !$actual.Parent -or
+            [IO.Path]::TrimEndingDirectorySeparator($actual.Parent.FullName) -ne $base -or
+            $actual.FullName -ne [IO.Path]::GetFullPath($scratch) -or
+            $actual.Name -cnotmatch '^remova-package-exe-[a-f0-9]{32}$' -or
+            ($actual.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Unexpected extraction directory identity.'
+        }
+        Remove-Item -LiteralPath $actual.FullName -Recurse -Force -ErrorAction Stop
+    } catch {
+        Write-Warning "Could not remove extraction directory '$scratch'. $_"
     }
 }
