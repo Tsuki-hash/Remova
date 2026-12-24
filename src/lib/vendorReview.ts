@@ -1,26 +1,46 @@
 import { api, type VendorReview } from "./api";
 import type { InstalledApp } from "../types";
 import { t } from "../i18n";
-import { requestConfirm } from "./confirm";
+import { requestConfirm, type ConfirmOptions } from "./confirm";
 import { formatError, sourceLabel } from "./format";
 import { toast } from "./toast";
 
-export function vendorCopy(app: InstalledApp, review: VendorReview, backup: boolean) {
+function vendorSections(review: VendorReview, backup: boolean) {
   const L = t();
   const labels = {
     accounts: L.reviewAccounts, keys: L.reviewKeys, connections: L.reviewConnections,
     messages: L.reviewMessages, database: L.reviewDatabase, saves: L.reviewSaves,
     external: L.reviewExternal, shared: L.reviewShared, unverified: L.reviewUnknown,
   };
-  return [
-    [L.reviewVendorTarget, [app.name, app.version, sourceLabel(app.source, L)].filter(Boolean).join(" · "),
+  const sections: NonNullable<ConfirmOptions["sections"]> = [];
+  const kept = review.reasons.filter(r => r !== "external" && r !== "unverified");
+  const unknown = review.reasons.filter(r => r === "external" || r === "unverified");
+  if (review.siblings.length) sections.push({ heading: L.reviewVendorOther, text: review.siblings.map(item =>
+    [item.name, item.version || L.unknownField, sourceLabel(item.source, L), item.location || item.registration].join(" · ")).join("\n") });
+  if (kept.length) sections.push({ heading: L.reviewVendorFound,
+    text: kept.map(r => labels[r] || L.reviewUnknown).join(" · ") });
+  if (unknown.length) sections.push({ heading: L.reviewInspect, text: unknown.map(r => labels[r]).join(" · "), caution: true });
+  if (!review.reasons.length) sections.push({ heading: L.reviewInspect, text: L.reviewVendorClean });
+  sections.push({ heading: L.reviewBackupScope, text: backup ? L.reviewVendorBackup : L.reviewVendorNoBackup });
+  sections.push({ heading: L.reviewVendorRisk, text: L.reviewVendorWarning, caution: true });
+  return sections;
+}
+
+export function vendorOptions(app: InstalledApp, review: VendorReview, backup: boolean): ConfirmOptions {
+  const L = t();
+  const version = app.version || L.unknownField;
+  return {
+    title: L.reviewVendorTitle,
+    message: [L.reviewVendorTarget + " · " + [app.name, version, sourceLabel(app.source,L)].join(" · "),
       app.install_location || app.registry_key].join("\n"),
-    review.siblings.length && [L.reviewVendorOther, ...review.siblings].join("\n"),
-    review.reasons.length ? [L.reviewVendorFound, ...review.reasons.map(r => "• " + (labels[r] || L.reviewUnknown))].join("\n")
-      : L.reviewVendorClean,
-    L.reviewVendorWarning,
-    backup ? L.reviewVendorBackup : L.reviewVendorNoBackup,
-  ].filter(Boolean).join("\n\n");
+    sections: vendorSections(review,backup),
+    confirmLabel: L.reviewVendorProceed + " · " + version,
+    cancelLabel: L.reviewVendorCancel, danger: true, holdMs: 0,
+    actions: review.locations.map(path => ({
+      label: L.openLocation + " · " + path,
+      run: () => { void api.openPath(path).catch(e => toast.error(formatError(e))); },
+    })),
+  };
 }
 
 export async function confirmVendor(app: InstalledApp, backup: boolean,
@@ -36,14 +56,6 @@ export async function confirmVendor(app: InstalledApp, backup: boolean,
     finally { void api.cancelAssociationScan(scan).catch(() => {}); }
   }
   if (!current() || !review.id) return;
-  const L = t();
-  const ok = await requestConfirm({
-    title: L.reviewVendorTitle, message: vendorCopy(app, review, backup),
-    confirmLabel: L.reviewVendorProceed, cancelLabel: L.reviewVendorCancel, danger: true, holdMs: 0,
-    actions: review.locations.map(path => ({
-      label: L.openLocation + " · " + path,
-      run: () => { void api.openPath(path).catch(e => toast.error(formatError(e))); },
-    })),
-  });
+  const ok = await requestConfirm(vendorOptions(app, review, backup));
   if (ok && current()) return review.id;
 }

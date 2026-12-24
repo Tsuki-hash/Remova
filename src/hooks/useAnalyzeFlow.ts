@@ -1,10 +1,10 @@
-import { confirmVendor } from "../lib/vendorReview";
+import { vendorOptions } from "../lib/vendorReview";
 import { cleanupItemKey } from "../lib/cleanupPlan";
 import { useCallback, useEffect, useRef } from "react";
 import { api } from "../lib/api";
 import type { CleanupReport, FullCleanupReport, InstalledApp, OfficialUninstallResult, ScanResult } from "../types";
 import { t } from "../i18n";
-import { formatError, prettyAppName } from "../lib/format";
+import { formatError } from "../lib/format";
 import { backendText, uninstallNeedsRestart } from "../lib/backendText";
 import { requestConfirm, requestConfirmEx } from "../lib/confirm";
 import { toast } from "../lib/toast";
@@ -210,123 +210,46 @@ export function useAnalyzeFlow({
     setUninstallReview(review);
   }, [setReport, setScan, setSelectedPaths, setUninstallReview]);
 
-  const startUninstall = useCallback(
-    async (app: InstalledApp) => {
+  const runVendor = useCallback(
+    async (app: InstalledApp, deep: boolean) => {
       if (busyRef.current) return;
       const strings = t();
-      const label = prettyAppName(app.name, app.source);
-      const steps = [
-        strings.uninstallFlowStepOfficial,
-        strings.uninstallFlowStepScan,
-        strings.uninstallFlowStepAnalyze,
-        strings.uninstallFlowStepConfirm,
-        strings.uninstallFlowStepBackup,
-      ];
-      const defaultRescan = loadRescanAfterUninstall();
-      const { ok, checked } = await requestConfirmEx({
-        title: strings.uninstallConfirmDeepTitle || strings.uninstallFlowDeep,
-        message: `${strings.uninstallConfirmDeepBody(label)}\n\n${steps.map((s, i) => `${i + 1}. ${s}`).join("\n")}`,
-        confirmLabel: strings.uninstallFlowStepOfficial,
-        checkbox: {
-          label: strings.uninstallRescanAfter,
-          defaultChecked: defaultRescan,
-        },
-      });
-      if (!ok) return;
-      if (busyRef.current) return;
-      saveRescanAfterUninstall(checked);
-      const key = appKey(app);
-      setUninstallingKey(key);
-      setSelected(app);
       busyRef.current = true;
+      setUninstallingKey(appKey(app));
       let dispatched = false;
       let outcome: OfficialUninstallResult | undefined;
       try {
-        const review = await confirmVendor(app, false, runReadOnly);
-        if (!review) return;
+        const review = await runReadOnly(id => api.reviewBeforeUninstall(app, id), value => value.locations.length);
+        if (!review.id) throw new Error(strings.reviewIdentity);
+        const options = vendorOptions(app, review, false);
+        const rescan = loadRescanAfterUninstall();
+        const { ok, checked } = deep ? await requestConfirmEx({
+          ...options,
+          checkbox: { label: strings.uninstallRescanAfter, defaultChecked: rescan },
+        }) : { ok: await requestConfirm(options), checked: rescan };
+        if (!ok) return;
+        if (deep) saveRescanAfterUninstall(checked);
+        setSelected(app);
+        setScan(null);
+        setSelectedPaths(new Set());
         setUninstallStage("official");
         dispatched = true;
-        const r = await api.officialUninstall(app, review);
+        const r = await api.officialUninstall(app, review.id);
         outcome = r;
         setUninstallStage("idle");
-        const rebootPending = Boolean(r.reboot_initiated || uninstallNeedsRestart(r.message));
         notifyUninstall(r, strings);
         rememberUninstall(app, r);
-        // MSI 1641 already started a restart: scanning is harmless, but offering
-        // residual cleanup now would delete while the shutdown is pending.
+        const rebootPending = Boolean(r.reboot_initiated || uninstallNeedsRestart(r.message));
         if (r.had_command && r.ok && checked && !rebootPending && r.uninstall_review !== undefined) {
           await scanApp(app, { uninstallReview: r.uninstall_review });
         }
         await refreshApps();
         return r;
       } catch (e) {
-        setError(formatError(e, "cleanup"));
-        toast.error(formatError(e, "cleanup"), { channel: "analyze-flow" });
-        if (dispatched) return outcome ?? {ok:false,had_command:true,message:"vendor:wait"};
-      } finally {
-        setUninstallStage("idle");
-        busyRef.current = false;
-        setUninstallingKey(null);
-      }
-    },
-    [
-      scanApp,
-      refreshApps,
-      setSelected,
-      rememberUninstall,
-      runReadOnly,
-      setUninstallingKey,
-      setUninstallStage,
-      setError,
-      busyRef,
-    ],
-  );
-
-  const openDeepFromDrawer = useCallback(
-    (app: InstalledApp) => {
-      void startUninstall(app);
-    },
-    [startUninstall],
-  );
-
-const openOfficialOnly = useCallback(
-    async (app: InstalledApp) => {
-      if (busyRef.current) return;
-      const strings = t();
-      const label = prettyAppName(app.name, app.source);
-      const ok = await requestConfirm({
-        title: strings.drawerOfficial,
-        message: strings.uninstallConfirm(label),
-        confirmLabel: strings.uninstallFlowStepOfficial,
-      });
-      if (!ok) return;
-      if (busyRef.current) return;
-      const key = appKey(app);
-      setUninstallingKey(key);
-      setSelected(app);
-      busyRef.current = true;
-      let dispatched = false;
-      let outcome: OfficialUninstallResult | undefined;
-      try {
-        const review = await confirmVendor(app, false, runReadOnly);
-        if (!review) return;
-        setUninstallStage("official");
-        dispatched = true;
-        const r = await api.officialUninstall(app, review);
-        outcome = r;
-        setUninstallStage("idle");
-        const rebootPending = Boolean(r.reboot_initiated || uninstallNeedsRestart(r.message));
-        notifyUninstall(r, strings);
-        rememberUninstall(app, r);
- // default-on rescan after successful official uninstall only.
-        if (r.had_command && r.ok && !rebootPending && r.uninstall_review !== undefined && loadRescanAfterUninstall()) {
-          await scanApp(app, { uninstallReview: r.uninstall_review });
+        if (!scanCancelled(e)) {
+          setError(formatError(e, "cleanup"));
+          toast.error(formatError(e, "cleanup"), { channel: "analyze-flow" });
         }
-        await refreshApps();
-        return r;
-      } catch (e) {
-        setError(formatError(e, "cleanup"));
-        toast.error(formatError(e, "cleanup"));
         if (dispatched) return outcome ?? {ok:false,had_command:true,message:"vendor:wait"};
       } finally {
         setUninstallStage("idle");
@@ -334,8 +257,12 @@ const openOfficialOnly = useCallback(
         setUninstallingKey(null);
       }
     },
-    [refreshApps, setSelected, rememberUninstall, runReadOnly, setUninstallingKey, setError, busyRef, scanApp, setUninstallStage],
+    [scanApp, refreshApps, setSelected, setScan, setSelectedPaths, rememberUninstall,
+      runReadOnly, setUninstallingKey, setUninstallStage, setError, busyRef],
   );
+  const startUninstall = useCallback((app: InstalledApp) => runVendor(app, true), [runVendor]);
+  const openDeepFromDrawer = useCallback((app: InstalledApp) => { void startUninstall(app); }, [startUninstall]);
+  const openOfficialOnly = useCallback((app: InstalledApp) => runVendor(app, false), [runVendor]);
 
   const openAnalyzeFromDrawer = useCallback(
     (app: InstalledApp) => {

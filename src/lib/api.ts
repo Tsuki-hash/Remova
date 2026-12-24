@@ -78,7 +78,7 @@ export type VendorReview = {
   id: string;
   reasons: ("accounts" | "keys" | "connections" | "messages" | "database" | "saves" | "external" | "shared" | "unverified")[];
   locations: string[];
-  siblings: string[];
+  siblings: { name: string; version: string; source: string; location: string; registration: string }[];
 };
 
 export type FullCleanupOptions = {

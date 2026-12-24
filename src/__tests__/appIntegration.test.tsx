@@ -44,12 +44,15 @@ const pages = vi.hoisted(() => ({
   detail: undefined as ComponentProps<typeof AppDetailPanel> | undefined,
 }));
 
-vi.mock("../lib/vendorReview", () => ({ confirmVendor: async () => "reviewed" }));
+vi.mock("../lib/vendorReview", async (original) => ({
+  ...await original<typeof import("../lib/vendorReview")>(), confirmVendor: async () => "reviewed",
+}));
 vi.mock("../lib/api", () => ({ api: {
   ...native,
   pendingUninstallReviews: vi.fn(async () => []),
   auditProfileRoot: vi.fn(async () => "C:\\Users\\Fixture"),
   setTrayLanguage: vi.fn(async () => {}),
+  reviewBeforeUninstall: vi.fn(async () => ({ id: "reviewed", reasons: [], locations: [], siblings: [] })),
   beginAssociationScan: vi.fn(async () => 1),
   cancelAssociationScan: vi.fn(async () => {}),
   associationScanProgress: vi.fn(async () => null),
@@ -1488,7 +1491,7 @@ it("leaves forwarded requests queued during uninstall confirmation and resumes t
   const reads = native.takePendingAnalyze.mock.calls.length;
   act(() => software().listStartUninstall(demo));
   try {
-    expect(getConfirm()?.message).toContain(demo.name);
+    await waitFor(() => expect(getConfirm()?.message).toContain(demo.name));
     native.takePendingAnalyze
       .mockResolvedValueOnce(installed.install_location)
       .mockResolvedValueOnce(demo.install_location);
@@ -1521,7 +1524,7 @@ it("holds an already claimed path through confirmation and the accepted uninstal
   await waitFor(() => expect(deliverPath).toBeTypeOf("function"));
   act(() => software().listStartUninstall(demo));
   try {
-    expect(getConfirm()?.message).toContain(demo.name);
+    await waitFor(() => expect(getConfirm()?.message).toContain(demo.name));
     await act(async () => { deliverPath(installed.install_location); });
     expect(native.analyze).not.toHaveBeenCalled();
   } finally {

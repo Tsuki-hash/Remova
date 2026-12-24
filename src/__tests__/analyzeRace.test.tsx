@@ -10,10 +10,13 @@ const { analyzeMock, suggestMock, officialMock } = vi.hoisted(() => ({
   officialMock: vi.fn(),
 }));
 
-vi.mock("../lib/vendorReview", () => ({ confirmVendor: async () => "reviewed" }));
+vi.mock("../lib/vendorReview", async (original) => ({
+  ...await original<typeof import("../lib/vendorReview")>(), confirmVendor: async () => "reviewed",
+}));
 vi.mock("../lib/api", () => ({
   api: { analyze: analyzeMock, suggestIgnoreRules: suggestMock, officialUninstall: officialMock,
-    beginAssociationScan: vi.fn(async () => 1), cancelAssociationScan: vi.fn(async () => {}),
+    reviewBeforeUninstall: vi.fn(async () => ({ id: "reviewed", reasons: [], locations: [], siblings: [] })),
+  beginAssociationScan: vi.fn(async () => 1), cancelAssociationScan: vi.fn(async () => {}),
     associationScanProgress: vi.fn(async () => null) },
 }));
 vi.mock("../lib/confirm", () => ({

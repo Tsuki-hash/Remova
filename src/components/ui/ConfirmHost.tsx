@@ -19,7 +19,6 @@ function preventRepeatedActivation(event: KeyboardEvent<HTMLButtonElement>) {
 
 function actionButtonStyle(danger: boolean, disabled: boolean): CSSProperties {
   return {
-    height: 36,
     padding: "0 16px",
     borderRadius: 8,
     border: "1px solid transparent",
@@ -34,7 +33,7 @@ function actionButtonStyle(danger: boolean, disabled: boolean): CSSProperties {
     background: danger ? "var(--danger-text)" : "var(--accent)",
     color: danger ? "var(--surface)" : "var(--accent-ink)",
     minWidth: 108,
-    whiteSpace: "nowrap" as const,
+    maxWidth: "100%", minHeight: 36, height: "auto", paddingBlock: 6, whiteSpace: "normal", overflowWrap: "anywhere",
   };
 }
 
@@ -207,7 +206,7 @@ function ConfirmBody({ opts }: { opts: NonNullable<ReturnType<typeof getConfirm>
       ref={dialogRef}
       style={{
         outline: "none",
-        width: "min(440px, calc(100vw - 32px))",
+        width: opts.sections ? "min(660px, calc(100vw - 32px))" : "min(440px, calc(100vw - 32px))",
         maxHeight: "calc(100dvh - 32px)",
         overflow: "auto",
         overflowWrap: "anywhere",
@@ -235,6 +234,16 @@ function ConfirmBody({ opts }: { opts: NonNullable<ReturnType<typeof getConfirm>
           {opts.message}
         </div>
       )}
+      {opts.sections && <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(245px, 100%), 1fr))", gap: 10 }}>
+        {opts.sections.map(({ heading, text, caution }) => <section key={heading}
+          style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 9, padding: "10px 12px",
+            fontSize: 13, lineHeight: 1.55, whiteSpace: "pre-wrap", userSelect: "text" }}>
+          <strong style={{ display: "block", marginBottom: 4, color: caution ? "var(--warn-ink)" : "var(--fg)" }}>
+            {caution && "ⓘ "}{heading}
+          </strong>
+          {text}
+        </section>)}
+      </div>}
       {opts.remove && opts.remove.length > 1 && (
         <details style={{ fontSize: 12 }}>
           <summary style={{ cursor: "pointer" }}>{L.batchRemoveOne}</summary>

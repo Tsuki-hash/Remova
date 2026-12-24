@@ -20,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Review the selected version, retained data, uncertain locations and backup scope in a single confirmation before vendor uninstall.
 - Wait for slow uninstallers without terminating them. A verified MSI restart requirement postpones that item, while an initiated restart stops the queue.
 - Recheck directory membership, object identity and other owners before backing up and deleting. A vendor exit cannot expand the confirmed selection or authorize removal of unselected parents.
 - Scan explanations, risk briefs and report summaries run only when requested. Changing language or model clears stale text without sending a request.

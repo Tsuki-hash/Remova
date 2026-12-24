@@ -15,13 +15,22 @@ pub(crate) const REVIEW: &str = "personal:review";
 pub(crate) const STALE: &str = "personal:changed";
 pub(crate) const IDENTITY: &str = "personal:identity";
 
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+struct OtherInstall {
+    name: String,
+    version: String,
+    source: String,
+    location: String,
+    registration: String,
+}
+
 #[derive(PartialEq, Eq)]
 struct State {
     target: String,
     rules: String,
     roots: BTreeMap<String, String>,
     reasons: BTreeSet<Reason>,
-    siblings: BTreeSet<String>,
+    siblings: BTreeSet<OtherInstall>,
 }
 struct Permit {
     id: String,
@@ -35,7 +44,7 @@ pub(crate) struct Review {
     id: String,
     reasons: BTreeSet<Reason>,
     locations: Vec<String>,
-    siblings: BTreeSet<String>,
+    siblings: BTreeSet<OtherInstall>,
 }
 
 fn identity(app: &InstalledApp) -> Result<String, String> {
@@ -168,10 +177,18 @@ fn inspect(app: &InstalledApp) -> Result<(State, Vec<String>), String> {
             &other.install_location,
         );
         if other.name.eq_ignore_ascii_case(&app.name) && visible {
-            state.siblings.insert(format!(
-                "{} · {} · {} · {}",
-                other.name, other.version, other.source, other.install_location
-            ));
+            state.siblings.insert(OtherInstall {
+                name: other.name.clone(),
+                version: other.version.clone(),
+                source: other.source.clone(),
+                location: other.install_location.clone(),
+                registration: other
+                    .registry_key
+                    .rsplit('\\')
+                    .next()
+                    .unwrap_or_default()
+                    .to_owned(),
+            });
         }
     }
     if crate::scan_task::cancelled() {
@@ -207,7 +224,8 @@ fn inspect(app: &InstalledApp) -> Result<(State, Vec<String>), String> {
             } else {
                 Reason::Unverified
             });
-            continue;
+            // A shared location is retained. Still check its metadata for
+            // personal data that a separate vendor uninstaller could remove.
         }
         if scanner::reg_scans::service_uses_directory(path, &services)
             || crate::shared::is_hard_shared_item(&app.name, &root, "")
