@@ -466,6 +466,8 @@ export default function App() {
     aiEnabled,
     aiRisk,
     apps,
+    filtered,
+    listUpdating: deferredQ !== q || loading || inventoryIncomplete,
     multi,
     ignorePub,
     ignoreName,

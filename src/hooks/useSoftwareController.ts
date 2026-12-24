@@ -16,7 +16,6 @@ import type { VerifyRow } from "../lib/api";
 import type { SoftwarePageProps } from "../components/SoftwarePage";
 import type { Strings } from "../i18n";
 import { appKey } from "../lib/appKey";
-import { toast } from "../lib/toast";
 
 /** Domain slices App passes into the software controller. */
 export type SoftwareControllerInput = {
@@ -121,7 +120,7 @@ export type SoftwareControllerInput = {
   runAiExplain: () => Promise<void> | void;
   runAiReport: (opts?: { force?: boolean }) => Promise<void>;
   checkupOrphanScan: () => void;
-  batchCleanup: () => Promise<void>;
+  batchCleanup: (includeOutside?: boolean) => Promise<void>;
   setQ: (v: string) => void;
   setCopilotList: (l: InstalledApp[] | null) => void;
   setCategoryState: (id: CategoryId) => void;
@@ -237,7 +236,7 @@ export function useSoftwareController(input: SoftwareControllerInput): SoftwareP
         setShowBatchSummary: input.setShowBatchSummary,
         retryFailedBatch: input.retryFailedBatch,
         cancelBatch: input.cancelBatch,
-        batchCleanup: () => void input.batchCleanup(),
+        batchCleanup: (includeOutside = false) => void input.batchCleanup(includeOutside),
         kindFilter: input.kindFilter,
         setKindFilter: input.setKindFilter,
         riskFilter: input.riskFilter,
@@ -248,11 +247,6 @@ export function useSoftwareController(input: SoftwareControllerInput): SoftwareP
           input.setCopilotList(list);
           input.setQ("");
           input.setCategoryState("all");
-        },
-        onCopilotBatch: (list: InstalledApp[]) => {
-          core.setMulti(new Set(list.map(appKey)));
-          input.setCopilotList(list);
-          toast.info(L.batchUninstall);
         },
       }) satisfies SoftwarePageProps,
  // eslint-disable-next-line react-hooks/exhaustive-deps

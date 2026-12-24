@@ -11,9 +11,7 @@ vi.mock("../lib/toast", () => ({
 
 import { useSoftwareController } from "../hooks/useSoftwareController";
 import type { SoftwareControllerInput } from "../hooks/useSoftwareController";
-import { toast } from "../lib/toast";
 import { t } from "../i18n";
-import { appKey } from "../lib/appKey";
 
 function app(name = "DemoApp"): InstalledApp {
   return {
@@ -186,17 +184,12 @@ describe("useSoftwareController mapping", () => {
     expect(setCategoryState).toHaveBeenCalledWith("all");
   });
 
-  it("onCopilotBatch arms multi with the app keys and toasts", () => {
+  it("never changes existing selections when applying a smart filter", () => {
     const setMulti = vi.fn();
-    const setCopilotList = vi.fn();
-    const { result } = renderHook(() =>
-      useSoftwareController(input({ core: { ...input().core, setMulti }, setCopilotList })),
-    );
-    const list = [app("A"), app("B")];
-    result.current.onCopilotBatch(list);
-    expect(setMulti).toHaveBeenCalledWith(new Set(list.map(appKey)));
-    expect(setCopilotList).toHaveBeenCalledWith(list);
-    expect(toast.info).toHaveBeenCalled();
+    const { result } = renderHook(() => useSoftwareController(input({ core: { ...input().core, setMulti } })));
+    result.current.onCopilotApplyFilter([app("A")]);
+    expect(setMulti).not.toHaveBeenCalled();
+    expect(result.current).not.toHaveProperty("onCopilotBatch");
   });
 
   it("onGoOrphans closes the checkup and navigates", () => {

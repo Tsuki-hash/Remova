@@ -1193,7 +1193,7 @@ pub struct NlFilter {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NlIntent {
-    /// list | analyze | batch_uninstall | force_clean
+    /// list | analyze
     pub action: String,
     pub filter: NlFilter,
     pub include_leftovers: bool,
@@ -1212,7 +1212,7 @@ impl Default for NlIntent {
 }
 
 const INTENT_SYSTEM: &str = "你是 Windows 卸载助手的意图解析器。把用户中文/英文指令解析成 JSON，\
-仅允许 action 取值 list|analyze|batch_uninstall|force_clean。\
+仅允许 action 取值 list|analyze。\
 filter 字段可选：name_like（关键词）、publisher、size_gt_kb（整数）、installed_after（YYYY-MM-DD）。\
 危险动作也要照常解析，由应用层二次确认。\
 只输出一个 JSON 对象，不要解释。字段：action, filter, include_leftovers, note。\
@@ -1220,7 +1220,7 @@ note 用一句话复述计划（中文）。";
 
 const INTENT_SYSTEM_EN: &str = "You are the intent parser for a Windows uninstall assistant. \
 Parse the user's instruction (Chinese or English) into JSON. Only these action \
-values are allowed: list|analyze|batch_uninstall|force_clean. Optional filter \
+values are allowed: list|analyze. Optional filter \
 fields: name_like (keyword), publisher, size_gt_kb (integer), installed_after \
 (YYYY-MM-DD). Parse dangerous actions normally; the app layer confirms them \
 separately. Output exactly one JSON object with no explanation. Fields: action, \
@@ -1259,7 +1259,7 @@ pub fn parse_nl_intent(
         serde_json::from_str(&cleaned).map_err(|e| format!("ai intent parse failed::{e}"))?;
     // Clamp dangerous defaults — never auto-run.
     match intent.action.as_str() {
-        "list" | "analyze" | "batch_uninstall" | "force_clean" => {}
+        "list" | "analyze" => {}
         _ => intent.action = "list".into(),
     }
     Ok(intent)

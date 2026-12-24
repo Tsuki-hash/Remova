@@ -12,6 +12,13 @@ type EnDict = {
 };
 
 export const dict: EnDict = {
+    batchScope: "Batch scope",
+    batchAllSelected: "All selected apps",
+    batchCurrentOnly: "Selected in current results only",
+    batchOutside: "Outside filter",
+    batchEmptyScope: "No selected apps in these results",
+    batchRemove: "Deselect",
+    batchSelected: (n: number, hidden: number) => `Review ${n} selected · ${hidden} outside the filter`,
     openPrivacySettings: "Open Windows privacy settings",
     inventoryTitle: "Software changes",
     backSoftware: "Back to software",
@@ -1146,13 +1153,9 @@ export const dict: EnDict = {
     copilotPlan: "Plan preview",
     copilotApply: "Apply to list",
     copilotRunAnalyze: "Analyze first match",
-    copilotRunBatchN: (n: number) => `Batch uninstall these ${n} app(s) (extra confirm)`,
-    copilotRunForceN: (name: string) => `Force-clean "${name}" (extra confirm)`,
     copilotNoMatch: "No apps matched — try another phrasing",
     copilotActionList: "Filter list",
     copilotActionAnalyze: "Deep analyze",
-    copilotActionBatch: "Batch uninstall",
-    copilotActionForce: "Force clean",
     conclusionSourceRule: "Local rules",
     conclusionSourceAi: "Smart reading",
     conclusionSpace: (kb: string) => `About ${kb} can be freed`,

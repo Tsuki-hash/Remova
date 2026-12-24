@@ -462,7 +462,7 @@ export type NlFilter = {
 };
 
 /** Copilot / AI intent actions the UI knows how to plan for. */
-export type NlIntentAction = "list" | "analyze" | "batch_uninstall" | "force_clean";
+export type NlIntentAction = "list" | "analyze";
 
 /**
  * Copilot / AI intent payload (single type for frontend + IPC).

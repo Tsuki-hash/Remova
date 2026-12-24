@@ -126,7 +126,6 @@ function props(over: Partial<ComponentProps<typeof SoftwarePage>> = {}) {
     setSelectedPaths: vi.fn(),
     onOpenSettings: vi.fn(),
     onCopilotApplyFilter: vi.fn(),
-    onCopilotBatch: vi.fn(),
     kindFilter: null,
     setKindFilter: vi.fn(),
     riskFilter: null,

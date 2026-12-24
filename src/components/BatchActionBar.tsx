@@ -1,49 +1,58 @@
+import { useState } from "react";
 import { t } from "../i18n";
+import { appKey } from "../lib/appKey";
+import { selectedApps } from "../lib/batchSelection";
 import { cssStyles as css } from "../styles";
+import type { InstalledApp } from "../types";
 
-/** Bottom bar when multi-select has rows: cancel/clear or start batch uninstall. */
-export function BatchActionBar({
-  count,
-  batching,
-  onCancelOrClear,
-  onStart,
-}: {
-  count: number;
+export function BatchActionBar({ apps, filtered, multi, batching, blocked, onCancelOrClear, onRemove, onStart }: {
+  apps: InstalledApp[];
+  filtered: InstalledApp[];
+  multi: Set<string>;
   batching: boolean;
+  blocked: boolean;
   onCancelOrClear: () => void;
-  onStart: () => void;
+  onRemove: (key: string) => void;
+  onStart: (includeOutside: boolean) => void;
 }) {
   const L = t();
-  return (
-    <div
-      style={{
-        display: "flex",
-        alignItems: "center",
-        gap: 12,
-        padding: "12px 14px",
-        borderTop: "1px solid var(--border)",
-        background: "var(--surface-2)",
-        flexShrink: 0,
-      }}
-    >
-      <span style={{ fontSize: 13, fontWeight: 600 }}>
-        {L.batchUninstall} · {count}
-      </span>
-      {/* destructive batch CTA shows scope / backup / irreversibility */}
+  const { all, current, included, outside } = selectedApps(apps, filtered, multi);
+  // Explicit consent to include hidden selections lasts for this exact result only.
+  const [scope, setScope] = useState<{ filtered: InstalledApp[]; multi: Set<string> }>();
+  const includeOutside = outside > 0 && scope?.filtered === filtered && scope.multi === multi;
+  const count = includeOutside ? all.length : current.length;
+  const busy = batching || blocked;
+  return <section style={{ padding: "10px 14px", borderTop: "1px solid var(--border)", background: "var(--surface-2)",
+    maxHeight: "44%", overflow: "auto", flexShrink: 0 }} aria-label={L.batchUninstall}>
+    <details>
+      <summary style={{cursor: "pointer", fontWeight: 600}}>{L.batchSelected(all.length, outside)}</summary>
+      {all.map(app => <div key={appKey(app)} style={{ display:"flex", gap:8, alignItems:"center", marginTop:6 }}>
+        <span style={{ flex:1, overflowWrap:"anywhere" }}>
+          <b>{app.name}</b> · {app.version} · {app.source} · {app.install_location || app.registry_key}
+          {!included.has(appKey(app)) && <strong> · {L.batchOutside}</strong>}
+        </span>
+        <button style={css.btnGhost} disabled={busy} aria-label={L.batchRemove + " " + app.name + " " + app.version}
+          onClick={() => onRemove(appKey(app))}>{L.batchRemove}</button>
+      </div>)}
+    </details>
+    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap:"wrap", marginTop:6 }}>
+      {outside > 0 && <select aria-label={L.batchScope} value={includeOutside ? "all" : "current"}
+        style={{ ...css.btnGhost, maxWidth:"100%" }} disabled={busy}
+        onChange={e => setScope(e.target.value === "all" ? { filtered, multi } : undefined)}>
+        <option value="current">{L.batchCurrentOnly} ({current.length})</option>
+        <option value="all">{L.batchAllSelected} ({all.length})</option>
+      </select>}
       <span style={{ color: "var(--muted)", fontSize: 12 }} title={L.dangerScopeHint}>
-        {L.dangerScope(count)}
+        {count ? L.dangerScope(count) : L.batchEmptyScope}
       </span>
-      <button style={css.btnGhost} onClick={onCancelOrClear}>
+      <button style={css.btnGhost} onClick={onCancelOrClear} disabled={!batching && blocked}>
         {batching ? L.batchCancel : L.batchDismiss}
       </button>
-      <button
-        style={{ ...css.btn, marginLeft: "auto", background: "var(--danger-text)", color: "var(--surface)" }}
-        disabled={batching}
-        title={L.dangerScopeHint}
-        onClick={onStart}
-      >
-        {`${L.batchUninstall} (${count})`}
+      <button style={{ ...css.btn, marginLeft: "auto", background: "var(--danger-text)", color: "var(--surface)" }}
+          disabled={busy || !count} title={L.dangerScopeHint}
+          onClick={() => { setScope(undefined); onStart(includeOutside); }}>
+        {L.batchUninstall + " (" + count + ")"}
       </button>
     </div>
-  );
+  </section>;
 }

@@ -408,6 +408,7 @@ describe("useCleanupHandlers deep pipeline", () => {
     opts: {
       selectedPaths?: Set<string>;
       apps?: InstalledApp[];
+      filtered?: InstalledApp[];
       multi?: Set<string>;
       aiEnabled?: boolean;
     } = {},
@@ -435,6 +436,7 @@ describe("useCleanupHandlers deep pipeline", () => {
         aiEnabled: opts.aiEnabled ?? false,
         aiRisk: null,
         apps: opts.apps ?? [],
+        filtered: opts.filtered,
         multi: opts.multi ?? new Set<string>(),
         flow: flowDeep,
         refreshApps,
@@ -574,6 +576,33 @@ describe("useCleanupHandlers deep pipeline", () => {
     expect(refreshApps).toHaveBeenCalledTimes(1);
     expect(busyRef.current).toBe(false);
     expect(flowDeep.setMulti).toHaveBeenCalled(); // onDoneKeys pruning
+  });
+
+  it.each([false, true])("uses the same exact targets for confirmation and dispatch (all=%s)", async includeOutside => {
+    const a = mkApp("OutsideApp");
+    const b = mkApp("ShownApp");
+    const apps = [a,b];
+    const hook = setupDeep({ apps, filtered: [b], multi:new Set(apps.map(appKey)) });
+    requestConfirmEx.mockResolvedValue({ok:true, checked:false});
+    await act(async () => { await hook.result.current.batchCleanup(includeOutside); });
+    const message = requestConfirmEx.mock.calls[0]![0].message;
+    expect(message.includes("OutsideApp")).toBe(includeOutside);
+    expect(message).toContain("ShownApp");
+    expect(runBatchCleanupMock.mock.calls[0]![0]).toEqual(includeOutside ? apps : [b]);
+  });
+
+  it("stops on identity change even if the registry key has not changed", async () => {
+    const a = mkApp("SameKey");
+    const opts = {apps:[a], multi:new Set([appKey(a)])};
+    const hook = setupDeep(opts);
+    let finish!: (v: {ok:boolean;checked:boolean}) => void;
+    requestConfirmEx.mockReturnValue(new Promise(resolve => {finish=resolve;}));
+    let work!: Promise<void>;
+    act(() => {work = hook.result.current.batchCleanup();});
+    opts.apps = [{...a, uninstall_string:"different.exe"}];
+    hook.rerender();
+    await act(async () => {finish({ok:true, checked:false});await work;});
+    expect(runBatchCleanupMock).not.toHaveBeenCalled();
   });
 
   it("batchCleanup cancel never reaches the engine", async () => {

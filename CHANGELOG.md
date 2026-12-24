@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Smart filters no longer send matches to batch uninstall or forced cleanup. Review selected apps in the batch bar. The default scope excludes hidden selections.
 - Recent installs use the same 30 local calendar days in the list, overview, badges and offline filter. All matches are shown.
 
 ### Removed

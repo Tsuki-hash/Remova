@@ -140,7 +140,7 @@ export type SoftwarePageProps = {
   setShowBatchSummary: (v: boolean) => void;
   retryFailedBatch: () => void;
   cancelBatch: () => void;
-  batchCleanup: () => void;
+  batchCleanup: (includeOutside?: boolean) => void;
 
  // conclusion / filters / detail
   kindFilter: LinkedBucketId | null;
@@ -150,7 +150,6 @@ export type SoftwarePageProps = {
   detailPanel: ReactNode;
   onOpenSettings: () => void;
   onCopilotApplyFilter: (list: InstalledApp[]) => void;
-  onCopilotBatch: (list: InstalledApp[]) => void;
 };
 
 /** Software nav page: toolbar + scan/cleanup + list (extracted from App). */
@@ -452,8 +451,6 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
                   aiEnabled={p.aiEnabled}
                   onApplyFilter={p.onCopilotApplyFilter}
                   onAnalyze={(app) => p.listAnalyze(app)}
-                  onBatch={p.onCopilotBatch}
-                  onForceClean={(app) => p.listForceClean(app)}
                 />
               )}
             </div>
@@ -492,7 +489,8 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
             />}
             {p.multi.size > 0 && !p.scan && (
               <BatchActionBar
-                count={p.multi.size}
+                apps={p.apps} filtered={p.filtered} multi={p.multi} onRemove={p.toggleMulti}
+                blocked={p.loading || p.busy || !!p.inventoryIncomplete}
                 batching={p.batching}
                 onCancelOrClear={() =>
                   p.batching ? p.cancelBatch() : p.setMulti(new Set<string>())

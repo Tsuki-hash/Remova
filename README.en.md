@@ -60,6 +60,7 @@ Deep uninstall runs the app's uninstaller first and scans for leftovers after ve
 - Sources: HKLM64 / HKLM32 / HKCU / Microsoft Store (MSIX), deduplicated
 - Icons come from Windows app packages, uninstall records, MSI products, or matching local shortcuts and executables.
 - In Software, preview and save one local list of desktop registrations. Compare changes and filter a new orphan scan by a previous installation folder. Sparse, nested and custom folders may be missed. Review any cleanup independently on the Orphans page.
+- Smart filters preserve selections. Review or deselect apps in the batch bar. Only selected matches are included unless you explicitly choose all selected apps.
 - Decision chips: large / installed in the last 30 local calendar days / no uninstaller / store vs desktop
 - Search, sort, virtualized list; drop exe or install folder to analyze
 - Review the app names before confirming a batch uninstall. Ignoring an app name or publisher removes the matching apps from the selection.

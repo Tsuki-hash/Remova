@@ -17,6 +17,7 @@ import {
   riskTierLabel,
 } from "../lib/decision";
 import { appKey, scanMatchesApp } from "../lib/appKey";
+import { selectedApps, installIdentity } from "../lib/batchSelection";
 import { runBatchCleanup } from "../lib/batchEngine";
 import { cleanupAbortText, cleanupAccomplishedSomething, cleanupFeedback, cleanupNothingText, cleanupOutcomeText } from "../lib/cleanupFeedback";
 import type { BatchItemResult } from "../components/BatchPanels";
@@ -67,6 +68,8 @@ export function useCleanupHandlers({
   aiEnabled,
   aiRisk,
   apps,
+  filtered = apps,
+  listUpdating = false,
   multi,
   ignorePub = NO_IGNORE_RULES,
   ignoreName = NO_IGNORE_RULES,
@@ -87,6 +90,8 @@ export function useCleanupHandlers({
   aiEnabled: boolean;
   aiRisk?: string | null;
   apps: InstalledApp[];
+  filtered?: InstalledApp[];
+  listUpdating?: boolean;
   multi: Set<string>;
   ignorePub?: readonly string[];
   ignoreName?: readonly string[];
@@ -138,6 +143,10 @@ export function useCleanupHandlers({
   const [batchId, setBatchId] = useState<symbol | null>(null);
   const activeBatch = useRef<BatchControl | null>(null);
   const activeWrite = useRef<{ id: number; batch?: BatchControl; cancelRequested?: boolean } | null>(null);
+  const batchView = useRef({ apps, filtered, multi, listUpdating });
+  useLayoutEffect(() => {
+    batchView.current = { apps, filtered, multi, listUpdating };
+  }, [apps, filtered, multi, listUpdating]);
   const batchQueueRef = useRef<InstalledApp[]>([]);
   const batchIgnoreRules = useRef<{ publishers: readonly string[]; names: readonly string[] } | null>(null);
   useLayoutEffect(() => {
@@ -543,9 +552,15 @@ export function useCleanupHandlers({
     intent,
   ]);
 
-  const batchCleanup = useCallback(
-    async (queueOverride?: InstalledApp[], reviewReceipts: ReadonlyMap<string, number> = new Map()) => {
-      let queue = (queueOverride ?? apps.filter(app => multi.has(appKey(app)))).filter(canProcessBatchApp);
+  const startBatch = useCallback(
+    async (queueOverride?: InstalledApp[], reviewReceipts: ReadonlyMap<string, number> = new Map(), includeOutside = false) => {
+      const selection = () => {
+        const view = batchView.current;
+        const rows = selectedApps(view.apps, view.filtered, view.multi);
+        return includeOutside ? rows.all : rows.current;
+      };
+      if (batchView.current.listUpdating) { toast.info(L.cleanupSelectionChanged); return; }
+      let queue = (queueOverride ?? selection()).filter(canProcessBatchApp);
       if (!queue.length) {
         toast.info(L.selectRowHint);
         return;
@@ -566,6 +581,12 @@ export function useCleanupHandlers({
         if (!ok || busyRef.current) return;
         backup = checked;
         const stillEligible = queue.filter(canProcessBatchApp);
+        const live = queueOverride ? stillEligible : selection().filter(canProcessBatchApp);
+        if (batchView.current.listUpdating || live.length !== stillEligible.length ||
+          live.some((app, index) => installIdentity(app) !== installIdentity(stillEligible[index]!))) {
+          toast.info(L.cleanupSelectionChanged);
+          return;
+        }
         if (stillEligible.length === queue.length) break;
         queue = stillEligible;
         toast.info(L.backendAppIgnored);
@@ -615,8 +636,11 @@ export function useCleanupHandlers({
         busyRef.current = false;
       }
     },
-    [apps, multi, L, setMulti, setError, busyRef, batchUseOfficial, batching, refreshApps, runControlledCleanup, canProcessBatchApp],
+    [L, setMulti, setError, busyRef, batchUseOfficial, batching, refreshApps, runControlledCleanup, canProcessBatchApp],
   );
+
+  const batchCleanup = useCallback((includeOutside = false) =>
+    startBatch(undefined, undefined, includeOutside), [startBatch]);
 
   const cancelBatch = useCallback(() => {
     const batch = activeBatch.current;
@@ -653,8 +677,8 @@ export function useCleanupHandlers({
     }
     const queue = batchQueueRef.current.filter(a => keys.has(appKey(a)));
     const receipts = new Map(failed.flatMap(r => r.uninstallReview === undefined ? [] : [[r.key, r.uninstallReview] as const]));
-    void batchCleanup(queue, receipts).catch(e => setError(formatError(e, "cleanup")));
-  }, [batchResults, batchCleanup, setError, L]);
+    void startBatch(queue, receipts).catch(e => setError(formatError(e, "cleanup")));
+  }, [batchResults, startBatch, setError, L]);
 
   return {
     forceBusy,

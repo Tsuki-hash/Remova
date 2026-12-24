@@ -72,13 +72,7 @@ export function ruleParseFilter(apps: InstalledApp[], text: string): {
     list = list.filter((a) => a.estimated_size_kb >= sizeGtKb);
   }
 
-  const action: NlIntent["action"] = /分析|analyze/i.test(raw)
-    ? "analyze"
-    : /批量|batch/i.test(raw)
-      ? "batch_uninstall"
-      : /强制|force/i.test(raw)
-        ? "force_clean"
-        : "list";
+  const action: NlIntent["action"] = /分析|analyze/i.test(raw) ? "analyze" : "list";
 
   let installedAfter: string | null = null;
   if (/最近(?:30天)?安装|recently installed|installed in the last 30 days/i.test(raw)) {
@@ -113,15 +107,11 @@ export function CopilotPanel({
   aiEnabled,
   onApplyFilter,
   onAnalyze,
-  onBatch,
-  onForceClean,
 }: {
   apps: InstalledApp[];
   aiEnabled: boolean;
   onApplyFilter: (list: InstalledApp[], intent: NlIntent) => void;
   onAnalyze: (app: InstalledApp) => void;
-  onBatch: (apps: InstalledApp[], intent: NlIntent) => void;
-  onForceClean: (app: InstalledApp) => void;
 }) {
   const L = t();
   const [q, setQ] = useState("");
@@ -167,7 +157,7 @@ export function CopilotPanel({
       const parsed = await api.aiParseIntent(text, apps.map((a) => a.name).slice(0, 40));
       if (!isCurrentRequest(seq)) return;
       const hit = applyFilter(apps, parsed.filter || {});
-      setIntent(parsed);
+      setIntent({ ...parsed, action: parsed.action === "analyze" ? "analyze" : "list" });
       setMatches(hit);
       if (hit.length === 0) toast.info(L.copilotNoMatch);
     } catch (e) {
@@ -180,11 +170,7 @@ export function CopilotPanel({
   const actionLabel = (a: string) =>
     a === "analyze"
       ? L.copilotActionAnalyze
-      : a === "batch_uninstall"
-        ? L.copilotActionBatch
-        : a === "force_clean"
-          ? L.copilotActionForce
-          : L.copilotActionList;
+      : L.copilotActionList;
 
   return (
     <div style={{ marginBottom: 10, flexShrink: 0 }}>
@@ -313,24 +299,6 @@ export function CopilotPanel({
             {intent.action === "analyze" && matches[0] && (
               <button style={css.btnSm} onClick={() => onAnalyze(matches[0]!)}>
                 {L.copilotRunAnalyze}
-              </button>
-            )}
-            {intent.action === "batch_uninstall" && matches.length > 0 && (
-              <button
-                style={{ ...css.btnSm, color: "var(--danger)", borderColor: "var(--danger)" }}
-                onClick={() => onBatch(matches, intent)}
-                title={matches.map((m) => m.name).join(" · ")}
-              >
-                {/* the direct action names its own scope. */}
-                {L.copilotRunBatchN(matches.length)}
-              </button>
-            )}
-            {intent.action === "force_clean" && matches[0] && (
-              <button
-                style={{ ...css.btnSm, color: "var(--danger)", borderColor: "var(--danger)" }}
-                onClick={() => onForceClean(matches[0]!)}
-              >
-                {L.copilotRunForceN(matches[0].name)}
               </button>
             )}
           </div>
