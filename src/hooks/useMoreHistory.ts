@@ -140,6 +140,8 @@ export function useMoreHistory(onError: (msg: string) => void) {
       // own refresh only publishes if no newer mutation has begun. Without
       // this, a slow delete refresh could overwrite a later "clear all".
       const sequence = ++loadSequence.current;
+      setHistoryLoading(false);
+      setHistoryLoadError(null);
       try {
         let removed: number;
         try {
@@ -189,6 +191,8 @@ export function useMoreHistory(onError: (msg: string) => void) {
     const finish = beginWrite();
     // Same generation rule as delete: the newest mutation owns the list.
     const sequence = ++loadSequence.current;
+    setHistoryLoading(false);
+    setHistoryLoadError(null);
     try {
       await api.clearHistory();
       notifyHistoryChanged();

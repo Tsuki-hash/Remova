@@ -190,7 +190,7 @@ export function RestorePanel({
                 {backupDeleteExpectation(s, verified) && <button
                   style={{ ...css.btnGhost, height: 26, padding: "0 8px", color: "var(--danger-text)" }}
                   disabled={busy}
-                  aria-label={`${L.deleteSession}: ${label}`}
+                  aria-label={[L.deleteSession + ": " + label, date, label !== s.name && s.name].filter(Boolean).join(" · ")}
                   onClick={(event) => {
                     const index = displayedSessions.indexOf(s);
                     const nearby = [...displayedSessions.slice(index + 1), ...displayedSessions.slice(0, index).reverse()].map(({ name }) => name);

@@ -482,11 +482,11 @@ it.each(["zh", "en"] as const)("shows unavailable backup reasons and only proven
   expect(screen.queryByText(L.restoreNoSessions)).toBeNull();
   expect(screen.queryByRole("radio")).toBeNull();
   expect(screen.queryByRole("button", { name: L.restoreRun })).toBeNull();
-  const remove = screen.getByRole("button", { name: `${L.deleteSession}: unsealed` });
+  const remove = screen.getByRole("button", { name: `${L.deleteSession}: unsealed · —` });
   fireEvent.click(remove);
   expect(onDelete).toHaveBeenCalledWith("unsealed");
   for (const status of statuses.slice(1)) {
-    expect(screen.queryByRole("button", { name: `${L.deleteSession}: ${status}` })).toBeNull();
+    expect(screen.queryByRole("button", { name: `${L.deleteSession}: ${status} · —` })).toBeNull();
   }
 });
 
@@ -518,7 +518,7 @@ it("focuses the next displayed backup after deleting a row", async () => {
     busy={false} msgs={[]} onRun={vi.fn()} onDelete={remove} onClose={vi.fn()} />;
   const remove = vi.fn(() => { view.rerender(panel([b, c])); });
   const view = render(panel([b, a, c]));
-  const opener = screen.getByRole("button", { name: `${L.deleteSession}: ${a.name}` });
+  const opener = screen.getByRole("button", { name: name => name.startsWith(L.deleteSession + ": " + a.name + " · ") });
   opener.focus();
   fireEvent.click(opener);
   await waitFor(() => expect(document.activeElement?.closest("[data-backup-session]")?.getAttribute("data-backup-session")).toBe(b.name));
@@ -533,15 +533,15 @@ it("only exposes removal and size for a pending session after its own preview va
   };
   const view = render(<RestorePanel {...props} previewLoading />);
   expect(screen.getByRole("radio")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: `${L.deleteSession}: ${name}` })).toBeNull();
+  expect(screen.queryByRole("button", { name: `${L.deleteSession}: ${name} · —` })).toBeNull();
   expect(screen.getByText(L.restoreSessionPending)).toBeTruthy();
   const preview = { name, size_kb: 64, files: 1, registry: 0, path_entries: 0, existing: 0, unavailable: 0, entries: [] };
   view.rerender(<RestorePanel {...props} preview={{ ...preview, name: "another-session" }} />);
-  expect(screen.queryByRole("button", { name: `${L.deleteSession}: ${name}` })).toBeNull();
+  expect(screen.queryByRole("button", { name: `${L.deleteSession}: ${name} · —` })).toBeNull();
   view.rerender(<RestorePanel {...props} preview={preview} />);
   expect(screen.queryByText(L.restoreSessionPending)).toBeNull();
   expect(screen.getByText(/64 KB/i)).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: `${L.deleteSession}: ${name}` }));
+  fireEvent.click(screen.getByRole("button", { name: `${L.deleteSession}: ${name} · —` }));
   expect(props.onDelete).toHaveBeenCalledWith(name);
 });
 
@@ -667,4 +667,18 @@ it("locks selection and deletion during confirmation and releases the lock on ca
   expect(result.current.restoreBusy).toBe(false);
   await act(async () => { result.current.setRestorePick("other"); });
   expect(result.current.restorePick).toBe("other");
+});
+
+it.each(["zh","en"] as const)("distinguishes unsealed backups from the same source at the same time in %s", lang=>{
+  setLang(lang);
+  const sessions=["1700000000_Demo","1700000001_Demo"].map(name=>({name,status:"unsealed" as const,
+    size_kb:1,created_at:"1700000000",sealed:false}));
+  const onDelete=vi.fn();
+  render(<RestorePanel sessions={sessions} pick="" setPick={vi.fn()} busy={false} msgs={[]}
+    onRun={vi.fn()} onDelete={onDelete} onClose={vi.fn()}/>);
+  for (const s of sessions) {
+    const button=screen.getByRole("button",{name: name=>name.includes(t().deleteSession)&&name.endsWith(s.name)});
+    expect(button.getAttribute("aria-label")).toContain("Demo · ");
+  }
+  expect(onDelete).not.toHaveBeenCalled();
 });

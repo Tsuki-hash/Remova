@@ -239,7 +239,7 @@ it("removes a deleted backup immediately and offers reload when the inventory re
   vi.mocked(api.deleteBackupSession).mockResolvedValue(undefined);
   mountMore();
   fireEvent.click(screen.getByText(L.restore).closest("button")!);
-  fireEvent.click(await screen.findByRole("button", { name: `${L.deleteSession}: ${name}` }));
+  fireEvent.click(await screen.findByRole("button", { name: L.deleteSession + ": " + name + " · —" }));
   await screen.findByRole("dialog", { name: L.deleteSession });
   await act(async () => settleConfirm(true));
   const reload = await screen.findByRole("button", { name: L.manageReload });
@@ -280,7 +280,7 @@ it.each(["neighbor", "empty", "failed", "moved"] as const)("returns keyboard foc
   }));
   mountMore();
   fireEvent.click(screen.getByText(L.restore).closest("button")!);
-  const opener = await screen.findByRole("button", { name: L.deleteSession + ": " + name });
+  const opener = await screen.findByRole("button", { name: L.deleteSession + ": " + name + " · —" });
   opener.focus();
   fireEvent.click(opener);
   await screen.findByRole("dialog", { name: L.deleteSession });

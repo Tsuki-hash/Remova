@@ -484,3 +484,25 @@ describe("useMoreHistory", () => {
     expect(click).toHaveBeenCalledOnce();
   });
 });
+
+it.each(["delete","clear","refused"])("retires an older background read when a write takes over (%s)", async action => {
+  const onError=vi.fn();
+  const {result}=renderHook(()=>useMoreHistory(onError));
+  let release!:()=>void;
+  vi.mocked(requestConfirm).mockReset().mockResolvedValue(true);
+  vi.mocked(api.history).mockReset().mockResolvedValueOnce({entries:[demoEntry],corrupt_rows:0})
+    .mockImplementationOnce(()=>new Promise(resolve=>{release=()=>resolve({entries:[demoEntry],corrupt_rows:0});}))
+    .mockResolvedValue({entries:[],corrupt_rows:0});
+  vi.mocked(api.deleteHistory).mockReset().mockResolvedValue(1);
+  vi.mocked(api.clearHistory).mockReset().mockResolvedValue(undefined);
+  if(action==="refused") vi.mocked(api.clearHistory).mockRejectedValueOnce("denied");
+  await act(async()=>result.current.loadHistory());
+  await act(async()=>notifyHistoryChanged());
+  expect(result.current.historyLoading).toBe(true);
+  await act(async()=>action==="delete"?result.current.deleteHistory(demoEntry.id):result.current.clearHistory());
+  await act(async()=>release());
+  expect(result.current.historyLoading).toBe(false);
+  expect(result.current.historyMutating).toBe(false);
+  expect(result.current.history).toHaveLength(action==="refused" ? 1 : 0);
+  expect(onError).toHaveBeenCalledTimes(action==="refused" ? 1 : 0);
+});
