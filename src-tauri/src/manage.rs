@@ -775,24 +775,12 @@ pub fn set_startup_enabled(location: &str, enabled: bool) -> Result<(), String> 
         }
         let _guard = lock_manage();
         ensure_writable()?;
-        // Legacy disable renamed the shortcut to `Name.ext.remova-disabled`.
-        // Enable must restore the file name or Explorer will not execute it
-        // even when the StartupApproved flag says enabled.
-        let mut approved_name = fname.to_string();
-        if enabled {
-            if let Some(base) = fname.strip_suffix(".remova-disabled") {
-                let from = std::path::Path::new(&dir_norm).join(fname);
-                let to = std::path::Path::new(&dir_norm).join(base);
-                if from.exists() {
-                    std::fs::rename(&from, &to).map_err(|e| {
-                        let msg = format!("{fname}: {e}");
-                        crate::error::manage_err("write_failed", &msg).to_ipc()
-                    })?;
-                }
-                approved_name = base.to_string();
-            }
-        }
-        return write_startup_folder_approved(&approved_name, enabled);
+        return update_folder_entry(
+            std::path::Path::new(&dir_norm),
+            fname,
+            enabled,
+            write_startup_folder_approved,
+        );
     }
     let Some((key, vname)) = location.rsplit_once("::") else {
         return Err(crate::error::manage_err("bad_name", "startup location").to_ipc());
@@ -839,6 +827,42 @@ pub fn set_startup_enabled(location: &str, enabled: bool) -> Result<(), String> 
 /// `file_name` must be the FULL startup-folder file name incl. extension —
 /// Explorer reads `StartupApproved\StartupFolder` values by that name
 /// (a stem-named value is invisible to it).
+fn update_folder_entry(
+    dir: &std::path::Path,
+    name: &str,
+    enabled: bool,
+    approve: impl FnOnce(&str, bool) -> Result<(), String>,
+) -> Result<(), String> {
+    let Some(base) = name.strip_suffix(".remova-disabled").filter(|_| enabled) else {
+        return approve(name, enabled);
+    };
+    if base.trim().is_empty() || base.ends_with(['.', ' ']) || base.contains(['/', '\\', ':', '\0'])
+    {
+        return Err(crate::error::manage_err("bad_name", name).to_ipc());
+    }
+    let failed = |err: std::io::Error| {
+        crate::error::manage_err("write_failed", format!("{name}: {err}")).to_ipc()
+    };
+    let pins = crate::fsutil::pin_local_scan_path(dir).map_err(failed)?;
+    let parent = pins
+        .last()
+        .ok_or_else(|| failed(std::io::Error::other("missing startup folder")))?;
+    let file = crate::fsutil::pin_file_for_rename(parent, name).map_err(failed)?;
+    let target = dir.join(base);
+    crate::migrate::finishing::rename_to_sibling(&file, &dir.join(name), &target).map_err(
+        |error| {
+            // The atomic rename decides the outcome. This read is only
+            // for the message and never authorizes a second attempt.
+            if std::fs::symlink_metadata(&target).is_ok() {
+                crate::error::manage_err("startup_conflict", base).to_ipc()
+            } else {
+                failed(error)
+            }
+        },
+    )?;
+    approve(base, true)
+}
+
 fn write_startup_folder_approved(file_name: &str, enabled: bool) -> Result<(), String> {
     let mut buf = [0u8; 12];
     buf[0] = if enabled { 0x02 } else { 0x03 };
@@ -1295,6 +1319,46 @@ mod tests {
             spy.calls().is_empty(),
             "system tasks reached native commands"
         );
+    }
+
+    #[test]
+    fn legacy_startup_restore_never_replaces_a_new_file() {
+        use super::update_folder_entry;
+        let tmp = crate::test_support::TempDir::new("startup-recovery");
+        for name in ["Sample.lnk", "Sample.cmd"] {
+            let legacy = format!("{name}.remova-disabled");
+            let source = tmp.join(&legacy);
+            let target = tmp.join(name);
+            let restore = || {
+                update_folder_entry(tmp.path(), &legacy, true, |_, _| {
+                    panic!("unexpected approval")
+                })
+            };
+            assert!(restore().is_err());
+            std::fs::write(&source, b"original").unwrap();
+            for other in [name.to_string(), name.to_uppercase()] {
+                std::fs::write(tmp.join(&other), b"new").unwrap();
+                assert!(restore().unwrap_err().contains("startup_conflict"));
+                assert_eq!(std::fs::read(&source).unwrap(), b"original");
+                assert_eq!(std::fs::read(&target).unwrap(), b"new");
+                std::fs::remove_file(&target).unwrap();
+            }
+            {
+                let _locked = crate::fsutil::pin_target_readonly(&source).unwrap();
+                assert!(restore().is_err());
+            }
+            let calls = std::cell::Cell::new(0);
+            update_folder_entry(tmp.path(), &legacy, true, |actual, on| {
+                assert!(on && actual == name);
+                calls.set(calls.get() + 1);
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(calls.get(), 1);
+            assert!(!source.exists());
+            assert_eq!(std::fs::read(&target).unwrap(), b"original");
+            assert!(restore().is_err());
+        }
     }
 
     #[test]

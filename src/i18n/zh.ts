@@ -771,6 +771,7 @@ export const dict = {
     confirmStartService: (name: string) => `将启动服务「${name}」。确定？`,
     confirmDisableServiceVsStop: (name: string) =>
       `禁用服务「${name}」将阻止其开机自动启动，与「停止」不同。确定禁用？`,
+    startupFileConflict: "启动文件夹已有同名项，两份文件均已保留。请核对文件后再试。",
     errServiceKey: (name: string) =>
       `无法修改服务「${name}」：可能已被卸载，或系统拒绝访问。可刷新列表后再试。`,
     errServiceProtected: "该服务受系统保护，不能禁用",

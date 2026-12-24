@@ -768,6 +768,7 @@ export const dict: EnDict = {
     confirmStartService: (name: string) => `Start service "${name}"?`,
     confirmDisableServiceVsStop: (name: string) =>
       `Disabling "${name}" prevents auto-start on boot — this is not the same as Stop. Disable anyway?`,
+    startupFileConflict: "A sign-in entry with that name already exists. Both files were kept. Check the Startup folder before trying again.",
     errServiceKey: (name: string) =>
       `Could not change service "${name}": it may be uninstalled, or Windows denied access. Refresh and try again.`,
     errServiceProtected: "This service is protected by the system and cannot be disabled",

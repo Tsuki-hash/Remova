@@ -122,6 +122,7 @@ export function formatError(e: unknown, ctx: ErrorContext = "invoke"): string {
     if (code === "manage:protected" || code === "manage:protected_registry") {
       return name ? L.errServiceProtectedNamed(name) : L.errServiceProtected;
     }
+    if (code === "manage:startup_conflict") return L.startupFileConflict;
     if (code === "manage:bad_name") {
       return L.errServiceKey(name || "?");
     }
