@@ -605,6 +605,7 @@ mod cleanup_trust_tests {
                     assert!(scan.cleanup_allowed, "{backup}/{case}/{moment}");
                     assert_eq!(scan.items.len(), 1);
                     let options = FullCleanupOptions {
+                        batch_stamp: None,
                         vendor_review: None,
                         dry_run: false,
                         skip_official_uninstall: true,
@@ -744,6 +745,7 @@ mod cleanup_trust_tests {
                     target.clone(),
                     scan.items,
                     FullCleanupOptions {
+                        batch_stamp: None,
                         vendor_review: None,
                         dry_run: false,
                         skip_official_uninstall: true,
@@ -808,6 +810,7 @@ mod cleanup_trust_tests {
                     let items = vec![candidate];
                     let revision = orphans::remember_orphan_items(&items);
                     let options = FullCleanupOptions {
+                        batch_stamp: None,
                         vendor_review: None,
                         dry_run: false,
                         skip_official_uninstall: true,
@@ -936,6 +939,7 @@ mod cleanup_trust_tests {
         let app = app("Fixture", "orphan", "");
         let mut trusted = item(&directory.to_string_lossy());
         let options = FullCleanupOptions {
+            batch_stamp: None,
             vendor_review: None,
             dry_run: false,
             skip_official_uninstall: true,
@@ -1322,6 +1326,12 @@ fn validate_cleanup_intent(
     source: policy::CleanupSource,
     options: &FullCleanupOptions,
 ) -> Result<(), String> {
+    if !options.dry_run
+        && !options.skip_official_uninstall
+        && options.vendor_review.is_none() == options.batch_stamp.is_none()
+    {
+        return Err(crate::protection::vendor::IDENTITY.into());
+    }
     let force = options.cleanup_source.as_deref() == Some("force");
     if options.uninstall_review.is_some()
         && (source.is_scoped_scan() || force || !options.skip_official_uninstall)
@@ -1379,6 +1389,9 @@ async fn run_full_cleanup(
     }
     let source = cleanup_source_from_arg(options.cleanup_source.as_deref());
     validate_cleanup_intent(source, &options)?;
+    if (app.source == "Monitor") != (source == policy::CleanupSource::Monitor) {
+        return Err("specialty cleanup source changed".into());
+    }
     let app = resolve_review_cleanup_app(app, source, options.uninstall_review)?;
     let scan = authorize_cleanup_items_for_review(
         &app,

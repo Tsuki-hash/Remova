@@ -116,6 +116,7 @@ export const dict = {
     rvRescan: "独立复扫发现的候选",
     rvRescanIncomplete: "本轮来源未读全",
     batchPreviousReport: "查看上一次实际清理报告",
+    reviewBeforeExit: "以下复核开始于卸载器退出前。请重新核对全部来源以确认当前状态。",
     rvRecord: "查看本项报告",
     rvOpCount: "已执行删除",
     rvSourceAccess: "读取失败",

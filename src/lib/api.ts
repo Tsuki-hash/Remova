@@ -73,7 +73,7 @@ export type CleanupSourceId =
   | "toolcache";
 
 export type BatchCheck = "ready" | "ignored" | "expired" | "reviewed" | "changed";
-export type BatchPreflight = { account: string; rules: string; states: BatchCheck[] };
+export type BatchPreflight = { account: string; rules: string; stamps: (string | null)[]; states: BatchCheck[] };
 export type VendorReview = {
   id: string;
   reasons: ("accounts" | "keys" | "connections" | "messages" | "database" | "saves" | "external" | "shared" | "unverified")[];
@@ -83,6 +83,7 @@ export type VendorReview = {
 
 export type FullCleanupOptions = {
   vendor_review?: string;
+  batch_stamp?: string;
   dry_run: boolean;
   skip_official_uninstall: boolean;
   backup_enabled: boolean;
@@ -151,6 +152,10 @@ export type PendingUninstallReviewStatus = "awaiting_restart" | "installed" | "r
 type BrokenInstallInventory = InventoryScan<BrokenInstall> | BrokenInstall[];
 type ProductFamilyInventory = InventoryScan<ProductFamily> | ProductFamily[];
 
+function diskChanged() {
+  if (typeof window !== "undefined") window.dispatchEvent(new Event("remova:disk-changed"));
+}
+
 export const api = {
   beginWindowInspection: (opening: string) => invoke<string>("begin_window_inspection", { opening }, true),
   closeWindowInspection: (opening: string, sessionId: string | null) =>
@@ -206,6 +211,7 @@ export const api = {
     // (orphan, single, batch and forced cleanups all use this command), so a
     // page left open during the cleanup stops showing the previous record.
     notifyHistoryChanged();
+    if (!report.dry_run) diskChanged();
     return report;
   },
   prepareBatch: (targets: { app: InstalledApp; receipt?: number }[]) =>
@@ -215,7 +221,7 @@ export const api = {
   reviewBeforeUninstall: (app: InstalledApp, scanId: number) =>
     invoke<VendorReview>("review_before_uninstall", { app, scanId }),
   officialUninstall: (app: InstalledApp, vendorReview?: string, operationId?: number) =>
-    invoke<OfficialUninstallResult>("run_official_uninstall", { app, ...(vendorReview && { vendorReview }), ...(operationId !== undefined && { operationId }) }),
+    invoke<OfficialUninstallResult>("run_official_uninstall", { app, ...(vendorReview && { vendorReview }), ...(operationId !== undefined && { operationId }) }).finally(diskChanged),
   verifyCleanupReport: (reportId: string, rows: number[], scanId: number) =>
     invoke<{ row: number; state: "removed" | "present" | "unknown" }[]>("verify_cleanup_report", { reportId, rows, scanId }),
   reviewRegistrySources: (reportId: string, sources: string[], scanId: number) =>
@@ -316,12 +322,12 @@ export const api = {
     allowCloudPaths: boolean;
     apiKey: string | null;
   }) => invoke<AiConfigView>("save_ai_config", args),
-  aiRiskBrief: (request: RiskBriefRequest, target?: InstalledApp) =>
-    invoke<string | null>("ai_risk_brief", { request, target, locale: currentLang() }),
-  aiExplain: (appName: string, publisher: string, items: AiExplainInput[], target?: InstalledApp) =>
-    invoke<AiExplainOutput[]>("ai_explain_items", { appName, publisher, items, target, locale: currentLang() }),
-  aiSummarizeReport: (request: ReportBriefRequest, target?: InstalledApp) =>
-    invoke<string | null>("ai_summarize_report", { request, target, locale: currentLang() }),
+  aiRiskBrief: (request: RiskBriefRequest, target?: InstalledApp, monitor?: { scopeRevision?:number; selection: [string,string][] }) =>
+    invoke<string | null>("ai_risk_brief", { request, target, ...monitor, locale: currentLang() }),
+  aiExplain: (appName: string, publisher: string, items: AiExplainInput[], target?: InstalledApp, scopeRevision?: number) =>
+    invoke<AiExplainOutput[]>("ai_explain_items", { appName, publisher, items, target, scopeRevision, locale: currentLang() }),
+  aiSummarizeReport: (request: ReportBriefRequest, target?: InstalledApp, reportId?: string) =>
+    invoke<string | null>("ai_summarize_report", { request, target, reportId, locale: currentLang() }),
   aiParseIntent: (text: string, appNames: string[]) =>
     invoke<NlIntent>("ai_parse_intent", { text, appNames, locale: currentLang() }),
   history: (all = false) => invoke<HistoryEntry[] | HistoryRead>("list_cleanup_history", all ? { all } : undefined),
@@ -335,7 +341,7 @@ export const api = {
   deleteBackupSession: (name: string, expectedStatus?: "verified" | "unsealed") =>
     invoke("delete_backup_session", { name, expectedStatus }),
   restoreSessionByName: (name: string, operationId?: string) =>
-    invoke<string[]>("restore_session_by_name", { name, operationId }),
+    invoke<string[]>("restore_session_by_name", { name, operationId }).finally(diskChanged),
   cancelRestore: (operationId: string) => invoke<boolean>("cancel_restore", { operationId }),
   suggestIgnoreRules: (publisher: string, paths: string[]) =>
     invoke<IgnoreSuggestion[]>("suggest_ignore_rules", { publisher, paths }),

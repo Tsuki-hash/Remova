@@ -8,7 +8,7 @@ import { ToolGlyph, type ToolIconName } from "./ToolIcons";
 import { AppStack } from "./AppStack";
 import "./TaskHome.css";
 
-export function TaskHome({ installed, disk, onSoftware, onSpace, onRadar, onOrphans, onHistory, onPending }: {
+export function TaskHome({ installed, disk, onSoftware, onSpace, onRadar, onOrphans, onHistory, onPending, pendingBlocked }: {
   installed?: number;
   disk?: string;
   onSoftware: () => void;
@@ -16,6 +16,7 @@ export function TaskHome({ installed, disk, onSoftware, onSpace, onRadar, onOrph
   onRadar: () => void;
   onOrphans: () => void;
   onHistory: () => void;
+  pendingBlocked?:boolean;
   onPending: () => void;
 }) {
   const L = t();
@@ -91,7 +92,7 @@ export function TaskHome({ installed, disk, onSoftware, onSpace, onRadar, onOrph
           <h2 id="task-home-pending"><ToolGlyph name="inbox" />{L.homePending}</h2>
           <p>{L.homePendingHint}</p>
         </div>
-        <button type="button" className="remova-home-link" onClick={onPending}>{L.homeOpenPending}</button>
+        <button type="button" className="remova-home-link" disabled={pendingBlocked} onClick={onPending}>{L.homeOpenPending}</button>
       </section>
     </div>
   );

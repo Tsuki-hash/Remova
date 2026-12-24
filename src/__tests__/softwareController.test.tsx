@@ -103,6 +103,7 @@ function input(overrides: Partial<SoftwareControllerInput> = {}): SoftwareContro
     core: {
       setSelected: noop,
       setMulti: noop,
+      setIgnorePaths: noop,
       setIgnorePub: noop,
       setIgnoreName: noop,
       setUseOfficial: noop,
@@ -219,7 +220,7 @@ describe("useSoftwareController mapping", () => {
         }),
       ),
     );
-    result.current.onIgnoreApplied(["Acme"], ["DemoApp"]);
+    result.current.onIgnoreApplied(["Acme"], ["DemoApp"], []);
     expect(setIgnorePub).toHaveBeenCalledWith(["Acme"]);
     expect(setIgnoreName).toHaveBeenCalledWith(["DemoApp"]);
     expect(clearIgnoreSuggestions).toHaveBeenCalled();

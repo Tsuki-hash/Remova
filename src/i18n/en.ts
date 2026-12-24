@@ -128,6 +128,7 @@ export const dict: EnDict = {
     rvRescan: "Candidates found by a separate scan",
     rvRescanIncomplete: "Not all sources were read",
     batchPreviousReport: "View previous cleanup report",
+    reviewBeforeExit: "This review started before the uninstaller exited. Recheck all sources to confirm the current state.",
     rvRecord: "View item report",
     rvOpCount: "Deletion performed",
     rvSourceAccess: "Read failed",

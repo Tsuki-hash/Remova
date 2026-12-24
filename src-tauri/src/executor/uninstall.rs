@@ -647,8 +647,16 @@ pub(crate) fn run_official_uninstall_locked(
     app: &crate::apps::InstalledApp,
     elevated: bool,
 ) -> OfficialUninstallResult {
+    run_bound_uninstall(app, elevated, None)
+}
+
+pub(super) fn run_bound_uninstall(
+    app: &crate::apps::InstalledApp,
+    elevated: bool,
+    stamp: Option<&str>,
+) -> OfficialUninstallResult {
     with_no_reboot_pending(
-        || run_official_uninstall_unchecked(app, elevated),
+        || run_official_uninstall_unchecked(app, elevated, stamp),
         pending_result(),
     )
 }
@@ -707,6 +715,7 @@ fn observe_remaining(
 fn run_official_uninstall_unchecked(
     app: &crate::apps::InstalledApp,
     elevated: bool,
+    stamp: Option<&str>,
 ) -> OfficialUninstallResult {
     if app.uninstall_string.trim().is_empty() && app.quiet_uninstall_string.trim().is_empty() {
         return OfficialUninstallResult {
@@ -827,8 +836,9 @@ fn run_official_uninstall_unchecked(
             }
             let rest: Vec<String> = parts.cloned().collect();
             let Some(started) = super::cleanup_request::launch_vendor(|| {
+                super::dispatch::verify_stamp(&scanned.app, stamp)?;
                 super::uninstall_review::retire(&scanned.app);
-                std::process::Command::new(&exe).args(&rest).spawn()
+                Ok::<_, String>(std::process::Command::new(&exe).args(&rest).spawn())
             }) else {
                 return OfficialUninstallResult {
                     ok: false,
@@ -839,6 +849,20 @@ fn run_official_uninstall_unchecked(
                     review_record_failed: false,
                     uninstall_review: None,
                 };
+            };
+            let started = match started {
+                Ok(result) => result,
+                Err(message) => {
+                    return OfficialUninstallResult {
+                        ok: false,
+                        message,
+                        had_command: true,
+                        reboot_initiated: false,
+                        reboot_gate_persisted: true,
+                        review_record_failed: false,
+                        uninstall_review: None,
+                    }
+                }
             };
             match started {
                 Ok(mut child) => {
@@ -1379,7 +1403,7 @@ mod tests {
             display_icon: String::new(),
         };
         crate::apps::remember_uninstall_commands(std::slice::from_ref(&app));
-        let result = super::run_official_uninstall_unchecked(&app, true);
+        let result = super::run_official_uninstall_unchecked(&app, true, None);
         assert!(!result.ok);
         assert!(result.message.contains("elevated HKCU"));
         assert!(result.had_command);

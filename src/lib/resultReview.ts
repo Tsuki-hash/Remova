@@ -13,6 +13,7 @@ export type Review = {
   deep?: RegistryCheckResult;
   deepPhase: Phase;
   deepRound: number;
+  beforeExit?:boolean;
 };
 type Job = { id?: number; stopped: boolean };
 type Store = {
@@ -51,6 +52,16 @@ export function reviewStore(report: FullCleanupReport): Store {
   };
   stores.set(report,store);
   return store;
+}
+
+/** Called only after the dispatch observer matched the operation and target. */
+export function retainObservedReview(previous:FullCleanupReport,updated:FullCleanupReport) {
+  if (!previous.report_id || previous.report_id!==updated.report_id ||
+      !previous.app_key || previous.app_key!==updated.app_key) return;
+  const store=stores.get(previous);
+  if (!store) return;
+  stores.set(updated,store);
+  if (store.value.deepRound) publish(store,{beforeExit:true});
 }
 
 function publish(store: Store, patch: Partial<Review>) {
@@ -151,6 +162,7 @@ export async function reviewRegistry(report:FullCleanupReport, retry = false) {
     publish(store,{
       deep:{sources:all,hits,scanned:all.reduce((sum,s)=>sum+s.scanned,0),
         truncated:result.truncated,timed_out:result.timed_out},
+      beforeExit:sources.length ? store.value.beforeExit : false,
       deepPhase:all.every(s=>s.state==="complete") ? "complete" : "partial",
     });
   } catch (error) {

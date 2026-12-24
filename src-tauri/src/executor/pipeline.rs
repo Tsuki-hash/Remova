@@ -8,6 +8,7 @@ mod revalidate;
 use backup_receipt::{BackupReceipt, FilesystemDeleteError};
 
 use super::preview::run_cleanup_dry_for_app_snapshot;
+#[cfg(test)]
 use super::uninstall::run_official_uninstall_locked;
 use super::UninstallStatus;
 use super::{cleanup_source_from_opts, FullCleanupOptions, FullCleanupReport, ItemDetail};
@@ -355,6 +356,23 @@ struct DeleteOutcome {
 /// Shared with backup/restore copy paths via `fsutil`.
 use crate::fsutil::is_reparse_point;
 
+enum RemovalOwner<'a> {
+    Orphan,
+    Registered(Option<&'a crate::apps::InstalledApp>),
+}
+
+impl RemovalOwner<'_> {
+    // Do not share a stale owners snapshot between trees. Another installation
+    // can acquire an existing subtree without changing any of its file IDs.
+    fn verify(&self, path: &str) -> Result<(), FilesystemDeleteError> {
+        match self {
+            Self::Orphan => crate::orphans::CleanupOwnership::read().verify(Path::new(path)),
+            Self::Registered(except) => crate::protection::Owners::read(*except).verify(path),
+        }
+        .map_err(FilesystemDeleteError::Refused)
+    }
+}
+
 /// Delete only items the gate allowed.
 ///
 /// Takes the pre-computed allowed set rather than gating again: the gate's answer
@@ -367,7 +385,7 @@ fn delete_planned_items_with_native(
     receipt: Option<&BackupReceipt>,
     specialty: Option<(crate::scan_allow::AllowScope, Option<u64>)>,
     scan: Option<&crate::scan_allow::AppFileSnapshot>,
-    orphan: bool,
+    owner: RemovalOwner<'_>,
     reviewed: &crate::protection::Trees,
 ) -> DeleteOutcome {
     let mut path_results = None;
@@ -375,14 +393,7 @@ fn delete_planned_items_with_native(
         items,
         &mut |item| {
             let path = Path::new(&item.path);
-            let verify_ownership = || {
-                if orphan {
-                    crate::orphans::CleanupOwnership::read()
-                        .verify(path)
-                        .map_err(FilesystemDeleteError::Refused)?;
-                }
-                Ok(())
-            };
+            let verify_ownership = || owner.verify(&item.path);
             let expected = reviewed.get(&item.path);
             let scoped_id = specialty
                 .map(|(scope, revision)| crate::scan_allow::scoped_file_id(scope, revision, path))
@@ -423,7 +434,7 @@ fn delete_planned_items_with_native(
                 verify_ownership()?;
                 return tree.remove_scanned().map_err(FilesystemDeleteError::Io);
             }
-            if orphan {
+            if matches!(owner, RemovalOwner::Orphan) {
                 return Err(FilesystemDeleteError::Refused(
                     crate::orphans::OWNER_UNVERIFIED,
                 ));
@@ -436,8 +447,10 @@ fn delete_planned_items_with_native(
                 tree.check_reviewed(expected).map_err(|_| {
                     FilesystemDeleteError::Refused(crate::protection::tree::CHANGED)
                 })?;
+                verify_ownership()?;
                 return tree.remove_scanned().map_err(FilesystemDeleteError::Io);
             }
+            verify_ownership()?;
             crate::fsutil::remove_tree_no_reparse(path).map_err(FilesystemDeleteError::Io)
         },
         // The Windows reboot queue stores paths and cannot revalidate identity.
@@ -951,7 +964,16 @@ pub(crate) fn run_full_cleanup_for_scan(
     {
         return ignore_read_abort(app, opts.dry_run, "analysis must run before cleanup".into());
     }
-    run_full_cleanup_with_preflight(app, items, opts, scan, || {}, run_official_uninstall_locked)
+    run_full_cleanup_with_preflight(
+        app,
+        items,
+        opts,
+        scan,
+        || {},
+        |live, elevated| {
+            super::uninstall::run_bound_uninstall(live, elevated, opts.batch_stamp.as_deref())
+        },
+    )
 }
 
 fn run_full_cleanup_with_preflight(
@@ -972,6 +994,7 @@ fn run_full_cleanup_with_preflight(
     }
     let source = cleanup_source_from_opts(opts);
     let originals;
+    let mut scoped_scan = None;
     let items = if let Some(scope) = source.specialty_scope() {
         if !opts.skip_official_uninstall && !opts.dry_run {
             return ignore_read_abort(
@@ -980,15 +1003,19 @@ fn run_full_cleanup_with_preflight(
                 "specialty cleanup cannot run an uninstaller".into(),
             );
         }
-        originals = match crate::scan_allow::resolve_scoped_items(scope, opts.scope_revision, items)
-        {
-            Ok(items) => items,
-            Err(error) => return ignore_read_abort(app, opts.dry_run, error),
-        };
+        originals =
+            match crate::scan_allow::resolve_scoped_snapshot(scope, opts.scope_revision, items) {
+                Ok((items, authorized)) => {
+                    scoped_scan = Some(authorized);
+                    items
+                }
+                Err(error) => return ignore_read_abort(app, opts.dry_run, error),
+            };
         originals.as_slice()
     } else {
         items
     };
+    let scan = scoped_scan.as_ref().or(scan);
     let ignore = match crate::ignore::load_checked() {
         Ok(ignore) => ignore,
         Err(e) => return ignore_read_abort(app, opts.dry_run, e),
@@ -1065,6 +1092,9 @@ fn run_full_cleanup_with_preflight(
         if let Err(error) = snapshot.verify_registration() {
             return ignore_read_abort(app, false, error);
         }
+    }
+    if let Err(error) = super::dispatch::verify_stamp(app, opts.batch_stamp.as_deref()) {
+        return ignore_read_abort(app, false, error);
     }
     let selected: Vec<&CleanupItem> = items
         .iter()
@@ -1164,7 +1194,8 @@ fn run_full_cleanup_with_preflight(
             let valid =
                 crate::protection::vendor::validate(app, opts.vendor_review.as_deref(), true)
                     .and_then(|_| revalidate::for_backup(app, source, &plan))
-                    .and_then(|_| crate::protection::verify_all(&plan.trees).map_err(String::from));
+                    .and_then(|_| crate::protection::verify_all(&plan.trees).map_err(String::from))
+                    .and_then(|_| super::dispatch::verify_stamp(app, opts.batch_stamp.as_deref()));
             if let Err(error) = valid {
                 return aborted_report(
                     app,
@@ -1366,7 +1397,13 @@ fn run_full_cleanup_with_preflight(
             .specialty_scope()
             .map(|scope| (scope, opts.scope_revision)),
         scan,
-        source == crate::policy::CleanupSource::Orphan,
+        if source == crate::policy::CleanupSource::Orphan {
+            RemovalOwner::Orphan
+        } else {
+            RemovalOwner::Registered(
+                (!source.is_scoped_scan() && !(vendor && uninstall_ok)).then_some(app),
+            )
+        },
         &plan.trees,
     );
     // An empty parent is deletable only as a separately authorized directory.
@@ -1798,6 +1835,7 @@ mod tests {
             ..ignored.clone()
         };
         let opts = FullCleanupOptions {
+            batch_stamp: None,
             vendor_review: None,
             dry_run: false,
             skip_official_uninstall: false,
@@ -1866,6 +1904,7 @@ mod tests {
             display_icon: String::new(),
         };
         let opts = FullCleanupOptions {
+            batch_stamp: None,
             vendor_review: None,
             dry_run: false,
             skip_official_uninstall: false,
@@ -1976,6 +2015,7 @@ mod tests {
         crate::executor::reboot::reset_for_test();
         crate::executor::reboot::mark_pending(&crate::apps::app_key(&marked));
         let opts = FullCleanupOptions {
+            batch_stamp: None,
             vendor_review: None,
             dry_run: false,
             skip_official_uninstall: true,
@@ -2066,7 +2106,7 @@ mod tests {
             None,
             None,
             None,
-            false,
+            RemovalOwner::Registered(None),
             &Default::default(),
         );
         assert_eq!(calls, 1);
@@ -2102,6 +2142,7 @@ mod tests {
             &app,
             &items,
             &crate::executor::FullCleanupOptions {
+                batch_stamp: None,
                 vendor_review: None,
                 dry_run: false,
                 skip_official_uninstall: true,
@@ -2207,6 +2248,7 @@ mod tests {
             &app_with_loc,
             &[refused, allowed],
             &crate::executor::FullCleanupOptions {
+                batch_stamp: None,
                 vendor_review: None,
                 dry_run: false,
                 skip_official_uninstall: true,
@@ -2316,6 +2358,7 @@ mod tests {
             bucket: None,
         };
         let options = FullCleanupOptions {
+            batch_stamp: None,
             vendor_review: None,
             dry_run: false,
             skip_official_uninstall: false,
@@ -2482,6 +2525,7 @@ mod tests {
             &app,
             &[item],
             &FullCleanupOptions {
+                batch_stamp: None,
                 vendor_review: None,
                 dry_run: false,
                 skip_official_uninstall: false,
@@ -2550,6 +2594,7 @@ mod tests {
             &app,
             &[item],
             &FullCleanupOptions {
+                batch_stamp: None,
                 vendor_review: None,
                 dry_run: false,
                 skip_official_uninstall: true,
@@ -2620,6 +2665,7 @@ mod tests {
             &app,
             &items,
             &FullCleanupOptions {
+                batch_stamp: None,
                 vendor_review: None,
                 dry_run: false,
                 skip_official_uninstall: true,
@@ -2732,6 +2778,7 @@ mod tests {
                 };
                 let mut items = vec![item];
                 let options = FullCleanupOptions {
+                    batch_stamp: None,
                     vendor_review: None,
                     dry_run: false,
                     skip_official_uninstall: true,
@@ -2856,10 +2903,11 @@ mod tests {
             install_date: String::new(),
             display_icon: String::new(),
         };
-        let initial = app.clone();
+        let live = std::sync::Arc::new(std::sync::Mutex::new(vec![app.clone()]));
+        let initial = live.clone();
         let _rows = crate::apps::inventory_test_support::use_source(move || {
             (
-                vec![initial.clone()],
+                initial.lock().unwrap().clone(),
                 crate::scan_contract::ScanCompleteness::complete(),
             )
         });
@@ -2893,6 +2941,7 @@ mod tests {
                         ignore();
                     }
                     let options = FullCleanupOptions {
+                        batch_stamp: None,
                         vendor_review: None,
                         dry_run: false,
                         skip_official_uninstall: true,
@@ -2923,6 +2972,7 @@ mod tests {
                 let revision = crate::scan_allow::remember_app(&app, &mut items);
                 let scan = crate::scan_allow::resolve_app_files(&key, revision, &items).unwrap();
                 let options = FullCleanupOptions {
+                    batch_stamp: None,
                     vendor_review: None,
                     dry_run: false,
                     skip_official_uninstall: true,
@@ -2936,6 +2986,53 @@ mod tests {
                 assert_eq!(report.deleted, 1, "{report:?}");
                 assert_eq!(report.backup_verified, backup);
                 assert!(!cache.exists());
+
+                // A second product takes ownership of an unchanged descendant
+                // while the first tree is being removed. Its files must never
+                // reach disposition, with or without a verified backup.
+                let first = install.join(format!("A-cache-{backup}"));
+                let second = install.join(format!("B-cache-{backup}"));
+                let shared = second.join("Shared");
+                std::fs::create_dir_all(&first).unwrap();
+                std::fs::create_dir_all(&shared).unwrap();
+                std::fs::write(first.join("index.tmp"), b"remove").unwrap();
+                let sentinel = shared.join("keep.bin");
+                std::fs::write(&sentinel, b"keep").unwrap();
+                let mut pair = [&first, &second]
+                    .map(|folder| crate::scan_allow::tests::cleanup_item(folder.to_str().unwrap()));
+                let rev = crate::scan_allow::remember_app(&app, &mut pair);
+                let scan = crate::scan_allow::resolve_app_files(&key, rev, &pair).unwrap();
+                let mut other = app.clone();
+                other.registry_key.push_str("-sibling");
+                other.name = "AnotherProduct".into();
+                other.install_location = shared.display().to_string();
+                let mut registration = Some(other);
+                let rows = live.clone();
+                let watched = second.clone();
+                let report = crate::fsutil::with_delete_observer(
+                    move |path, _| {
+                        assert!(!path.starts_with(&watched), "protected member {path:?}");
+                        if let Some(new) = registration.take() {
+                            rows.lock().unwrap().push(new);
+                        }
+                    },
+                    || {
+                        run_full_cleanup_for_scan(
+                            &app,
+                            &pair,
+                            &FullCleanupOptions {
+                                scope_revision: rev,
+                                ..options
+                            },
+                            Some(&scan),
+                        )
+                    },
+                );
+                assert_eq!(report.deleted, 1, "{report:?}");
+                assert_eq!(report.backup_verified, backup);
+                assert!(!first.exists());
+                assert_eq!(std::fs::read(&sentinel).unwrap(), b"keep");
+                live.lock().unwrap().truncate(1);
             }
         });
     }
@@ -2982,6 +3079,7 @@ mod tests {
                 )
                 .unwrap();
                 let options = FullCleanupOptions {
+                    batch_stamp: None,
                     vendor_review: None,
                     dry_run: false,
                     skip_official_uninstall: true,
@@ -3068,6 +3166,7 @@ mod tests {
             crate::scan_allow::resolve_app_files(&key, revision, std::slice::from_ref(&item))
                 .unwrap();
         let options = FullCleanupOptions {
+            batch_stamp: None,
             vendor_review: None,
             dry_run: false,
             skip_official_uninstall: true,
@@ -3175,6 +3274,7 @@ mod tests {
             item(&reduced, ItemKind::Dir),
         ];
         let mut opts = FullCleanupOptions {
+            batch_stamp: None,
             vendor_review: None,
             dry_run: false,
             skip_official_uninstall: true,
@@ -3398,7 +3498,7 @@ mod tests {
             None,
             None,
             None,
-            false,
+            RemovalOwner::Registered(None),
             &Default::default(),
         );
         assert_eq!(
@@ -3446,7 +3546,7 @@ mod tests {
             None,
             None,
             None,
-            false,
+            RemovalOwner::Registered(None),
             &Default::default(),
         );
         assert_eq!(
@@ -3469,6 +3569,7 @@ mod tests {
             &app,
             &items,
             &crate::executor::FullCleanupOptions {
+                batch_stamp: None,
                 vendor_review: None,
                 dry_run: false,
                 skip_official_uninstall: true,
@@ -3494,6 +3595,66 @@ mod tests {
 mod protected_children {
     use super::*;
     use std::path::Path;
+    #[test]
+    fn final_tree_check_observes_new_registrations_and_distinguishes_missing_paths() {
+        let f = crate::test_support::TempDir::new("tree-owner-change");
+        let root = f.subdir("OpaqueUtility");
+        let child = f.subdir("OpaqueUtility/Cache");
+        let app = crate::apps::InstalledApp {
+            name: "OpaqueUtility".into(),
+            source: "HKCU".into(),
+            registry_key: r"HKCU\Fixture\OpaqueUtility".into(),
+            version: "1".into(),
+            publisher: "Fixture".into(),
+            install_location: root.to_string_lossy().to_string(),
+            uninstall_string: "unused.exe".into(),
+            quiet_uninstall_string: String::new(),
+            estimated_size_kb: 0,
+            install_date: String::new(),
+            display_icon: String::new(),
+        };
+
+        let mut sibling = app.clone();
+        sibling.name = "OtherProduct".into();
+        sibling.registry_key.push_str("Sibling");
+        sibling.install_location = child.display().to_string();
+        sibling.uninstall_string = "other.exe".into();
+        let owner = RemovalOwner::Registered(Some(&app));
+        let rows = std::sync::Arc::new(std::sync::Mutex::new(vec![app.clone()]));
+        let source = rows.clone();
+        let _rows = crate::apps::inventory_test_support::use_source(move || {
+            (
+                source.lock().unwrap().clone(),
+                crate::scan_contract::ScanCompleteness::complete(),
+            )
+        });
+        assert!(owner.verify(&app.install_location).is_ok());
+        rows.lock().unwrap().push(sibling);
+        assert!(owner.verify(&app.install_location).is_err());
+        let mut item = crate::scan_allow::tests::cleanup_item(&app.install_location);
+        item.reason = "Install location".into();
+        item.size_kb = Some(979);
+        std::fs::remove_dir(child).unwrap();
+        std::fs::remove_dir(root).unwrap();
+        crate::ignore::with_test_ignore_path(f.join("ignore.json"), || {
+            let mut plan = CleanupPlan {
+                allowed: vec![item],
+                refused: vec![],
+                trees: Default::default(),
+                protected: vec![],
+            };
+            revalidate::before_delete(
+                &app,
+                crate::policy::CleanupSource::Uninstall,
+                &mut plan,
+                true,
+                None,
+            );
+            assert!(plan.allowed.is_empty() && plan.protected.is_empty());
+            assert_eq!(plan.refused[0].message, "path missing");
+        });
+    }
+
     #[test]
     fn parent_protects_registered_and_ignored_child() {
         let _backup_lock = crate::backup::lock_backup_env();
@@ -3593,6 +3754,7 @@ mod protected_children {
                         rule();
                     }
                     let opts = FullCleanupOptions {
+                        batch_stamp: None,
                         vendor_review: None,
                         dry_run: false,
                         skip_official_uninstall: true,

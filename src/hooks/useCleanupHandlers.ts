@@ -66,6 +66,7 @@ export function useCleanupHandlers({
   checkAiTarget,
   ignorePub = NO_IGNORE_RULES,
   ignoreName = NO_IGNORE_RULES,
+  ignorePaths = NO_IGNORE_RULES,
   flow,
   refreshApps,
   onAfterCleanup,
@@ -89,6 +90,7 @@ export function useCleanupHandlers({
   checkAiTarget?: (app:InstalledApp) => Promise<boolean>;
   ignorePub?: readonly string[];
   ignoreName?: readonly string[];
+  ignorePaths?: readonly string[];
   flow: CleanupFlowSetters;
   refreshApps: () => Promise<void>;
   /** auto re-analyze after successful official uninstall + cleanup. */
@@ -148,14 +150,14 @@ export function useCleanupHandlers({
   useLayoutEffect(() => {
     batchView.current = { apps, filtered, multi, listUpdating };
   }, [apps, filtered, multi, listUpdating]);
-  const batchIgnoreRules = useRef<{ publishers: readonly string[]; names: readonly string[] } | null>(null);
+  const batchIgnoreRules = useRef<{ publishers: readonly string[]; names: readonly string[]; paths:readonly string[] } | null>(null);
   useLayoutEffect(() => {
-    batchIgnoreRules.current = { publishers: ignorePub, names: ignoreName };
+    batchIgnoreRules.current = { publishers: ignorePub, names: ignoreName, paths:ignorePaths };
     return () => { batchIgnoreRules.current = null; };
-  }, [ignorePub, ignoreName]);
+  }, [ignorePub, ignoreName, ignorePaths]);
   const canProcessBatchApp = useCallback((app: InstalledApp) => {
     const rules = batchIgnoreRules.current;
-    return !!rules && !isAppIgnored(app, rules.publishers, rules.names);
+    return !!rules && !isAppIgnored(app, rules.publishers, rules.names,rules.paths);
   }, []);
 
   const backupEnabledRef = useRef(false);
@@ -462,7 +464,10 @@ export function useCleanupHandlers({
             it.path.toLowerCase().includes("\\run") || it.kind.toLowerCase().includes("run"),
         ),
         hasSharedHint: picked.some((it) => it.shared),
-      }, selected);
+      }, selected, selected.source === "Monitor" ? {
+        scopeRevision: scan.scope_revision,
+        selection: picked.map(item => [item.kind,item.path]),
+      } : undefined);
       if (riskRequest.current !== id || (checkAiTarget && !await checkAiTarget(selected)) || riskRequest.current !== id) return;
       setAiRisk(brief || null);
       if (!brief) toast.info(L.aiRiskBriefFailed);
@@ -596,7 +601,7 @@ export function useCleanupHandlers({
       dispatched = true;
       preflight.current = null;
       setChecking(false);
-      const {queue, receipts, account, backup, stop, excluded} = approved;
+      const {queue, stamps, receipts, account, backup, stop, excluded} = approved;
       const attempt = ++sequence.current;
       const id = original?.id ?? attempt;
       currentId.current = id;
@@ -617,7 +622,9 @@ export function useCleanupHandlers({
           const latest = all.find(x => x.id === id)?.rows ?? ledger;
           const rows = mergeAttempt(withExclusions(latest), queue, results, attempt).map(row => {
             const operationId = row.app && ids.get(installIdentity(row.app));
-            return operationId === undefined ? row : { ...row, operationId, dispatched: true };
+            const stamp = row.app && stamps.get(installIdentity(row.app));
+            const next = stamp ? { ...row, stamp } : row;
+            return operationId === undefined ? next : { ...next, operationId, dispatched: true };
           });
           return [{ id, account, backup, stop, rows }, ...all.filter(x => x.id !== id)];
         });
@@ -641,7 +648,11 @@ export function useCleanupHandlers({
           }),
           cancelRef: control,
           canProcessApp: canProcessBatchApp,
-          runCleanup: (app, items, options) => runControlledCleanup(app, items, options, control),
+          runCleanup: (app, items, options) => {
+            const stamp = stamps.get(installIdentity(app));
+            if (!options.skip_official_uninstall && !stamp) throw new BeforeDispatch(L.batchItemChanged);
+            return runControlledCleanup(app, items, stamp ? {...options, batch_stamp:stamp} : options, control);
+          },
         }, backup, receipts, stop);
         await refreshApps();
       } finally {
@@ -736,7 +747,7 @@ export function useCleanupHandlers({
         starting.current = true;
         try {
           const fresh = await api.prepareBatch([{app: row.app}]);
-          if (fresh.account !== currentBatch?.account || fresh.states[0] !== "ready" || !canProcessBatchApp(row.app)) {
+          if (fresh.account !== currentBatch?.account || fresh.states[0] !== "ready" || (row.stamp && row.stamp !== fresh.stamps[0]) || !canProcessBatchApp(row.app)) {
             toast.info(L.reviewIdentity);
             return;
           }

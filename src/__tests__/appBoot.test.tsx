@@ -232,6 +232,19 @@ it("skips the busy confirm and spawns directly when nothing is in flight", async
 });
 
 describe("useAppBoot", () => {
+  it("discards delayed disk responses on drive changes and clears failed samples",async()=>{
+    const spies=bootSpies();
+    let finish!:()=>void;
+    vi.mocked(api.diskUsage).mockImplementationOnce(()=>new Promise(resolve=>{finish=()=>resolve({drive:"C:",free_gb:1,total_gb:10});}))
+      .mockResolvedValueOnce({drive:"D:",free_gb:18,total_gb:200}).mockRejectedValueOnce("offline");
+    const view=mountBoot(spies);
+    await act(async()=>{window.dispatchEvent(new Event("remova:disk-changed"));});
+    await act(async()=>finish());
+    expect(spies.setDisk).toHaveBeenLastCalledWith("D: 18.0 / 200 GB");
+    await act(async()=>{window.dispatchEvent(new Event("remova:disk-changed"));});
+    expect(spies.setDisk).toHaveBeenLastCalledWith("");
+    view.unmount();
+  });
   beforeEach(() => {
     vi.clearAllMocks();
  // Boot's silent update check must no-op unless a test overrides it.

@@ -17,6 +17,7 @@ export function useAppFilter({
   sizeOf,
   ignorePub,
   ignoreName,
+  ignorePaths,
   setSortCol,
   setSortDesc,
 }: {
@@ -29,10 +30,11 @@ export function useAppFilter({
   sizeOf: (a: InstalledApp) => number;
   ignorePub: string[];
   ignoreName: string[];
+  ignorePaths?: string[];
   setSortCol: (c: SortCol) => void;
   setSortDesc: (updater: boolean | ((d: boolean) => boolean)) => void;
 }) {
-  const visibleApps = useMemo(() => filterInventory(apps, ignorePub, ignoreName), [apps, ignorePub, ignoreName]);
+  const visibleApps = useMemo(() => filterInventory(apps, ignorePub, ignoreName,ignorePaths), [apps, ignorePub, ignoreName,ignorePaths]);
   const filtered = useMemo(() => {
     const needle = deferredQ.trim().toLowerCase();
     // performance fix: this Map is only read in the `copilotList !== null` branch, yet it

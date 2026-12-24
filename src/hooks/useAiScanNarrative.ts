@@ -1,3 +1,4 @@
+import { ignoredPath } from "../lib/ignoreApps";
 import { reviewSessionFor } from "../lib/rescanRounds";
 import { useCallback, useLayoutEffect, useRef } from "react";
 import { findReportApp, scanMatchesApp } from "../lib/appKey";
@@ -29,6 +30,7 @@ export function useAiScanNarrative({
   aiConfigVersion = 0,
   apps,
   checkAiTarget,
+  ignorePaths,
   aiBusy,
   aiReportBusy,
   langVer,
@@ -47,6 +49,7 @@ export function useAiScanNarrative({
   aiEnabled: boolean;
   aiConfigVersion?: number;
   apps?: InstalledApp[];
+  ignorePaths?: readonly string[];
   checkAiTarget?: (target:InstalledApp) => Promise<boolean>;
   aiBusy: boolean;
   aiReportBusy: boolean;
@@ -70,7 +73,7 @@ export function useAiScanNarrative({
     setAiBusy(true);
     try {
       if (checkAiTarget && (!selected || !scanMatchesApp(scan, selected) || !await checkAiTarget(selected) || seq !== aiExplainSeqRef.current)) return;
-      const items = scan.items.filter((it) => !it.user_data && !it.user_library).slice(0, 12).map((it) => ({
+      const items = scan.items.filter((it) => !it.user_data && !it.user_library && !ignoredPath(it.path,ignorePaths ?? [])).slice(0, 12).map((it) => ({
         path: it.path,
         kind: String(it.kind),
         confidence: String(it.confidence),
@@ -78,7 +81,7 @@ export function useAiScanNarrative({
         reason: it.reason,
         evidence_labels: (it.evidence || []).map((e) => e.label).filter(Boolean),
       }));
-      const out = await api.aiExplain(scan.app_name, selected?.publisher || "", items, selected ?? undefined);
+      const out = await api.aiExplain(scan.app_name, selected?.publisher || "", items, selected ?? undefined, scan.scope_revision);
       if (selected && checkAiTarget && !await checkAiTarget(selected)) return;
       if (seq !== aiExplainSeqRef.current) return;
       const map: Record<string, string> = {};
@@ -100,7 +103,7 @@ export function useAiScanNarrative({
     } finally {
       if (seq === aiExplainSeqRef.current) { explaining.current = false; setAiBusy(false); }
     }
-  }, [scan, selected, aiEnabled, aiBusy, checkAiTarget, L, setAiBusy, setAiNotes, setAiSummaryNote]);
+  }, [scan, selected, ignorePaths, aiEnabled, aiBusy, checkAiTarget, L, setAiBusy, setAiNotes, setAiSummaryNote]);
 
   // Changing the language, model or scan retires outstanding requests. Only
   // a user action may generate an explanation for the next context.

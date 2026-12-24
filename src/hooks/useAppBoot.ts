@@ -23,6 +23,9 @@ export function useAppBoot({
   setAiEnabled,
   setIgnorePub,
   setIgnoreName,
+  setIgnorePaths,
+  onInventoryFailure,
+  home,
   setDisk,
   setUpdateInfo,
   busyRef,
@@ -35,11 +38,31 @@ export function useAppBoot({
   setAiEnabled: (v: boolean) => void;
   setIgnorePub: (v: string[]) => void;
   setIgnoreName: (v: string[]) => void;
+  setIgnorePaths?: (v:string[])=>void;
+  onInventoryFailure?:()=>void;
+  home?:boolean;
   setDisk: (v: string) => void;
   setUpdateInfo: (v: UpdateInfo | null) => void;
   busyRef: { current: boolean };
 }) {
   const updateRequests = useRequestSeq();
+  useEffect(() => {
+    let generation=0;
+    const refresh=async () => {
+      const token=++generation;
+      try {
+        const d=await api.diskUsage();
+        if (generation!==token) return;
+        const drive=(d.drive || localStorage.getItem("remova_disk_drive") || "C:").slice(0,2).toUpperCase();
+        localStorage.setItem("remova_disk_drive",drive);
+        setDisk(`${drive} ${d.free_gb.toFixed(1)} / ${d.total_gb.toFixed(0)} GB`);
+      } catch { if (generation===token) setDisk(""); }
+    };
+    const onChange=()=>void refresh();
+    onChange();
+    window.addEventListener("remova:disk-changed",onChange);
+    return () => { ++generation; window.removeEventListener("remova:disk-changed",onChange); };
+  },[home,setDisk]);
   useEffect(() => {
     let cancelled = false;
     const isCurrentInventory = startInventoryRequest();
@@ -48,7 +71,7 @@ export function useAppBoot({
         const inventory = await api.listApps();
         if (!cancelled && isCurrentInventory()) setInventory(inventory);
       } catch (e) {
-        if (!cancelled && isCurrentInventory()) setError(formatError(e));
+        if (!cancelled && isCurrentInventory()) { onInventoryFailure?.(); setError(formatError(e)); }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -71,20 +94,10 @@ export function useAppBoot({
         if (!cancelled) {
           setIgnorePub(ig.publishers || []);
           setIgnoreName(ig.names || []);
+          setIgnorePaths?.(ig.paths ?? []);
         }
       })
       .catch((e) => console.warn("[boot] loadIgnore", e));
-    void api
-      .diskUsage()
-      .then((d) => {
-        if (cancelled) return;
-        const drive = (d.drive || localStorage.getItem("remova_disk_drive") || "C:")
-          .slice(0, 2)
-          .toUpperCase();
-        localStorage.setItem("remova_disk_drive", drive);
-        setDisk(`${drive} ${d.free_gb.toFixed(1)} / ${d.total_gb.toFixed(0)} GB`);
-      })
-      .catch((e) => console.warn("[boot] diskUsage", e));
  // Silent update check on launch (never navigates)
     const updateRequest = updateRequests.next();
     void checkLatestRelease()

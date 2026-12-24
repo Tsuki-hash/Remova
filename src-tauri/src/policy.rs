@@ -676,6 +676,7 @@ mod tests {
             &a,
             &items,
             &crate::executor::FullCleanupOptions {
+                batch_stamp: None,
                 vendor_review: None,
                 dry_run: true,
                 skip_official_uninstall: true,

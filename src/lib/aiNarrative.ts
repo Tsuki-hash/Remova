@@ -25,5 +25,5 @@ export function buildReportAiRequest(report: FullCleanupReport | CleanupReport):
 export async function runAiReportSummary(
   report: FullCleanupReport | CleanupReport, target?: InstalledApp,
 ): Promise<string | null> {
-  return api.aiSummarizeReport(buildReportAiRequest(report), target);
+  return api.aiSummarizeReport(buildReportAiRequest(report), target, "report_id" in report ? report.report_id : undefined);
 }

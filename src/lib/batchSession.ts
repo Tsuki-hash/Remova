@@ -7,6 +7,7 @@ import { installIdentity } from "./batchSelection";
 import { backendText, uninstallNeedsRestart } from "./backendText";
 import { sourceLabel, prettyAppName } from "./format";
 import { getConfirmChecked, requestConfirmEx } from "./confirm";
+import { retainObservedReview } from "./resultReview";
 import { toast } from "./toast";
 
 export type Intent = "new" | "retry" | "resume";
@@ -44,11 +45,11 @@ export function candidates(rows: BatchItemResult[], intent: Intent) {
     const id = installIdentity(row.app);
     if (seen.has(id)) return [];
     seen.add(id);
-    return [{ app: row.app, receipt: intent === "retry" ? row.uninstallReview : undefined }];
+    return [{ app: row.app, stamp: row.stamp, receipt: intent === "retry" ? row.uninstallReview : undefined }];
   });
 }
 
-type Target = { app: InstalledApp; receipt?: number };
+type Target = { app: InstalledApp; stamp?: string; receipt?: number };
 function exclusion(reason: BatchCheck) {
   const L = t();
   return reason === "expired" ? L.uninstallReviewExpired : reason === "reviewed" ? L.batchResidualOnly :
@@ -56,13 +57,15 @@ function exclusion(reason: BatchCheck) {
 }
 
 export function checkedList(targets: Target[], check: BatchPreflight, account?: string) {
-  if (!check.account || !check.rules || check.states.length !== targets.length || (account && check.account !== account))
+  if (!check.account || !check.rules || check.states.length !== targets.length || check.stamps?.length !== targets.length || (account && check.account !== account))
     throw new Error("batch:state");
   const accepted: Target[] = [];
   const excluded: { app: InstalledApp; detail: string; hidden: boolean }[] = [];
   targets.forEach((target, index) => {
-    const state = check.states[index]!;
-    if (state === "ready") accepted.push(target);
+    const stamp = check.stamps[index] ?? undefined;
+    const changed = target.receipt === undefined && (!stamp || (target.stamp && target.stamp !== stamp));
+    const state = changed && check.states[index] === "ready" ? "changed" : check.states[index]!;
+    if (state === "ready") accepted.push({ ...target, stamp });
     else excluded.push({ app: target.app, detail: exclusion(state), hidden: state === "ignored" });
   });
   return { accepted, excluded, account: check.account, rules: check.rules };
@@ -87,7 +90,8 @@ export function observation(row: BatchItemResult, report: FullCleanupReport | nu
   const L = t();
   if (late) {
     const observed = report ?? row.report;
-    return {
+    if (report && (report.app_key!==row.key || (row.report?.report_id && row.report.report_id!==report.report_id))) return row;
+    const result:BatchItemResult = {
       ...row, status: late.reboot_initiated || uninstallNeedsRestart(late.message) ? "reboot" : late.ok ? "ok" : "review",
       officialDone: late.ok, readOnly: true, report: observed && {
         ...observed, uninstall_message: late.message, uninstall_ok: late.ok,
@@ -97,6 +101,8 @@ export function observation(row: BatchItemResult, report: FullCleanupReport | nu
       detail: [L.batchAfterExit, backendText(late.message), late.reboot_gate_persisted === false && L.rebootGateNotPersisted,
         late.review_record_failed && L.pendingReviewSaveFailed].filter(Boolean).join(" "),
     };
+    if (row.operationId && row.report && result.report) retainObservedReview(row.report,result.report);
+    return result;
   }
   if (!report || report.app_key !== row.key || report.uninstall_message.startsWith("vendor:")) return row;
   return { ...row, report, readOnly: true, officialDone: report.uninstall_ok || row.officialDone,
@@ -117,6 +123,10 @@ export async function confirmAttempt(targets: Target[], intent: Intent, session:
     return checkedList(targets, check, session?.account);
   };
   let review = await inspect();
+  // A change of registration cannot be approved as the original selection,
+  // even if every visible field and the installation date still match.
+  const initial = new Map(review.accepted.map(x => [installIdentity(x.app),x.stamp]));
+  targets = targets.map(x => ({...x, stamp: x.stamp ?? initial.get(installIdentity(x.app))}));
   while (valid()) {
     const permitted = review.accepted.filter(target => !removed.has(installIdentity(target.app)));
     const excluded = [...review.excluded, ...review.accepted.filter(x => removed.has(installIdentity(x.app)))
@@ -152,6 +162,7 @@ export async function confirmAttempt(targets: Target[], intent: Intent, session:
       continue;
     }
     return { queue: permitted.map(x => x.app), backup, stop, account: review.account, excluded,
+      stamps: new Map(permitted.map(x => [installIdentity(x.app),x.stamp])),
       receipts: new Map(permitted.flatMap(x => x.receipt === undefined ? [] : [[appKey(x.app),x.receipt] as const])) };
   }
 }

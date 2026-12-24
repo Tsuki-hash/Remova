@@ -18,6 +18,7 @@ import { AppDetailPanel } from "./components/AppDetailPanel";
 import type { FolderInspection } from "./components/DirectoryWorkspace";
 import type { MorePageHandle, ToolboxRequest } from "./components/MorePage";
 import type { LinkedBucketId } from "./lib/linkedItems";
+import { visibleReport } from "./lib/reportVisibility";
 import { filterInventory } from "./lib/ignoreApps";
 import { appKey, scanMatchesApp } from "./lib/appKey";
 import { hasPendingNativeWrites } from "./lib/nativeActivity";
@@ -88,19 +89,21 @@ export default function App() {
     multi,
     scan,
     scanning,
-    report,
-    lastReport,
+    report: rawReport,
+    lastReport: rawLastReport,
     useOfficial,
     admin,
     disk,
     uninstallingKey,
     ignorePub,
     ignoreName,
+    ignorePaths,
  // reducer setters are individually stable; alias them so memo deps stay constant.
     setSelected: coreSetSelected,
     setMulti: coreSetMulti,
     setIgnorePub: coreSetIgnorePub,
     setIgnoreName: coreSetIgnoreName,
+    setIgnorePaths: coreSetIgnorePaths,
     setUseOfficial: coreSetUseOfficial,
     setError: coreSetError,
     setReport: rawSetReport,
@@ -142,6 +145,11 @@ export default function App() {
     setCheckupOpen: shellSetCheckupOpen,
     actions: shellActions,
   } = shell;
+  const ignoredLabel = t().backendAppIgnored;
+  const { report, lastReport } = useMemo(() => {
+    const args = [apps, core.scanTarget ?? selected, ignorePub, ignoreName, ignorePaths, ignoredLabel] as const;
+    return { report: visibleReport(rawReport, ...args), lastReport: visibleReport(rawLastReport, ...args) };
+  }, [apps, core.scanTarget, selected, ignorePub, ignoreName, ignorePaths, ignoredLabel, rawReport, rawLastReport]);
   const setCloseMode = useCallback(
     (m: CloseMode) => {
       shellActions.persistCloseMode(m);
@@ -177,6 +185,7 @@ export default function App() {
       setMulti: coreSetMulti,
       setIgnorePub: coreSetIgnorePub,
       setIgnoreName: coreSetIgnoreName,
+      setIgnorePaths: coreSetIgnorePaths,
       setUseOfficial: coreSetUseOfficial,
       setError: coreSetError,
       setReport: coreSetReport,
@@ -186,6 +195,7 @@ export default function App() {
       coreSetMulti,
       coreSetIgnorePub,
       coreSetIgnoreName,
+      coreSetIgnorePaths,
       coreSetUseOfficial,
       coreSetError,
       coreSetReport,
@@ -298,17 +308,19 @@ export default function App() {
     sizeOf,
     ignorePub,
     ignoreName,
+    ignorePaths,
     setSortCol,
     setSortDesc,
   });
 
   const coreSetApps = core.setApps;
   const checkAiTarget = useCallback(async (target: InstalledApp) => {
-    if (!filterInventory([target], ignorePub, ignoreName).length) return false;
+    if (!filterInventory([target], ignorePub, ignoreName,ignorePaths).length) return false;
     const rules = await api.loadIgnore();
     return filterInventory([target], rules.publishers, rules.names, rules.paths).length === 1;
-  }, [ignorePub, ignoreName]);
+  }, [ignorePub, ignoreName, ignorePaths]);
   const [inventoryIncomplete, setInventoryIncomplete] = useState(false);
+  const inventoryCount = loading || inventoryIncomplete ? undefined : visibleApps.length;
   const setInventory = useCallback((inventory: InstalledAppsSnapshot) => {
     setInventoryIncomplete(inventory.completeness.status !== "complete");
     const excluded = new Set(inventory.sample_exclusions);
@@ -327,7 +339,7 @@ export default function App() {
       const inventory = await api.listApps();
       if (isCurrent()) setInventory(inventory);
     } catch (e) {
-      if (isCurrent()) coreSetError(formatError(e));
+      if (isCurrent()) { setInventoryIncomplete(true); coreSetError(formatError(e)); }
     }
   }, [startInventoryRequest, setInventory, coreSetError]);
 
@@ -480,6 +492,7 @@ export default function App() {
     multi,
     ignorePub,
     ignoreName,
+    ignorePaths,
     flow: cleanupFlow,
     refreshApps,
     onAfterCleanup,
@@ -507,7 +520,7 @@ export default function App() {
     analyzeRef.current = analyze;
   }, [analyze]);
 
-  const checkup = useCheckupStats(apps, sizeOf);
+  const checkup = useCheckupStats(visibleApps, sizeOf);
 
  // Chrome/tool actions live in useAppChrome; AI narrative in useAiScanNarrative.
   const {
@@ -546,6 +559,7 @@ export default function App() {
   );
 
   const { runAiExplain, runAiReport } = useAiScanNarrative({
+    ignorePaths,
     aiConfigVersion,
     checkAiTarget,
     apps,
@@ -576,6 +590,9 @@ export default function App() {
     setIgnorePub: core.setIgnorePub,
     setIgnoreName: core.setIgnoreName,
     setDisk: core.setDisk,
+    setIgnorePaths: coreSetIgnorePaths,
+    home: nav==="home",
+    onInventoryFailure: ()=>setInventoryIncomplete(true),
     setUpdateInfo,
     busyRef,
   });
@@ -611,12 +628,12 @@ export default function App() {
   usePendingAnalyze({
     blocked: showInspector || showInventory || directoryOpen || loading || scanning || batching || cleaning || dryRunning || uninstallingKey !== null,
     busyRef,
-    apps,
+    apps:visibleApps,
     analyze,
     setQ,
   });
   useDragDropAnalyze({
-    apps,
+    apps:visibleApps,
     preferFolder: directoryOpen,
     analyze: (a) => {
       if (!showInspector && !showInventory && !getConfirm()) void analyze(a);
@@ -804,7 +821,7 @@ export default function App() {
     error,
     report: report?.dry_run && previewStale ? null : report,
     aiReportBusy,
-    aiReportNote,
+    aiReportNote: report===rawReport ? aiReportNote : null,
     setAiReportBusy,
     setAiReportNote,
     checkup,
@@ -868,7 +885,7 @@ export default function App() {
         nav={nav}
         onNav={selectNavigation}
         title={navTitle(nav, L)}
-        subtitle={navSubtitle(nav, L, apps.length)}
+        subtitle={inventoryCount===undefined ? undefined : navSubtitle(nav, L, inventoryCount)}
         status={
           nav === "software" ? (
             <ShellStatus disk={disk} admin={admin} onElevate={() => void elevate()} />
@@ -892,7 +909,7 @@ export default function App() {
             // carries its own selection/summary counts.
             selectedCount={nav === "software" && !scan ? multi.size : undefined}
             totalCount={
-              nav === "software" && !scan && !loading ? filtered.length : undefined
+              nav === "software" && !scan && inventoryCount!==undefined ? filtered.length : undefined
             }
             estimating={nav === "software" ? estimating : undefined}
             estimateLabel={
@@ -905,7 +922,7 @@ export default function App() {
         }
         actions={
           <>
-            <button type="button" className="shell-shortcut" onClick={() => setPendingOpen(true)}
+            <button type="button" className="shell-shortcut" disabled={workspaceBusy} onClick={() => { if (!taskNavigationBlocked()) setPendingOpen(true); }}
               aria-haspopup="dialog" title={L.homePending} aria-label={L.homePending}>
               <ToolGlyph name="inbox" /><span>{L.homePending}</span>
             </button>
@@ -970,14 +987,14 @@ export default function App() {
           }
         >
           {nav === "home" && <TaskHome
-            installed={loading || inventoryIncomplete || error ? undefined : visibleApps.length}
+            installed={inventoryCount}
             disk={disk}
             onSoftware={() => goNav("software")}
             onSpace={() => openHomeTool({ tool: "diskoverview" })}
             onRadar={openRadar}
             onOrphans={() => goNav("orphans")}
             onHistory={() => openHomeTool({ tool: "history" })}
-            onPending={() => setPendingOpen(true)}
+            pendingBlocked={workspaceBusy} onPending={() => { if (!taskNavigationBlocked()) setPendingOpen(true); }}
           />}
           {nav === "startup" && (
             <ManageListPage tab="startup" onError={core.setError} />
@@ -1045,6 +1062,7 @@ export default function App() {
               onIgnoreListsChange={(lists) => {
                 coreSetIgnorePub(lists.publishers);
                 coreSetIgnoreName(lists.names);
+                coreSetIgnorePaths(lists.paths ?? []);
               }}
             />
           )}

@@ -143,6 +143,7 @@ pub(crate) struct Preflight {
     account: String,
     rules: String,
     states: Vec<&'static str>,
+    stamps: Vec<Option<String>>,
 }
 
 fn guard() -> Result<(), String> {
@@ -166,7 +167,7 @@ fn prepare(targets: Vec<Target>) -> Result<Preflight, String> {
     if account.is_empty() {
         return Err("batch:state".into());
     }
-    let states = preflight_states(&targets, &ignore)?;
+    let (states, stamps) = preflight_states(&targets, &ignore)?;
     guard()?;
     if crate::inventory::visibility()?.1 != rules {
         return Err("batch:state".into());
@@ -175,13 +176,69 @@ fn prepare(targets: Vec<Target>) -> Result<Preflight, String> {
         account,
         rules,
         states,
+        stamps,
     })
+}
+
+type Checks = (Vec<&'static str>, Vec<Option<String>>);
+
+// Keep the original generation native. The UI can carry the opaque handle
+// between confirmation, resumption and retry, but cannot supply a FILETIME.
+struct Binding {
+    app: InstalledApp,
+    generation: u64,
+    handle: String,
+}
+
+type RegistrationKey = (String, String);
+static BINDINGS: Mutex<BTreeMap<RegistrationKey, Binding>> = Mutex::new(BTreeMap::new());
+
+fn key(app: &InstalledApp) -> RegistrationKey {
+    (app.source.clone(), app.registry_key.to_lowercase())
+}
+
+fn bind_registration(app: &InstalledApp) -> Option<String> {
+    let generation = crate::apps::registration_stamp(app)?;
+    let mut bindings = BINDINGS.lock().ok()?;
+    let key = key(app);
+    if let Some(previous) = bindings.get(&key) {
+        if previous.generation == generation && same_registration(&previous.app, app) {
+            return Some(previous.handle.clone());
+        }
+    }
+    let handle = crate::inventory::token().ok()?;
+    bindings.insert(
+        key,
+        Binding {
+            app: app.clone(),
+            generation,
+            handle: handle.clone(),
+        },
+    );
+    Some(handle)
+}
+
+pub(super) fn verify_stamp(app: &InstalledApp, bound: Option<&str>) -> Result<(), String> {
+    let Some(handle) = bound else {
+        return Ok(());
+    };
+    let expected = BINDINGS
+        .lock()
+        .map_err(|_| "batch:state")?
+        .get(&key(app))
+        .filter(|entry| entry.handle == handle && same_registration(&entry.app, app))
+        .map(|entry| entry.generation)
+        .ok_or(crate::protection::vendor::IDENTITY)?;
+    if crate::apps::registration_stamp(app) != Some(expected) {
+        return Err(crate::protection::vendor::IDENTITY.into());
+    }
+    Ok(())
 }
 
 fn preflight_states(
     targets: &[Target],
     ignore: &crate::ignore::IgnoreList,
-) -> Result<Vec<&'static str>, String> {
+) -> Result<Checks, String> {
     let (raw, completeness) = crate::apps::scan_install_registrations();
     if completeness.status != crate::scan_contract::ScanStatus::Complete
         || !completeness.failed_roots.is_empty()
@@ -190,14 +247,20 @@ fn preflight_states(
     }
     let mut index: BTreeMap<_, Vec<_>> = BTreeMap::new();
     for app in &raw {
-        index
-            .entry((&app.source, app.registry_key.to_lowercase()))
-            .or_default()
-            .push(app);
+        index.entry(key(app)).or_default().push(app);
     }
+    // Only a complete inventory can retire entries for removed installations.
+    if targets.iter().any(|t| t.receipt.is_none()) {
+        BINDINGS
+            .lock()
+            .map_err(|_| "batch:state")?
+            .retain(|k, _| index.contains_key(k));
+    }
+    let mut stamps = vec![None; targets.len()];
     let states = targets
         .iter()
-        .map(|target| {
+        .enumerate()
+        .map(|(i, target)| {
             let app = &target.app;
             if crate::ignore::require_visible_app(ignore, app).is_err() {
                 return "ignored";
@@ -214,16 +277,19 @@ fn preflight_states(
             if super::uninstall_review::has_review(app) {
                 return "reviewed";
             }
-            match index
-                .get(&(&app.source, app.registry_key.to_lowercase()))
-                .map(Vec::as_slice)
-            {
-                Some([live]) if same_registration(live, app) => "ready",
+            match index.get(&key(app)).map(Vec::as_slice) {
+                Some([live]) if same_registration(live, app) => {
+                    let Some(stamp) = bind_registration(live) else {
+                        return "changed";
+                    };
+                    stamps[i] = Some(stamp);
+                    "ready"
+                }
                 _ => "changed",
             }
         })
         .collect();
-    Ok(states)
+    Ok((states, stamps))
 }
 
 #[tauri::command]
@@ -305,6 +371,47 @@ mod tests {
     }
 
     #[test]
+    fn preflight_binds_the_exact_generation_until_launch() {
+        for source in ["HKCU", "HKLM32", "HKLM64"] {
+            let mut app = sample_app();
+            // Run concurrently with the pending-uninstall receipt tests.
+            app.registry_key.push_str("Generation");
+            app.source = source.into();
+            let installed = app.clone();
+            let _fixture = inventory_test_support::use_source(move || {
+                (vec![installed.clone()], ScanCompleteness::complete())
+            });
+            let targets = [Target {
+                app: app.clone(),
+                receipt: None,
+            }];
+            inventory_test_support::REGISTRATION_TIME.with(|time| {
+                let old = time.replace(133900000000000001);
+                let (states, first) = preflight_states(&targets, &Default::default()).unwrap();
+                assert_eq!(states, ["ready"]);
+                let bound = first[0].as_deref();
+                assert!(bound.is_some());
+                assert!(verify_stamp(&app, Some("133900000000000001")).is_err());
+                let mut other = app.clone();
+                other.version.push('2');
+                assert!(verify_stamp(&other, bound).is_err());
+                assert_eq!(
+                    preflight_states(&targets, &Default::default()).unwrap().1,
+                    first
+                );
+                assert!(verify_stamp(&app, bound).is_ok());
+                time.set(time.get() + 1);
+                assert!(verify_stamp(&app, bound).is_err());
+                let (_, latest) = preflight_states(&targets, &Default::default()).unwrap();
+                assert_ne!(latest, first);
+                assert!(verify_stamp(&app, bound).is_err());
+                assert!(verify_stamp(&app, latest[0].as_deref()).is_ok());
+                time.set(old);
+            });
+        }
+    }
+
+    #[test]
     fn residual_receipts_share_only_the_current_preflight() {
         let app = sample_app();
         let ticket = super::super::uninstall_review::issue(
@@ -338,7 +445,7 @@ mod tests {
                 })
                 .collect();
             assert_eq!(
-                preflight_states(&targets, &rules).unwrap(),
+                preflight_states(&targets, &rules).unwrap().0,
                 vec![if i == 4 { "expired" } else { "ready" }; n]
             );
             assert_eq!(reads.load(Ordering::SeqCst), i + 1);

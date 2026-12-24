@@ -80,6 +80,7 @@ export function ResultReview({report, deep=false}:{report:FullCleanupReport; dee
         <button type="button" style={css.btnGhost} onClick={()=>void verifyReport(report,retry)}>{retry ? L.rvFailedOnly : L.rvAgain}</button>}
     {last && <div>{L.rvRescan} · {last.items.length}{!last.complete && " · "+L.rvRescanIncomplete}</div>}
     {deep && <div style={{borderTop:"1px solid var(--border)",paddingTop:6,marginTop:6}}>
+      {state.beforeExit && <p role="status">{L.reviewBeforeExit}</p>}
       <span style={css.muted}>{L.deepRegistryReadOnly}</span>{" "}
       {deepPhase==="running" ? <button type="button" style={css.btnGhost} onClick={()=>cancelReview(report,true)}>{L.cancel}</button> :
         deepPhase!=="expired" && <button type="button" style={css.btnGhost} onClick={()=>void reviewRegistry(report,retrySources)}>

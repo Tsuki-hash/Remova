@@ -1755,6 +1755,7 @@ mod tests {
                 assert!(scan.verify_registration().is_err());
                 assert!(scan.verify_registry_target(&app.registry_key).is_err());
                 let options = crate::executor::FullCleanupOptions {
+                    batch_stamp: None,
                     vendor_review: None,
                     dry_run: false,
                     skip_official_uninstall: true,

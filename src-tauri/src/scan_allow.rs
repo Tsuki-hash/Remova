@@ -22,6 +22,7 @@ struct ScopedItem {
     item: CleanupItem,
     file_id: Option<(u32, u64)>,
     observed: Option<Observation>,
+    registry: Option<registration::Mark>,
 }
 
 type ScopedItems = HashMap<String, ScopedItem>;
@@ -392,6 +393,8 @@ fn scope_items(items: &[CleanupItem]) -> ScopedItems {
                 item_key(&item.path, item),
                 ScopedItem {
                     item: item.clone(),
+                    registry: (item.kind == ItemKind::Registry)
+                        .then(|| registration::Mark::capture(item)),
                     observed: file_id.map(|_| Observation::read(&item.path, &mut budget)),
                     file_id,
                 },
@@ -439,11 +442,49 @@ pub(crate) fn scoped_item_was_reported(scope: AllowScope, item: &CleanupItem) ->
         .unwrap_or(false)
 }
 
+/// Use only native evidence from the active monitor run. Explanation does
+/// not need a fresh write authorization or a new walk of the filesystem.
+pub(crate) fn monitor_candidates<'a>(
+    revision: Option<u64>,
+    inputs: impl Iterator<Item = (&'a str, &'a str)>,
+) -> Result<Vec<CleanupItem>, String> {
+    let scopes = maps().lock().map_err(|_| "scan:state")?;
+    let (_, rows) = scopes
+        .get(&AllowScope::Monitor)
+        .filter(|(generation, _)| Some(*generation) == revision)
+        .ok_or("ai:target_changed")?;
+    let mut index: HashMap<_, _> = rows
+        .values()
+        .map(|row| {
+            (
+                (item_kind_tag(&row.item.kind), row.item.path.as_str()),
+                &row.item,
+            )
+        })
+        .collect();
+    inputs
+        .map(|key| {
+            index
+                .remove(&key)
+                .cloned()
+                .ok_or_else(|| "ai:target_changed".to_string())
+        })
+        .collect()
+}
+
 pub(crate) fn resolve_scoped_items(
     scope: AllowScope,
     revision: Option<u64>,
     items: &[CleanupItem],
 ) -> Result<Vec<CleanupItem>, String> {
+    resolve_scoped_snapshot(scope, revision, items).map(|(items, _)| items)
+}
+
+pub(crate) fn resolve_scoped_snapshot(
+    scope: AllowScope,
+    revision: Option<u64>,
+    items: &[CleanupItem],
+) -> Result<(Vec<CleanupItem>, AppFileSnapshot), String> {
     let entries = {
         let g = maps().lock().map_err(|_| "scan:state")?;
         let (_, originals) = g
@@ -460,9 +501,10 @@ pub(crate) fn resolve_scoped_items(
             })
             .collect::<Result<Vec<_>, _>>()?
     };
-    entries
+    let mut snapshot = AppFileSnapshot(HashMap::new(), None, Registry::new());
+    let selected = entries
         .into_iter()
-        .map(|entry| {
+        .map(|entry| -> Result<_, String> {
             if entry.file_id.is_some() && file_identity(&entry.item).ok() != entry.file_id {
                 return Err(format!(
                     "specialty cleanup object changed: {}",
@@ -475,9 +517,22 @@ pub(crate) fn resolve_scoped_items(
                     &mut Budget::new(),
                 ))?;
             }
+            if let Some(mark) = entry.registry {
+                if !mark.verify(&entry.item.path)? {
+                    return Err("registry entry missing".into());
+                }
+                snapshot.2.insert(entry.item.path.clone(), mark);
+            }
+            if let (Some(id), Some(observed)) = (entry.file_id, entry.observed) {
+                snapshot.0.insert(
+                    authorized_item_key(&entry.item).ok_or(APP_OBJECT_CHANGED)?,
+                    Object { id, observed },
+                );
+            }
             Ok(entry.item)
         })
-        .collect()
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((selected, snapshot))
 }
 
 pub(crate) fn scoped_file_id(
@@ -517,6 +572,7 @@ pub(crate) fn remember_for_test(scope: AllowScope, items: &[CleanupItem]) {
                     item: item.clone(),
                     file_id: None,
                     observed: None,
+                    registry: None,
                 },
             )
         })

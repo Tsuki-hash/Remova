@@ -52,6 +52,7 @@ export function useAppCoreState() {
     [],
   );
   const setIgnorePub = useCallback((value: string[]) => dispatch({ type: "ignorePub/set", value }), []);
+  const setIgnorePaths = useCallback((value: string[]) => dispatch({type:"ignorePaths/set", value}),[]);
   const setIgnoreName = useCallback((value: string[]) => dispatch({ type: "ignoreName/set", value }), []);
   const closePreviewCore = useCallback(() => dispatch({ type: "preview/close" }), []);
 
@@ -73,6 +74,7 @@ export function useAppCoreState() {
       setUninstallingKey,
       setIgnorePub,
       setIgnoreName,
+      setIgnorePaths,
       closePreviewCore,
     }),
     [
@@ -92,6 +94,7 @@ export function useAppCoreState() {
       setUninstallingKey,
       setIgnorePub,
       setIgnoreName,
+      setIgnorePaths,
       closePreviewCore,
     ],
   );

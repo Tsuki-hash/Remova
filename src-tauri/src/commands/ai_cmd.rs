@@ -19,6 +19,68 @@ fn check_target(
     ignore::require_visible_app(&ignore::load_checked()?, &live)
 }
 
+fn check_monitor(target: &apps::InstalledApp, name: &str, publisher: &str) -> Result<(), String> {
+    if !matches!(name, "安装变更" | "Install changes")
+        || name != target.name
+        || !publisher.is_empty()
+        || !target.publisher.is_empty()
+        || !target.registry_key.is_empty()
+        || !target.install_location.is_empty()
+        || !target.uninstall_string.is_empty()
+        || !target.quiet_uninstall_string.is_empty()
+        || target.source != "Monitor"
+    {
+        return Err("ai:target_changed".into());
+    }
+    ignore::require_visible_app(&ignore::load_checked()?, target)
+}
+
+fn visible_inputs(
+    target: &apps::InstalledApp,
+    name: &str,
+    publisher: &str,
+    revision: Option<u64>,
+    mut items: Vec<ai::ExplainInput>,
+) -> Result<Vec<ai::ExplainInput>, String> {
+    if target.source == "Monitor" {
+        check_monitor(target, name, publisher)?;
+        items = crate::scan_allow::monitor_candidates(
+            revision,
+            items
+                .iter()
+                .take(12)
+                .map(|it| (it.kind.as_str(), it.path.as_str())),
+        )?
+        .into_iter()
+        .filter(|it| !it.user_data && !it.user_library)
+        .map(|it| ai::ExplainInput {
+            path: it.path,
+            kind: format!("{:?}", it.kind).to_lowercase(),
+            confidence: format!("{:?}", it.confidence).to_lowercase(),
+            risk: format!("{:?}", it.risk).to_lowercase(),
+            reason: it.reason,
+            evidence_labels: it.evidence.into_iter().map(|e| e.label).collect(),
+        })
+        .collect();
+    } else {
+        check_target(target, name, Some(publisher))?;
+    }
+    // Drop the whole candidate, including labels, before caching or serialization.
+    let rules = ignore::load_checked()?;
+    ignore::require_visible_app(&rules, target)?;
+    items.retain(|it| !ignore::should_skip_leftover_path(&rules, &it.path));
+    Ok(items)
+}
+
+fn filter_report_paths(input: &mut ai::ReportBriefInput, rules: &ignore::IgnoreList) {
+    input
+        .top_failed
+        .retain(|path| !ignore::should_skip_leftover_path(rules, path));
+    if ignore::is_path_ignored(rules, &input.backup_dir) {
+        input.backup_dir.clear();
+    }
+}
+
 #[tauri::command]
 pub fn get_ai_config() -> Result<ai::AiConfigView, String> {
     Ok(ai::AiConfigView::from(&ai::load_config()?))
@@ -48,10 +110,57 @@ pub fn save_ai_config(
     })
 }
 
+/// The monitoring label is synthetic. Rebuild the summary solely from the
+/// selected rows in this generation, including classifications and counts.
+fn monitor_risk(
+    target: &apps::InstalledApp,
+    revision: Option<u64>,
+    selected: &[(String, String)],
+) -> Result<ai::RiskBriefInput, String> {
+    check_monitor(target, &target.name, &target.publisher)?;
+    let rows = crate::scan_allow::monitor_candidates(
+        revision,
+        selected
+            .iter()
+            .map(|(kind, path)| (kind.as_str(), path.as_str())),
+    )?;
+    let rules = ignore::load_checked()?;
+    ignore::require_visible_app(&rules, target)?;
+    let mut request = ai::RiskBriefInput {
+        app_name: target.name.clone(),
+        publisher: String::new(),
+        action: "cleanup".into(),
+        item_count: 0,
+        kind_counts: Default::default(),
+        has_service: false,
+        has_run_key: false,
+        has_shared_hint: false,
+    };
+    for it in rows {
+        if ignore::is_path_ignored(&rules, &it.path) {
+            continue;
+        }
+        request.item_count += 1;
+        *request
+            .kind_counts
+            .entry(format!("{:?}", it.kind).to_lowercase())
+            .or_default() += 1;
+        request.has_service |= it.service_bound;
+        request.has_run_key |= it.path.to_lowercase().contains("\\run");
+        request.has_shared_hint |= it.shared;
+    }
+    if request.item_count == 0 {
+        return Err("ai:target_changed".into());
+    }
+    Ok(request)
+}
+
 #[tauri::command]
 pub async fn ai_risk_brief(
     target: apps::InstalledApp,
     request: ai::RiskBriefInput,
+    scope_revision: Option<u64>,
+    selection: Option<Vec<(String, String)>>,
     locale: Option<String>,
 ) -> Result<Option<String>, String> {
     let cfg = ai::load_config()?;
@@ -60,7 +169,16 @@ pub async fn ai_risk_brief(
     }
     let locale = locale.unwrap_or_default();
     tauri::async_runtime::spawn_blocking(move || {
-        check_target(&target, &request.app_name, Some(&request.publisher))?;
+        let request = if target.source == "Monitor" {
+            monitor_risk(
+                &target,
+                scope_revision,
+                selection.as_deref().unwrap_or_default(),
+            )?
+        } else {
+            check_target(&target, &request.app_name, Some(&request.publisher))?;
+            request
+        };
         ai::risk_brief(&cfg, &request, &locale)
     })
     .await
@@ -77,6 +195,7 @@ pub async fn ai_explain_items(
     app_name: String,
     publisher: String,
     items: Vec<ai::ExplainInput>,
+    scope_revision: Option<u64>,
     locale: Option<String>,
 ) -> Result<Vec<ai::ExplainOutput>, String> {
     let cfg = ai::load_config()?;
@@ -85,7 +204,10 @@ pub async fn ai_explain_items(
     }
     let locale = locale.unwrap_or_default();
     tauri::async_runtime::spawn_blocking(move || {
-        check_target(&target, &app_name, Some(&publisher))?;
+        let items = visible_inputs(&target, &app_name, &publisher, scope_revision, items)?;
+        if items.is_empty() {
+            return Ok(vec![]);
+        }
         ai::explain_items(&cfg, &app_name, &publisher, &items, &locale)
     })
     .await
@@ -98,6 +220,7 @@ pub async fn ai_explain_items(
 pub async fn ai_summarize_report(
     target: apps::InstalledApp,
     request: ai::ReportBriefInput,
+    report_id: Option<String>,
     locale: Option<String>,
 ) -> Result<Option<String>, String> {
     let cfg = ai::load_config()?;
@@ -106,7 +229,20 @@ pub async fn ai_summarize_report(
     }
     let locale = locale.unwrap_or_default();
     tauri::async_runtime::spawn_blocking(move || {
-        check_target(&target, &request.app_name, None)?;
+        let mut request = if target.source == "Monitor" {
+            check_monitor(&target, &request.app_name, "")?;
+            crate::recheck::monitor_brief(
+                report_id.as_deref(),
+                &request.app_name,
+                &request.top_failed,
+            )?
+        } else {
+            check_target(&target, &request.app_name, None)?;
+            request
+        };
+        let rules = ignore::load_checked()?;
+        ignore::require_visible_app(&rules, &target)?;
+        filter_report_paths(&mut request, &rules);
         ai::summarize_report(&cfg, &request, &locale)
     })
     .await
@@ -156,6 +292,42 @@ fn old_ai_target_must_still_match_and_be_visible() {
             install_date: String::new(),
         };
         apps::remember_uninstall_commands(std::slice::from_ref(&app));
+        let candidate = |path: &str| ai::ExplainInput {
+            path: path.into(),
+            kind: "dir".into(),
+            risk: "low".into(),
+            confidence: "confirmed".into(),
+            reason: "caller".into(),
+            evidence_labels: vec!["caller".into()],
+        };
+        let blocked = r"D:\Shared\private";
+        ignore::save(&ignore::IgnoreList {
+            paths: vec![r"d:\shared".into()],
+            ..Default::default()
+        })
+        .unwrap();
+        let allowed = visible_inputs(
+            &app,
+            &app.name,
+            &app.publisher,
+            None,
+            vec![candidate(blocked), candidate(r"D:\SharedTools")],
+        )
+        .unwrap();
+        assert_eq!(allowed.len(), 1);
+        assert_eq!(allowed[0].path, r"D:\SharedTools");
+        let mut brief = ai::ReportBriefInput {
+            app_name: app.name.clone(),
+            deleted: 0,
+            failed: 1,
+            skipped: 0,
+            aborted: false,
+            backup_dir: blocked.into(),
+            restore_point_ok: false,
+            top_failed: vec![blocked.into()],
+        };
+        filter_report_paths(&mut brief, &ignore::load_checked().unwrap());
+        assert!(brief.top_failed.is_empty() && brief.backup_dir.is_empty());
         for rules in [
             ignore::IgnoreList {
                 names: vec![app.name.clone()],
@@ -180,4 +352,73 @@ fn old_ai_target_must_still_match_and_be_visible() {
         std::fs::write(file, b"bad").unwrap();
         assert!(check_target(&app, "Demo", None).is_err());
     });
+}
+
+#[test]
+fn only_a_current_monitor_scan_can_supply_explanation_fields() {
+    let _lock = crate::scan_allow::test_lock();
+    let tmp = crate::test_support::TempDir::new("monitor-narrative");
+    ignore::with_test_ignore_path(tmp.join("ignore.json"), || {
+        let app = apps::InstalledApp {
+            name: "Install changes".into(),
+            source: "Monitor".into(),
+            version: String::new(),
+            publisher: String::new(),
+            registry_key: String::new(),
+            install_location: String::new(),
+            uninstall_string: String::new(),
+            quiet_uninstall_string: String::new(),
+            display_icon: String::new(),
+            estimated_size_kb: 0,
+            install_date: String::new(),
+        };
+        let path = tmp.subdir("item").display().to_string();
+        let mut items = vec![crate::scan_allow::tests::cleanup_item(&path)];
+        items[0].reason = "original".into();
+        let rev = crate::scan_allow::remember(crate::scan_allow::AllowScope::Monitor, &mut items);
+        let explain = |p: &str, rev| {
+            visible_inputs(
+                &app,
+                &app.name,
+                "",
+                rev,
+                vec![ai::ExplainInput {
+                    path: p.into(),
+                    kind: "dir".into(),
+                    confidence: String::new(),
+                    risk: String::new(),
+                    reason: "caller".into(),
+                    evidence_labels: vec![],
+                }],
+            )
+        };
+        let selected = [("dir".to_string(), path.clone())];
+        let risk = monitor_risk(&app, rev, &selected).unwrap();
+        assert_eq!(risk.item_count, 1);
+        assert_eq!(risk.kind_counts["dir"], 1);
+        assert!(monitor_risk(&app, None, &selected).is_err());
+        assert!(monitor_risk(&app, rev, &[]).is_err());
+        assert_eq!(explain(&path, rev).unwrap()[0].reason, "original");
+        assert!(explain(&path, None).is_err() && explain("other", rev).is_err());
+        crate::scan_allow::remember(crate::scan_allow::AllowScope::Monitor, &mut items);
+        assert!(explain(&path, rev).is_err());
+        assert!(monitor_risk(&app, rev, &selected).is_err());
+        let read_only =
+            crate::scan_allow::remember(crate::scan_allow::AllowScope::Monitor, &mut vec![]);
+        assert!(monitor_risk(&app, read_only, &selected).is_err());
+        assert!(explain(&path, read_only).is_err());
+        assert!(crate::recheck::monitor_brief(None, &app.name, &[]).is_err());
+        let mut report:crate::executor::FullCleanupReport=serde_json::from_value(serde_json::json!({
+            "app_name":app.name,"dry_run":false,"backup_dir":"","uninstall_ok":false,"uninstall_message":"",
+            "deleted":3,"failed":1,"skipped":0,"aborted":false,"restore_point_ok":false,
+            "restore_point_msg":"","errors":[],"item_details":[{"status":"failed","kind":"dir","path":path,"message":"failed"}]
+        })).unwrap();
+        crate::recheck::register(&app, &mut report);
+        let id = report.report_id.as_deref();
+        assert!(crate::recheck::monitor_brief(id, "other", &[]).is_err());
+        let brief =
+            crate::recheck::monitor_brief(id, &app.name, &[path.clone(), "other".into()]).unwrap();
+        assert_eq!(brief.deleted, 3);
+        assert_eq!(brief.top_failed, [path]);
+    })
 }

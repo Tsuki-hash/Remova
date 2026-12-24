@@ -190,6 +190,9 @@ pub type ExecResult<T> = Result<T, String>;
 pub struct FullCleanupOptions {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vendor_review: Option<String>,
+    /// Opaque reference to the native installation generation from batch preflight.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch_stamp: Option<String>,
     pub dry_run: bool,
     pub skip_official_uninstall: bool,
     pub backup_enabled: bool,

@@ -114,3 +114,36 @@ fn app_paths_ownership_is_bound_to_the_original_view_value_and_generation() {
         MOCK.with(|v| v.replace(None));
     }
 }
+
+#[test]
+fn monitor_authorization_expires_when_a_key_or_run_value_is_replaced() {
+    let _guard = super::test_lock();
+    let scope = super::AllowScope::Monitor;
+    for (path, old, new) in [
+        (
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run|Tray",
+            Mark::Value(1, "first".into()),
+            Mark::Value(1, "replacement".into()),
+        ),
+        (
+            r"HKLM64\Software\Microsoft\Windows\CurrentVersion\Uninstall\Tray",
+            Mark::Key(1, None),
+            Mark::Key(2, None),
+        ),
+    ] {
+        let mut item = super::tests::cleanup_item(path);
+        item.kind = crate::scanner::ItemKind::Registry;
+        let mut items = vec![item];
+        MOCK.with(|v| v.replace(Some(old)));
+        let revision = super::remember(scope, &mut items);
+        let (_, snapshot) = super::resolve_scoped_snapshot(scope, revision, &items).unwrap();
+        assert_eq!(snapshot.verify_registry_target(path), Ok(true));
+        for changed in [new, Mark::Unverified, Mark::Missing] {
+            MOCK.with(|v| v.replace(Some(changed)));
+            assert!(super::resolve_scoped_items(scope, revision, &items).is_err());
+            assert!(snapshot.check_registry(&items).is_err());
+            assert_ne!(snapshot.verify_registry_target(path), Ok(true));
+        }
+    }
+    MOCK.with(|v| v.replace(None));
+}

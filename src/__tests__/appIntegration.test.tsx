@@ -221,7 +221,7 @@ beforeEach(() => {
   native.analyze.mockResolvedValue(scan);
   native.dryRun.mockResolvedValue(dryReport);
   native.fullCleanup.mockResolvedValue(report);
-  native.prepareBatch.mockImplementation(async (targets: unknown[]) => ({states: targets.map(() => "ready"), account:"current", rules:"unchanged"}));
+  native.prepareBatch.mockImplementation(async (targets: unknown[]) => ({states: targets.map(() => "ready"), stamps: targets.map(() => "133900000000000001"), account:"current", rules:"unchanged"}));
   native.beginCleanupOperation.mockResolvedValue(51);
   native.cancelCleanup.mockResolvedValue(true);
   native.installMonitorStatus.mockResolvedValue("idle");
@@ -283,6 +283,19 @@ it("keeps the inventory total off home when an installation source is unavailabl
   fireEvent.click(screen.getByRole("button", { name: i18n.t().homeUninstall }));
   await screen.findByTestId("software");
   expect(software().inventoryIncomplete).toBe(true);
+});
+
+it("counts visible installations after rule changes and keeps an unavailable total unknown", async ()=>{
+  vi.mocked((await import("../lib/api")).api.loadIgnore).mockResolvedValueOnce({names:[other.name],publishers:[],paths:[]});
+  await mount();
+  await waitFor(()=>expect(software().apps).toHaveLength(1));
+  expect(screen.getByText(i18n.t().installedCount(1))).toBeTruthy();
+  native.listApps.mockRejectedValueOnce("read failed");
+  await act(async()=>software().refreshInventory?.());
+  expect(software().inventoryIncomplete).toBe(true);
+  expect(screen.queryByText(i18n.t().installedCount(1))).toBeNull();
+  await act(async()=>software().refreshInventory?.());
+  expect(screen.getByText(i18n.t().installedCount(1))).toBeTruthy();
 });
 
 it("guides the first uninstall without starting a write", async () => {
@@ -1201,7 +1214,7 @@ describe("App orchestration", () => {
   });
 
   it("allows withdrawal during the final batch check and blocks competing dialogs", async () => {
-    const ready={states:["ready"],account:"current",rules:"unchanged"};
+    const ready={stamps:["1"],states:["ready"],account:"current",rules:"unchanged"};
     let finish!:()=>void;
     native.prepareBatch.mockResolvedValueOnce(ready).mockImplementationOnce(()=>new Promise(resolve=>{
       finish=()=>resolve(ready);
@@ -1212,6 +1225,10 @@ describe("App orchestration", () => {
     act(()=>software().batchCleanup());
     await waitFor(()=>expect(native.prepareBatch).toHaveBeenCalledTimes(2));
     expect(software().batchCurrent).toBe(i18n.t().batchChecking);
+    const pending = screen.getByRole<HTMLButtonElement>("button",{name:i18n.t().homePending});
+    expect(pending.disabled).toBe(true);
+    fireEvent.click(pending);
+    expect(screen.queryByRole("dialog")).toBeNull();
     act(()=>{ software().onShowInspector?.(); software().onShowInventory?.(); });
     act(()=>software().cancelBatch());
     await act(async()=>finish());

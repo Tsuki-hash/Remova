@@ -12,7 +12,7 @@ export function IgnoreSuggestBar({
   onDismiss,
 }: {
   suggestions: IgnoreSuggestion[];
-  onApplied: (p: string[], n: string[]) => void;
+  onApplied: (p: string[], n: string[], paths: string[]) => void;
   onDismiss: () => void;
 }) {
   const L = t();
@@ -53,7 +53,7 @@ export function IgnoreSuggestBar({
           void (async () => {
             try {
               const ig = await api.applyIgnoreSuggestions(suggestions);
-              onApplied(ig.publishers || [], ig.names || []);
+              onApplied(ig.publishers || [], ig.names || [], ig.paths || []);
               toast.success(L.ignoreSuggestDone);
             } catch (e) {
               toast.error(formatError(e));

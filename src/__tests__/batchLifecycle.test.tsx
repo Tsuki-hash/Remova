@@ -66,7 +66,7 @@ beforeEach(() => {
       const args = raw as { app: (typeof apps)[number]; targets: unknown[]; operationId: number };
       switch (cmd) {
         case "prepare_batch":
-          return { account: "same", rules: "v1", states: args.targets.map(() => "ready") };
+          return { account: "same", rules: "v1", stamps: args.targets.map(()=>"111"), states: args.targets.map(() => "ready") };
         case "begin_association_scan":
           return 42;
         case "association_scan_progress":

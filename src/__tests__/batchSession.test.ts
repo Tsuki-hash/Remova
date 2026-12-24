@@ -14,7 +14,7 @@ function row(app:InstalledApp,status:"not_run" | "ok" | "review" | "failed" | "u
   return { app, key:appKey(app),name:app.name,status,detail:"",dispatched:status!=="not_run" };
 }
 const initial = apps.map((app,i) => row(app, (["ok","failed","not_run","not_run"] as const)[i]!));
-const state = { account:"same", rules:"v1", states:["ready","changed"] as ("ready"|"changed")[] };
+const state = { account:"same", rules:"v1", stamps:["1","2"], states:["ready","changed"] as ("ready"|"changed")[] };
 const ids = (list: {app:InstalledApp}[]) => list.map(x=>x.app.registry_key);
 describe("session batches", () => {
   it.each([true,false])("preserves the other group and never repeats success, retry first %s", retryFirst => {
@@ -50,6 +50,18 @@ describe("session batches", () => {
     expect(ids(fresh.excluded)).toEqual(["D"]);
     expect(()=>checkedList([],state,"changed")).toThrow();
     expect(()=>checkedList(candidates(initial,"resume"),state,"other")).toThrow();
+  });
+  it.each(["new", "resume", "retry"] as const)("rejects a replacement during %s even with identical fields",async intent=>{
+    const target = {app:apps[0]!,stamp:intent === "new" ? undefined : "133900000000000001"};
+    const check=vi.spyOn(api,"prepareBatch")
+      .mockResolvedValueOnce({...state,stamps:["133900000000000001"],states:["ready"]})
+      .mockResolvedValue({...state,stamps:["133900000000000002"],states:["ready"]});
+    const ask=vi.spyOn(confirm,"requestConfirmEx").mockResolvedValue({ok:true,checked:false});
+    try {
+      expect(await confirmAttempt([target],intent,undefined,()=>true,()=>true)).toBeUndefined();
+      expect(ask).toHaveBeenCalledOnce();
+      expect(checkedList([{...target,stamp:"1"}],{...state,states:["ready"],stamps:["2"]}).accepted).toHaveLength(0);
+    } finally { check.mockRestore();ask.mockRestore(); }
   });
   it("makes a new confirmation after a change and keeps cancellation read-only", async () => {
     const check=vi.spyOn(api,"prepareBatch").mockResolvedValueOnce({...state,states:["ready","ready"]}).mockResolvedValue(state);

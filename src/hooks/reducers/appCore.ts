@@ -4,8 +4,8 @@ import type {
   InstalledApp,
   ScanResult,
 } from "../../types";
-import { appKey } from "../../lib/appKey";
-import { isAppIgnored } from "../../lib/ignoreApps";
+import { appKey, scanMatchesApp } from "../../lib/appKey";
+import { ignoredPath, isAppIgnored } from "../../lib/ignoreApps";
 
 export type AppCoreState = {
   apps: InstalledApp[];
@@ -30,6 +30,7 @@ export type AppCoreState = {
   uninstallingKey: string | null;
   ignorePub: string[];
   ignoreName: string[];
+  ignorePaths: string[];
 };
 
 export type AppCoreAction =
@@ -48,6 +49,7 @@ export type AppCoreAction =
   | { type: "disk/set"; value: string }
   | { type: "uninstallingKey/set"; value: string | null }
   | { type: "ignorePub/set"; value: string[] }
+  | { type: "ignorePaths/set"; value: string[] }
   | { type: "ignoreName/set"; value: string[] }
   | { type: "preview/close" };
 
@@ -69,6 +71,7 @@ export function initialAppCoreState(): AppCoreState {
     uninstallingKey: null,
     ignorePub: [],
     ignoreName: [],
+    ignorePaths: [],
   };
 }
 
@@ -76,6 +79,16 @@ function isCompletedFullReport(
   value: CleanupReport | FullCleanupReport,
 ): value is FullCleanupReport {
   return "deleted" in value && !value.dry_run && !value.aborted;
+}
+
+function hidden(state:AppCoreState, app:InstalledApp) {
+  return isAppIgnored(app,state.ignorePub,state.ignoreName,state.ignorePaths);
+}
+function visibleScan(state:AppCoreState,scan:ScanResult | null,target:InstalledApp | null) {
+  if (!scan || (target && hidden(state,target))) return null;
+  if (!state.ignorePaths.length) return scan;
+  const items=scan.items.filter(it=>!ignoredPath(it.path,state.ignorePaths));
+  return items.length===scan.items.length ? scan : {...scan,items};
 }
 
 export function appCoreReducer(state: AppCoreState, action: AppCoreAction): AppCoreState {
@@ -98,7 +111,7 @@ export function appCoreReducer(state: AppCoreState, action: AppCoreAction): AppC
     case "error/set":
       return { ...state, error: action.value };
     case "selected/set":
-      return { ...state, selected: action.value };
+      return { ...state, selected: action.value && !hidden(state,action.value) ? action.value : null };
     case "multi/toggle": {
       const n = new Set(state.multi);
       if (n.has(action.key)) n.delete(action.key);
@@ -111,12 +124,13 @@ export function appCoreReducer(state: AppCoreState, action: AppCoreAction): AppC
       return { ...state, multi: action.updater(state.multi) };
     case "scan/set": {
       const target = action.target ?? state.selected;
+      const scan = visibleScan(state,action.value,target);
       return {
         ...state,
-        scan: action.value,
+        scan,
         useOfficial: true,
-        scanTarget: action.value && target ? { ...target } : null,
-        scanReviewReceipt: action.value ? action.reviewReceipt : undefined,
+        scanTarget: scan && target ? { ...target } : null,
+        scanReviewReceipt: scan ? action.reviewReceipt : undefined,
       };
     }
     case "scanning/set":
@@ -140,16 +154,23 @@ export function appCoreReducer(state: AppCoreState, action: AppCoreAction): AppC
     case "uninstallingKey/set":
       return { ...state, uninstallingKey: action.value };
     case "ignorePub/set":
+    case "ignorePaths/set":
     case "ignoreName/set": {
+      const ignorePaths = action.type === "ignorePaths/set" ? action.value : state.ignorePaths;
       const ignorePub = action.type === "ignorePub/set" ? action.value : state.ignorePub;
       const ignoreName = action.type === "ignoreName/set" ? action.value : state.ignoreName;
       const multi = new Set(state.multi);
       if (multi.size) {
         for (const app of state.apps) {
-          if (isAppIgnored(app, ignorePub, ignoreName)) multi.delete(appKey(app));
+          if (isAppIgnored(app, ignorePub, ignoreName,ignorePaths)) multi.delete(appKey(app));
         }
       }
-      return { ...state, ignorePub, ignoreName, multi };
+      const next={ ...state, ignorePub, ignoreName, ignorePaths, multi };
+      const selected=state.selected && !hidden(next,state.selected) ? state.selected : null;
+      const scan=visibleScan(next,state.scan,state.scanTarget ?? state.selected);
+      const stalePreview=state.report?.dry_run && (scan!==state.scan || (state.selected && !selected && scanMatchesApp(state.report,state.selected)));
+      return {...next,selected,scan,scanTarget:scan?state.scanTarget:null,
+        scanReviewReceipt:scan?state.scanReviewReceipt:undefined,report:stalePreview?null:state.report};
     }
     case "preview/close":
       return {

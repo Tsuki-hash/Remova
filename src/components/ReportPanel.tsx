@@ -12,6 +12,7 @@ import { toast } from "../lib/toast";
 import { cleanupProgress } from "../lib/decision";
 import { CleanupResultDetails } from "./CleanupResultDetails";
 import { DeepRegistryCheck } from "./DeepRegistryCheck";
+import { recoveryFor } from "../lib/reportVisibility";
 import { requestBackupSession } from "../lib/backupSessionNavigation";
 import { backendText } from "../lib/backendText";
 import { cleanupAbortText, cleanupReportNextStep, hasHistorySaveWarning, type CleanupDetailOutcome } from "../lib/cleanupFeedback";
@@ -145,8 +146,8 @@ export function ReportPanel({
   };
 
   const backupDir = "backup_dir" in report && !report.dry_run ? report.backup_dir : "";
-  const backupSession = backupDir && "backup_verified" in report && report.backup_verified === true
-    ? backupDir.split(/[\\/]/).filter(Boolean).at(-1) : undefined;
+  const backupSession = ("deleted" in report && recoveryFor(report)) || (backupDir && "backup_verified" in report && report.backup_verified === true
+    ? backupDir.split(/[\\/]/).filter(Boolean).at(-1) : undefined);
   const planned = report.dry_run ? ("deleted_planned" in report ? report.deleted_planned : report.deleted) : null;
   const result = !report.dry_run && "deleted" in report ? report : null;
   const nextStep = result && cleanupReportNextStep(result, L);
@@ -248,7 +249,7 @@ export function ReportPanel({
             <>
               <span style={{ alignSelf: "center", color: "var(--ok-ink)" }}><Deco ch="✓" /> {L.safetyVaultBanner}</span>
               <button type="button" style={css.btnGhost}
-                aria-label={`${L.restorePreviewTitle}: ${backupSession}`} onClick={() => requestBackupSession(backupSession)}>
+                aria-label={backupDir ? `${L.restorePreviewTitle}: ${backupSession}` : L.restorePreviewTitle} onClick={() => requestBackupSession(backupSession)}>
                 {L.restorePreviewTitle}
               </button>
             </>

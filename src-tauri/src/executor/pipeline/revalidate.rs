@@ -126,6 +126,9 @@ pub(super) fn before_delete(
             if !gate.is_allow() {
                 return Err(gate.message());
             }
+            if protection::is_fs(it) && matches!(crate::fsutil::scan_path_metadata(std::path::Path::new(&it.path)),Err(e) if e.kind()==std::io::ErrorKind::NotFound) {
+                return Err("path missing");
+            }
             if let Some(fresh) = &present {
                 let key = crate::scan_allow::authorized_item_key(it).ok_or(tree::UNKNOWN)?;
                 if !fresh.contains(&key) {

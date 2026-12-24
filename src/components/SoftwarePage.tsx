@@ -91,7 +91,7 @@ export type SoftwarePageProps = {
   setEvidence: (v: string | null) => void;
   setSelectedPaths: (updater: Set<string> | ((s: Set<string>) => Set<string>)) => void;
   ignoreSuggestions: IgnoreSuggestion[];
-  onIgnoreApplied: (pubs: string[], names: string[]) => void;
+  onIgnoreApplied: (pubs: string[], names: string[], paths:string[]) => void;
   onDismissIgnore: () => void;
   residualFromUninstall: boolean;
   uninstallReviews: readonly UninstallReview[];

@@ -20,6 +20,7 @@ struct Record {
     at: Instant,
     app: InstalledApp,
     rows: Vec<ItemDetail>,
+    monitor_brief: Option<crate::ai::ReportBriefInput>,
 }
 static RECORDS: Mutex<VecDeque<Arc<Record>>> = Mutex::new(VecDeque::new());
 
@@ -44,8 +45,43 @@ pub(crate) fn register(app: &InstalledApp, report: &mut FullCleanupReport) {
         at: Instant::now(),
         app: app.clone(),
         rows: report.item_details.clone(),
+        monitor_brief: (app.source == "Monitor").then(|| crate::ai::ReportBriefInput {
+            app_name: app.name.clone(),
+            deleted: report.deleted as usize,
+            failed: report.failed as usize,
+            skipped: report.skipped as usize,
+            aborted: report.aborted,
+            backup_dir: report.backup_dir.clone(),
+            restore_point_ok: report.restore_point_ok,
+            top_failed: vec![],
+        }),
     }));
     report.report_id = Some(id);
+}
+
+pub(crate) fn monitor_brief(
+    id: Option<&str>,
+    name: &str,
+    failed: &[String],
+) -> Result<crate::ai::ReportBriefInput, String> {
+    let record = find(id.ok_or(EXPIRED)?)?;
+    let mut input = record
+        .monitor_brief
+        .clone()
+        .filter(|b| b.app_name == name)
+        .ok_or(INVALID)?;
+    input.top_failed = failed
+        .iter()
+        .take(5)
+        .filter(|path| {
+            record
+                .rows
+                .iter()
+                .any(|row| row.status == "failed" && row.path == **path)
+        })
+        .cloned()
+        .collect();
+    Ok(input)
 }
 
 fn find(id: &str) -> Result<Arc<Record>, String> {
