@@ -170,3 +170,27 @@ fn missing_denied_unconfirmed_and_no_write_are_distinct() {
         assert_eq!(f.writes.get(), 0);
     }
 }
+
+#[test]
+fn restart_during_final_validation_cannot_write_to_startup() {
+    use crate::executor::reboot;
+    let (_dir, path, file) = target();
+    let f = sample(&path);
+    let permit = query(&f, &path, file).unwrap().1.remove(0);
+    assert_eq!(
+        change(&f, permit, false, || reboot::mark_pending("sample")),
+        Outcome::Changed
+    );
+    assert_eq!(f.writes.get(), 0);
+    assert_eq!(
+        crate::manage::set_startup_enabled("invalid", true),
+        Err(reboot::PENDING_MESSAGE.into())
+    );
+    let permit = query(&f, &path, file).unwrap().1.remove(0);
+    assert_eq!(change(&f, permit, false, || true), Outcome::Changed);
+    assert_eq!(f.writes.get(), 0);
+    reboot::reset_for_test();
+    let permit = query(&f, &path, file).unwrap().1.remove(0);
+    assert_eq!(change(&f, permit, false, || true), Outcome::Verified);
+    assert_eq!(f.writes.get(), 1);
+}

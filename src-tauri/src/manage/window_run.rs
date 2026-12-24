@@ -239,7 +239,7 @@ fn change(
         Err(_) => return Outcome::Invalid,
         Ok(before) => before,
     };
-    if before != expected || !valid() {
+    if before != expected || !valid() || super::ensure_writable().is_err() {
         return Outcome::Changed;
     }
     let written = source.write(&expected.name, enabled);

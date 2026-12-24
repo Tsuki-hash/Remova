@@ -449,6 +449,7 @@ pub(crate) async fn set_window_startup_enabled(
                 .ok_or(CHANGED)?;
             Ok((row, previous, s.scan_id, permit))
         })?;
+        crate::manage::ensure_writable()?;
         if !prior.same(&Target::read(&row)?) {
             return Err(CHANGED.into());
         }

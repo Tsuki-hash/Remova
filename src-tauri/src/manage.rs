@@ -396,6 +396,14 @@ fn resolve_packaged_display_name(value_name: &str) -> Option<String> {
 /// Serialize manage write-side mutations (services / startup / tasks).
 static MANAGE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+pub(crate) fn ensure_writable() -> Result<(), String> {
+    use crate::executor::reboot;
+    if reboot::gate_status() != reboot::GateStatus::Clear {
+        return Err(reboot::PENDING_MESSAGE.into());
+    }
+    Ok(())
+}
+
 fn lock_manage() -> std::sync::MutexGuard<'static, ()> {
     MANAGE_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -724,11 +732,13 @@ fn split_csv_line(line: &str) -> Vec<String> {
 /// Windows reads every value under Run at logon; only StartupApproved actually blocks it.
 /// Binary layout (12 bytes): byte0 = 0x02 enabled / 0x03 disabled.
 pub fn set_startup_enabled(location: &str, enabled: bool) -> Result<(), String> {
+    ensure_writable()?;
     if let Some(svc) = location.strip_prefix("SVC::") {
         allow_manage_service_write(svc)?;
         // Align with set_service_start_disabled — never auto-start (2); manual=3 / disabled=4.
         let start: u32 = if enabled { 3 } else { 4 };
         let _guard = lock_manage();
+        ensure_writable()?;
         return crate::regops::write_service_start(svc, start);
     }
     if let Some(rest) = location.strip_prefix("PACKAGED::") {
@@ -742,6 +752,7 @@ pub fn set_startup_enabled(location: &str, enabled: bool) -> Result<(), String> 
         let mut buf = [0u8; 12];
         buf[0] = if enabled { 0x02 } else { 0x03 };
         let _guard = lock_manage();
+        ensure_writable()?;
         return crate::regops::write_reg_binary(sa_key, vname, &buf);
     }
     if let Some(rest) = location.strip_prefix("FOLDER::") {
@@ -763,6 +774,7 @@ pub fn set_startup_enabled(location: &str, enabled: bool) -> Result<(), String> 
             return Err(crate::error::manage_err("bad_name", fname).to_ipc());
         }
         let _guard = lock_manage();
+        ensure_writable()?;
         // Legacy disable renamed the shortcut to `Name.ext.remova-disabled`.
         // Enable must restore the file name or Explorer will not execute it
         // even when the StartupApproved flag says enabled.
@@ -817,6 +829,7 @@ pub fn set_startup_enabled(location: &str, enabled: bool) -> Result<(), String> 
     let base = vname.trim_end_matches(".remova-disabled");
     let cur_disabled = vname.ends_with(".remova-disabled");
     let _guard = lock_manage();
+    ensure_writable()?;
     if cur_disabled {
         crate::regops::rename_reg_value(key, vname, base)?;
     }
@@ -829,6 +842,7 @@ pub fn set_startup_enabled(location: &str, enabled: bool) -> Result<(), String> 
 fn write_startup_folder_approved(file_name: &str, enabled: bool) -> Result<(), String> {
     let mut buf = [0u8; 12];
     buf[0] = if enabled { 0x02 } else { 0x03 };
+    ensure_writable()?;
     crate::regops::write_reg_binary(
         r"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder",
         file_name,
@@ -869,6 +883,7 @@ fn write_startup_approved(run_key: &str, value_name: &str, enabled: bool) -> Res
 
     let mut buf = [0u8; 12];
     buf[0] = if enabled { 0x02 } else { 0x03 };
+    ensure_writable()?;
     crate::regops::write_reg_binary(sa_key, value_name, &buf)
 }
 
@@ -877,6 +892,7 @@ pub fn set_service_start_disabled(name: &str, disable: bool) -> Result<(), Strin
     allow_manage_service_write(name)?;
     let start: u32 = if disable { 4 } else { 3 };
     let _guard = lock_manage();
+    ensure_writable()?;
     crate::regops::write_service_start(name, start)
 }
 
@@ -884,6 +900,7 @@ pub fn set_service_start_disabled(name: &str, disable: bool) -> Result<(), Strin
 pub fn set_service_running(name: &str, run: bool) -> Result<(), String> {
     allow_manage_service_write(name)?;
     let _guard = lock_manage();
+    ensure_writable()?;
     crate::regops::sc_set_service_running(name, run)
 }
 
@@ -930,6 +947,7 @@ pub fn set_task_enabled(task_name: &str, enabled: bool) -> Result<(), String> {
         return Err(crate::error::manage_err("task_not_listed", task_name).to_ipc());
     }
     let _guard = lock_manage();
+    ensure_writable()?;
     // / mirror list-side filter — never disable `\Microsoft\` system tasks.
     let low = task_name.replace('/', "\\").to_lowercase();
     if low.starts_with("\\microsoft\\") || low.starts_with("microsoft\\") {
