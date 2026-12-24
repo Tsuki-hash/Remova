@@ -27,6 +27,7 @@ struct OtherInstall {
 #[derive(PartialEq, Eq)]
 struct State {
     target: String,
+    registration: u64,
     rules: String,
     roots: BTreeMap<String, String>,
     reasons: BTreeSet<Reason>,
@@ -138,6 +139,7 @@ fn configuration_roots(
 fn inspect(app: &InstalledApp) -> Result<(State, Vec<String>), String> {
     let (rules, marker) = inventory::visibility()?;
     ignore::require_visible_app(&rules, app)?;
+    let registration = apps::registration_stamp(app).ok_or(IDENTITY)?;
     let (raw, c) = apps::scan_install_registrations();
     let same = raw
         .iter()
@@ -155,6 +157,7 @@ fn inspect(app: &InstalledApp) -> Result<(State, Vec<String>), String> {
     }
     let mut state = State {
         target: identity(app)?,
+        registration,
         rules: marker,
         roots: Default::default(),
         reasons: Default::default(),
@@ -243,7 +246,9 @@ fn inspect(app: &InstalledApp) -> Result<(State, Vec<String>), String> {
         }
         state.roots.insert(inventory::normalized(&root), stamp);
     }
-    if inventory::visibility()?.1 != state.rules {
+    if inventory::visibility()?.1 != state.rules
+        || apps::registration_stamp(app) != Some(registration)
+    {
         return Err(STALE.into());
     }
     Ok((state, locations))
@@ -325,57 +330,65 @@ mod tests {
     #[test]
     fn batch_inspects_data_even_without_residue_and_permits_expire_on_change() {
         let tmp = crate::test_support::TempDir::new("personal-review");
-        ignore::with_test_ignore_path(tmp.join("ignore.json"), || {
-            let root = tmp.subdir("RemovaDataFixture837");
-            std::fs::write(root.join("id_rsa"), b"synthetic").unwrap();
-            let app = InstalledApp {
-                name: "RemovaDataFixture837".into(),
-                version: "2".into(),
-                source: "HKLM64".into(),
-                registry_key: r"HKLM64\Fixture\RemovaDataFixture837".into(),
-                publisher: "Fixture".into(),
-                install_location: root.to_string_lossy().into_owned(),
-                uninstall_string: "unused.exe".into(),
-                quiet_uninstall_string: String::new(),
-                install_date: String::new(),
-                display_icon: String::new(),
-                estimated_size_kb: 0,
-            };
-            let mut sibling = app.clone();
-            sibling.registry_key.push('2');
-            sibling.version = "1".into();
-            sibling.install_location = tmp.join("OtherRoot").to_string_lossy().into_owned();
-            let row = app.clone();
-            let _source = apps::inventory_test_support::use_source(move || {
-                (
-                    vec![row.clone(), sibling.clone()],
-                    crate::scan_contract::ScanCompleteness::complete(),
-                )
-            });
-            assert_eq!(validate(&app, None, true).unwrap_err(), REVIEW);
-            let issue = || {
-                let (state, paths) = inspect(&app).unwrap();
-                assert_eq!(paths, std::slice::from_ref(&app.install_location));
-                assert!(state.reasons.contains(&Reason::Keys));
-                assert_eq!(state.siblings.len(), 1);
-                let id = inventory::token().unwrap();
-                *PENDING.lock().unwrap() = Some(Permit {
-                    id: id.clone(),
-                    since: Instant::now(),
-                    state,
+        for source in ["HKLM64", "HKLM32", "HKCU"] {
+            ignore::with_test_ignore_path(tmp.join("ignore.json"), || {
+                let root = tmp.subdir(&format!("RemovaDataFixture837-{source}"));
+                std::fs::write(root.join("id_rsa"), b"synthetic").unwrap();
+                let app = InstalledApp {
+                    name: "RemovaDataFixture837".into(),
+                    version: "2".into(),
+                    source: source.into(),
+                    registry_key: format!(r"{source}\Fixture\RemovaDataFixture837"),
+                    publisher: "Fixture".into(),
+                    install_location: root.to_string_lossy().into_owned(),
+                    uninstall_string: "unused.exe".into(),
+                    quiet_uninstall_string: String::new(),
+                    install_date: String::new(),
+                    display_icon: String::new(),
+                    estimated_size_kb: 0,
+                };
+                let mut sibling = app.clone();
+                sibling.registry_key.push('2');
+                sibling.version = "1".into();
+                sibling.install_location = tmp.join("OtherRoot").to_string_lossy().into_owned();
+                let row = app.clone();
+                let _source = apps::inventory_test_support::use_source(move || {
+                    (
+                        vec![row.clone(), sibling.clone()],
+                        crate::scan_contract::ScanCompleteness::complete(),
+                    )
                 });
-                id
-            };
-            let id = issue();
-            validate(&app, Some(&id), false).unwrap();
-            std::fs::write(root.join("new.dat"), b"synthetic").unwrap();
-            assert_eq!(validate(&app, Some(&id), true).unwrap_err(), STALE);
-            let id = issue();
-            validate(&app, Some(&id), true).unwrap();
-            assert_eq!(validate(&app, Some(&id), true).unwrap_err(), STALE);
-            let mut changed = app;
-            changed.version.push('3');
-            assert_eq!(validate(&changed, None, true).unwrap_err(), IDENTITY);
-        });
+                assert_eq!(validate(&app, None, true).unwrap_err(), REVIEW);
+                let issue = || {
+                    let (state, paths) = inspect(&app).unwrap();
+                    assert_eq!(paths, std::slice::from_ref(&app.install_location));
+                    assert!(state.reasons.contains(&Reason::Keys));
+                    assert_eq!(state.siblings.len(), 1);
+                    let id = inventory::token().unwrap();
+                    *PENDING.lock().unwrap() = Some(Permit {
+                        id: id.clone(),
+                        since: Instant::now(),
+                        state,
+                    });
+                    id
+                };
+                for consume in [false, true] {
+                    let id = issue();
+                    apps::inventory_test_support::REGISTRATION_TIME.with(|v| v.set(v.get() + 1));
+                    assert_eq!(validate(&app, Some(&id), consume).unwrap_err(), STALE);
+                    assert_eq!(validate(&app, Some(&id), true).unwrap_err(), STALE);
+                }
+                let id = issue();
+                validate(&app, Some(&id), false).unwrap();
+                std::fs::write(root.join("new.dat"), b"synthetic").unwrap();
+                assert_eq!(validate(&app, Some(&id), true).unwrap_err(), STALE);
+                let id = issue();
+                validate(&app, Some(&id), true).unwrap();
+                assert_eq!(validate(&app, Some(&id), true).unwrap_err(), STALE);
+                let mut changed = app;
+                changed.version.push('3');
+                assert_eq!(validate(&changed, None, true).unwrap_err(), IDENTITY);
+            });
+        }
     }
 }

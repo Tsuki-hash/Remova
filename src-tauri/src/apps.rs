@@ -448,7 +448,7 @@ pub(crate) fn registration_stamp(app: &InstalledApp) -> Option<u64> {
                 .filter(|row| crate::protection::same_registration(row, app))
                 .count()
                 == 1)
-            .then_some(1);
+            .then(|| inventory_test_support::REGISTRATION_TIME.with(std::cell::Cell::get));
     }
     if app.source == "Store" {
         let (rows, complete) = crate::storeapps::scan_store_apps_with_completeness();
@@ -541,6 +541,7 @@ pub(crate) mod inventory_test_support {
     pub(crate) struct Fixture(Arc<Mutex<Source>>);
 
     thread_local! {
+        pub(crate) static REGISTRATION_TIME: std::cell::Cell<u64> = const { std::cell::Cell::new(1) };
         static CURRENT: RefCell<Option<Fixture>> = const { RefCell::new(None) };
     }
 

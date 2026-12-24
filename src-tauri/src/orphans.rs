@@ -157,7 +157,7 @@ fn path_same_or_under(a: &str, b: &str) -> bool {
 }
 
 struct InstalledMatch {
-    roots: Vec<String>,
+    roots: crate::protection::ProtectedRoots,
     tokens: Vec<String>,
 }
 
@@ -179,7 +179,8 @@ fn build_match_index<'a>(
             }
         })
         .filter(|path| path.split('\\').filter(|s| !s.is_empty()).count() >= 2)
-        .collect();
+        .collect::<Vec<_>>();
+    let roots = crate::protection::ProtectedRoots::collect(roots.iter().map(String::as_str));
     let tokens = installed
         .iter()
         .flat_map(|app| slug_tokens(&app.name))
@@ -193,11 +194,7 @@ fn match_installed_index(index: &InstalledMatch, dir: &std::path::Path) -> bool 
         return true;
     }
     if let Some(path) = crate::fsutil::path_key(dir) {
-        if index
-            .roots
-            .iter()
-            .any(|root| path_same_or_under(&path, root))
-        {
+        if index.roots.overlaps(&path) {
             return true;
         }
     }

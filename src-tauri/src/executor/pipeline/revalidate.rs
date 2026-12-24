@@ -109,6 +109,18 @@ pub(super) fn before_delete(
     let mut owners = None;
     plan.allowed.retain(|it| {
         let mut refusal = || -> Result<(), &'static str> {
+            if receipt.is_some()
+                && it.kind == scanner::ItemKind::Registry
+                && it.path.eq_ignore_ascii_case(&app.registry_key)
+            {
+                // The caller verified the uninstall receipt. Recheck the key
+                // itself too, since a replacement can appear after that check.
+                return Err(match crate::regops::key_present(&it.path) {
+                    Some(false) => "registry entry missing",
+                    Some(true) => crate::scan_allow::APP_OBJECT_CHANGED,
+                    None => "uninstall registration could not be verified",
+                });
+            }
             let ignore = policy.as_ref().map_err(|_| tree::UNKNOWN)?;
             let gate = crate::policy::gate_cleanup_item(Some(app), it, source, ignore);
             if !gate.is_allow() {
@@ -138,6 +150,9 @@ pub(super) fn before_delete(
             Ok(())
         };
         if let Err(message) = refusal() {
+            if protection::is_fs(it) && message != "path missing" {
+                plan.protected.push(it.clone());
+            }
             plan.refused.push(super::ItemDetail {
                 scope: crate::scanner::path_scope(it).map(str::to_owned),
                 path: it.path.clone(),

@@ -1243,6 +1243,12 @@ async fn analyze_associations(
             }
             let key = executor::uninstall_review::analysis_key(&app, uninstall_review);
             result.scope_revision = if uninstall_review.is_some() {
+                // A removal receipt proves the primary key is gone. The scanner
+                // also supports force cleanup and always proposes that key.
+                result.items.retain(|it| {
+                    !(it.kind == scanner::ItemKind::Registry
+                        && it.path.eq_ignore_ascii_case(&app.registry_key))
+                });
                 scan_allow::remember_for_display(&key, &mut result.items)
             } else {
                 scan_allow::remember_app(&app, &mut result.items)

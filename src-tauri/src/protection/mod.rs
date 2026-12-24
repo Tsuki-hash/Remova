@@ -44,14 +44,71 @@ pub(crate) fn same_registration(a: &InstalledApp, b: &InstalledApp) -> bool {
         && a.name == b.name
         && a.publisher == b.publisher
         && a.version == b.version
+        && a.install_date == b.install_date
         && crate::inventory::normalized(&a.install_location)
             == crate::inventory::normalized(&b.install_location)
         && a.uninstall_string == b.uninstall_string
         && a.quiet_uninstall_string == b.quiet_uninstall_string
 }
 
+/// A drive letter, short component or case change must not let a parent
+/// bypass a protected child. The index is scoped to a single policy read.
+#[derive(Default)]
+pub(crate) struct ProtectedRoots {
+    paths: Vec<String>,
+    roots: std::collections::HashSet<(u32, u64)>,
+    ancestors: std::collections::HashSet<(u32, u64)>,
+}
+
+impl ProtectedRoots {
+    pub(crate) fn collect<'a>(paths: impl Iterator<Item = &'a str>) -> Self {
+        let mut index = Self::default();
+        for path in paths {
+            let raw = path.trim().trim_matches('"').trim_start_matches(r"\\?\");
+            let Some(key) = crate::fsutil::path_key(Path::new(raw)) else {
+                continue;
+            };
+            index.paths.push(key.clone());
+            if let Ok(ids) = crate::fsutil::path_id_chain(Path::new(raw)) {
+                if let Some(id) = ids.last() {
+                    index.roots.insert(*id);
+                }
+                index.ancestors.extend(ids);
+            } else if key.contains('~') {
+                // For a missing suffix still check the deepest accessible
+                // prefix, without following redirects or touching a share.
+                for parent in Path::new(raw).ancestors().skip(1) {
+                    if let Ok(ids) = crate::fsutil::path_id_chain(parent) {
+                        index.ancestors.extend(ids);
+                        break;
+                    }
+                }
+            }
+        }
+        index
+    }
+
+    pub(crate) fn overlaps(&self, path: &str) -> bool {
+        if self.paths.is_empty() {
+            return false;
+        }
+        if self
+            .paths
+            .iter()
+            .any(|p| crate::inventory::overlaps(p, path))
+        {
+            return true;
+        }
+        if let Ok(ids) = crate::fsutil::path_id_chain(Path::new(path)) {
+            return ids.last().is_some_and(|id| self.ancestors.contains(id))
+                || ids.iter().any(|id| self.roots.contains(id));
+        }
+        false
+    }
+}
+
 pub(crate) struct Owners {
-    roots: Vec<String>,
+    roots: ProtectedRoots,
     complete: bool,
 }
 impl Owners {
@@ -76,19 +133,17 @@ impl Owners {
                         same_registration(row, app) || crate::inventory::duplicate_views(row, app)
                     })
             })
-            .map(|row| row.install_location.clone())
-            .collect();
-        Self { roots, complete }
+            .map(|row| row.install_location.as_str());
+        Self {
+            roots: ProtectedRoots::collect(roots),
+            complete,
+        }
     }
     pub(crate) fn verify(&self, path: &str) -> Result<(), &'static str> {
         if !self.complete {
             return Err(UNKNOWN);
         }
-        if self
-            .roots
-            .iter()
-            .any(|root| crate::inventory::overlaps(path, root))
-        {
+        if self.roots.overlaps(path) {
             return Err(SHARED);
         }
         Ok(())
@@ -113,16 +168,25 @@ impl Checks {
         source: crate::policy::CleanupSource,
         scan: Option<&crate::scan_allow::AppFileSnapshot>,
     ) -> Result<(), &'static str> {
+        if item.kind == ItemKind::Registry {
+            if let Some(scan) = scan {
+                return match scan.verify_registry_target(&item.path) {
+                    Ok(true) => Ok(()),
+                    Ok(false) => Err("registry entry missing"),
+                    Err(_) => Err(crate::scan_allow::APP_OBJECT_CHANGED),
+                };
+            }
+        }
         if !is_fs(item) {
             return Ok(());
         }
         let path = Path::new(&item.path);
-        if scan.is_some_and(|s| !s.matches(item)) {
-            return Err(crate::scan_allow::APP_OBJECT_CHANGED);
-        }
         if matches!(crate::fsutil::scan_path_metadata(path), Err(e) if e.kind()==std::io::ErrorKind::NotFound)
         {
             return Err("path missing");
+        }
+        if scan.is_some_and(|s| !s.matches(item)) {
+            return Err(crate::scan_allow::APP_OBJECT_CHANGED);
         }
         let current = Tree::inspect(path, &mut Budget::new());
         if let Some(reason) = current.blocked() {

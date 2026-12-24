@@ -238,7 +238,13 @@ impl Tree {
             let pin = pins.last().ok_or_else(|| std::io::Error::other(UNKNOWN))?;
             tree.visit(pin, root, 0, budget)
         });
-        if inspected.is_err() || (budget.stopped)() {
+        if inspected.is_err()
+            || (budget.stopped)()
+            || budget
+                .rules
+                .as_ref()
+                .is_none_or(|rules| tree.check_rules(rules).is_err())
+        {
             tree.reasons.insert(Reason::Unverified);
         }
         tree
@@ -316,10 +322,13 @@ impl Tree {
         &self,
         rules: &crate::ignore::IgnoreList,
     ) -> Result<(), &'static str> {
+        // The first member is the root (the only prefix of every member).
         if !rules.paths.is_empty()
-            && self.members.keys().any(|path| {
-                path.to_str()
-                    .is_none_or(|p| crate::ignore::should_skip_leftover_path(rules, p))
+            && self.members.first_key_value().is_some_and(|(path, _)| {
+                path.to_str().is_none_or(|p| {
+                    super::ProtectedRoots::collect(rules.paths.iter().map(String::as_str))
+                        .overlaps(p)
+                })
             })
         {
             return Err(CHANGED);

@@ -218,7 +218,7 @@ fn remove_path_from_file(file: &std::path::Path, path: &str) -> Result<IgnoreLis
 }
 
 fn normalize_rule_path(path: &str) -> String {
-    path.replace('/', "\\").to_lowercase()
+    crate::inventory::normalized(path)
 }
 
 pub fn is_path_ignored(list: &IgnoreList, path: &str) -> bool {

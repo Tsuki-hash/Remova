@@ -40,17 +40,41 @@ pub fn cancel_cleanup_operation() {
 }
 
 pub(crate) fn scoped_cleanup_cancelled() -> Option<bool> {
-    OPERATION_CANCELLED.with(|flag| {
+    let stopped = OPERATION_CANCELLED.with(|flag| {
         flag.borrow().as_ref().map(|flag| match flag {
             OperationCancellation::Restore(flag) => flag.load(Ordering::Acquire),
             OperationCancellation::Cleanup(flag) => {
                 flag.load(Ordering::Acquire) == cleanup_request::CANCELLED
             }
         })
-    })
+    });
+    if stopped == Some(true) {
+        CANCEL_OBSERVED.set(true);
+    }
+    stopped
+}
+
+thread_local! {
+    static CANCEL_OBSERVED: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
+}
+
+/// A late cancel reply is not proof that cancellation caused an I/O failure.
+/// Record only a stop actually observed by this synchronous stage.
+fn observe_cancellation<T>(work: impl FnOnce() -> T) -> (T, bool) {
+    let prior = CANCEL_OBSERVED.replace(false);
+    let result = work();
+    (result, CANCEL_OBSERVED.replace(prior))
 }
 
 pub(crate) fn cleanup_cancelled() -> bool {
+    let stopped = cleanup_stop_requested();
+    if stopped {
+        CANCEL_OBSERVED.set(true);
+    }
+    stopped
+}
+
+fn cleanup_stop_requested() -> bool {
     if let Some(cancelled) = scoped_cleanup_cancelled() {
         return cancelled;
     }
@@ -214,8 +238,36 @@ pub struct OfficialUninstallResult {
     pub review_record_failed: bool,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum UninstallStatus {
+    #[default]
+    Unknown,
+    NotRun,
+    Skipped,
+    Observing,
+    RebootRequired,
+    RebootInitiated,
+    Failed,
+    Ok,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+pub struct IncompleteSizes {
+    pub reclaimed: bool,
+    pub kept: bool,
+    pub delayed: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FullCleanupReport {
+    /// Partial totals are lower bounds. Zero with incomplete inputs is unknown.
+    #[serde(default)]
+    pub size_incomplete: IncompleteSizes,
+    #[serde(default)]
+    pub uninstall_status: UninstallStatus,
+    #[serde(default)]
+    pub backup_cancelled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub report_id: Option<String>,
     pub app_name: String,
@@ -276,6 +328,8 @@ mod tests {
     #[test]
     fn report_and_uninstall_results_serialize_the_fields_the_ui_reads() {
         let report = FullCleanupReport {
+            uninstall_status: UninstallStatus::RebootInitiated,
+            backup_cancelled: false,
             report_id: None,
             app_name: "Fixture".into(),
             app_key: "k".into(),
@@ -288,6 +342,7 @@ mod tests {
             failed: 2,
             skipped: 3,
             delayed: 4,
+            size_incomplete: IncompleteSizes::default(),
             reclaimed_kb: 5,
             kept_kb: 6,
             delayed_kb: 7,
@@ -359,6 +414,25 @@ mod tests {
         .unwrap();
         assert!(!legacy.reboot_pending);
         assert_eq!(legacy.delayed, 0);
+    }
+
+    #[test]
+    fn backup_cancellation_requires_an_observed_stop() {
+        let flag = Arc::new(AtomicBool::new(false));
+        with_operation_cancellation(flag.clone(), || {
+            let (message, cancelled) = observe_cancellation(|| {
+                flag.store(true, Ordering::Release);
+                "copy failed"
+            });
+            assert_eq!(message, "copy failed");
+            assert!(!cancelled);
+            assert_eq!(
+                observe_cancellation(scoped_cleanup_cancelled),
+                (Some(true), true)
+            );
+            assert_eq!(observe_cancellation(cleanup_cancelled), (true, true));
+            assert_eq!(observe_cancellation(|| ()), ((), false));
+        });
     }
 
     #[test]

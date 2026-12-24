@@ -46,7 +46,10 @@ struct Registration {
     app: crate::apps::InstalledApp,
     stamp: Option<u64>,
 }
+mod registration;
+type Registry = HashMap<String, registration::Mark>;
 struct Analysis {
+    registry: Registry,
     revision: u64,
     items: HashMap<String, Option<Object>>,
     registration: Option<Registration>,
@@ -61,7 +64,7 @@ pub(crate) const APP_OBJECT_CHANGED: &str = "cleanup object no longer matches th
 
 /// Selected objects from a single server-side analysis. Hold it through the
 /// operation so another scan cannot replace the identities mid-cleanup.
-pub(crate) struct AppFileSnapshot(HashMap<String, Object>, Option<Registration>);
+pub(crate) struct AppFileSnapshot(HashMap<String, Object>, Option<Registration>, Registry);
 
 impl AppFileSnapshot {
     pub(crate) fn verify_registration(&self) -> Result<(), String> {
@@ -75,13 +78,23 @@ impl AppFileSnapshot {
         Ok(())
     }
 
-    pub(crate) fn verify_registry_target(&self, path: &str) -> Result<(), String> {
+    pub(crate) fn verify_registry_target(&self, path: &str) -> Result<bool, String> {
         if self
             .1
             .as_ref()
             .is_some_and(|r| r.app.registry_key.eq_ignore_ascii_case(path))
         {
             self.verify_registration()?;
+            return Ok(true);
+        }
+        self.2.get(path).ok_or(APP_OBJECT_CHANGED)?.verify(path)
+    }
+
+    pub(crate) fn check_registry(&self, items: &[CleanupItem]) -> Result<(), String> {
+        for it in items.iter().filter(|it| it.kind == ItemKind::Registry) {
+            if !self.verify_registry_target(&it.path)? {
+                return Err("registry entry missing".into());
+            }
         }
         Ok(())
     }
@@ -171,6 +184,7 @@ fn observe(
     registration: Option<Registration>,
 ) -> Option<u64> {
     let mut budget = Budget::new();
+    let mut registry = Registry::new();
     let normalized = items
         .iter_mut()
         .take_while(|_| !crate::scan_task::cancelled())
@@ -194,7 +208,16 @@ fn observe(
                     }
                     object
                 }
-                ItemKind::Registry | ItemKind::Path => None,
+                ItemKind::Registry => {
+                    if !registration
+                        .as_ref()
+                        .is_some_and(|x| x.app.registry_key.eq_ignore_ascii_case(&item.path))
+                    {
+                        registry.insert(item.path.clone(), registration::Mark::capture(item));
+                    }
+                    None
+                }
+                ItemKind::Path => None,
             };
             Some((authorized_item_key(item)?, identity))
         })
@@ -208,6 +231,7 @@ fn observe(
                 Analysis {
                     revision: generation,
                     items: normalized,
+                    registry,
                     registration,
                 },
             );
@@ -296,7 +320,20 @@ pub(crate) fn resolve_app_files(
             selected.insert(key, id);
         }
     }
-    Ok(AppFileSnapshot(selected, analysis.registration.clone()))
+    let registry = items
+        .iter()
+        .filter_map(|it| {
+            analysis
+                .registry
+                .get(&it.path)
+                .map(|m| (it.path.clone(), m.clone()))
+        })
+        .collect();
+    Ok(AppFileSnapshot(
+        selected,
+        analysis.registration.clone(),
+        registry,
+    ))
 }
 
 /// Comparison key for an allow-list entry.

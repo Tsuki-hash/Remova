@@ -465,16 +465,17 @@ pub fn backup_item(item: &CleanupItem, session: &Path) -> Result<(), String> {
 }
 
 pub fn backup_items(items: &[CleanupItem], session: &Path) -> (u32, u32, Vec<String>) {
-    backup_reviewed(items, session, None, &|| Ok(()))
+    backup_reviewed(items, session, None, None, &|| Ok(()))
 }
 
 pub(crate) fn backup_reviewed(
     items: &[CleanupItem],
     session: &Path,
     trees: Option<&crate::protection::Trees>,
+    scan: Option<&crate::scan_allow::AppFileSnapshot>,
     verify_scope: &dyn Fn() -> Result<(), String>,
 ) -> (u32, u32, Vec<String>) {
-    match backup_batch(items, session, trees, verify_scope) {
+    match backup_batch(items, session, trees, scan, verify_scope) {
         Ok(result) => result,
         Err(e) => (0, items.len().max(1) as u32, vec![e]),
     }
@@ -745,6 +746,7 @@ fn backup_batch(
     items: &[CleanupItem],
     session: &Path,
     trees: Option<&crate::protection::Trees>,
+    scan: Option<&crate::scan_allow::AppFileSnapshot>,
     verify_scope: &dyn Fn() -> Result<(), String>,
 ) -> Result<(u32, u32, Vec<String>), String> {
     if crate::executor::cleanup_cancelled() {
@@ -784,6 +786,9 @@ fn backup_batch(
     for item in items {
         if crate::executor::cleanup_cancelled() {
             return Err("cleanup cancelled during backup".into());
+        }
+        if let Some(scan) = scan {
+            scan.check_registry(std::slice::from_ref(item))?;
         }
         match backup_item_with_map(item, private, &mut map, trees) {
             Ok(()) => ok += 1,

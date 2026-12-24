@@ -296,6 +296,36 @@ fn relative_child(
     }
 }
 
+/// Read identities only, including when the delete pipeline already holds
+/// an exclusive rename pin. Never use these handles to authorize a write.
+pub(crate) fn path_id_chain(path: &Path) -> std::io::Result<Vec<(u32, u64)>> {
+    validate_local_scan_path(path)?;
+    let mut components = path.ancestors().collect::<Vec<_>>().into_iter().rev();
+    let mut pin = pin_scan_component(
+        components
+            .next()
+            .ok_or_else(|| std::io::Error::other("missing root"))?,
+    )?;
+    let mut ids = vec![pin.file_identity()?];
+    for part in components {
+        let name = part
+            .file_name()
+            .ok_or_else(|| std::io::Error::other("missing name"))?;
+        pin = open_relative_with_share(&pin, name, 0x80, 7, false)?;
+        ids.push(pin.file_identity()?);
+    }
+    Ok(ids)
+}
+
+/// Hold the exact source through a non-replacing sibling rename.
+pub(crate) fn pin_file_for_rename(parent: &DirPin, name: &str) -> std::io::Result<DirPin> {
+    let pin = open_relative(parent, name.as_ref(), 0x10081, false)?;
+    if !pin_metadata(&pin)?.is_file() {
+        return Err(std::io::Error::other("expected a regular file"));
+    }
+    Ok(pin)
+}
+
 pub(crate) fn open_local_child(parent: &DirPin, name: &std::ffi::OsStr) -> std::io::Result<DirPin> {
     open_relative(parent, name, 0x81, false)
 }
