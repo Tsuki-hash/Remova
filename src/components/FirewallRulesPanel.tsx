@@ -1,3 +1,4 @@
+import { ToolTitle, ToolEmpty } from "./MoreToolCard";
 import { BackButton } from "./ui/BackButton";
 import { useCallback, useEffect, useId, useState } from "react";
 import { api } from "../lib/api";
@@ -140,7 +141,7 @@ export function FirewallRulesPanel({
   return (
     <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }}>
       <div className="remova-tool-heading">
-        <h2>{L.firewallTitle}</h2>
+        <ToolTitle tool="firewall">{L.firewallTitle}</ToolTitle>
         <div className="remova-tool-actions">
           <button style={{ ...css.btnGhost, height: 30 }} disabled={busy || removing} onClick={() => void scan()}>
             {L.manageReload}
@@ -202,9 +203,7 @@ export function FirewallRulesPanel({
       ) : rows === null ? (
         <div role="status" style={{ ...css.muted, padding: "10px 0" }}>{L.loadingGeneric}</div>
       ) : rows.length === 0 ? (
-        <div style={{ ...css.muted, padding: "10px 0" }}>
-          {completeness.status === "complete" ? L.firewallEmpty : L.scanEmptyNone}
-        </div>
+        <ToolEmpty>{completeness.status === "complete" ? L.firewallEmpty : L.scanEmptyNone}</ToolEmpty>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 10 }}>
           {rows.map((row) => (

@@ -1,3 +1,4 @@
+import { ToolTitle } from "./MoreToolCard";
 import { BackButton } from "./ui/BackButton";
 import { InstallTrialHistory } from "./InstallTrialHistory";
 import { t } from "../i18n";
@@ -36,7 +37,7 @@ export function MonitorPanel({
   return (
     <div style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }}>
       <header className="remova-tool-heading">
-        <h2>{L.monitorInstall}</h2>
+        <ToolTitle tool="monitor">{L.monitorInstall}</ToolTitle>
         <div className="remova-tool-actions">
           {!newSession && !result && recovery !== "unavailable" && onToggle && (
             <button type="button" style={css.btn} disabled={stopping}

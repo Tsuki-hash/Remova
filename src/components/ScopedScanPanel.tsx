@@ -1,3 +1,4 @@
+import { ToolTitle, ToolEmpty } from "./MoreToolCard";
 import { ResultReview } from "./ResultReview";
 import { BackButton } from "./ui/BackButton";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -342,7 +343,7 @@ export function ScopedScanPanel({
   return (
     <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }}>
       <div className="remova-tool-heading">
-        <h2>{title}</h2>
+        <ToolTitle tool={cleanupSource === "installer" ? "installers" : "toolcache"}>{title}</ToolTitle>
         {!busy && lastScanCount !== null && (
           <span style={css.muted}>
             {`${L.orphanJustScanned} · ${lastScanCount}`}
@@ -521,7 +522,7 @@ export function ScopedScanPanel({
         empty={
           items === null
             ? <div style={css.muted}>{scanError ?? L.scanEstimatingItems}</div>
-            : <div style={css.muted}>{L.scanEmptyNone}</div>
+            : <ToolEmpty>{L.scanEmptyNone}</ToolEmpty>
         }
       />
       {/* the toast is gone in seconds; the per-item outcome stays put. */}

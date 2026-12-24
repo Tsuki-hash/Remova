@@ -1,3 +1,4 @@
+import { ToolTitle } from "./MoreToolCard";
 import { BackButton } from "./ui/BackButton";
 import { useEffect, useRef, useState } from "react";
 import { LocalItemIcon } from "./AppIcon";
@@ -150,7 +151,7 @@ export function DiskRadarPanel({
   return (
     <div style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }}>
       <div className="remova-tool-heading">
-        <h2>{L.diskRadarTitle}</h2>
+        <ToolTitle tool="diskradar">{L.diskRadarTitle}</ToolTitle>
         <div style={{ marginLeft: "auto", display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           {onInspect && (
             <button type="button" style={css.btnGhost} onClick={event => onInspect(undefined, event.currentTarget)}>

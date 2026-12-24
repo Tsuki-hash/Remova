@@ -1,3 +1,4 @@
+import { ToolTitle, ToolEmpty } from "./MoreToolCard";
 import { BackButton } from "./ui/BackButton";
 import { useEffect, useRef, useState } from "react";
 import { t } from "../i18n";
@@ -74,7 +75,7 @@ export function WhitelistPanel({
       }}
     >
       <div className="remova-tool-heading">
-        <h2>{L.appWhitelist}</h2>
+        <ToolTitle tool="ignore">{L.appWhitelist}</ToolTitle>
         {onIgnorePublisher && (
           <button
             style={{ ...css.btnSm, height: 28 }}
@@ -93,7 +94,7 @@ export function WhitelistPanel({
           <button style={css.btnSm} onClick={() => setRetry(value => value + 1)}>{L.manageReload}</button>
         </div> : <div style={{ color: "var(--muted)" }}>{L.loadingGeneric}</div>
       ) : rows.length === 0 ? (
-        <div style={{ color: "var(--muted)" }}>{L.whitelistEmpty}</div>
+        <ToolEmpty>{L.whitelistEmpty}</ToolEmpty>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           {rows.map((r) => (

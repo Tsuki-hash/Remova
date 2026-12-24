@@ -1,3 +1,4 @@
+import { ToolTitle, ToolEmpty } from "./MoreToolCard";
 import { useLayoutEffect, useRef, useState } from "react";
 import { BackButton } from "./ui/BackButton";
 import { currentLang, formatSize, t } from "../i18n";
@@ -119,7 +120,7 @@ export function RestorePanel({
     <div ref={panel} className="remova-restore" style={css.card}>
       <div className="remova-restore-header">
         <div>
-          <h2 ref={title} tabIndex={-1}>{L.safetyVaultTitle}</h2>
+          <ToolTitle tool="restore" ref={title} tabIndex={-1}>{L.safetyVaultTitle}</ToolTitle>
           <p>{L.safetyVaultHint}</p>
         </div>
         <BackButton disabled={busy} onClick={onClose} />
@@ -137,7 +138,7 @@ export function RestorePanel({
         </div>
       )}
       {loading ? <div role="status" style={css.muted}>{L.loadingGeneric}</div>
-        : sessions.length === 0 && !loadError ? <div style={css.muted}>{L.restoreNoSessions}</div> : null}
+        : sessions.length === 0 && !loadError ? <ToolEmpty>{L.restoreNoSessions}</ToolEmpty> : null}
       {sessions.length > 0 && <div className="remova-restore-groups">
         {groups.filter(group => group.sessions.length > 0).map(group => (
           <div key={group.title}>

@@ -18,7 +18,7 @@ import { cssStyles as css } from "../styles";
 import type { CloseMode } from "../lib/closeMode";
 import type { FullCleanupReport, InstalledApp } from "../types";
 import { ToolCard, type ToolItem } from "./MoreToolCard";
-import { ToolGlyph } from "./ToolIcons";
+import { SearchBox } from "./ui/SearchBox";
 import { DiskOverviewPanel } from "./DiskOverviewPanel";
 import { CliGlobalsPanel } from "./CliGlobalsPanel";
 import { MigratePanel } from "./MigratePanel";
@@ -208,7 +208,6 @@ export function MorePage({
       id: "restore",
       title: L.restore,
       desc: L.restoreHint,
-      icon: "restore",
       action: () => {
         openFromTrigger("restore");
         void rest.loadRestore();
@@ -218,7 +217,6 @@ export function MorePage({
       id: "history",
       title: L.history,
       desc: L.historyHint,
-      icon: "history",
       action: () => {
  // Open the panel first so the click always has visible feedback.
         openFromTrigger("history");
@@ -232,7 +230,6 @@ export function MorePage({
             directAction: true,
             title: L.exportReport,
             desc: L.exportReportHint,
-            icon: "report" as const,
             action: onExportReport,
             badge: reportIsNew ? L.badgeNew : undefined,
           },
@@ -245,14 +242,12 @@ export function MorePage({
       id: "broken",
       title: L.brokenInstallsTitle,
       desc: L.brokenInstallsHint,
-      icon: "broken-link",
       action: () => tools.toggleTool("broken"),
     },
     {
       id: "installers",
       title: L.installerTitle,
       desc: L.installerHint,
-      icon: "installers",
       // a second click on the highlighted card now closes the panel,
       // like the AI card — not a silent no-op.
       action: () => tools.toggleTool("installers"),
@@ -262,7 +257,6 @@ export function MorePage({
       disabled: monitorSnapshotBusy,
       title: L.monitorInstall,
       desc: monitoring ? L.monitorStopHint : L.monitorInstallHint,
-      icon: "target",
       action: () => tools.toggleTool("monitor"),
       badge: monitoring ? L.badgeRunning : monitorRecovery ? L.monitorRecoveryBadge : undefined,
     },
@@ -273,21 +267,18 @@ export function MorePage({
       id: "diskoverview",
       title: L.diskOverviewTitle,
       desc: L.diskOverviewHint,
-      icon: "drive",
       action: () => tools.toggleTool("diskoverview"),
     },
     {
       id: "diskradar",
       title: L.diskRadarTitle,
       desc: L.diskRadarHint,
-      icon: "disk",
       action: () => tools.toggleTool("diskradar"),
     },
     {
       id: "toolcache",
       title: L.toolcacheTitle,
       desc: L.toolcacheHint,
-      icon: "cleanup",
       action: () => tools.toggleTool("toolcache"),
     },
   ];
@@ -297,7 +288,6 @@ export function MorePage({
       id: "migrate",
       title: L.toolboxMigrate,
       desc: L.migrateHint,
-      icon: "migrate",
       action: () => {
         setMigrateSeed("");
         setMigrateTarget("");
@@ -310,14 +300,12 @@ export function MorePage({
       id: "ignore",
       title: L.appWhitelist,
       desc: L.appWhitelistHint,
-      icon: "whitelist",
       action: () => tools.toggleTool("ignore"),
     },
     {
       id: "cliglobals",
       title: L.toolboxCli,
       desc: L.cliHint,
-      icon: "task-command",
       action: () => tools.toggleTool("cliglobals"),
     },
   ];
@@ -327,35 +315,30 @@ export function MorePage({
       id: "vectors",
       title: L.vectorsTitle,
       desc: L.vectorsHint,
-      icon: "report",
       action: () => tools.toggleTool("vectors"),
     },
     {
       id: "msi",
       title: L.msiTitle,
       desc: L.msiHint,
-      icon: "report",
       action: () => tools.toggleTool("msi"),
     },
     {
       id: "toolaudit",
       title: L.toolchainTitle,
       desc: L.toolchainHint,
-      icon: "services",
       action: () => tools.toggleTool("toolaudit"),
     },
     {
       id: "firewall",
       title: L.firewallTitle,
       desc: L.firewallHint,
-      icon: "services",
       action: () => tools.toggleTool("firewall"),
     },
     {
       id: "traces",
       title: L.tracesTitle,
       desc: L.tracesHint,
-      icon: "report",
       action: () => tools.toggleTool("traces"),
     },
   ];
@@ -366,7 +349,6 @@ export function MorePage({
       directAction: true,
       title: L.versionCheck,
       desc: L.versionCheckHint,
-      icon: "update",
       action: onCheckUpdate,
     },
     {
@@ -374,7 +356,6 @@ export function MorePage({
       directAction: true,
       title: L.openReleases,
       desc: L.openReleasesHint,
-      icon: "installers",
       action: () => {
         void import("../lib/updateCheck")
           .then(({ RELEASES_URL }) => api.openPath(RELEASES_URL))
@@ -389,7 +370,6 @@ export function MorePage({
       directAction: true,
       title: L.onboardingReopen,
       desc: L.onboardingReopenHint,
-      icon: "report",
       action: () => onReopenOnboarding?.(),
     },
     {
@@ -397,7 +377,6 @@ export function MorePage({
       directAction: true,
       title: L.openFeedback,
       desc: L.openFeedbackHint,
-      icon: "report",
       action: () => {
         void api.openPath("https://github.com/Tsuki-hash/Remova/issues/new/choose")
           .catch(error => toast.error(formatError(error)));
@@ -407,7 +386,6 @@ export function MorePage({
       id: "ai",
       title: L.aiSettings,
       desc: L.aiSettingsHint,
-      icon: "ai",
       action: () => tools.toggleTool("ai"),
     },
   ];
@@ -583,27 +561,8 @@ export function MorePage({
             marginBottom: 16,
           }}
         >
-          <div
-            style={{
-              position: "relative",
-              display: "flex",
-              alignItems: "center",
-              width: "min(100%, 380px)",
-            }}
-          >
-            <span
-              aria-hidden
-              style={{
-                position: "absolute",
-                left: 11,
-                display: "inline-flex",
-                color: "var(--muted)",
-                pointerEvents: "none",
-              }}
-            >
-              <ToolGlyph name="monitor" />
-            </span>
-            <input
+          <div className="remova-tool-search">
+            <SearchBox
               ref={searchRef}
               type="text"
               aria-label={L.moreSearchTools}
@@ -613,14 +572,7 @@ export function MorePage({
               onKeyDown={(e) => {
                 if (e.key === "Escape") setFilter("");
               }}
-              style={{
-                ...css.input,
-                width: "100%",
-                minWidth: 0,
-                height: 38,
-                paddingLeft: 36,
-                paddingRight: filter ? 34 : 12,
-              }}
+              style={{ paddingRight: filter ? 36 : 12 }}
             />
             {filter && (
               <button
@@ -704,7 +656,7 @@ export function MorePage({
       {settingsOnly && <div className="remova-settings-grid" hidden={Boolean(openTool)}>
         <div className="remova-settings-preferences">
           <div className="remova-settings-card">
-            <Section title={L.cleanupPreferences}>
+            <Section title={L.cleanupPreferences} icon="cleanup">
               {([
                 ["rescan", L.rescanAfterUninstall, L.rescanAfterUninstallHint, tools.rescanOn, tools.toggleRescan],
                 ["restore-point", L.restorePointBeforeCleanup, L.restorePointBeforeCleanupHint, tools.restorePointOn, tools.toggleRestorePoint],
@@ -728,7 +680,7 @@ export function MorePage({
             </Section>
           </div>
           <div className="remova-settings-card">
-            <Section title={L.launchPage}>
+            <Section title={L.launchPage} icon="home">
               <div className="remova-segmented" role="group" aria-label={L.launchPage}>
                 {([["home", L.navHome], ["software", L.navSoftware]] as [LaunchPage, string][]).map(([page, label]) => (
                   <button key={page} type="button" aria-pressed={launchPage === page} onClick={() => {
@@ -740,7 +692,7 @@ export function MorePage({
             </Section>
           </div>
           <div className="remova-settings-card">
-            <Section title={L.closeMode}>
+            <Section title={L.closeMode} icon="system">
               <div className="remova-setting-close">
                 <div className="remova-segmented" role="group" aria-label={L.closeMode}>
                   {([["tray", L.closeModeTray], ["quit", L.closeModeQuit]] as const).map(([mode, label]) => (
@@ -756,7 +708,7 @@ export function MorePage({
           </div>
         </div>
         <div className="remova-settings-card">
-          <Section title={L.toolboxHelp}>
+          <Section title={L.toolboxHelp} icon="feedback">
             {help.map(renderTool)}
           </Section>
         </div>

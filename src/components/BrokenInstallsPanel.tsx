@@ -1,3 +1,4 @@
+import { ToolTitle, ToolEmpty } from "./MoreToolCard";
 import { confirmVendor } from "../lib/vendorReview";
 import { BackButton } from "./ui/BackButton";
 import { useCallback, useEffect, useState } from "react";
@@ -165,7 +166,7 @@ export function BrokenInstallsPanel({
   return (
     <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }}>
       <div className="remova-tool-heading">
-        <h2>{L.brokenInstallsTitle}</h2>
+        <ToolTitle tool="broken">{L.brokenInstallsTitle}</ToolTitle>
         <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
           <button style={{ ...css.btnGhost, height: 30 }} disabled={busy} onClick={() => void scan()}>
             {L.manageReload}
@@ -184,7 +185,7 @@ export function BrokenInstallsPanel({
       ) : !rows ? (
         <div role="status" style={{ ...css.muted, padding: "10px 0" }}>{L.loadingGeneric}</div>
       ) : rows.length === 0 ? (
-        result.completeness.status === "complete" && <div style={{ ...css.muted, padding: "10px 0" }}>{L.brokenInstallsEmpty}</div>
+        result.completeness.status === "complete" && <ToolEmpty>{L.brokenInstallsEmpty}</ToolEmpty>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 10 }}>
           {rows.map((row) => (

@@ -1,3 +1,4 @@
+import { ToolTitle, ToolEmpty } from "./MoreToolCard";
 import { BackButton } from "./ui/BackButton";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../lib/api";
@@ -90,7 +91,7 @@ export function VectorsPanel({ onClose }: { onClose: () => void }) {
   return (
     <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }} aria-label={L.vectorsTitle}>
       <div className="remova-tool-heading">
-        <h2>{L.vectorsTitle}</h2>
+        <ToolTitle tool="vectors">{L.vectorsTitle}</ToolTitle>
         <span style={css.muted}>{L.toolReadOnly}</span>
         <button type="button" style={{ ...css.btnGhost, marginLeft: "auto" }}
           disabled={!result && !loadError} onClick={() => void load()}>{L.manageReload}</button>
@@ -102,7 +103,7 @@ export function VectorsPanel({ onClose }: { onClose: () => void }) {
       )}
       {!families && !loadError && <p style={css.muted}>{L.loadingGeneric}</p>}
       {result && <ScanCompletenessNotice completeness={result.completeness} />}
-      {result?.completeness.status === "complete" && families?.length === 0 && <p style={css.muted}>{L.vectorsEmpty}</p>}
+      {result?.completeness.status === "complete" && families?.length === 0 && <ToolEmpty>{L.vectorsEmpty}</ToolEmpty>}
       {families && families.length > 0 && (
         <p style={{ ...css.muted, fontSize: 12 }}>{L.vectorsFamilies(families.length)}</p>
       )}
@@ -196,7 +197,7 @@ export function MsiPanel({ onClose }: { onClose: () => void }) {
   return (
     <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }} aria-label={L.msiTitle}>
       <div className="remova-tool-heading">
-        <h2>{L.msiTitle}</h2>
+        <ToolTitle tool="msi">{L.msiTitle}</ToolTitle>
         <span style={css.muted}>{L.toolReadOnly}</span>
         <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
           <button style={{ ...css.btnGhost, height: 28 }} disabled={loading} onClick={() => void scan()}>
@@ -226,7 +227,7 @@ export function MsiPanel({ onClose }: { onClose: () => void }) {
             </details>
           )}
           {products.length === 0 && (completeness.status === "complete"
-            ? <p style={css.muted}>{L.msiEmpty}</p>
+            ? <ToolEmpty>{L.msiEmpty}</ToolEmpty>
             : <p role="note" style={css.muted}>{L.msiEmptyIncomplete}</p>)}
           {products.length > 0 && (
             <>

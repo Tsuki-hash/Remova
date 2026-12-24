@@ -1,3 +1,4 @@
+import { forwardRef, type ComponentPropsWithoutRef } from "react";
 import { ToolGlyph, type ToolIconName } from "./ToolIcons";
 
 export type ToolId =
@@ -32,12 +33,38 @@ export type ToolItem = {
   id: ToolId;
   title: string;
   desc: string;
-  icon: ToolIconName;
   action: () => void;
   badge?: string;
   disabled?: boolean;
   directAction?: boolean;
 };
+
+const icons = {
+  history: "history", restore: "restore", force: "force", orphan: "orphan", monitor: "target",
+  ignore: "whitelist", shell: "task-command", releases: "update", "open-releases": "installers",
+  feedback: "feedback", csv: "file", report: "report", ai: "ai", installers: "installers",
+  diskradar: "disk", toolcache: "cleanup", broken: "broken-link", firewall: "shield",
+  onboarding: "report", diskoverview: "drive", cliglobals: "task-command", migrate: "migrate",
+  traces: "trail", vectors: "layers", msi: "package", toolaudit: "services",
+} satisfies Record<ToolId, ToolIconName>;
+
+function ToolIcon({ tool, large }: { tool: ToolId; large?: boolean }) {
+  return (
+    <span className="remova-tool-icon" data-tool={tool} aria-hidden>
+      <ToolGlyph name={icons[tool]} size={large ? 25 : 19} />
+    </span>
+  );
+}
+
+export const ToolTitle = forwardRef<HTMLHeadingElement, ComponentPropsWithoutRef<"h2"> & { tool: ToolId }>(
+  function ToolTitle({ tool, children, ...props }, ref) {
+    return <h2 {...props} ref={ref} className="remova-tool-title"><ToolIcon tool={tool} large />{children}</h2>;
+  },
+);
+
+export function ToolEmpty({ children }: { children: string }) {
+  return <div className="remova-tool-empty"><ToolGlyph name="inbox" size={30} />{children}</div>;
+}
 
 export function ToolCard({
   item,
@@ -64,12 +91,10 @@ export function ToolCard({
       aria-controls={active ? "remova-more-tool-panel" : undefined}
       onClick={item.action}
     >
-      <span className="remova-tool-icon" aria-hidden>
-        <ToolGlyph name={item.icon} size={quick ? 33 : 23} />
-      </span>
+      <ToolIcon tool={item.id} large={quick} />
       <span className="remova-tool-label">
         <span className="remova-tool-name">
-          <span style={{ fontWeight: 600, fontSize: 13 }}>{item.title}</span>
+          <strong>{item.title}</strong>
           {item.badge && (
             <span
               style={{
@@ -88,9 +113,7 @@ export function ToolCard({
         </span>
         {quick && <span className="remova-tool-description">{item.desc}</span>}
       </span>
-      <span style={{ color: "var(--muted)", fontSize: 14, alignSelf: "center" }} aria-hidden>
-        ›
-      </span>
+      <ToolGlyph name="arrow" size={16} />
     </button>
   );
 }

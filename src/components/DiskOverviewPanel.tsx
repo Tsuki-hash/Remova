@@ -1,3 +1,4 @@
+import { ToolTitle } from "./MoreToolCard";
 import { BackButton } from "./ui/BackButton";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../lib/api";
@@ -404,7 +405,7 @@ export function DiskOverviewPanel({
         <code style={{ overflowWrap: "anywhere" }}>{focusCachePath}</code>
         <p className="remova-tool-note">{L.diskRadarCachePreview}</p>
       </> : <div className="remova-tool-heading">
-        <h2>{L.diskOverviewTitle}</h2>
+        <ToolTitle tool="diskoverview">{L.diskOverviewTitle}</ToolTitle>
         <BackButton onClick={onClose} style={{ marginLeft: "auto" }} />
       </div>}
 
@@ -500,13 +501,15 @@ export function DiskOverviewPanel({
         <div id="disk-overview-panel-overview" role="tabpanel" aria-labelledby="disk-overview-tab-overview" aria-label={L.diskOverviewTabOverview}>
           {drives && !system && <div style={css.muted}>{L.diskOverviewVolumeUnavailable}</div>}
           {system && (
-            <div style={css.muted}>
+            <div className="remova-volume-overview">
               {L.diskOverviewSystemVolume(
                 system.letter,
                 gb(system.total_gb - system.free_gb),
                 gb(system.total_gb),
                 gb(system.free_gb),
               )}
+              {system.total_gb > 0 && system.free_gb >= 0 && system.free_gb <= system.total_gb &&
+                <progress className="remova-scan-meter" aria-hidden max={system.total_gb} value={system.total_gb - system.free_gb} />}
             </div>
           )}
 

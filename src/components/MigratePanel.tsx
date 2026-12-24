@@ -1,3 +1,4 @@
+import { ToolTitle } from "./MoreToolCard";
 import { BackButton } from "./ui/BackButton";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api } from "../lib/api";
@@ -426,7 +427,7 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
   return (
     <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }} aria-label={L.migrateTitle}>
       <div className="remova-tool-heading">
-        <h2 ref={title} tabIndex={-1}>{L.toolboxMigrate}</h2>
+        <ToolTitle tool="migrate" ref={title} tabIndex={-1}>{L.toolboxMigrate}</ToolTitle>
         <BackButton onClick={onClose} style={{ marginLeft: "auto" }} />
       </div>
 

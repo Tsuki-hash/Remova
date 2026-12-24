@@ -1,3 +1,4 @@
+import { ToolTitle } from "./MoreToolCard";
 import { BackButton } from "./ui/BackButton";
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { api } from "../lib/api";
@@ -172,7 +173,7 @@ export function AiSettingsPanel({ onClose, onEnabledChange }: {
       }}
     >
       <div className="remova-tool-heading" style={{ padding: "12px 18px", marginBottom: 0 }}>
-        <h2>{L.aiSettings}</h2>
+        <ToolTitle tool="ai">{L.aiSettings}</ToolTitle>
         <BackButton onClick={onClose} />
       </div>
 

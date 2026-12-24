@@ -1,3 +1,4 @@
+import { ToolTitle } from "./MoreToolCard";
 import { useMemo, useLayoutEffect, useRef } from "react";
 import { BackButton } from "./ui/BackButton";
 import { t } from "../i18n";
@@ -93,7 +94,7 @@ export function HistoryPanel({
   return (
     <div style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }}>
       <div className="remova-tool-heading">
-        <h2>{L.historyTitle}</h2>
+        <ToolTitle tool="history">{L.historyTitle}</ToolTitle>
         <input
           ref={search}
           style={{ ...css.input, maxWidth: 220, height: 32, marginLeft: "auto" }}

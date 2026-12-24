@@ -1,3 +1,4 @@
+import { ToolTitle, ToolEmpty } from "./MoreToolCard";
 import { BackButton } from "./ui/BackButton";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api } from "../lib/api";
@@ -343,7 +344,7 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
   return (
     <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }} aria-label={L.cliTitle}>
       <div className="remova-tool-heading">
-        <h2 ref={heading} tabIndex={-1}>{L.cliTitle}</h2>
+        <ToolTitle tool="cliglobals" ref={heading} tabIndex={-1}>{L.cliTitle}</ToolTitle>
         <BackButton onClick={onClose} style={{ marginLeft: "auto" }} />
       </div>
 
@@ -369,9 +370,7 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
       )}
 
       {result && result.items.length === 0 && (
-        <p style={css.muted}>
-          {completeness.status === "complete" ? L.cliEmpty : L.scanEmptyNone}
-        </p>
+        <ToolEmpty>{completeness.status === "complete" ? L.cliEmpty : L.scanEmptyNone}</ToolEmpty>
       )}
       <ScanCompletenessNotice completeness={completeness} />
 

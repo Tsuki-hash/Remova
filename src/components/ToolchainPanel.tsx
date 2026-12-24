@@ -1,3 +1,4 @@
+import { ToolTitle } from "./MoreToolCard";
 import { useRequestSeq } from "../hooks/useRequestSeq";
 import { BackButton } from "./ui/BackButton";
 import { useCallback, useEffect, useState } from "react";
@@ -70,7 +71,7 @@ export function ToolchainPanel({ onClose }: { onClose: () => void }) {
   return (
     <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }} aria-label={L.toolchainTitle}>
       <div className="remova-tool-heading">
-        <h2>{L.toolchainTitle}</h2>
+        <ToolTitle tool="toolaudit">{L.toolchainTitle}</ToolTitle>
         <span style={css.muted}>{L.toolReadOnly}</span>
         <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
           <button style={{ ...css.btnGhost, height: 28 }} disabled={busy} onClick={() => void scan()}>
