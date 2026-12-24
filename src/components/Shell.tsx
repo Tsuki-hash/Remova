@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { NavId } from "../lib/theme";
 import { t } from "../i18n";
+import "./Shell.css";
 import { WindowControls } from "./WindowControls";
 import { ToolGlyph, type ToolIconName } from "./ToolIcons";
 
@@ -85,99 +86,28 @@ export function Shell({
   return (
     <div
       className="remova-shell"
+      data-page={nav}
       data-maintenance={maintenance || undefined}
-      style={{ display: "flex", height: "100vh", overflow: "hidden", background: "var(--bg)" }}
     >
       <SidebarNav nav={nav} onNav={onNav} />
-      <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
-        <header
-          data-tauri-drag-region
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 12,
-            padding: "16px 8px 16px 22px",
-            borderBottom: "1px solid var(--border)",
-            background: "var(--surface)",
-            flexShrink: 0,
-            userSelect: "none",
-          }}
-        >
-          <div style={{ minWidth: 0, flex: 1 }} data-tauri-drag-region>
-            <h1 style={{ margin: 0, fontSize: maintenance ? 26 : 22, fontWeight: 650, letterSpacing: -0.4 }} data-tauri-drag-region>
-              {title}
-            </h1>
-            <div
-              data-tauri-drag-region
-              style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", marginTop: 4 }}
-            >
-              {subtitle && (
-                <div style={{ fontSize: 13, color: "var(--muted)" }} data-tauri-drag-region>
-                  {subtitle}
-                </div>
-              )}
-              {status && (
-                <div
-                  style={{
-                    display: "flex",
-                    gap: 12,
-                    flexWrap: "wrap",
-                    alignItems: "center",
-                    fontSize: 13,
-                    color: "var(--muted)",
-                  }}
-                >
-                  {status}
-                </div>
-              )}
-            </div>
+      <div className="shell-frame">
+        <header className="shell-bar" data-tauri-drag-region>
+          <div className="shell-title" data-tauri-drag-region>
+            <h1 data-tauri-drag-region>{title}</h1>
+            {(subtitle || status) && (
+              <div className="shell-info" data-tauri-drag-region>
+                {subtitle && <span data-tauri-drag-region>{subtitle}</span>}
+                {status}
+              </div>
+            )}
           </div>
-          <div
-            style={{
-              marginLeft: "auto",
-              display: "flex",
-              gap: 8,
-              alignItems: "center",
- // Keep controls clickable; only the chrome around them is draggable.
-            }}
-          >
-            {actions}
-            <WindowControls />
-          </div>
+          <div className="shell-actions">{actions}</div>
+          <WindowControls />
         </header>
-        <main
-          className="remova-workspace"
-          style={{
-            flex: 1,
-            minHeight: 0,
- // block + own scroll: flex-column children were being height-shrunk
- // (squashing banners and pushing tool panels off-screen).
-            display: "block",
-            overflow: "auto",
-            padding: "16px 20px",
-          }}
-        >
+        <main className="remova-workspace">
           {children}
         </main>
-        {footer && (
-          <footer
-            style={{
-              flexShrink: 0,
-              display: "flex",
-              alignItems: "center",
-              gap: 14,
-              flexWrap: "wrap",
-              padding: "8px 20px",
-              borderTop: "1px solid var(--border)",
-              background: "var(--surface)",
-              fontSize: 11.5,
-              color: "var(--muted)",
-              minHeight: 30,
-            }}
-          >
-            {footer}
-          </footer>
-        )}
+        {footer && <footer className="shell-footer">{footer}</footer>}
       </div>
     </div>
   );

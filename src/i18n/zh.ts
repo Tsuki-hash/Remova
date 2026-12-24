@@ -1364,6 +1364,7 @@ export const dict = {
     ignoreSuggestDone: "已应用忽略规则",
     navHome: "首页",
     navSoftware: "软件",
+    homeDriveSpace: "可用 / 总计",
     homeChooseTask: "你想处理什么？",
     homeUninstall: "卸载软件",
     homeUninstallHint: "从软件列表选择，也可从打开的窗口定位。",

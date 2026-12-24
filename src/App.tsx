@@ -2,12 +2,12 @@ import { api } from "./lib/api";
 import { useBackupSessionRequest } from "./lib/backupSessionNavigation";
 import type { CleanupReport, FullCleanupReport, InstalledApp, InstalledAppsSnapshot } from "./types";
 import { loadLang, currentLang, t } from "./i18n";
-import { cssStyles as css } from "./styles";
 import { formatError } from "./lib/format";
 import { applyTheme, type NavId } from "./lib/theme";
 import { OnboardingCard } from "./components/OnboardingCard";
 import { useOnboarding } from "./hooks/useOnboarding";
 import { navSubtitle, navTitle } from "./lib/appNav";
+import { ToolGlyph } from "./components/ToolIcons";
 import { Shell } from "./components/Shell";
 import { TaskHome } from "./components/TaskHome";
 import { PendingTasks } from "./components/PendingTasks";
@@ -905,57 +905,30 @@ export default function App() {
         }
         actions={
           <>
-            <button type="button" style={css.btnGhost} onClick={() => setPendingOpen(true)} aria-haspopup="dialog">
-              {L.homePending}
+            <button type="button" className="shell-shortcut" onClick={() => setPendingOpen(true)}
+              aria-haspopup="dialog" title={L.homePending} aria-label={L.homePending}>
+              <ToolGlyph name="inbox" /><span>{L.homePending}</span>
             </button>
             {nav === "software" && (
-              <button type="button" style={css.btnGhost}
-                disabled={workspaceBusy}
-                onClick={openRadar}>
-                {L.diskRadarShortcut}
+              <button type="button" className="shell-shortcut" disabled={workspaceBusy}
+                onClick={openRadar} title={L.diskRadarShortcut} aria-label={L.diskRadarShortcut}>
+                <ToolGlyph name="disk" /><span>{L.diskRadarShortcut}</span>
               </button>
             )}
-            <div
-              role="group"
-              aria-label={L.themeGroup}
-              style={{
-                display: "inline-flex",
-                border: "1px solid var(--border)",
-                borderRadius: 8,
-                overflow: "hidden",
-                background: "var(--surface)",
-              }}
-            >
+            <div className="shell-themes" role="group" aria-label={L.themeGroup}>
               {([
                 { id: "light", label: L.themeLight },
                 { id: "dark", label: L.themeDark },
                 { id: "system", label: L.themeSystem },
-              ] as const).map((opt) => {
-                const active = theme === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => setTheme(opt.id)}
-                    style={{
-                      border: "none",
-                      borderRight: opt.id === "system" ? "none" : "1px solid var(--border)",
-                      background: active ? "var(--accent-soft)" : "transparent",
-                      color: active ? "var(--accent)" : "var(--fg)",
-                      padding: "6px 10px",
-                      fontSize: 12,
-                      fontWeight: active ? 650 : 500,
-                      cursor: "pointer",
-                    }}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
+              ] as const).map((opt) => (
+                <button key={opt.id} type="button" title={opt.label} aria-label={opt.label}
+                  aria-pressed={theme === opt.id} onClick={() => setTheme(opt.id)}>
+                  <ToolGlyph name={opt.id} size={17} />
+                </button>
+              ))}
             </div>
-            <button style={css.btnSm} onClick={shellActions.toggleLang}>
-              {L.langToggle}
+            <button className="shell-language" type="button" onClick={shellActions.toggleLang}>
+              <ToolGlyph name="language" size={16} />{L.langToggle}
             </button>
           </>
         }
@@ -997,6 +970,8 @@ export default function App() {
           }
         >
           {nav === "home" && <TaskHome
+            installed={loading || inventoryIncomplete || error ? undefined : visibleApps.length}
+            disk={disk}
             onSoftware={() => goNav("software")}
             onSpace={() => openHomeTool({ tool: "diskoverview" })}
             onRadar={openRadar}

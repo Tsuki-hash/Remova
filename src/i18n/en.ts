@@ -1379,6 +1379,7 @@ export const dict: EnDict = {
     ignoreSuggestDone: "Ignore rules applied",
     navHome: "Home",
     navSoftware: "Software",
+    homeDriveSpace: "Free / Total",
     homeChooseTask: "What would you like to do?",
     homeUninstall: "Uninstall software",
     homeUninstallHint: "Choose an installed app or identify it from an open window.",

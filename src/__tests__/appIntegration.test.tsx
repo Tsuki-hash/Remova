@@ -254,6 +254,8 @@ it("opens the task home by default and routes directly to disk overview", async 
 
   expect(await screen.findByRole("heading", { name: L.homeChooseTask })).toBeTruthy();
   expect(await screen.findByText("Latest cleanup")).toBeTruthy();
+  expect(await screen.findByText(L.installedCount(2))).toBeTruthy();
+  expect(await screen.findByText(`C: 10.0 / 100 GB · ${L.homeDriveSpace}`)).toBeTruthy();
   expect(screen.queryByText("Preview only")).toBeNull();
   expect(screen.queryByTestId("software")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: L.homeLowSpace }));
@@ -266,6 +268,21 @@ it("opens the task home by default and routes directly to disk overview", async 
   expect(more().toolRequest).toBeNull();
   expect(native.officialUninstall).not.toHaveBeenCalled();
   expect(native.fullCleanup).not.toHaveBeenCalled();
+});
+
+it("keeps the inventory total off home when an installation source is unavailable", async () => {
+  localStorage.removeItem("remova_launch_page");
+  native.listApps.mockResolvedValueOnce({
+    apps: [demo],
+    completeness: { status: "partial", roots_scanned: 3, failed_roots: ["HKCU"] },
+  } satisfies InstalledAppsSnapshot);
+  render(<App />);
+  await screen.findByRole("heading", { name: i18n.t().homeChooseTask });
+  await screen.findByText(/10\.0 \/ 100 GB/);
+  expect(screen.queryByText(i18n.t().installedCount(1))).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: i18n.t().homeUninstall }));
+  await screen.findByTestId("software");
+  expect(software().inventoryIncomplete).toBe(true);
 });
 
 it("guides the first uninstall without starting a write", async () => {
@@ -668,6 +685,8 @@ describe("App orchestration", () => {
     const before = document.documentElement.dataset.theme;
     fireEvent.click(screen.getByRole("button", { name: i18n.t().themeDark }));
     expect(document.documentElement.dataset.theme).not.toBe(before);
+    expect(screen.getByRole("button", { name: i18n.t().themeDark }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: i18n.t().themeSystem }).getAttribute("aria-pressed")).toBe("false");
     expect(load).toHaveBeenCalledTimes(1);
     expect(i18n.currentLang()).toBe("en");
     fireEvent.click(screen.getByRole("button", { name: i18n.t().langToggle }));

@@ -5,9 +5,12 @@ import { currentLang, t } from "../i18n";
 import type { HistoryEntry } from "../types";
 import { useHistoryRevision } from "../hooks/useMoreHistory";
 import { ToolGlyph, type ToolIconName } from "./ToolIcons";
+import { AppStack } from "./AppStack";
 import "./TaskHome.css";
 
-export function TaskHome({ onSoftware, onSpace, onRadar, onOrphans, onHistory, onPending }: {
+export function TaskHome({ installed, disk, onSoftware, onSpace, onRadar, onOrphans, onHistory, onPending }: {
+  installed?: number;
+  disk?: string;
   onSoftware: () => void;
   onSpace: () => void;
   onRadar: () => void;
@@ -45,20 +48,27 @@ export function TaskHome({ onSoftware, onSpace, onRadar, onOrphans, onHistory, o
   return (
     <div className="remova-task-home">
       <section aria-labelledby="task-home-heading">
-        <h2 id="task-home-heading">{L.homeChooseTask}</h2>
+        <div className="home-overview">
+          <AppStack />
+          <h2 id="task-home-heading">{L.homeChooseTask}</h2>
+          <div className="home-facts">
+            {installed !== undefined && <span><ToolGlyph name="apps" />{L.installedCount(installed)}</span>}
+            {disk && <span><ToolGlyph name="drive" />{disk} · {L.homeDriveSpace}</span>}
+          </div>
+        </div>
         <div className="remova-home-tasks">
           {actions.map(([icon, label, hint, onClick]) => (
-            <button type="button" className="remova-home-task" key={icon} onClick={onClick} aria-label={label}>
-              <span className="remova-home-task-icon"><ToolGlyph name={icon} size={22} /></span>
+            <button type="button" className="remova-home-task" key={icon} data-icon={icon} onClick={onClick} aria-label={label}>
+              <span className="remova-home-task-icon"><ToolGlyph name={icon} size={26} /></span>
               <span><strong>{label}</strong><span className="remova-home-task-hint">{hint}</span></span>
-              <span aria-hidden="true" className="remova-home-task-arrow">›</span>
+              <span aria-hidden="true" className="remova-home-task-arrow"><ToolGlyph name="arrow" size={19} /></span>
             </button>
           ))}
         </div>
       </section>
       <section className="remova-home-record" aria-labelledby="task-home-record">
         <div>
-          <h2 id="task-home-record">{L.homeRecentCleanup}</h2>
+          <h2 id="task-home-record"><ToolGlyph name="history" />{L.homeRecentCleanup}</h2>
           {history && (
             <>
               <p><strong>{history.app_name}</strong>{" "}{time && (
@@ -78,7 +88,7 @@ export function TaskHome({ onSoftware, onSpace, onRadar, onOrphans, onHistory, o
       </section>
       <section className="remova-home-record" aria-labelledby="task-home-pending">
         <div>
-          <h2 id="task-home-pending">{L.homePending}</h2>
+          <h2 id="task-home-pending"><ToolGlyph name="inbox" />{L.homePending}</h2>
           <p>{L.homePendingHint}</p>
         </div>
         <button type="button" className="remova-home-link" onClick={onPending}>{L.homeOpenPending}</button>

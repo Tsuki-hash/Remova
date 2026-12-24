@@ -1,3 +1,4 @@
+import { ToolGlyph } from "./ToolIcons";
 import { t } from "../i18n";
 import { cssStyles as css } from "../styles";
 
@@ -56,7 +57,7 @@ export function OnboardingCard({ onClose, onStart, onReturn, guide }: {
       aria-label={L.onboardingTitle}
       style={{ ...css.card, padding: 16, marginBottom: 10 }}
     >
-      <strong style={{ fontSize: 13 }}>{step ? L.guideTitle : L.onboardingTitle}</strong>
+      <strong className="remova-guide-title"><ToolGlyph name="shield" size={21} />{step ? L.guideTitle : L.onboardingTitle}</strong>
       <p style={{ ...css.muted, margin: "6px 0 6px" }} role={step ? "status" : undefined}>
         {step ? steps[step] : L.onboardingIntro}
       </p>
@@ -70,7 +71,7 @@ export function OnboardingCard({ onClose, onStart, onReturn, guide }: {
         {step && !guide?.onSoftware && onReturn && <button type="button" style={css.btn} onClick={onReturn}>{L.guideReturn}</button>}
         <button
           type="button"
-          style={{ ...css.btn, height: 32, fontSize: 13 }}
+          style={css.btnGhost}
           onClick={onClose}
         >
           {step === "result" ? L.guideFinish : step ? L.guideStop : L.onboardingDismiss}

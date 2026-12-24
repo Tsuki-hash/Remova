@@ -93,9 +93,10 @@ describe("theme preference", () => {
   it("applies dark tokens to the root and persists", () => {
     applyTheme("dark");
     expect(document.documentElement.dataset.theme).toBe("dark");
-    expect(document.documentElement.style.getPropertyValue("--bg")).toBe("#171717");
+    expect(document.documentElement.style.getPropertyValue("--bg")).toBe("#101824");
     expect(document.documentElement.style.getPropertyValue("--shadow-float")).toContain("rgba(0,0,0,.55)");
-    expect(document.documentElement.style.getPropertyValue("--surface-elevated")).toBe("#242424");
+    expect(document.documentElement.style.getPropertyValue("--surface-elevated")).toBe("#203148");
+    expect(document.documentElement.style.colorScheme).toBe("dark");
     expect(localStorage.getItem("remova_theme_v3")).toBe("dark");
     expect(loadThemePreference()).toBe("dark");
   });
@@ -105,7 +106,8 @@ describe("theme preference", () => {
     expect(loadThemePreference()).toBe("dark");
     applyTheme("light");
     expect(document.documentElement.dataset.theme).toBe("light");
-    expect(document.documentElement.style.getPropertyValue("--bg")).toBe("#F6F6F6");
+    expect(document.documentElement.style.getPropertyValue("--bg")).toBe("#F2F6FB");
+    expect(document.documentElement.style.colorScheme).toBe("light");
     expect(localStorage.getItem("remova_theme_v3")).toBe("light");
     expect(localStorage.getItem("remova_theme_v2")).toBeNull();
     expect(localStorage.getItem("remova_theme")).toBeNull();

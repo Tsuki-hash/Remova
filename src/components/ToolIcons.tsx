@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 
 /** Shared stroke glyphs for navigation and maintenance tools. */
 export type ToolIconName =
+  | "light" | "dark" | "system" | "language" | "inbox" | "search" | "filter" | "arrow" | "compare"
   | "home"
   | "history"
   | "restore"
@@ -31,9 +32,23 @@ export type ToolIconName =
   | "services"
   | "system-service"
   | "task-command"
-  | "tasks";
+  | "refresh" | "shield" | "feedback" | "layers" | "trail" | "tasks";
 
 const PATHS: Record<ToolIconName, ReactNode> = {
+  refresh: <path d="M20 4v6h-6M4 20v-6h6M20 10a8.2 8.2 0 0 0-15.4-2M4 14a8.2 8.2 0 0 0 15.4 2"/>,
+  shield: <path d="M12 2l8 3v6q0 7-8 11-8-4-8-11V5zM8 12l3 3 5-6"/>,
+  feedback: <path d="M6 17H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-7l-6 4zM7 9h10M7 13h6"/>,
+  layers: <path d="M12 3l10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/>,
+  trail: <><circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M9 6h9a3 3 0 0 1 0 6H6a3 3 0 0 0 0 6h9"/></>,
+  light: <><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></>,
+  dark: <path d="M20.8 14.2A9 9 0 0 1 9.8 3.2a9 9 0 1 0 11 11Z"/>,
+  system: <><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></>,
+  language: <><circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4" ry="9.5"/><path d="M3 12h18"/></>,
+  inbox: <path d="M3 13l4-9h10l4 9v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zm0 0h5l2 3h4l2-3h5"/>,
+  search: <><circle cx="10.5" cy="10.5" r="7.2"/><path d="M16 16l5 5"/></>,
+  filter: <path d="M3 5h18M6 12h12M10 19h4"/>,
+  arrow: <path d="M5 12h14m-6-6 6 6-6 6"/>,
+  compare: <path d="M4 8h16l-4-4M20 16H4l4 4"/>,
   home: <path d="m3 10 9-7 9 7v10H3zm6 10v-7h6v7" strokeLinejoin="round" />,
   apps: <path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z" strokeLinejoin="round" />,
   settings: <path d="M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-5 2v4" />,
@@ -101,7 +116,7 @@ const PATHS: Record<ToolIconName, ReactNode> = {
   ),
   ai: (
     <>
-      <path d="M12 4l1.4 4.2L18 10l-4.6 1.8L12 16l-1.4-4.2L6 10l4.6-1.8L12 4z" />
+      <path d="M10 4l2 6 6 2-6 2-2 6-2-6-6-2 6-2zM19 2v6m-3-3h6M19 17v4m-2-2h4" />
     </>
   ),
   update: (
@@ -118,7 +133,7 @@ const PATHS: Record<ToolIconName, ReactNode> = {
   ),
   orphan: (
     <>
-      <circle cx="12" cy="12" r="7" strokeDasharray="3 2.5" />
+      <path d="M4 9V5h6l2 2h8v4M4 12v6h6" /><path d="M13 14l3-2 4 2v5l-4 2-3-2zM13 14l3 2 4-2m-4 2v5" />
     </>
   ),
   force: (

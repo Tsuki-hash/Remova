@@ -1,3 +1,4 @@
+import { ToolGlyph } from "./ToolIcons";
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../lib/api";
@@ -64,7 +65,7 @@ export function PendingTasks({ busy, monitoring, monitorRecovery, onClose, onOpe
     <div className="remova-inbox-backdrop" style={{ zIndex: dialogLayer.overview }}>
       <div ref={dialogRef} className="remova-inbox" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
         <header className="remova-inbox-heading">
-          <h2 id={titleId}>{L.homePending}</h2>
+          <h2 id={titleId}><ToolGlyph name="inbox" size={24} />{L.homePending}</h2>
           <button type="button" style={css.btnGhost} onClick={onClose}>{L.pendingClose}</button>
         </header>
         <PendingUninstallReviews key={generation} busy={busy} onGoOrphans={onGoOrphans} showEmpty />

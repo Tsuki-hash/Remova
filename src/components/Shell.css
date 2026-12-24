@@ -1,0 +1,154 @@
+.remova-shell {
+  --gutter: clamp(18px, 2.1vw, 36px);
+  display: flex;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--bg);
+}
+.remova-navigation {
+  --brand: #165bd3;
+  --brand-end: #3474eb;
+  position: relative;
+  z-index: 1;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: clamp(196px, 17vw, 232px);
+  padding: 0 14px 16px;
+  border-right: 1px solid var(--border);
+  background: linear-gradient(158deg, var(--surface) 18%, var(--surface-2) 74%, var(--accent-soft) 145%);
+}
+.remova-navigation-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 84px;
+  padding-inline: 8px;
+  font: 700 22px/1 var(--display);
+  letter-spacing: -.9px;
+}
+.remova-navigation-brand img { width: 38px; height: 38px; }
+.remova-navigation button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 44px;
+  gap: 13px;
+  padding: 8px 14px;
+  border: none;
+  border-radius: 11px;
+  background: transparent;
+  color: var(--fg);
+  line-height: 1.4;
+  font-size: 14px;
+  font-weight: 550;
+  text-align: start;
+  cursor: pointer;
+}
+.remova-navigation button svg { flex: none; color: var(--muted); }
+.remova-navigation button:hover { filter: none; background: var(--row-hover); color: var(--accent-text); }
+.remova-navigation button[aria-current] {
+  color: white;
+  background: linear-gradient(110deg, var(--brand), var(--brand-end));
+  box-shadow: 0 3px 9px #104fb52b, inset 0 1px #ffffff29;
+  font-weight: 650;
+}
+.remova-navigation button:is(:hover, [aria-current]) svg { color: inherit; }
+.remova-navigation-group { display: grid; gap: 4px; margin-top: 19px; }
+.remova-navigation-caption {
+  color: var(--muted); font-weight: 600; font-size: 12px; padding: 0 14px 5px;
+}
+.remova-navigation-tools, .remova-navigation-bottom {
+  border-top: 1px solid var(--border); margin-top: 10px; padding-top: 12px;
+}
+.remova-navigation-bottom { margin-top: auto; }
+.remova-navigation[data-collapsed] { width: 72px; padding-inline: 12px; }
+.remova-navigation[data-collapsed] :is(.remova-navigation-brand, button) {
+  justify-content: center; padding-inline: 0;
+}
+.remova-navigation[data-collapsed] .remova-navigation-label {
+  display: none;
+  position: absolute;
+  left: calc(100% + 9px);
+  z-index: 1;
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-float);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.remova-navigation[data-collapsed] button:is(:hover, :focus-visible) .remova-navigation-label { display: block; }
+.shell-frame { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.shell-bar, .shell-actions, .shell-info, .shell-window-buttons, .shell-footer { display: flex; align-items: center; }
+.shell-bar {
+  flex: none; gap: 12px; min-height: 76px; padding: 12px 10px 12px var(--gutter);
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  user-select: none;
+}
+.shell-title { min-width: 0; flex: 1; }
+.shell-title h1 { margin: 0; font: 650 23px/1.3 var(--display); letter-spacing: -.4px; }
+.shell-info { gap: 2px 12px; flex-wrap: wrap; color: var(--muted); margin-top: 4px; font-size: 12px; }
+.shell-info span + span { padding-left: 12px; border-left: 1px solid var(--border); }
+.shell-actions { gap: 6px; }
+.shell-actions button {
+  display: inline-flex; align-items: center; justify-content: center; height: 34px;
+  border: none; background: transparent; color: var(--fg); font-size: 13px; font-weight: 550;
+  padding: 0 9px; border-radius: 8px; gap: 6px; cursor: pointer;
+}
+.shell-shortcut svg, .shell-language svg { color: var(--muted); }
+.shell-actions button:hover, .shell-window-buttons button:hover:not(:last-child) {
+  background: var(--row-hover); color: var(--accent-text); filter: none;
+}
+.shell-themes {
+  display: flex; align-items: center; gap: 2px; padding: 3px; margin-inline: 4px;
+  background: var(--bg); border-radius: 10px; border: 1px solid var(--border);
+}
+.shell-themes button { padding: 0; width: 31px; height: 27px; color: var(--muted); border-radius: 7px; }
+.shell-themes button[aria-pressed="true"] {
+  color: var(--accent-text); background: var(--surface-elevated); box-shadow: 0 1px 4px #102b5026;
+}
+.shell-window-buttons { padding-left: 8px; border-left: 1px solid var(--border); }
+.shell-window-buttons button:hover:not(:last-child) { background: var(--row-hover) !important; }
+.remova-workspace { flex: 1; min-height: 0; display: block; overflow: auto; padding: 20px var(--gutter); }
+.remova-shell[data-maintenance] .remova-workspace { container-type: inline-size; }
+.shell-footer {
+  flex: none; flex-wrap: wrap; gap: 5px 16px; padding: 8px var(--gutter); min-height: 34px;
+  border-top: 1px solid var(--border); color: var(--muted); background: var(--surface);
+  font-size: 12px; font-variant-numeric: tabular-nums;
+}
+.shell-footer:not(:has(> :not([hidden]))) { display: none; }
+@media (max-width: 1160px) {
+  .shell-actions { gap: 2px; }
+  .shell-bar { gap: 6px; }
+  .shell-shortcut span { display: none; }
+}
+@media (max-height: 670px) {
+  .remova-navigation-brand { height: 62px; }
+  .remova-navigation-group { margin-top: 8px; gap: 2px; }
+  .remova-navigation button { min-height: 38px; }
+  .remova-navigation-bottom, .remova-navigation-tools { padding-top: 6px; }
+  .shell-bar { min-height: 58px; padding-block: 7px; }
+  .shell-title h1 { font-size: 20px; }
+  .remova-workspace { padding-block: 12px; }
+  .shell-footer { padding-block: 5px; min-height: 27px; }
+}
+@media (max-height: 500px) {
+  .remova-navigation { gap: 0; padding-bottom: 2px; }
+  .remova-navigation button { min-height: 32px; padding-block: 5px; }
+  .remova-navigation-brand { height: 44px; }
+}
+@media (max-width: 800px) {
+  .remova-shell { --gutter: 12px; }
+  .shell-bar { flex-wrap: wrap; }
+  .shell-title { flex-basis: 140px; }
+  .shell-window-buttons { margin-inline-start: auto; }
+}
+@media (forced-colors: active) {
+  .remova-navigation button[aria-current], .shell-themes button[aria-pressed="true"] { outline: 2px solid Highlight; }
+}

@@ -104,8 +104,7 @@ export function WindowControls() {
   );
 
   return (
-    <div
-      style={{ display: "flex", alignItems: "center", gap: 2, marginLeft: 4 }}
+    <div className="shell-window-buttons"
       onMouseDown={stopDrag}
       onMouseUp={stopDrag}
       onClick={stopDrag}

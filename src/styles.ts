@@ -1,6 +1,6 @@
 /**
  * Remova styles — restrained Windows tool chrome.
- * Tokens live in lib/theme.ts. Minimal radius/shadow; blue only for interaction.
+ * Tokens live in lib/theme.ts. Keep desktop controls, rows and panels on a shared scale.
  */
 
 export const cssStyles = {
@@ -27,7 +27,7 @@ export const cssStyles = {
     flex: 1,
     minWidth: 200,
     height: 36,
-    borderRadius: 8,
+    borderRadius: 9,
     border: "1px solid var(--border)",
     padding: "0 12px",
     fontSize: 13,
@@ -40,10 +40,11 @@ export const cssStyles = {
   btn: {
     height: 36,
     padding: "0 16px",
-    borderRadius: 8,
+    borderRadius: 9,
     border: "1px solid transparent",
     background: "var(--accent)",
     color: "var(--accent-ink)",
+    boxShadow: "0 2px 4px #163c7820",
     fontWeight: 600,
     fontSize: 13,
     letterSpacing: 0.1,
@@ -54,9 +55,10 @@ export const cssStyles = {
   btnGhost: {
     height: 34,
     padding: "0 12px",
-    borderRadius: 8,
+    borderRadius: 9,
     border: "1px solid var(--border)",
-    background: "transparent",
+    background: "var(--surface)",
+    fontWeight: 550,
     color: "var(--fg)",
     fontSize: 12,
     cursor: "pointer",
@@ -66,7 +68,7 @@ export const cssStyles = {
   btnSm: {
     height: 30,
     padding: "0 12px",
-    borderRadius: 8,
+    borderRadius: 9,
     border: "1px solid var(--border)",
     background: "transparent",
     color: "var(--muted)",
@@ -85,7 +87,7 @@ export const cssStyles = {
   btnDanger: {
     height: 34,
     padding: "0 14px",
-    borderRadius: 8,
+    borderRadius: 9,
     border: "1px solid transparent",
     background: "var(--danger-text)",
     color: "var(--surface)",
@@ -98,7 +100,7 @@ export const cssStyles = {
   card: {
     background: "var(--surface)",
     border: "1px solid var(--border)",
-    borderRadius: 12,
+    borderRadius: 14,
     overflow: "hidden",
     boxShadow: "var(--shadow)",
   },
@@ -110,7 +112,7 @@ export const cssStyles = {
     position: "sticky" as const,
     top: 0,
     zIndex: 1,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: 600,
     color: "var(--muted)",
     letterSpacing: 0.1,
@@ -153,10 +155,10 @@ export const cssStyles = {
     gap: 6,
     height: 24,
     padding: "0 9px",
-    borderRadius: 999,
+    borderRadius: 6,
     background: "var(--surface-2)",
     border: "1px solid var(--border)",
-    fontSize: 11,
+    fontSize: 12,
     color: "var(--muted)",
     fontFamily: "var(--mono)",
     letterSpacing: 0.2,
@@ -167,10 +169,10 @@ export const cssStyles = {
     gap: 6,
     height: 24,
     padding: "0 9px",
-    borderRadius: 999,
+    borderRadius: 6,
     background: "var(--accent-soft)",
     border: "1px solid transparent",
-    fontSize: 11,
+    fontSize: 12,
     color: "var(--accent-text)",
     fontWeight: 600,
   },
@@ -180,10 +182,10 @@ export const cssStyles = {
     gap: 6,
     height: 24,
     padding: "0 9px",
-    borderRadius: 999,
+    borderRadius: 6,
     background: "var(--danger-soft)",
     border: "1px solid transparent",
-    fontSize: 11,
+    fontSize: 12,
  // text-grade ink — the raw danger token sits below AA on the
  // tinted chip background in the light theme.
     color: "var(--danger-text)",
@@ -193,7 +195,7 @@ export const cssStyles = {
     display: "inline-block",
     padding: "1px 7px",
     borderRadius: 5,
-    fontSize: 10.5,
+    fontSize: 11.5,
     fontWeight: 500,
     letterSpacing: 0.1,
     background: "var(--surface-2)",
@@ -207,7 +209,7 @@ export const cssStyles = {
     flexShrink: 0,
     background: "var(--surface)",
     border: "1px solid var(--border)",
-    borderRadius: 8,
+    borderRadius: 9,
     display: "flex",
     flexDirection: "column" as const,
     minHeight: 0,
