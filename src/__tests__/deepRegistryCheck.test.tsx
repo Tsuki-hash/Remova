@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// M5-4: the deep registry check is explicit and read-only — it must never
+// The deep registry check is explicit and read-only — it must never
 // render a delete control, and degraded results must say so.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";

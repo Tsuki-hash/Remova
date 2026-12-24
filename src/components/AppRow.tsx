@@ -36,7 +36,7 @@ type Props = {
   sizeText: string;
   sizeKb: number;
   largestRegisteredSize?: number;
-  /** M5-3: count of rows sharing this display name (1 = single install). */
+  /** Count of rows sharing this display name (1 = single install). */
   variantCount?: number;
   uninstalling: boolean;
   onSelect: (app: InstalledApp) => void;

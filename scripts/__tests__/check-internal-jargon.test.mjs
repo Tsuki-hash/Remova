@@ -19,7 +19,7 @@ const check = root => spawnSync(process.execPath, [script, "--check"], { cwd: ro
 
 test("rejects development identifier formats without changing source bytes", () => {
   fixture((root, file) => {
-    for (const id of ["FE" + "-N9", "BE" + "-N42", "Q-" + "FE-987", "Q-" + "BE-98", "DOC" + "-987", "ARC" + "-12", "PER" + "-123", "CI" + "-987", "R987-98", "R-R987-98", "FE-R987-98", "R987-SEC-98", "R987-IO-98/BE-98", "REV-SEC-98", "QA-14", "QA-13", "D-N1", "F-98", "F-8", "CQ-98", "UX-98", "PF-98", "TC-98", "CD-98", "FC-98", "M-98", "R987 P2-98", "round-987", "round 987", "-98:", "A-98", "P-98"]) {
+    for (const id of ["FE" + "-N9", "BE" + "-N42", "Q-" + "FE-987", "Q-" + "BE-98", "DOC" + "-987", "ARC" + "-12", "PER" + "-123", "CI" + "-987", "R987-98", "R-R987-98", "FE-R987-98", "R987-SEC-98", "R987-IO-98/BE-98", "REV-SEC-98", "QA-14", "QA-13", "D-N1", "F-98", "F-8", "CQ-98", "UX-98", "PF-98", "TC-98", "CD-98", "FC-98", "M-98", "M" + "7-23:", "(M" + "7-24, note)", "R987 P2-98", "round-987", "round 987", "-98:", "A-98", "P-98"]) {
       const source = `// ${id}: protect the operation\nexport const safe = true;\n`;
       writeFileSync(file, source);
       const result = check(root);
@@ -32,7 +32,7 @@ test("rejects development identifier formats without changing source bytes", () 
 
 test("accepts explanatory comments and ordinary test string literals", () => {
   fixture((root, file) => {
-    const source = '// Refuse untrusted ancestors. QA runs this on drive D. CI checks release 1.6.0 and UTF-8.\nexport const sample = "R-R987-98";\nexport const marker = "D-N1";\n';
+    const source = '// Refuse untrusted ancestors. QA runs this on drive D. CI checks release 1.6.0 and UTF-8 on Windows 11 ARM64 and x86-64.\nexport const sample = "R-R987-98";\nexport const marker = "D-N1";\n';
     writeFileSync(file, source);
     const result = check(root);
     assert.equal(result.status, 0, result.stderr);

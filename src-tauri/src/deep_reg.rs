@@ -1,4 +1,4 @@
-//! Explicit, bounded, read-only deep registry check (M5-4, SOP §9).
+//! Explicit, bounded, read-only deep registry check.
 //!
 //! The normal analyze pass only looks at exact `SOFTWARE\<slug>` keys. This
 //! check lets the user ask "did the vendor bury the product one level deeper?"

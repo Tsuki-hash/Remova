@@ -110,7 +110,7 @@ export function SoftwareListTable({
     rowVirtualizer.scrollToIndex(index, { align: "auto" });
   };
   const hasFilter = Boolean(q.trim() || category !== "all" || (allApps?.length && !filtered.length));
-  // M5-3: same display name with a different registry record = multiple
+  // Same display name with a different registry record = multiple
   // install vectors. Rows stay separate (delete semantics unchanged); the
   // badge only tells the user why the same name appears twice.
   const variantSource = allApps ?? filtered;

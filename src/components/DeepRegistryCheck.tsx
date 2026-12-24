@@ -5,7 +5,7 @@ import { cssStyles as css } from "../styles";
 import { formatError } from "../lib/format";
 import type { RegistryCheckResult } from "../types";
 
-/** M5-4: explicit, read-only deep key search. Never offers a delete control. */
+/** Explicit, read-only deep key search. Never offers a delete control. */
 export function DeepRegistryCheck({ appName }: { appName: string }) {
   const L = t();
   const [result, setResult] = useState<RegistryCheckResult | null>(null);
