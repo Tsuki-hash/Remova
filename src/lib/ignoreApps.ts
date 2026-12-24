@@ -6,3 +6,13 @@ export function isAppIgnored(app: InstalledApp, publishers: readonly string[], n
   return publishers.some(rule => !!rule && publisher === rule.toLowerCase()) ||
     names.some(rule => !!rule && name === rule.toLowerCase());
 }
+
+export function filterInventory(apps: InstalledApp[], publishers: readonly string[], names: readonly string[], paths: readonly string[] = []) {
+  const normalize = (s: string) => s.replaceAll("/", "\\").toLowerCase();
+  const roots = paths.filter(Boolean).map(normalize);
+  return apps.filter(app => {
+    if (isAppIgnored(app, publishers, names)) return false;
+    const path = normalize(app.install_location || "");
+    return !roots.some(root => path === root || path.startsWith(root + "\\"));
+  });
+}

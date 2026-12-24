@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
-import { afterEach, expect, it, vi } from "vitest";
+import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { CopilotPanel } from "../components/CopilotPanel";
 import { api } from "../lib/api";
 import { t } from "../i18n";
 import type { InstalledApp, NlIntent } from "../types";
-vi.mock("../lib/api", () => ({ api: { aiParseIntent: vi.fn() } }));
+vi.mock("../lib/api", () => ({ api: { loadIgnore: vi.fn(), aiParseIntent: vi.fn() } }));
 vi.mock("../lib/toast", () => ({ toast: { info: vi.fn(), error: vi.fn() } }));
+beforeEach(() => { vi.mocked(api.loadIgnore).mockResolvedValue({publishers:[],names:[]}); });
 afterEach(() => { cleanup(); vi.resetAllMocks(); });
 it("guards repeated Enter and ignores a superseded response", async () => {
   const apps = ["Alpha", "Beta"].map(name => ({ name, publisher: "" } as InstalledApp));
@@ -17,10 +18,13 @@ it("guards repeated Enter and ignores a superseded response", async () => {
   const input = screen.getByRole("textbox");
   fireEvent.change(input, { target: { value: "Alpha" } });
   fireEvent.keyDown(input, { key: "Enter" });
+  await act(async () => {});
   fireEvent.keyDown(input, { key: "Enter" });
+  await act(async () => {});
   expect(api.aiParseIntent).toHaveBeenCalledTimes(1);
   fireEvent.change(input, { target: { value: "Beta" } });
   fireEvent.keyDown(input, { key: "Enter" });
+  await act(async () => {});
   const intent = (name: string): NlIntent => ({ action: "list", filter: { name_like: name,
     publisher: null, size_gt_kb: null, installed_after: null }, include_leftovers: false, note: name });
   await act(async () => resolvers[1]!(intent("Beta")));
@@ -52,6 +56,7 @@ it("applies the AI date filter across every install-date shape", async () => {
   render(<CopilotPanel apps={apps} aiEnabled onApplyFilter={apply} onAnalyze={vi.fn()} />);
   fireEvent.change(screen.getByRole("textbox"), { target: { value: "recently installed" } });
   fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+  await act(async () => {});
   await act(async () => resolveIntent({ action: "list", filter: { name_like: null, publisher: null,
     size_gt_kb: null, installed_after: "2025-12-11" }, include_leftovers: false, note: "recently installed" }));
   fireEvent.click(screen.getByRole("button", { name: t().copilotApply }));
@@ -68,6 +73,7 @@ it("fails closed when the AI date filter cannot be parsed", async () => {
   render(<CopilotPanel apps={apps} aiEnabled onApplyFilter={apply} onAnalyze={vi.fn()} />);
   fireEvent.change(screen.getByRole("textbox"), { target: { value: "installed recently" } });
   fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+  await act(async () => {});
   await act(async () => resolveIntent({ action: "list", filter: { name_like: null, publisher: null,
     size_gt_kb: null, installed_after: "sometime last spring" }, include_leftovers: false, note: "x" }));
   // Nothing can satisfy an unparseable cutoff, so no list can be applied.
@@ -90,4 +96,44 @@ it.each([true,false])("offers only filtering for destructive intent (online=%s)"
   fireEvent.click(await screen.findByRole("button",{name:t().copilotApply}));
   expect(apply).toHaveBeenCalledWith(apps,expect.objectContaining({action:"list"}));
   expect(analyze).not.toHaveBeenCalled();
+});
+
+it.each([true,false])("checks fresh visibility before sampling or matching (online %s)", async online => {
+  const apps = Array.from({length:45},(_,i)=>({ name:"App "+i, publisher:i===1?"Other":"P",
+    install_location:i===2?"C:/Hidden/App":"C:/public" } as InstalledApp));
+  apps.push({...apps[2]!,name:"app 3"});
+  const apply = vi.fn();
+  vi.mocked(api.loadIgnore).mockResolvedValueOnce({names:["App 0"], publishers:["other"],paths:["C:\\hidden"]});
+  vi.mocked(api.aiParseIntent).mockResolvedValue({action:"list",filter:{}} as NlIntent);
+  render(<CopilotPanel apps={apps} aiEnabled={online} onApplyFilter={apply} onAnalyze={vi.fn()} />);
+  const input = screen.getByRole("textbox");
+  fireEvent.change(input,{target:{value:"all apps"}});
+  const parse = async () => { await act(async()=>{fireEvent.keyDown(input,{key:"Enter"});}); };
+  await parse();
+  if (online) expect(api.aiParseIntent).toHaveBeenCalledWith("all apps",apps.slice(4,44).map(a=>a.name));
+  else expect(api.aiParseIntent).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", {name:t().copilotApply}));
+  expect(apply.mock.calls[0]![0]).toEqual(apps.slice(3,45));
+  vi.mocked(api.loadIgnore).mockRejectedValueOnce(new Error("denied"));
+  await parse();
+  expect(api.aiParseIntent).toHaveBeenCalledTimes(online ? 1 : 0);
+  expect(screen.queryByRole("button",{name:t().copilotApply})).toBeNull();
+  await parse();
+  fireEvent.click(screen.getByRole("button", {name:t().copilotApply}));
+  expect(apply.mock.calls[1]![0]).toEqual(apps);
+});
+
+it("omits a name shared with an already hidden publisher from the IPC sample", async () => {
+  const visible = ["Editor", "Public"].map(name => ({ name, publisher: "Visible" } as InstalledApp));
+  const inventory = [...visible, { ...visible[0]!, name: " editor ", publisher: "Hidden" }];
+  vi.mocked(api.loadIgnore).mockResolvedValueOnce({ publishers: ["Hidden"], names: [] });
+  vi.mocked(api.aiParseIntent).mockResolvedValue({ action: "list", filter: {} } as NlIntent);
+  const apply = vi.fn();
+  render(<CopilotPanel apps={visible} inventory={inventory} aiEnabled onApplyFilter={apply} onAnalyze={vi.fn()} />);
+  const input = screen.getByRole("textbox");
+  fireEvent.change(input, { target: { value: "all apps" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  fireEvent.click(await screen.findByRole("button", { name: t().copilotApply }));
+  expect(api.aiParseIntent).toHaveBeenCalledWith("all apps", ["Public"]);
+  expect(apply).toHaveBeenCalledWith(visible, expect.anything());
 });

@@ -186,3 +186,17 @@ it.each([true, false])("limits both detail formats independently of path consent
     expect(text).toContain(options.capturedAt);
   }
 });
+
+it.each([true,false])("never exposes unverified locations in either format (paths %s)",includeUserPaths=>{
+  const messages=["cleanup object no longer matches the scan; scan again","backup source could not be verified: Secret",
+    "orphan ownership could not be verified; scan again"];
+  const input=report({skipped:3,item_details:messages.map((message,i)=>({
+    kind:"dir",path:"C:\\Users\\HiddenUser\\SecretMarker"+i,status:"skipped",message,
+  }))});
+  const json=buildAuditJson(input,0,null,{includeUserPaths});
+  expect(json.report.skipped).toBe(3);
+  for (const text of [JSON.stringify(json),buildAuditMarkdown(input,0,null,{includeUserPaths})]) {
+    expect(text).not.toMatch(/HiddenUser|Secret/);
+    expect(text.match(/unverified/g)?.length).toBeGreaterThanOrEqual(3);
+  }
+});

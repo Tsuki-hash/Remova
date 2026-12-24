@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { CloseGlyph, Deco } from "./ui/Glyph";
+import { filterInventory } from "../lib/ignoreApps";
 import { api } from "../lib/api";
 import { t } from "../i18n";
 import { cssStyles as css } from "../styles";
@@ -104,11 +105,13 @@ export function ruleParseFilter(apps: InstalledApp[], text: string): {
 
 export function CopilotPanel({
   apps,
+  inventory = apps,
   aiEnabled,
   onApplyFilter,
   onAnalyze,
 }: {
   apps: InstalledApp[];
+  inventory?: InstalledApp[];
   aiEnabled: boolean;
   onApplyFilter: (list: InstalledApp[], intent: NlIntent) => void;
   onAnalyze: (app: InstalledApp) => void;
@@ -135,7 +138,7 @@ export function CopilotPanel({
     setIntent(null);
     setMatches([]);
     return invalidateRequest;
-  }, [apps, aiEnabled, invalidateRequest]);
+  }, [apps, inventory, aiEnabled, invalidateRequest]);
 
   const parse = async () => {
     const text = q.trim();
@@ -146,17 +149,24 @@ export function CopilotPanel({
     setIntent(null);
     setMatches([]);
     try {
+      const rules = await api.loadIgnore();
+      if (!isCurrentRequest(seq)) return;
+      const visible = filterInventory(apps, rules.publishers, rules.names, rules.paths);
       if (!aiEnabled) {
-        const { list, intent: ruleIntent } = ruleParseFilter(apps, text);
+        const { list, intent: ruleIntent } = ruleParseFilter(visible, text);
         setIntent(ruleIntent);
         setMatches(list);
         if (list.length === 0) toast.info(L.copilotNoMatch);
         else toast.info(L.conclusionSourceRule);
         return;
       }
-      const parsed = await api.aiParseIntent(text, apps.map((a) => a.name).slice(0, 40));
+      const allowed = new Set(visible);
+      // A publisher rule can hide one installation before the panel receives the visible subset.
+      const hidden = new Set(inventory.filter(a => !allowed.has(a)).map(a => a.name.trim().toLowerCase()));
+      const sample = visible.filter(a => !hidden.has(a.name.trim().toLowerCase())).slice(0, 40);
+      const parsed = await api.aiParseIntent(text, sample.map(a => a.name));
       if (!isCurrentRequest(seq)) return;
-      const hit = applyFilter(apps, parsed.filter || {});
+      const hit = applyFilter(visible, parsed.filter || {});
       setIntent({ ...parsed, action: parsed.action === "analyze" ? "analyze" : "list" });
       setMatches(hit);
       if (hit.length === 0) toast.info(L.copilotNoMatch);

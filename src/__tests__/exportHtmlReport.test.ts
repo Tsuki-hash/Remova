@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { t } from "../i18n";
 import { exportHtmlReport } from "../lib/exportHtmlReport";
 import type { FullCleanupReport } from "../types";
 
@@ -121,9 +122,9 @@ describe("exportHtmlReport (real module)", () => {
     expect(captured.download).toBe("remova-report-Demo_App_.html");
     expect(captured.html).toContain("Demo &lt;App&gt;");
     expect(captured.html).toContain("C:\\evil&lt;script&gt;");
-    expect(captured.html).toContain("a &amp; b");
+    expect(captured.html).not.toContain("a &amp; b");
     expect(captured.html).toContain("<details><summary>技术详情</summary>");
-    expect(captured.html).toContain("此项诊断尚无本地化说明");
+    expect(captured.html).toContain(t().backendDetailUnavailable);
     expect(captured.html).not.toContain("<script>");
     expect(captured.html).toContain("清理");
     expect(captured.html).toContain("备份: C:\\bak");
@@ -131,6 +132,19 @@ describe("exportHtmlReport (real module)", () => {
     expect(captured.html).toContain("<th>类型</th>");
     expect(captured.html).toContain("<th>结果</th>");
     expect(captured.html).toMatch(/<html lang="(zh|zh-CN|en)">/);
+  });
+
+  it("withholds restricted locations and raw diagnostics throughout the document", async () => {
+    const hidden = ["personal data check incomplete", "ignored path", "cleanup object no longer matches the scan; scan again",
+      "backup source could not be verified: Secret", "orphan ownership could not be verified; scan again"];
+    exportHtmlReport(report({
+      item_details: hidden.map(message=>({path:"C:\\Users\\Secret\\x",kind:"dir",status:"skipped",message})),
+      errors:["access denied Secret"],restore_point_msg:"Secret",uninstall_message:"finish refused: Secret",
+    }),L);
+    await vi.waitFor(()=>expect(captured.clicked).toBe(true));
+    expect(captured.html).not.toContain("Secret");
+    expect(captured.html.match(/&lt;withheld&gt;/g)).toHaveLength(5);
+    expect(captured.html.split(t().rvUnknown).length - 1).toBe(4);
   });
 
   it("shows dry-run label and aborted marker", async () => {

@@ -1,7 +1,7 @@
 import { useCallback, useMemo } from "react";
 import type { InstalledApp } from "../types";
 import { appKey } from "../lib/appKey";
-import { isAppIgnored } from "../lib/ignoreApps";
+import { filterInventory } from "../lib/ignoreApps";
 import { recentRange, LARGE_APP_KB } from "../lib/decision";
 import type { CategoryId, SortCol, SortSoftware } from "../lib/categories";
 
@@ -32,19 +32,19 @@ export function useAppFilter({
   setSortCol: (c: SortCol) => void;
   setSortDesc: (updater: boolean | ((d: boolean) => boolean)) => void;
 }) {
+  const visibleApps = useMemo(() => filterInventory(apps, ignorePub, ignoreName), [apps, ignorePub, ignoreName]);
   const filtered = useMemo(() => {
     const needle = deferredQ.trim().toLowerCase();
     // performance fix: this Map is only read in the `copilotList !== null` branch, yet it
     // was rebuilt (300 `appKey` hashes) on every recompute — including every
     // keystroke and every size-estimate batch, when the branch is unreachable.
-    let list = copilotList === null ? apps : (() => {
-      const current = new Map(apps.map(app => [appKey(app), app]));
+    let list = copilotList === null ? visibleApps : (() => {
+      const current = new Map(visibleApps.map(app => [appKey(app), app]));
       return copilotList.flatMap(app => {
         const latest = current.get(appKey(app));
         return latest ? [latest] : [];
       });
     })();
-    list = list.filter(app => !isAppIgnored(app, ignorePub, ignoreName));
     if (category === "desktop") {
       list = list.filter((a) => a.source !== "Store");
     } else if (category === "store") {
@@ -79,7 +79,7 @@ export function useAppFilter({
     }
     const s = [...list].sort((a,b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
     return sortDesc ? s.reverse() : s;
-  }, [apps, copilotList, deferredQ, sortCol, sortDesc, sizeOf, ignorePub, ignoreName, category]);
+  }, [visibleApps, copilotList, deferredQ, sortCol, sortDesc, sizeOf, category]);
 
   const sortBy = useCallback<SortSoftware>(
     (col, descending) => {
@@ -92,5 +92,5 @@ export function useAppFilter({
     [sortCol, setSortCol, setSortDesc],
   );
 
-  return { filtered, sortBy };
+  return { filtered, sortBy, visibleApps };
 }
