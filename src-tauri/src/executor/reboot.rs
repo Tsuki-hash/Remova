@@ -413,14 +413,47 @@ fn clear_corrupt_allowed(corrupt: bool, has_pending_keys: bool) -> bool {
     corrupt && !has_pending_keys
 }
 
-/// Rename the damaged record aside. Returns false if it could not be moved, so
-/// the caller must not report success and leave the gate to re-arm on restart.
-fn rename_corrupt_state(path: &Path) -> bool {
-    if !path.exists() {
-        return true;
+// Re-read through the same non-replaceable handle that would be renamed.
+// An earlier sharing violation says nothing about the file's current contents.
+fn recover_record(path: &Path, boot: Option<&str>, uptime: u64) -> std::io::Result<HydrateAction> {
+    use std::io::{Error, Read};
+    if !path.try_exists()? {
+        return Ok(HydrateAction::NoGate);
     }
-    let backup = path.with_extension("json.corrupt");
-    std::fs::rename(path, backup).is_ok()
+    let parent = path
+        .parent()
+        .ok_or_else(|| Error::other("missing state parent"))?;
+    let pins = crate::fsutil::pin_local_scan_path(parent)?;
+    let file = crate::fsutil::pin_file_for_rename(
+        pins.last()
+            .ok_or_else(|| Error::other("missing state directory"))?,
+        path.file_name()
+            .and_then(|v| v.to_str())
+            .ok_or_else(|| Error::other("invalid state name"))?,
+    )?;
+    let mut bytes = Vec::new();
+    crate::fsutil::clone_pinned_regular_file(&file)?.read_to_end(&mut bytes)?;
+    if let Ok(state) = serde_json::from_slice(&bytes) {
+        let action = hydrate_action(StateLoad::Loaded(state), boot, Some(uptime));
+        if !matches!(action, HydrateAction::BlockGate) {
+            return Ok(action);
+        }
+    }
+    let mut index = 0usize;
+    loop {
+        let dest = if index == 0 {
+            path.with_extension("json.corrupt")
+        } else {
+            path.with_extension(format!("json.corrupt.{index}"))
+        };
+        match crate::migrate::finishing::rename_to_sibling(&file, path, &dest) {
+            Ok(()) => return Ok(HydrateAction::NoGate),
+            Err(_) if std::fs::symlink_metadata(&dest).is_ok_and(|m| m.is_file()) => {
+                index += 1;
+            }
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 /// Outcome of clearing a damaged gate. "Nothing to clear" and "the damaged file
@@ -441,19 +474,21 @@ pub(crate) fn clear_corrupt_gate() -> ClearCorruptGate {
     #[cfg(not(test))]
     {
         use std::sync::atomic::Ordering;
-        let has_pending_keys = memory()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .next()
-            .is_some();
-        if !clear_corrupt_allowed(corrupt_gate().load(Ordering::SeqCst), has_pending_keys) {
+        let mut pending = memory().lock().unwrap_or_else(|e| e.into_inner());
+        if !clear_corrupt_allowed(corrupt_gate().load(Ordering::SeqCst), !pending.is_empty()) {
             return ClearCorruptGate::NotCorrupt;
         }
-        if let Some(path) = state_path() {
-            if !rename_corrupt_state(&path) {
-                return ClearCorruptGate::RenameFailed;
+        let Some(path) = state_path() else {
+            return ClearCorruptGate::RenameFailed;
+        };
+        match recover_record(&path, system_boot_id().as_deref(), uptime_ms()) {
+            Ok(HydrateAction::Pending(keys)) => {
+                pending.extend(keys);
+                corrupt_gate().store(false, Ordering::SeqCst);
+                return ClearCorruptGate::NotCorrupt;
             }
+            Ok(HydrateAction::NoGate | HydrateAction::ClearAndUnblock) => {}
+            _ => return ClearCorruptGate::RenameFailed,
         }
         corrupt_gate().store(false, Ordering::SeqCst);
         ClearCorruptGate::Cleared
@@ -575,7 +610,23 @@ mod tests {
         let tmp = crate::test_support::TempDir::new("reboot-clear-corrupt");
         let path = tmp.path().join("reboot-pending.json");
         std::fs::write(&path, b"{not json").unwrap();
-        assert!(rename_corrupt_state(&path));
+        assert!(matches!(
+            recover_record(&path, None, 0),
+            Ok(HydrateAction::NoGate)
+        ));
+        std::fs::write(&path, b"second invalid record").unwrap();
+        assert!(matches!(
+            recover_record(&path, None, 0),
+            Ok(HydrateAction::NoGate)
+        ));
+        assert_eq!(
+            std::fs::read(path.with_extension("json.corrupt")).unwrap(),
+            b"{not json"
+        );
+        assert_eq!(
+            std::fs::read(path.with_extension("json.corrupt.1")).unwrap(),
+            b"second invalid record"
+        );
         assert!(path.with_extension("json.corrupt").exists());
         assert!(!path.exists());
         // If the backup path is blocked (here: a directory), the rename must
@@ -584,7 +635,35 @@ mod tests {
         std::fs::remove_file(&backup).unwrap();
         std::fs::create_dir(&backup).unwrap();
         std::fs::write(&path, b"{not json again").unwrap();
-        assert!(!rename_corrupt_state(&path));
+        assert!(recover_record(&path, None, 0).is_err());
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn retry_after_a_sharing_violation_keeps_the_current_reboot_record() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let tmp = crate::test_support::TempDir::new("reboot-retry");
+        let path = tmp.path().join("reboot-pending.json");
+        let state = PendingState {
+            app_keys: vec!["sample".into()],
+            boot_id: "same".into(),
+            ..Default::default()
+        };
+        save_state_to(&path, &state).unwrap();
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        assert_eq!(load_state_from(&path), StateLoad::Corrupt);
+        assert!(recover_record(&path, Some("same"), 10).is_err());
+        drop(lock);
+        assert_eq!(
+            recover_record(&path, Some("same"), 10).unwrap(),
+            HydrateAction::Pending(state.app_keys.clone())
+        );
+        assert_eq!(load_state_from(&path), StateLoad::Loaded(state));
+        assert!(!path.with_extension("json.corrupt").exists());
     }
 
     #[test]
