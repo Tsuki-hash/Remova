@@ -319,6 +319,7 @@ struct Session {
     at: Instant,
     id: String,
     expected: Option<Stamp>,
+    baseline: Vec<Entry>,
     current: Snapshot,
     changes: Vec<Change>,
 }
@@ -357,6 +358,7 @@ fn compare() -> Result<Comparison, String> {
     };
     current.bytes()?;
     let mut previous = None;
+    let mut baseline = vec![];
     let mut changes = vec![];
     let state = match old {
         None if expected.is_none() => "first",
@@ -368,6 +370,7 @@ fn compare() -> Result<Comparison, String> {
                 "different"
             } else {
                 changes = differences(&b.entries, &captured);
+                baseline = b.entries;
                 "ready"
             }
         }
@@ -392,6 +395,7 @@ fn compare() -> Result<Comparison, String> {
             at: Instant::now(),
             id,
             expected,
+            baseline,
             current,
             changes,
         })
@@ -452,6 +456,33 @@ fn occupied(old: &Entry, raw: &[InstalledApp]) -> bool {
             || overlaps(&old.location, &r.install_location)
     })
 }
+// Recompute against the original baseline at both boundaries. Key and
+// directory equality alone miss a reinstall that moved and changed view.
+fn still_missing(
+    old: &Entry,
+    baseline: &[Entry],
+    raw: &[InstalledApp],
+    rules: &IgnoreList,
+) -> bool {
+    if occupied(old, raw) {
+        return false;
+    }
+    let fresh = capture(raw, rules);
+    if raw.iter().any(|app| {
+        DESKTOP.contains(&app.source.as_str())
+            && (app.name.eq_ignore_ascii_case(&old.name)
+                || leaf(&app.registry_key).eq_ignore_ascii_case(leaf(&old.registry_key)))
+            && fresh.other_keys.contains(&app.registry_key.to_lowercase())
+    }) {
+        return false;
+    }
+    differences(baseline, &fresh)
+        .iter()
+        .filter(|change| change.kind == Kind::Missing && change.before.as_ref() == Some(old))
+        .count()
+        == 1
+}
+
 fn check_candidate(
     old: &Entry,
     rules: &IgnoreList,
@@ -490,7 +521,7 @@ fn check_candidate(
 }
 
 fn associate(id: &str, row: usize) -> Result<Association, String> {
-    let (old, rules) = {
+    let (old, rules, baseline) = {
         let state = ACTIVE.lock().map_err(|_| STALE)?;
         let s = active(&state, id)?;
         let old = s
@@ -500,13 +531,13 @@ fn associate(id: &str, row: usize) -> Result<Association, String> {
             .and_then(|r| r.before.clone())
             .filter(|r| !r.location.is_empty())
             .ok_or(STALE)?;
-        (old, validate(s)?)
+        (old, validate(s)?, s.baseline.clone())
     };
     let (raw, c) = apps::scan_install_registrations();
     if c.status != ScanStatus::Complete || !comparable(&c) {
         return Ok(Association::Incomplete);
     }
-    if occupied(&old, &raw) {
+    if !still_missing(&old, &baseline, &raw, &rules) {
         return Ok(Association::Occupied);
     }
     // The scan gets no historical path or name and cannot publish cleanup rights.
@@ -529,7 +560,7 @@ fn associate(id: &str, row: usize) -> Result<Association, String> {
     if c.status != ScanStatus::Complete || !comparable(&c) {
         return Ok(Association::Incomplete);
     }
-    if occupied(&old, &raw) {
+    if !still_missing(&old, &baseline, &raw, &rules) {
         return Ok(Association::Occupied);
     }
     Ok(result)

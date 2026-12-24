@@ -87,6 +87,17 @@ pub(super) struct Stamp {
     identity: (u64, [u8; 16]),
     digest: String,
 }
+struct Cancellable<R>(R);
+impl<R: Read> Read for Cancellable<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        if scan_task::cancelled() {
+            return Err(std::io::Error::other("scan:cancelled"));
+        }
+        let limit = buffer.len().min(64 * 1024);
+        self.0.read(&mut buffer[..limit])
+    }
+}
+
 pub(super) fn load(file: &Path) -> Result<(Option<Stamp>, Option<Snapshot>), String> {
     let mut input = match fsutil::open_local_regular_file(file) {
         Ok(input) => input,
@@ -101,16 +112,17 @@ pub(super) fn load(file: &Path) -> Result<(Option<Stamp>, Option<Snapshot>), Str
     // decoded. Bind confirmation to the entire file, including its tail.
     let size = input.metadata().map_err(|_| STORAGE)?.len();
     if size > MAX_BYTES as u64 {
-        let mut reader = input.take(size);
+        let mut reader = Cancellable(&mut input).take(size);
         let digest =
             crate::path_seal::publication_reader_digest(&mut reader).map_err(|_| STORAGE)?;
-        if reader.limit() != 0 || reader.get_ref().metadata().map_err(|_| STORAGE)?.len() != size {
+        if reader.limit() != 0 || reader.get_ref().0.metadata().map_err(|_| STORAGE)?.len() != size
+        {
             return Err(STALE.into());
         }
         return Ok((Some(Stamp { identity, digest }), None));
     }
     let mut bytes = Vec::with_capacity(size as usize);
-    (&mut input)
+    Cancellable(&mut input)
         .take(MAX_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| STORAGE)?;
@@ -191,6 +203,45 @@ pub(super) fn update(
         let _ = std::fs::remove_file(tmp);
     }
     result
+}
+
+#[test]
+fn cancel_at_any_chunk_stops_baseline_reads() {
+    struct Stream {
+        chunks: usize,
+        stop: usize,
+        id: u32,
+    }
+    impl Read for Stream {
+        fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+            self.chunks += 1;
+            if self.chunks == self.stop {
+                assert!(scan_task::cancel(self.id).unwrap());
+            }
+            Ok(b.len())
+        }
+    }
+    for count in [129, 256, 1024, 8192] {
+        for stop in [1, count / 2, count] {
+            let id = scan_task::begin().unwrap();
+            let mut stream = Stream {
+                chunks: 0,
+                stop,
+                id,
+            };
+            assert!(scan_task::run(id, || {
+                let mut bytes = [0; 65536];
+                let mut reader = Cancellable(&mut stream);
+                for _ in 0..=count {
+                    if reader.read(&mut bytes).is_err() {
+                        break;
+                    }
+                }
+            })
+            .is_err());
+            assert_eq!(stream.chunks, stop);
+        }
+    }
 }
 
 #[cfg(test)]

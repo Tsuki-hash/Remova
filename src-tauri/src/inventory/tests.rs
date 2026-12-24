@@ -225,6 +225,36 @@ fn baseline_lifecycle_matches_only_present_scan_evidence() {
             Ok(Association::Match { .. })
         ));
         assert!(associate(&later.id, 0).is_err());
+        for view in ["HKLM32", "HKLM64"] {
+            for late in [false, true] {
+                let mut moved = app("Converter");
+                moved.source = view.into();
+                moved.registry_key = format!(
+                    r"{view}\Uninstall\{}",
+                    if view == "HKLM32" {
+                        "Converter"
+                    } else {
+                        "NewKey"
+                    }
+                );
+                moved.install_location = dir.join("Other").display().to_string();
+                let mut calls = 0;
+                let _moved = use_source(move || {
+                    calls += 1;
+                    let mut rows = vec![app("Editor")];
+                    if !late || calls > 1 {
+                        rows.push(moved.clone());
+                    }
+                    (rows, fresh())
+                });
+                assert_eq!(associate(&later.id, id).unwrap(), Association::Occupied);
+                assert_eq!(std::fs::read(&file).unwrap(), original);
+                assert_eq!(
+                    std::fs::read(folder.join("helper.exe")).unwrap(),
+                    b"fixture"
+                );
+            }
+        }
         drop(_later);
         assert_eq!(associate(&later.id, id).unwrap(), Association::Occupied);
         assert!(change_file(&later.id, false).is_err());
