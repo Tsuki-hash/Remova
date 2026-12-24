@@ -1074,7 +1074,11 @@ export default function App() {
               <ScanProgressBar progress={scanProgress} onCancel={cancelScan} />
               <SoftwarePage
                 {...softwareProps}
-                onShowInspector={() => { if (!taskNavigationBlocked() && !loading && !hasPendingNativeWrites()) setShowInspector(true); }}
+                onShowInspector={() => {
+                  // Desktop enumeration and window listing are independent. Entering
+                  // details still requires a fresh match against a loaded app.
+                  if (!taskNavigationBlocked() && !hasPendingNativeWrites()) setShowInspector(true);
+                }}
                 onShowInventory={() => { if (!taskNavigationBlocked()) setShowInventory(true); }}
                 inventoryIncomplete={inventoryIncomplete}
                 refreshInventory={refreshApps}

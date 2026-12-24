@@ -105,3 +105,33 @@ it("opens only an edited feedback draft and sends no window evidence by default"
   expect(url.origin+url.pathname).toBe("https://github.com/Tsuki-hash/Remova/issues/new");
   expect(url.searchParams.get("body")).toBe("Edited sample");
 });
+
+it("keeps a shared updater ambiguous even when another window has the same title", async () => {
+  const title = "Sample release available";
+  const choices = ["owner-a", "shared", "owner-b"].map(id => ({ ...row, id, title, label: "Update.exe" }));
+  vi.mocked(api.listWindows).mockResolvedValueOnce({ items: choices, omitted: 0 });
+  vi.mocked(api.inspectWindow).mockResolvedValueOnce({
+    ...selected, candidate_id: "shared", app_key: null, state: "ambiguous",
+    image_path: "C:\\Shared\\Update.exe",
+    installs: ["Editor", "Converter"].map(name => ({
+      ...selected.installs[0]!, name, registration: name, relation: "conflict", location: "C:\\Shared",
+    })),
+  });
+  vi.mocked(api.windowReferences).mockResolvedValueOnce({
+    references: [], incomplete: [], omitted: 0,
+  });
+  open();
+  const entries = await screen.findAllByText(title);
+  expect(entries).toHaveLength(3);
+  fireEvent.click(entries[1]!);
+  await screen.findByRole("heading", {name: t().winAmbiguous});
+  expect(api.inspectWindow).toHaveBeenCalledWith("session", "shared", 1, false);
+  expect(screen.getByText("Editor 4.2")).toBeTruthy();
+  expect(screen.getByText("Converter 4.2")).toBeTruthy();
+  fireEvent.click(screen.getByText(t().winCheckRef));
+  await waitFor(() => expect(api.windowReferences).toHaveBeenCalledWith("session", "shared", 1));
+  for (const action of [t().winReview, t().wsReview, t().folderInspectShowApp]) {
+    expect(screen.queryByText(action)).toBeNull();
+  }
+  expect(select).not.toHaveBeenCalled();
+});

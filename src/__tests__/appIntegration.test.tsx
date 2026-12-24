@@ -1564,6 +1564,27 @@ it("holds an already claimed path through confirmation and the accepted uninstal
 });
 
 describe("read-only workspaces in the software page", () => {
+  it("opens the read-only window list on the first click while desktop inventory is loading", async () => {
+    let finish!: (snapshot: InstalledAppsSnapshot) => void;
+    native.listApps.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    render(<App />);
+    await screen.findByTestId("software", undefined, { timeout: 3000 });
+    expect(software().loading).toBe(true);
+    act(() => software().onShowInspector?.());
+    try {
+      await screen.findByText("DemoHelper.exe", undefined, { timeout: 1500 });
+      expect(native.officialUninstall).not.toHaveBeenCalled();
+      expect(native.analyze).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => { finish(inventory(demo, other)); });
+    }
+    expect(software().loading).toBe(false);
+    expect(screen.getByText("DemoHelper.exe")).toBeTruthy();
+    fireEvent.click(screen.getByText(i18n.t().winBack, { exact:false }));
+    await waitFor(() => expect(screen.queryByText("DemoHelper.exe")).toBeNull());
+    expect(software().apps).toEqual([demo, other]);
+  });
+
   async function identify() {
     act(() => software().onShowInspector?.());
     fireEvent.click(await screen.findByText("DemoHelper.exe", undefined, { timeout:3000 }));
