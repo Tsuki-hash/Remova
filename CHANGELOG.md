@@ -51,10 +51,24 @@ Get-FileHash -LiteralPath '.\Remova_1.6.0_x64-setup.exe' -Algorithm SHA256
 - 复制前可预览复核摘要。详细审计报告按类别显示原因，即使启用完整路径也会隐藏受保护的位置。
 - 只在你主动请求时生成扫描解读、风险简报或报告摘要。切换语言或模型会清除旧文本，不会自动发送请求。
 - 智能筛选只用于筛选和分析。批量操作前可在批量操作栏核对勾选项，默认只处理当前筛选结果中的选择。
-- 软件列表、概览、角标和离线筛选都按本地最近 30 个自然日判断近期安装，显示全部匹配项。
+- 近期安装筛选、概览和离线筛选按包括今天在内的最近 30 个本地自然日判断。紧凑列表优先标记无卸载命令或大体积软件。
 
 #### 修复
 
+- 批量卸载从首次核对到启动厂商程序都检查安装登记。即使同一天在原目录重装相同版本，继续任务或重试也会跳过已换过的副本。
+- 同一安装同时出现在两个登记视图时，保留执行目标自己的安装日期。软件改名并迁址后，旧位置会提示复查。
+- 清理多个目录时逐个复查归属，保留中途被其他软件接管的子目录。卸载器已移除的目录不再计入受保护容量。
+- 安装追踪会核对启动值及卸载登记的变化。扫描后被替换的登记不会进入备份或删除。
+- 重启提醒文件被临时占用时，重新读取会保留有效提醒。损坏记录的诊断副本不会覆盖旧副本。
+- 恢复旧启动项前会核对原文件。文件已替换、目标同名或写入结果不确定时，分别给出对应提示。
+- 忽略规则会同步撤回旧详情和预览，报告保留计数和可用的还原入口。生成 AI 解读和摘要时会排除已忽略的路径，安装追踪结果也可按对应记录生成说明。
+- 首页和软件页统一显示可见安装数量。读取失败时不再显示为零。清理、还原或返回首页时刷新可用空间。
+- 批量任务最终核对期间可直接取消。卸载器稍后退出时，仍能查看退出前的复核记录，并重新检查未完成的来源。
+- 小窗口中可用键盘滚动查看卸载警告。长软件名不再挡住详情操作，按空格批选会留在列表中。
+- 智能筛选可在软件列表、详情和扫描页使用。中英文引导与当前操作按钮一致。
+- 同路径的用户和系统 PATH 条目有各自的判断依据名称。HTML 报告会按界面语言说明操作状态和移除结果。
+- 取消窗口拾取后会同步候选列表，失效窗口停止请求图标。取消扫描会及时停止后续快捷方式和登记读取。
+- 优化长历史列表滚动，并区分同一秒的相似记录。批量报告展开时才加载详细路径。
 - 修正同名软件在不同安装范围下使用相同登记路径时，多行同时高亮的问题。
 - 选中父目录时，也会保留其中已忽略的子目录、其他软件的安装目录和同步冲突文件。使用 Windows 短路径或不同大小写时同样生效。
 - 恢复旧版停用的启动项时，遇到同名文件会保留两份文件并提示冲突。
@@ -121,10 +135,24 @@ Updates require a manual download. Before upgrading, let any uninstaller finish,
 - Preview the verification summary before copying. Detailed audit reports use reason categories and hide protected locations even with full paths enabled.
 - Generate scan explanations, risk briefs, and report summaries only on request. Changing the language or model clears old text without sending a request.
 - Use smart filters for filtering and analysis. Review selections in the batch bar before taking action. By default, only selected apps in the current results are included.
-- The list, overview, badges, and offline filter all use the last 30 local calendar days for recent installs and show every match.
+- Recent installation filters, the overview and offline search use the last 30 local calendar days including today. Compact rows flag a missing uninstaller or a large app.
 
 #### Fixed
 
+- Batch uninstall now checks the installation from the first review through vendor launch. Resume and retry skip a replacement even if its version, folder and install date match.
+- Duplicate registry views retain the selected installation’s own date. A renamed app that moved to another folder now prompts a review of its old location.
+- Cleanup rechecks ownership for each directory and preserves subfolders claimed by another app. Folders already removed by an uninstaller no longer count toward protected space.
+- Install tracking rechecks startup values and uninstall records before backup and deletion. Replaced records are preserved.
+- A temporary file lock no longer clears a valid restart reminder. Diagnostic copies of damaged records keep their predecessors.
+- Restoring a legacy startup item checks the original file and distinguishes a replacement, a name conflict and an unconfirmed write.
+- Ignore rules now clear stale details and previews while retaining report totals and recovery access. AI explanations and summaries exclude ignored paths and can use verified install tracking records.
+- Home and Software show consistent visible app counts. An unavailable list no longer appears empty. Free space refreshes after cleanup, restoration and navigation back to Home.
+- Cancellation stays accessible during final batch checks. Late uninstaller results preserve earlier review evidence and the option to retry incomplete sources.
+- Keyboard users can scroll uninstall warnings in small windows. Long names leave detail actions within reach, and selecting a batch item with Space keeps focus in the list.
+- Smart filter works in the app list, details and scan results. Both language guides use the current button names.
+- User and system PATH entries with the same text have distinct evidence labels. HTML reports translate status and removal results.
+- Cancelling a window pick resynchronizes the list. Stale windows stop requesting icons, and cancelling a scan stops pending shortcut and registry reads.
+- Long history lists scroll more efficiently and distinguish similar records from the same second. Batch reports load detailed paths when expanded.
 - Highlight only the selected installation when apps share a name and registry path across installation scopes.
 - Protect ignored subfolders, other apps’ installation folders and sync conflicts when a parent is selected, including when Windows short paths or different letter case are used.
 - Keep both files and report a conflict if a sign-in entry disabled by an older version would overwrite a file with the same name.

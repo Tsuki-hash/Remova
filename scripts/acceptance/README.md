@@ -70,7 +70,17 @@ $packageExeReference = 'D:/acceptance/package-exe-reference.json'
 pwsh -NoProfile -File scripts/acceptance/run-acceptance.ps1 -Suite client -CandidateCommit $candidateCommit `
     -CandidateVersion $candidateVersion -PackageExeReference $packageExeReference
 
-# 3. 另开管理员 PowerShell，使用相同的包和候选身份运行
+# 3. 在同一隔离 VM 中另开管理员 PowerShell，进入仓库根目录。
+# 在新终端重新设置全部变量。两次使用同一提交、标签、附件目录与主程序摘要参考文件。
+$env:REMOVA_ACCEPTANCE_ISOLATED_VM = "1"
+$env:REMOVA_ACCEPTANCE_ARTIFACTS  = "D:\artifacts"   # 存放三个安装包
+$env:REMOVA_ACCEPTANCE_OUT        = "D:\acceptance"  # 结果输出目录
+
+# 请再次使用同一构建记录里的完整提交 SHA 和版本标签
+$candidateCommit = "<候选提交的 40 位 SHA>"
+$tag = '<vX.Y.Z>'
+$candidateVersion = $tag.Substring(1)
+$packageExeReference = 'D:/acceptance/package-exe-reference.json'
 pwsh -NoProfile -File scripts/acceptance/run-acceptance.ps1 -Suite elevated -CandidateCommit $candidateCommit `
     -CandidateVersion $candidateVersion -PackageExeReference $packageExeReference
 ```

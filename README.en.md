@@ -45,7 +45,7 @@ Deep uninstall runs the app’s uninstaller first and scans for leftovers after 
 
 | Capability | What you get |
 |---|---|
-| **Decision UI** | Detail drawer before uninstall: size, links, health, official / deep / force modes |
+| **App details** | Select an app to check its location, size and associations. Choose an uninstall flow or clean leftovers separately. |
 | **Deep-uninstall loop** | The confirm states the flow; a phase bar (detect → official uninstall → rescan → analyze → report); post-clean report and re-check |
 | **Evidence scan** | Install dir, shortcuts, TEMP, registry, Run, services, tasks, **PATH, CLSID/shell, drivers, other-drive roots, WebView2 caches, home dot-directories, MuiCache** |
 | **Plain language** | Evidence for each leftover, grouped as Safe to clean, Review or Skip by default |
@@ -73,7 +73,7 @@ Deep uninstall runs the app’s uninstaller first and scans for leftovers after 
 - Icons come from Windows app packages, uninstall records, MSI products, or matching local shortcuts and executables.
 - In Software, preview and save one local list of desktop registrations. Compare changes and filter a new orphan scan by a previous installation folder. Sparse, nested and custom folders may be missed. Review any cleanup independently on the Orphans page.
 - Smart filters preserve selections. Both online samples and local matches exclude apps ignored by name, publisher or location. Review or deselect apps in the batch bar. Only selected matches are included unless you explicitly choose all selected apps.
-- Decision chips: large / installed in the last 30 local calendar days / no uninstaller / store vs desktop
+- Compact rows can flag a missing uninstaller or a large app. The recent installation filter covers the last 30 local calendar days, including today.
 - Search, sort, virtualized list; drop exe or install folder to analyze
 - Review the app names before confirming a batch uninstall. Ignoring an app name or publisher removes the matching apps from the selection.
 - Open Disk Radar from the app list, or drop an unfamiliar folder to check local installation records, Desktop and Start menu shortcuts, and service program paths. The result calls out sources that could not be fully checked.
