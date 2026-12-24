@@ -1,8 +1,14 @@
 # Remova Release Status
 
+## 1.5.3 (published 2026-12-18)
+
+- **Status.** The latest public release is `v1.5.3`, tagged at `fb4a3f1e2a22c2848b99bf1de44d20d2d94bfd60`. The NSIS installer, MSI installer, and portable ZIP are available for Windows x64 as unsigned downloads. The release also includes `SHA256SUMS.txt` and `SBOM.cdx.json`. [GitHub release](https://github.com/Tsuki-hash/Remova/releases/tag/v1.5.3)
+- **Validation.** The tagged commit passed CI testing, packaging, the release build, and publication approval. Manual acceptance of the published release was completed with no issues reported. [CI](https://github.com/Tsuki-hash/Remova/actions/runs/50256847356) · [Release build](https://github.com/Tsuki-hash/Remova/actions/runs/50261793384) · [Publication approval](https://github.com/Tsuki-hash/Remova/actions/runs/50266614402)
+- **Upgrades.** Download the package for your existing installation channel and verify its SHA-256 against `SHA256SUMS.txt` from the same release. The current-user NSIS and per-machine MSI installations require separate directories when both are installed. [Recovery guide](RECOVERY.md)
+
 ## 1.5.2 (published 2026-11-23)
 
-- **Status**: [`v1.5.2`](https://github.com/Tsuki-hash/Remova/releases/tag/v1.5.2) is the latest public release. The manual-download attachments are the unsigned NSIS setup, MSI, portable ZIP, `SHA256SUMS.txt`, and `SBOM.cdx.json`. GitHub reports a SHA-256 digest for each attachment.
+- **Status**: [`v1.5.2`](https://github.com/Tsuki-hash/Remova/releases/tag/v1.5.2) was published with the unsigned NSIS setup, MSI, portable ZIP, `SHA256SUMS.txt`, and `SBOM.cdx.json` for manual download. GitHub reports a SHA-256 digest for each attachment.
 - **Validation**: the tag resolves to `feef8e3a7ae10cacbafa1983eaaa617c5cc5a126`. The exact commit's [CI test and package jobs](https://github.com/Tsuki-hash/Remova/actions/runs/45098650324) and the [publication approval run](https://github.com/Tsuki-hash/Remova/actions/runs/45106684138) passed. This is historical evidence for 1.5.2, not for the next candidate.
 - **Downloads**: verify an installer or portable package against `SHA256SUMS.txt` from the same release before using it. The [recovery guide](RECOVERY.md) covers upgrades, downgrades, and retaining local data.
 
