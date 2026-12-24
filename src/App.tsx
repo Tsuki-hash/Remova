@@ -1085,7 +1085,7 @@ export default function App() {
         </Suspense>
       </Shell>
       {showInspector && <Suspense fallback={null}>
-        <WindowInspector apps={apps} onBack={() => setShowInspector(false)}
+        <WindowInspector apps={apps} onManage={() => { setShowInspector(false); goNav("startup"); }} onBack={() => setShowInspector(false)}
           onSelect={(app, review) => {
             if (taskNavigationBlocked()) return;
             setShowInspector(false);

@@ -610,6 +610,14 @@ export type InventoryChange = {
   version_changed: boolean;
   moved: boolean;
 };
+export type StartupEntry = {
+  id: string | null; label: string; enabled: boolean | null; reason: "missing" | "denied" | "invalid" | null;
+};
+export type WindowStartup = {
+  entries: StartupEntry[]; limited: boolean; missing: number; denied: number; invalid: number; legacy: number;
+};
+export type StartupOutcome = "verified" | "unchanged" | "changed" | "denied" | "invalid" | "missing" | "unconfirmed";
+
 export type WindowChoice = { id: string; label: string; title: string | null; denied: boolean };
 export type WindowListing = { items: WindowChoice[]; omitted: number };
 export type WindowTarget = InstallComparisonView & { candidate_id: string; image_path: string };

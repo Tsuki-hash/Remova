@@ -23,7 +23,7 @@ const selected:WindowTarget={
 };
 const back=vi.fn();
 const select=vi.fn();
-const open=()=>render(<WindowInspector apps={[app]} onBack={back} onSelect={select}/>);
+const open=()=>render(<WindowInspector onManage={vi.fn()} apps={[app]} onBack={back} onSelect={select}/>);
 beforeEach(()=>{
   vi.clearAllMocks();
   vi.mocked(api.beginWindowInspection).mockResolvedValue("session");

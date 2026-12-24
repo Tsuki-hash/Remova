@@ -44,6 +44,7 @@ import type {
   HistoryRead,
   IgnoreSuggestion,
   InstalledApp,
+  WindowStartup, StartupOutcome,
   WindowChoice, WindowListing, WindowTarget,
   InstallComparisonView,
   InventoryComparison,
@@ -163,6 +164,10 @@ export const api = {
     invoke<string | null>("window_candidate_icon", { sessionId, candidateId }, true),
   inspectWindow: (sessionId: string, candidateId: string, scanId: number, recheck: boolean) =>
     invoke<WindowTarget>("inspect_window_target", { sessionId, candidateId, scanId, recheck }, true),
+  windowStartupEntries: (sessionId: string, candidateId: string, scanId: number) =>
+    invoke<WindowStartup>("window_startup_entries", { sessionId, candidateId, scanId }, true),
+  setWindowStartupEnabled: (sessionId: string, candidateId: string, entryId: string, enabled: boolean) =>
+    invoke<StartupOutcome>("set_window_startup_enabled", { sessionId, candidateId, entryId, enabled }),
   windowReferences: (sessionId: string, candidateId: string, scanId: number) =>
     invoke<FolderReferences>("window_folder_references", { sessionId, candidateId, scanId }, true),
   compareInstallations: (appKey: string, scanId: number) => invoke<InstallComparisonView>("compare_installations", { appKey, scanId }, true),

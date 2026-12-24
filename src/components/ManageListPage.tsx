@@ -109,6 +109,8 @@ export function ManageListPage({
   const [onlyOn, setOnlyOn] = useState(true);
   const [hideMicrosoft, setHideMicrosoft] = useState(tab === "services");
   const [helpOpen, setHelpOpen] = useState(false);
+  const [uncertain, setUncertain] = useState(false);
+  const startupPending = useRef(false);
   const [detailsItem, setDetailsItem] = useState<ManageItem | null>(null);
   const helpId = useId();
   const detailsTitleId = useId();
@@ -128,6 +130,7 @@ export function ManageListPage({
     if (!(await ensureElevatedForManage())) {
       return;
     }
+    if (tab === "startup" && (uncertain || startupPending.current)) return;
     if (!nextEnabled) {
       const message =
         tab === "services"
@@ -145,7 +148,20 @@ export function ManageListPage({
     }
     try {
       if (tab === "startup") {
-        await api.setStartupEnabled(item.location, nextEnabled);
+        if (startupPending.current) return;
+        startupPending.current = true;
+        try {
+          await api.setStartupEnabled(item.location, nextEnabled);
+        } catch (error) {
+          // Restoring a legacy name and updating StartupApproved are separate writes.
+          if (item.location.toLowerCase().endsWith(".remova-disabled")) {
+            setUncertain(true);
+            onError?.(L.wsUnconfirmed);
+            toast.error(L.wsUnconfirmed);
+            return;
+          }
+          throw error;
+        } finally { startupPending.current = false; }
       } else if (tab === "services") {
         await api.setServiceStartDisabled(item.name, !nextEnabled);
       } else {
@@ -265,7 +281,7 @@ export function ManageListPage({
             aria-controls={helpId}
             onClick={() => setHelpOpen((open) => !open)}
           >{L.manageHelp}</button>}
-          <button type="button" style={css.btnGhost} disabled={busy} onClick={() => void reload()}>
+          <button type="button" style={css.btnGhost} disabled={busy} onClick={() => { setUncertain(false); void reload(); }}>
             {L.manageReload}
           </button>
         </div>
@@ -338,7 +354,7 @@ export function ManageListPage({
                           whiteSpace: "nowrap",
                         }}
                       >
-                        {enabledLabel(it, L)}
+                        {tab === "startup" && uncertain && L.wsPrevious + " · "}{enabledLabel(it, L)}
                       </span>
                     )}
                     {tab === "services" && (
@@ -390,7 +406,7 @@ export function ManageListPage({
                         borderColor: it.enabled ? "var(--border)" : "var(--accent)",
                         color: it.enabled ? "var(--muted)" : "var(--accent)",
                       }}
-                      disabled={busy}
+                      disabled={busy || (tab === "startup" && uncertain)}
                       aria-label={`${it.enabled ? L.manageDisable : L.manageEnable}: ${name}`}
                       title={tab === "services" && it.enabled ? L.confirmDisableServiceVsStop(name) : undefined}
                       onClick={() => void setEnabled(it, !it.enabled)}

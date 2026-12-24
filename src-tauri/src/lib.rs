@@ -2308,6 +2308,8 @@ pub fn run() {
         // `window_candidate_icon`
         // `inspect_window_target`
         // `window_folder_references`
+        // `window_startup_entries`
+        // `set_window_startup_enabled`
         // `list_installed_apps`
         // `app_icon_data`
         // `estimate_dir_size_kb`
@@ -2434,6 +2436,8 @@ pub fn run() {
             window_inspect::window_candidate_icon,
             window_inspect::inspect_window_target,
             window_inspect::window_folder_references,
+            window_inspect::window_startup_entries,
+            window_inspect::set_window_startup_enabled,
             list_installed_apps,
             app_icon_data,
             estimate_dir_size_kb,

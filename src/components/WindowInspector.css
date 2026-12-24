@@ -1,6 +1,7 @@
 .window-inspector { container-type: inline-size; }
 .window-inspector .inspection-grid { grid-template-columns: minmax(256px, 33.5%) minmax(0, 1fr); }
 .window-inspector aside { background: var(--nav); }
+.window-inspector .window-startup-title { margin-top: 14px; }
 .window-inspector h1:focus, .window-inspector h2:focus { outline: none; }
 .window-inspector .window-pick {
   user-select: none; touch-action: none; display: flex; align-items: center; justify-content: center; gap: 10px;

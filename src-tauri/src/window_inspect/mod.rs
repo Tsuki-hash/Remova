@@ -1,5 +1,6 @@
 //! Short-lived read-only window identity. No raw PID, handle or caller path crosses IPC.
 mod native;
+use crate::manage::window_run;
 use crate::{
     apps, folder_references,
     install_comparison::{self, Comparison},
@@ -31,6 +32,7 @@ struct Session {
     scan_id: u32,
     candidates: Vec<Candidate>,
     selected: Option<Target>,
+    entries: Vec<window_run::Permit>,
     timer: Option<std::thread::Thread>,
 }
 impl Drop for Session {
@@ -122,6 +124,7 @@ pub(crate) fn begin_window_inspection(opening: String) -> Result<String, String>
         scan_id: 0,
         candidates: vec![],
         selected: None,
+        entries: vec![],
         timer: Some(timer.thread().clone()),
     });
     drop(state);
@@ -190,6 +193,7 @@ async fn run<T: Send + 'static>(
                 if s.scan_id >= scan_id {
                     return Err(CHANGED.into());
                 }
+                s.entries.clear();
                 s.scan_id = scan_id;
                 Ok(())
             })?;
@@ -333,7 +337,11 @@ fn inspect(id: &str, scan: u32, candidate_id: &str, recheck: bool) -> Result<Ins
         if s.scan_id != scan {
             return Err(CHANGED.into());
         }
-        let old = s.selected.take();
+        let old = if recheck {
+            s.selected.clone()
+        } else {
+            s.selected.take()
+        };
         Ok((candidate(s, candidate_id)?, old))
     })?;
     if recheck && !previous.as_ref().is_some_and(|old| old.id == candidate_id) {
@@ -392,6 +400,70 @@ pub(crate) async fn window_folder_references(
         Ok(result)
     })
     .await
+}
+
+#[tauri::command]
+pub(crate) async fn window_startup_entries(
+    session_id: String,
+    candidate_id: String,
+    scan_id: u32,
+) -> Result<window_run::Listing, String> {
+    run(session_id, scan_id, move |id| {
+        let info = inspect(id, scan_id, &candidate_id, true)?;
+        if info.view.state != "matched" {
+            return Err(CHANGED.into());
+        }
+        let row = with_session(id, |s| candidate(s, &candidate_id))?;
+        let image = row.check()?;
+        let (list, entries) = window_run::lookup(&image.path, image.file)?;
+        row.check()?;
+        with_session(id, |s| {
+            if s.scan_id != scan_id || scan_task::cancelled() {
+                return Err(CHANGED.into());
+            }
+            s.entries = entries;
+            Ok(list)
+        })
+    })
+    .await
+}
+#[tauri::command]
+pub(crate) async fn set_window_startup_enabled(
+    session_id: String,
+    candidate_id: String,
+    entry_id: String,
+    enabled: bool,
+) -> Result<window_run::Outcome, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (row, prior, scan, permit) = with_session(&session_id, |s| {
+            let row = candidate(s, &candidate_id)?;
+            let previous = s
+                .selected
+                .as_ref()
+                .filter(|t| t.id == candidate_id && t.view.state == "matched")
+                .ok_or(CHANGED)?
+                .clone();
+            let permit = std::mem::take(&mut s.entries)
+                .into_iter()
+                .find(|p| p.id == entry_id)
+                .ok_or(CHANGED)?;
+            Ok((row, previous, s.scan_id, permit))
+        })?;
+        if !prior.same(&Target::read(&row)?) {
+            return Err(CHANGED.into());
+        }
+        let valid = || {
+            row.check().is_ok()
+                && marker().is_ok_and(|stamp| stamp == prior.marker)
+                && with_session(&session_id, |s| {
+                    Ok(s.scan_id == scan && s.selected.as_ref().is_some_and(|t| prior.same(t)))
+                })
+                .unwrap_or(false)
+        };
+        Ok(window_run::apply(permit, enabled, valid))
+    })
+    .await
+    .map_err(|_| "startup:unconfirmed")?
 }
 
 #[cfg(test)]

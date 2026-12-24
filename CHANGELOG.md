@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Review direct sign-in entries for an identified program. Each change checks the complete Run command and verifies the new setting.
 - Identify a visible window with the keyboard or a drag crosshair, check its executable against local installations and inspect references without acting on a shared host.
 - Compare versions, account scope and installation directories in app details, including conflicting and incomplete registrations.
 - Review only confirmed deletions, with separate results for user and system PATH entries, registry sources and subsequent scans. Audit exports use a single confirmed snapshot.

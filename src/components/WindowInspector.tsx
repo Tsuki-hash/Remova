@@ -7,6 +7,7 @@ import { dialogLayer, useDialogFocus } from "../lib/useDialogFocus";
 import type { FolderReferences, InstalledApp, WindowChoice, WindowTarget } from "../types";
 import { InstallComparison, scopeLabel } from "./InstallComparison";
 import "./Inspection.css";
+import { WindowStartupPanel } from "./WindowStartupPanel";
 import "./WindowInspector.css";
 
 function describe(target: WindowTarget) {
@@ -72,8 +73,8 @@ function useIcons(session: string, rows: WindowChoice[]) {
   return icons;
 }
 
-export function WindowInspector({ apps, onBack, onSelect }: {
-  apps: InstalledApp[]; onBack: () => void; onSelect: (app: InstalledApp, review: boolean) => void;
+export function WindowInspector({ apps, onBack, onSelect, onManage }: {
+  apps: InstalledApp[]; onManage: () => void; onBack: () => void; onSelect: (app: InstalledApp, review: boolean) => void;
 }) {
   const L = t();
   const flow = useWindowInspector(apps);
@@ -81,6 +82,8 @@ export function WindowInspector({ apps, onBack, onSelect }: {
   const rows = listing.items;
   const icons = useIcons(sessionId, rows);
   const [index, setIndex] = useState(0);
+  const [startup, setStartup] = useState(false);
+  const [writing, setWriting] = useState(false);
   const dialog = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const listHeading = useRef<HTMLHeadingElement>(null);
@@ -96,19 +99,21 @@ export function WindowInspector({ apps, onBack, onSelect }: {
     capture.current = null;
     if (held?.element.hasPointerCapture?.(held.id)) held.element.releasePointerCapture(held.id);
   };
-  const leave = () => { release(); flow.retire(); onBack(); };
+  const leave = () => { if (writing) return; release(); flow.retire(); onBack(); };
   const back = () => {
-    release(); flow.reset();
+    setStartup(false); release(); flow.reset();
     requestAnimationFrame(() => { if (dialog.current) focusRow(index); });
   };
   const picking = phase === "pick";
   const viewing = !!choice && error !== "window:gone";
   useDialogFocus(true, dialog, dialogLayer.popup, () => {
+    if (writing) return;
+    if (startup) { setStartup(false); return; }
     if (choice || picking || error) back(); else leave();
   });
   useLayoutEffect(() => {
-    if (choice) heading.current?.focus();
-  }, [choice]);
+    if (choice && !startup) heading.current?.focus();
+  }, [choice, startup]);
   useLayoutEffect(() => {
     if (error === "window:gone") {
       const targetIndex = rows.findIndex(item => item.id === choice?.id);
@@ -131,13 +136,13 @@ export function WindowInspector({ apps, onBack, onSelect }: {
     <div className="inspection window-inspector" ref={dialog} role="dialog" aria-modal="true"
       aria-label={L.windowIdentify} data-viewing={viewing || undefined}>
       <header>
-        <button type="button" onClick={leave}>← {L.winBack}</button>
+        <button type="button" disabled={writing} onClick={leave}>← {L.winBack}</button>
         <strong>{L.windowIdentify}</strong>
-        <button type="button" disabled={picking} onClick={() => { setIndex(0); flow.refresh(); }}>↻ {L.refreshEvidence}</button>
+        <button type="button" disabled={writing || picking} onClick={() => { setStartup(false); setIndex(0); flow.refresh(); }}>↻ {L.refreshEvidence}</button>
       </header>
       <div className="inspection-grid">
         <aside>
-          <button type="button" className="window-pick" disabled={!sessionId || phase === "list"}
+          <button type="button" className="window-pick" disabled={writing || !sessionId || phase === "list"}
             onPointerDown={e => {
               if (e.button !== 0 || !e.isPrimary || e.pointerType !== "mouse") return;
               e.preventDefault();
@@ -145,7 +150,7 @@ export function WindowInspector({ apps, onBack, onSelect }: {
               try { e.currentTarget.setPointerCapture(e.pointerId); }
               catch { flow.fail("window:picker"); return; }
               capture.current = { element: e.currentTarget, id: e.pointerId };
-              void flow.select();
+              setStartup(false); void flow.select();
             }}
             onPointerCancel={back}
             onClick={e => { if (e.detail === 0) focusRow(index); }}>
@@ -160,13 +165,13 @@ export function WindowInspector({ apps, onBack, onSelect }: {
           <div className="window-options" role="group" aria-label={L.winList}>
             {rows.map((row,i) => <button type="button" key={row.id} ref={el => { buttons.current[i] = el; }}
               aria-pressed={choice?.id === row.id} tabIndex={index === i ? 0 : -1}
-              disabled={error === "window:gone" && row.id === choice?.id}
+              disabled={writing || error === "window:gone" && row.id === choice?.id}
               onFocus={() => setIndex(i)}
               onKeyDown={e => {
                 const n = ({ArrowDown:i+1, ArrowUp:i-1, Home:0, End:rows.length-1} as Record<string,number>)[e.key];
                 if (n !== undefined) { e.preventDefault(); focusRow(n); }
               }}
-              onClick={() => { setIndex(i); void flow.select(row); }}>
+              onClick={() => { setStartup(false); setIndex(i); void flow.select(row); }}>
               <span className="window-icon" aria-hidden="true">{icons[row.id] ? <img alt="" src={icons[row.id]} /> :
                 <svg width="20" height="20" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.6">
                   <rect x="2" y="4" width="20" height="16" rx="3"/><path d="M2 9h20M6 7h1"/>
@@ -178,6 +183,10 @@ export function WindowInspector({ apps, onBack, onSelect }: {
           {listing.omitted > 0 && <p>{L.winOmitted(listing.omitted)}</p>}
         </aside>
         <article>
+          {startup && target ? <WindowStartupPanel sessionId={sessionId} target={target}
+            onBack={() => setStartup(false)} onBusy={setWriting}
+            onLost={e => { setStartup(false); flow.fail(e); }}
+            onManage={() => { flow.retire(); onManage(); }} /> : <>
           {viewing && <button className="window-list-back" onClick={back}>← {L.winChoose}</button>}
           <div className="window-heading"><h1 tabIndex={-1} ref={heading}>{error ? L.winUnknown : name || choice?.label || L.winIntro}</h1>
             {badge && <span data-match={target?.state === "matched"}>{target?.state === "matched" ? "✓ " : "ⓘ "}{badge}</span>}
@@ -200,7 +209,8 @@ export function WindowInspector({ apps, onBack, onSelect }: {
             {target.state === "matched" && <>
               <p>{L.winHelp}</p>
               <div className="inspect-actions">
-                <button className="main" disabled={busy} onClick={() => void flow.recheck(a => onSelect(a,false))}>{L.folderInspectShowApp}</button>
+                <button className="main" disabled={busy} onClick={() => setStartup(true)}>{L.wsReview}</button>
+                <button disabled={busy} onClick={() => void flow.recheck(a => onSelect(a,false))}>{L.folderInspectShowApp}</button>
                 <button disabled={busy} onClick={() => void flow.recheck(a => onSelect(a,true))}>{L.winReview}</button>
               </div>
             </>}
@@ -212,6 +222,7 @@ export function WindowInspector({ apps, onBack, onSelect }: {
           {error || target?.state !== "matched" && choice ? <div className="inspect-actions">
             <button className="main" onClick={back}>{L.winRetry}</button>
           </div> : null}
+          </>}
           <p className="window-privacy">{L.winPrivacy}</p>
         </article>
       </div>
