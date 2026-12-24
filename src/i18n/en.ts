@@ -12,6 +12,9 @@ type EnDict = {
 };
 
 export const dict: EnDict = {
+    auditCopy: "Copy verification summary",
+    auditCopied: "Verification summary copied",
+    auditCopyFailed: "Clipboard unavailable. You can export the audit summary instead.",
     wfAction: "Incorrect match?",
     wfType: "Feedback category",
     wfPreview: "Preview feedback",

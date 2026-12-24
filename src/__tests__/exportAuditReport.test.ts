@@ -58,7 +58,7 @@ describe("buildAuditJson", () => {
         { path: unrelated, kind: "file", status: "skipped", message: "" }],
     });
     const json = buildAuditJson(input, 0, null, { profileRoot }).report;
-    expect(json).toMatchObject({ backup_dir: "<user>\\.tool\\data.bin", errors: ['Could not access "<user>"'] });
+    expect(json).toMatchObject({ backup_dir: "<user>\\.tool\\data.bin", errors: ["unknown"], error_count: 1 });
     expect(JSON.stringify(json)).toContain(JSON.stringify(unrelated).slice(1, -1));
     const markdown = buildAuditMarkdown(input, 0, null, { profileRoot });
     expect(markdown).toContain("&lt;user&gt;\\\\.tool\\\\data.bin");
@@ -96,7 +96,9 @@ describe("buildAuditJson", () => {
     expect(buildAuditMarkdown(input, 0, null, options)).not.toContain("Relocated");
     expect(buildAuditMarkdown(input, 0, null)).toContain(`Backup: unverified · ${path.replaceAll("\\", "\\\\")}`);
     expect(buildAuditMarkdown(report({ backup_verified: true }), 0, null)).toContain("Backup: verified");
-    expect(buildAuditJson(input, 0, null, { includeUserPaths: true }).report).toEqual({ ...input, uninstall_status: "ok" });
+    expect(buildAuditJson(input, 0, null, { includeUserPaths: true }).report).toMatchObject({
+      backup_dir: path, uninstall_status: "ok", errors: ["unknown"], uninstall_message: "unknown", restore_point_msg: "unknown",
+    });
   });
 });
 
@@ -143,7 +145,8 @@ it("keeps pipes, newlines and markup in a single Markdown table row", () => {
   const row = output.split("\n").find(line => line.startsWith("| registry"));
   expect(row?.split("|")).toHaveLength(6);
   expect(row).toContain(String.raw`HKCU\\Software\\Vendor&#124;Entry`);
-  expect(row).toContain("First ↵ &lt;script&gt;alert(1)&lt;/script&gt; &amp; next ↵ line");
+  expect(row).toContain("| unknown |");
+  expect(output).not.toContain("alert(1)");
 });
 
 it("redacts profile names beyond the canonical Users spelling", async () => {
@@ -157,4 +160,29 @@ it("redacts profile names beyond the canonical Users spelling", async () => {
   expect(redactUserProfiles(raw`D:\Profiles\Aaron\x`)).toBe(raw`D:\Profiles\<user>\x`);
   // A path that merely contains "users" as a substring stays untouched.
   expect(redactUserProfiles(raw`C:\tools\userspace\bin`)).toBe(raw`C:\tools\userspace\bin`);
+});
+
+it.each([true, false])("limits both detail formats independently of path consent (%s)", includeUserPaths => {
+  const input = {
+    ...report({
+      report_id: "ReceiptMarker", app_key: "AccountMarker",
+      uninstall_message: "CommandMarker", restore_point_msg: "RawRestoreMarker",
+      errors: ["access is denied RawErrorMarker"], deleted: 0, failed: 1, skipped: 1,
+      item_details: [
+        { path: "D:\\Elsewhere\\PrivateMarker", kind: "dir", status: "skipped", message: "protected personal data" },
+        { path: "C:\\Tools\\Cache", kind: "dir", status: "failed", message: "os error 32 RawDetailMarker" },
+      ],
+    }),
+    legacy_folder: "PreviousMarker", title: "WindowMarker", hidden_owner: "HiddenMarker",
+  };
+  const options = { includeUserPaths, capturedAt: "2026-06-01T00:00:00Z" };
+  const json = buildAuditJson(input, 0, null, options);
+  expect(json.report).toMatchObject({ errors: ["access_denied"], failed: 1, skipped: 1 });
+  for (const text of [JSON.stringify(json),buildAuditMarkdown(input, 0, null, options)]) {
+    expect(text).not.toContain("Marker");
+    expect(text.replaceAll("\\_", "_")).toContain("personal_data");
+    expect(text).toContain("busy");
+    expect(text).toContain("Cache");
+    expect(text).toContain(options.capturedAt);
+  }
 });

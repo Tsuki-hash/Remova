@@ -1,4 +1,4 @@
-/** Shared AI report narrative helpers (App auto path + ReportPanel manual path). */
+import { withholdLocation } from "./reportPrivacy";
 import { api } from "./api";
 import type { CleanupReport, FullCleanupReport, ReportBriefRequest } from "../types";
 
@@ -6,7 +6,7 @@ import type { CleanupReport, FullCleanupReport, ReportBriefRequest } from "../ty
 export function buildReportAiRequest(report: FullCleanupReport | CleanupReport): ReportBriefRequest {
   const details = "item_details" in report ? report.item_details || [] : [];
   const topFailed = details
-    .filter((d) => d.status && d.status.toLowerCase().includes("fail"))
+    .filter((d) => d.status && d.status.toLowerCase().includes("fail") && !withholdLocation(d.message))
     .slice(0, 5)
     .map((d) => d.path);
   return {

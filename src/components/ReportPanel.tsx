@@ -1,5 +1,5 @@
 import { auditEvidence, reviewStore } from "../lib/resultReview";
-import { ResultReview, evidenceSummary } from "./ResultReview";
+import { ResultReview, evidenceSummary, phaseLabel, registryStateLabel } from "./ResultReview";
 import { useEffect, useId, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { BackButton } from "./ui/BackButton";
@@ -69,7 +69,7 @@ export function ReportPanel({
     panel.current?.scrollIntoView?.({ block: "start", behavior: report.dry_run || reducedMotion ? "auto" : "smooth" });
   }, [report]);
   const [auditBusy, setAuditBusy] = useState(false);
-  const exportAudit = async (format: "json" | "md", summaryOnly: boolean) => {
+  const exportAudit = async (format: "json" | "md" | "copy", summaryOnly: boolean) => {
     if (!("deleted" in report) || report.dry_run) return;
     for (;;) {
       const session = reviewSessionFor(report);
@@ -90,25 +90,44 @@ export function ReportPanel({
             : verdict.state === "insufficient_rounds"
               ? L.auditConvergedInsufficient(verdict.rounds)
               : L.auditConvergedIncomplete;
+      const reason = verdict.state === "incomplete_round" ? "incomplete"
+        : verdict.state === "insufficient_rounds" ? "insufficient" : undefined;
+      const agreement = verdict.state === "converged" ? true : verdict.state === "diverged" ? false : null;
+      const snapshot = { summaryOnly, capturedAt, evidence };
+      const summary = [
+        L.rvSnapshot + " " + capturedAt,
+        evidenceSummary(report, state),
+        [L.reportFailed + " " + report.failed, L.reportSkipped + " " + report.skipped,
+          report.delayed && L.reportDelayedNote(report.delayed)].filter(Boolean).join(" · "),
+        evidence.agreement === "stable" ? L.rvStable : evidence.agreement === "changed" ? L.rvChanged :
+          evidence.agreement === "empty" ? L.rvEmpty : "",
+        [L.rvSources, phaseLabel(state.deepPhase), L.rvRound + " " + state.deepRound,
+          state.deep?.hits.length ? L.deepRegistryHits(state.deep.hits.length) : ""].filter(Boolean).join(" · "),
+        ...state.deep?.sources?.map(s => s.root + " · " + s.scanned + " · " + registryStateLabel(s.state)) ?? [],
+        [L.rvRescan, latest?.items.length ?? L.rvUnknown, L.rvRound + " " + rounds, verdictText].join(" · "),
+      ].filter(Boolean).join("\n");
       const { ok, checked } = await requestConfirmEx({
-        title: L.auditExportTitle,
-        message: L.auditExportPreview(
+        title: format === "copy" ? L.auditCopy : L.auditExportTitle,
+        message: format === "copy" ? summary : L.auditExportPreview(
           report.app_name,
           report.deleted,
           report.failed,
           rounds,
           verdictText,
           summaryOnly,
-        ) + "\n\n" + [L.rvSnapshot+" "+capturedAt,evidenceSummary(report,state),
-          state.deep ? L.rvSources+" · "+state.deep.sources?.map(s => s.root+" "+s.scanned+" ("+s.state+")").join(" / ") : "",
-          latest ? L.rvRescan+" "+latest.items.length+(latest.complete ? "" : " · "+L.rvRescanIncomplete) : ""].filter(Boolean).join("\n"),
-        confirmLabel: L.auditExportGo,
+        ) + "\n\n" + summary,
+        confirmLabel: format === "copy" ? L.auditCopy : L.auditExportGo,
         checkbox: summaryOnly ? undefined : { label: L.auditExportIncludePaths, defaultChecked: false },
       });
       if (!ok || activeReport.current !== report) return;
       if (changed()) { toast.info(L.rvStale); continue; }
       setAuditBusy(true);
       try {
+        if (format === "copy") {
+          await navigator.clipboard.writeText(summary);
+          toast.success(L.auditCopied);
+          return;
+        }
         let profileRoot: string | undefined;
         if (!summaryOnly && !checked) {
           profileRoot = (await api.auditProfileRoot()) ?? undefined;
@@ -116,20 +135,10 @@ export function ReportPanel({
         }
         if (activeReport.current !== report) return;
         if (changed()) { toast.info(L.rvStale); continue; }
-        await downloadAudit(
-          report,
-          rounds,
-          verdict.state === "converged" ? true : verdict.state === "diverged" ? false : null,
-          format,
-          { summaryOnly, includeUserPaths: checked, profileRoot, capturedAt, evidence },
-          verdict.state === "incomplete_round"
-            ? "incomplete"
-            : verdict.state === "insufficient_rounds"
-              ? "insufficient"
-              : undefined,
-        );
+        await downloadAudit(report, rounds, agreement, format,
+          { ...snapshot, includeUserPaths: checked, profileRoot }, reason);
       } catch (e) {
-        toast.error(formatError(e));
+        toast.error(format === "copy" ? L.auditCopyFailed : formatError(e));
       } finally {
         setAuditBusy(false);
       }
@@ -456,6 +465,9 @@ export function ReportPanel({
           </button>
           <button type="button" style={css.btnGhost} disabled={auditBusy} onClick={() => void exportAudit("json", true)}>
             {L.auditExportSummary}
+          </button>
+          <button type="button" style={css.btnGhost} disabled={auditBusy} onClick={() => void exportAudit("copy", true)}>
+            {L.auditCopy}
           </button>
         </div>
       )}

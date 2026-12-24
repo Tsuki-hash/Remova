@@ -1,3 +1,4 @@
+import { reportReason, withholdLocation } from "./reportPrivacy";
 import { auditEvidence } from "./resultReview";
 import type { FullCleanupReport } from "../types";
 import { hasHistorySaveWarning } from "./cleanupFeedback";
@@ -93,6 +94,24 @@ function summarizeReport(report: FullCleanupReport) {
   };
 }
 
+// Project the same fields for both formats. The path switch never authorizes
+// raw diagnostics, credentials, runtime identities or newly observed metadata.
+function auditDetails(report: FullCleanupReport, options: AuditExportOptions) {
+  const details = {
+    ...summarizeReport(report),
+    app_name: report.app_name,
+    backup_dir: report.backup_dir,
+    uninstall_message: reportReason(report.uninstall_message),
+    restore_point_msg: reportReason(report.restore_point_msg),
+    errors: report.errors.map(reportReason),
+    item_details: report.item_details.map(({ kind, scope, status, path, message }) => ({
+      kind, scope, status, path: withholdLocation(message) ? "<withheld>" : path,
+      message: reportReason(message),
+    })),
+  };
+  return options.includeUserPaths ? details : redactReport(details, options.profileRoot);
+}
+
 /** The exported shape: the report plus export metadata. */
 export function buildAuditJson(
   report: FullCleanupReport,
@@ -102,12 +121,8 @@ export function buildAuditJson(
   reviewReason?: "insufficient" | "incomplete",
 ) {
   const summaryOnly = options.summaryOnly === true;
-  const { uninstall_review: _receipt, report_id: _id, ...details } = report;
   const verification = options.evidence ?? auditEvidence(report);
-  const body = summaryOnly ? summarizeReport(report) : {
-    ...(options.includeUserPaths ? details : redactReport(details, options.profileRoot)),
-    uninstall_status: uninstallStatus(report),
-  };
+  const body = summaryOnly ? summarizeReport(report) : auditDetails(report, options);
   return {
     exported_at: options.capturedAt ?? new Date().toISOString(),
     verification: summaryOnly ? { ...verification, scopes: undefined } : verification,
@@ -165,7 +180,7 @@ export function buildAuditMarkdown(
   reviewReason?: "insufficient" | "incomplete",
 ): string {
   const summaryOnly = options.summaryOnly === true;
-  const r = summaryOnly || options.includeUserPaths ? report : redactReport(report, options.profileRoot);
+  const r = summaryOnly ? report : auditDetails(report, options);
   const backupStatus = !r.backup_dir ? "none" : r.backup_verified === true ? "verified" : "unverified";
   const backupLocation = !summaryOnly && r.backup_dir ? ` · ${markdownInline(r.backup_dir)}` : "";
   const review = options.evidence ?? auditEvidence(report);

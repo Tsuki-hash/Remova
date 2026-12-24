@@ -1,5 +1,8 @@
 /** Language dictionary — keep zh/en key parity. */
 export const dict = {
+    auditCopy: "复制复核摘要",
+    auditCopied: "复核摘要已复制",
+    auditCopyFailed: "无法复制到剪贴板，可导出审计摘要。",
     wfAction: "匹配不对？",
     wfType: "反馈类别",
     wfPreview: "反馈预览",

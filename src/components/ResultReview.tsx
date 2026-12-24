@@ -13,6 +13,14 @@ export function phaseLabel(phase: Review["phase"]) {
   }[phase];
 }
 
+export function registryStateLabel(status: "complete" | "failed" | "cancelled" | "timeout" | "truncated") {
+  const L = t();
+  return {
+    complete: L.rvComplete, failed: L.rvSourceAccess, cancelled: L.rvCancelled,
+    timeout: L.deepRegistryTimedOut, truncated: L.deepRegistryTruncated,
+  }[status];
+}
+
 export function evidenceSummary(report:FullCleanupReport, state:Review) {
   const L=t();
   const counts=reviewCounts(report,state);
@@ -65,9 +73,7 @@ export function ResultReview({report, deep=false}:{report:FullCleanupReport; dee
       {deepPhase!=="ready" && <div role="status">{phaseLabel(deepPhase)} · {L.rvRound} {state.deepRound}</div>}
       {deepResult && <>
         <strong>{L.rvSources}</strong>
-        {deepResult.sources?.map(src=><div key={src.root}>{src.root} · {src.scanned} · {{
-          complete:L.rvComplete,failed:L.rvSourceAccess,cancelled:L.rvCancelled,timeout:L.deepRegistryTimedOut,truncated:L.deepRegistryTruncated,
-        }[src.state]}</div>)}
+        {deepResult.sources?.map(src=><div key={src.root}>{src.root} · {src.scanned} · {registryStateLabel(src.state)}</div>)}
         {deepResult.hits.length>0 ? <details><summary>{L.deepRegistryHits(deepResult.hits.length)}</summary>
           {deepResult.hits.map(hit=><div key={hit.key}><code>{hit.key}</code></div>)}</details> :
           deepPhase==="complete" && <span>{L.deepRegistryEmpty}</span>}

@@ -20,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Preview the verification summary before copying. Detailed audit exports use reason categories and withhold protected locations even when full paths are enabled.
 - Review the selected version, retained data, uncertain locations and backup scope in a single confirmation before vendor uninstall.
 - Wait for slow uninstallers without terminating them. A verified MSI restart requirement postpones that item, while an initiated restart stops the queue.
 - Recheck directory membership, object identity and other owners before backing up and deleting. A vendor exit cannot expand the confirmed selection or authorize removal of unselected parents.

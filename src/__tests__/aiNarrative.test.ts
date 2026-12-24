@@ -18,6 +18,8 @@ describe("buildReportAiRequest", () => {
       restore_point_msg: "",
       errors: [],
       item_details: [
+        { path: "PrivateMarker", kind: "dir", status: "failed", message: "personal data check incomplete" },
+        { path: "DataMarker", kind: "file", status: "failed", message: "protected personal data" },
         { path: "C:\\ok", kind: "file", status: "deleted", message: "" },
         { path: "C:\\f1", kind: "file", status: "failed", message: "" },
         { path: "C:\\f2", kind: "registry", status: "Failed", message: "" },

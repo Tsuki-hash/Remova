@@ -920,6 +920,18 @@ describe("App orchestration", () => {
     if (!automatic) await rescan(2);
     await rescan(3);
 
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", Object.create(navigator, { clipboard: { value: { writeText } } }));
+    native.requestConfirmEx.mockResolvedValueOnce({ ok: false, checked: false });
+    fireEvent.click(screen.getByRole("button", { name: i18n.t().auditCopy }));
+    await act(async () => {});
+    expect(writeText).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: i18n.t().auditCopy }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    expect(writeText.mock.calls[0]![0]).toBe(native.requestConfirmEx.mock.calls.at(-1)![0].message);
+    expect(writeText.mock.calls[0]![0]).toContain(i18n.t().rvSnapshot);
+    expect(writeText.mock.calls[0]![0]).not.toContain(demo.install_location);
+    expect(native.fullCleanup).toHaveBeenCalledTimes(1);
     const readExport = async (count: number) => {
       fireEvent.click(screen.getByRole("button", { name: i18n.t().auditExportJson }));
       await waitFor(() => expect(blobs).toHaveLength(count));
