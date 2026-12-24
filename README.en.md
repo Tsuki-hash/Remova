@@ -195,12 +195,12 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for conventions.
 
 - Real deletes require UI confirmation and pass `safety` checks. If you cannot press and hold, choose **Use two-step confirmation**, then confirm the specific action.
 - Analysis and cleanup use the latest server-side scan identity and paths. Same-name HKCU and HKLM entries are never merged; an elevated process refuses to analyze, uninstall or clean HKCU apps.
-- Prefer **dry-run** before cleaning.
+- Choose **Check cleanup plan** to review the selection. This dry run leaves programs and files in place.
 - Backups are best-effort and **not** a system backup substitute; the backup tree uses a private DACL (SYSTEM / Administrators / current user).
 - Cleanup with backup keeps files that changed or appeared after backup. It also keeps originals whose backup copies are missing or fail verification, and originals with named NTFS data streams the backup format cannot save.
 - If the preview shows **Can resume**, choose the same backup to fill in missing items in directories Remova can verify it created. Existing files are kept. If the preview shows **Already exists**, including for a partial restore from an older version that cannot be identified, inspect the existing contents first. Move the conflicting items to a safe location before previewing again if you want to restore them to their original paths.
 - A pending 1641 reboot blocks every cleanup and restore entry; an unreadable gate file is treated as pending (fail-closed).
-- Services and scheduled tasks are treated as high risk and unchecked by default.
+- Services and scheduled tasks are high risk and unchecked by default. Removal requires manual selection, confirmation and successful ownership, identity and permission checks. A registry backup alone may be insufficient to recreate a service or task.
 
 ---
 

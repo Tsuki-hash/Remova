@@ -52,11 +52,24 @@ Get-FileHash -LiteralPath '.\Remova_1.6.0_x64-setup.exe' -Algorithm SHA256
 
 #### 修复
 
-- 选中父目录时也会保护已忽略的子目录和同步冲突文件。扫描后若安装登记被替换，原清理请求会停止。
-- 不同产品即使共用卸载命令或目录也能分别显示。编辑批量任务时保留已选的备份设置。
-- 迟到的卸载结果只更新对应请求。停止批量任务时，已知的失败或重启要求仍会保留。
-- 智能筛选排除已忽略的软件。导出报告会隐藏未核实的路径和原始诊断信息。
-- 释放空间只统计实际删除的文件和目录。检查或移除 `PATH` 条目不会把对应目录的体积计入已释放空间。
+- 选中父目录时，也会保留其中已忽略的子目录、其他软件的安装目录和同步冲突文件。使用 Windows 短路径或不同大小写时同样生效。
+- 恢复旧版停用的启动项时，遇到同名文件会保留两份文件并提示冲突。
+- 软件在核对期间被重新安装时，即使版本和目录未变，原卸载确认也会失效。外部卸载后迁到新位置的软件也不会再匹配旧位置。
+- 备份或清理前会重新检查关联的注册表项。指向其他程序或已被替换的登记会保留。厂商卸载器已移除的登记会显示为不存在。
+- 不同产品即使共用卸载命令或目录也能分别显示。编辑批量任务时会保留所选的备份设置。
+- 批量任务在最后一次核对期间可以取消。打开其他工具时，任务不会在弹窗后悄悄启动。
+- 备份期间取消的项目不会进入失败重试列表。已发生的备份错误、卸载失败和重启要求仍会保留。
+- 重试在扫描或备份时中止，仍可查看和复核上次实际清理的结果。删除历史记录时新增的记录会自动显示。
+- 迟到的卸载结果只更新对应请求。导出报告会区分仍在观察、重启后核实、已发起重启和失败。
+- 注册表补查再次失败、超时或截断时，会保留同一轮已找到的结果。不同安装的两次空扫描不会被判为清理结果一致。
+- 同一目录同时出现在用户和系统 `PATH` 时，勾选、确认、跳过记录和 HTML 报告均可区分操作范围。
+- 释放空间只统计实际删除的文件和目录。检查或移除 `PATH` 条目不会计入目录体积，已不存在或删除失败的项目也不会增加受保护空间。
+- 生成扫描解读、风险简报或报告摘要前会重新检查忽略规则。刷新列表后，智能筛选样本仍会排除与已隐藏软件重名的名称。
+- 详细报告会隐藏未核实的注册表和 `PATH` 位置，即使选择包含完整路径也不会导出原始诊断信息。
+- 窗口列表已满时，连续拾取的结果仍可打开。未变化的图标无需重复加载。取消核对后，迟到的结果不会再打开确认框。
+- 小窗口中，卸载核对会保留目标和操作按钮。反向 Tab 可从结果标题返回可见控件，读屏软件可区分同名安装的批选和单独核对按钮。
+- 取消大型清单比较后会及时停止读取。分块复核大量结果时，折叠的明细只需建立一次行号索引。
+- 重启保护记录改名失败时，提示会指向原操作账户的本地数据目录，并说明如何检查文件占用和同名冲突。
 
 #### 移除
 
@@ -105,11 +118,24 @@ Updates require a manual download. Before upgrading, let any uninstaller finish,
 
 #### Fixed
 
-- Protect ignored subfolders and sync conflicts when a parent folder is selected. Stop the cleanup request if the installation is replaced after scanning.
-- Keep distinct products visible even when they share an uninstall command or folder. Editing a batch preserves the backup setting.
-- Apply late uninstall results only to the matching request. Stopping a batch preserves known failures and restart requirements.
-- Exclude ignored installations from smart filters. Hide unverified paths and raw diagnostics in exported reports.
-- Count freed space only for deleted files and folders. Checking or removing a `PATH` entry leaves the directory size out of the total.
+- Protect ignored subfolders, other apps’ installation folders and sync conflicts when a parent is selected, including when Windows short paths or different letter case are used.
+- Keep both files and report a conflict if a sign-in entry disabled by an older version would overwrite a file with the same name.
+- Require fresh confirmation after a reinstall, even at the same version and location. Stop matching an old location when the app has moved since an external uninstall.
+- Recheck related registry entries before backup and cleanup. Keep entries that have been replaced or now point to another program. Mark entries removed by the vendor uninstaller as missing.
+- Keep separate products visible when they share an uninstall command or directory. Preserve the backup setting when a batch is edited.
+- Allow cancellation during the final batch check and prevent cleanup from starting behind another tool’s dialog.
+- Exclude items cancelled during backup from failed-item retries. Preserve actual backup errors, uninstall failures and restart requirements.
+- Keep the last cleanup report available for verification if a retry stops during scanning or backup. Show newly added history entries even when another record is being deleted.
+- Apply late uninstall results only to the corresponding request. Exports distinguish ongoing observation, verification after restart, a restart already initiated and failure.
+- Keep registry matches from the same round if a retry fails, times out or returns partial results. Two empty scans of different installations no longer count as agreement.
+- Distinguish user and system `PATH` entries for the same folder during selection and confirmation, in skipped results and in HTML reports.
+- Count freed space only for deleted files and folders. Changing `PATH` does not add the folder size. Missing items and failed deletions no longer inflate the protected total.
+- Check ignore rules again before generating scan explanations, risk briefs or report summaries. Smart filter samples still exclude names shared with hidden apps after a refresh.
+- Withhold unverified registry and `PATH` locations and raw diagnostics from detailed reports, even when full paths are enabled.
+- Keep newly picked windows available when the list is full. Reuse unchanged icons. Cancelling a pending review prevents a late confirmation dialog.
+- Keep the target and actions visible in small uninstall dialogs. Shift+Tab returns to a visible control from the results heading. Screen readers can distinguish batch selections and individual review buttons for same-name installations.
+- Stop reading large inventories promptly on cancellation. Index collapsed details once when verifying long cleanup reports in chunks.
+- Point to the original Windows account’s local data folder when a damaged restart record cannot be renamed. The message explains how to check for file locks and name conflicts.
 
 #### Removed
 
