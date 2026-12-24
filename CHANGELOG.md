@@ -40,6 +40,9 @@ Get-FileHash -LiteralPath '.\Remova_1.6.0_x64-setup.exe' -Algorithm SHA256
 
 #### 改进
 
+- 首页集中展示常用任务、软件数量、磁盘可用空间和最近一次清理。窄窗口下导航自动收起，鼠标悬停或键盘聚焦时显示名称。
+- 软件列表分开排列搜索、筛选和排序，显示版本和安装来源。详情页把占用、操作和同名安装对照集中在一起。
+- 系统管理、工具箱、设置和清理报告统一了图标、状态标记与深浅色样式。系统盘概览增加用量条，文件夹反查可并排核对多份安装。
 - 软件清单加载期间即可打开窗口列表。用方向键浏览时会跳过已关闭的窗口，取消卸载核对后会保留原来的选择。
 - 卸载前集中显示目标版本、保留的数据、无法核实的位置和备份范围。联合卸载与清理时，如已勾选备份，会先备份符合条件的残留，再启动厂商卸载器。卸载核实成功后会自动清理仍符合条件的已选项。
 - 卸载器响应较慢时继续等待，不强行结束进程。MSI 要求重启时延后处理当前项，已经发起重启时停止队列。
@@ -52,6 +55,7 @@ Get-FileHash -LiteralPath '.\Remova_1.6.0_x64-setup.exe' -Algorithm SHA256
 
 #### 修复
 
+- 修正同名软件在不同安装范围下使用相同登记路径时，多行同时高亮的问题。
 - 选中父目录时，也会保留其中已忽略的子目录、其他软件的安装目录和同步冲突文件。使用 Windows 短路径或不同大小写时同样生效。
 - 恢复旧版停用的启动项时，遇到同名文件会保留两份文件并提示冲突。
 - 软件在核对期间被重新安装时，即使版本和目录未变，原卸载确认也会失效。外部卸载后迁到新位置的软件也不会再匹配旧位置。
@@ -106,6 +110,9 @@ Updates require a manual download. Before upgrading, let any uninstaller finish,
 
 #### Changed
 
+- Home brings common tasks, the installed app count, free disk space, and the latest cleanup together. In narrow windows, hover over or focus a navigation icon to see its label.
+- The software list separates search from filters and sorting, and shows versions and installation sources. App details bring storage, actions, and installation comparisons together.
+- System management, tools, settings, and cleanup reports share icons, status indicators, and light and dark themes. The system drive overview shows a usage bar, and folder lookup can show multiple installations side by side.
 - Open the window list while the software inventory is loading. Arrow keys skip closed windows, and cancelling the uninstall review preserves the previous selection.
 - Review the target version, retained data, uncertain locations, and backup scope together. For combined uninstall and cleanup, optional backups run before the vendor uninstaller. After verified removal, Remova automatically cleans the selected items that still qualify.
 - Wait for slow uninstallers without terminating them. An MSI restart request defers the current item. An initiated restart stops the queue.
@@ -118,6 +125,7 @@ Updates require a manual download. Before upgrading, let any uninstaller finish,
 
 #### Fixed
 
+- Highlight only the selected installation when apps share a name and registry path across installation scopes.
 - Protect ignored subfolders, other apps’ installation folders and sync conflicts when a parent is selected, including when Windows short paths or different letter case are used.
 - Keep both files and report a conflict if a sign-in entry disabled by an older version would overwrite a file with the same name.
 - Require fresh confirmation after a reinstall, even at the same version and location. Stop matching an old location when the app has moved since an external uninstall.
