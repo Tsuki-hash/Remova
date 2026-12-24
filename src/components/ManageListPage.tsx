@@ -1,4 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { SearchBox } from "./ui/SearchBox";
+import { ToolGlyph } from "./ToolIcons";
 import { BackButton } from "./ui/BackButton";
 import { flushSync } from "react-dom";
 import { api } from "../lib/api";
@@ -241,12 +243,11 @@ export function ManageListPage({
   const searchPlaceholder = tab === "startup" ? L.searchStartup : tab === "services" ? L.searchServices : L.searchTasks;
 
   return (
-    <div className={tab === "tasks" ? "remova-tasks" : undefined}
+    <div className="remova-manage" data-tab={tab}
       style={{ ...css.card, flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
       <div className="remova-manage-toolbar">
-        <input
+        <SearchBox
           ref={searchRef}
-          style={{ ...css.input, maxWidth: 380, height: 34, flex: "1 1 220px", minWidth: 0 }}
           aria-label={tab === "tasks" ? L.manageTaskSearch : searchPlaceholder}
           placeholder={searchPlaceholder}
           value={q}
@@ -282,7 +283,7 @@ export function ManageListPage({
             onClick={() => setHelpOpen((open) => !open)}
           >{L.manageHelp}</button>}
           <button type="button" style={css.btnGhost} disabled={busy} onClick={() => { setUncertain(false); void reload(); }}>
-            {L.manageReload}
+            <ToolGlyph name="refresh" size={15} />{L.manageReload}
           </button>
         </div>
       </div>
@@ -322,10 +323,10 @@ export function ManageListPage({
                     transform: `translateY(${vr.start}px)`,
                   }}
                 >
-                  <ManageItemIcon item={it} glyph={entryGlyph(it, tab)} />
+                  <span className="remova-manage-icon"><ManageItemIcon item={it} glyph={entryGlyph(it, tab)} /></span>
                   <div style={{ flex: 1, minWidth: 0, overflow: "hidden" }}>
                     <div
-                      style={{ fontWeight: 600, fontSize: 13 }}
+                      style={{ fontWeight: 600, fontSize: 14 }}
                       className="ell"
                       title={name}
                     >
@@ -335,6 +336,7 @@ export function ManageListPage({
                       {summary}
                     </div>}
                   </div>
+                  {source && source !== summary && <span className="remova-manage-source ell" title={source}>{source}</span>}
                   <div
                     style={{
                       display: "flex",
@@ -346,7 +348,7 @@ export function ManageListPage({
                     }}
                   >
                     {tab === "startup" && (
-                      <span
+                      <span className="remova-manage-status"
                         style={{
                           fontSize: 12,
                           fontWeight: 600,
@@ -359,7 +361,7 @@ export function ManageListPage({
                     )}
                     {tab === "services" && (
                       <>
-                        <span
+                        <span className="remova-manage-status"
                           style={{
                             fontSize: 12,
                             fontWeight: 600,

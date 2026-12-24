@@ -242,6 +242,7 @@ export function OrphanPage({
     <div className="remova-orphan">
       <header className="remova-orphan-scan">
         <div className="remova-orphan-toolbar">
+          <div className="remova-orphan-icon"><ToolGlyph name="orphan" size={28} /></div>
           <div className="remova-orphan-intro">
             <p>{L.orphanPageHint}</p>
             {!busy && lastScanCount !== null && !(lastScanCount === 0 && completeness.status === "complete") && (
@@ -254,7 +255,7 @@ export function OrphanPage({
           </label>
           <button
             className="remova-orphan-scan-button"
-            style={{ ...css.btnGhost, height: 36 }}
+            style={{ ...css.btn, height: 38 }}
             disabled={busy}
             onClick={() => void scan()}
           >

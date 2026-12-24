@@ -26,7 +26,7 @@ function TaskIcon({ item }: { item: ManageItem }) {
   const action = item.task_action;
   const glyph = action?.kind === "multiple" ? "task-multiple"
     : action?.kind === "program" ? (action.script_host ? "task-command" : "package") : "tasks";
-  return <ManageItemIcon item={item} glyph={glyph} />;
+  return <span className="remova-manage-icon"><ManageItemIcon item={item} glyph={glyph} /></span>;
 }
 
 export function TaskWorkspace({ rows, scrollRef, busy, emptyLabel, onSetEnabled }: {
