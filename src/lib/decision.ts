@@ -26,57 +26,29 @@ function localDate(year: number, month: number, day: number): Date | null {
 export function parseInstallDate(raw: string | undefined | null): Date | null {
   const s = (raw || "").trim();
   if (!s) return null;
-  const ymd = s.match(/^(\d{4})[-/.]?(\d{2})[-/.]?(\d{2})$/);
+  const ymd = s.match(/^(\d{4})(\d{2})(\d{2})$/);
   if (ymd) return localDate(Number(ymd[1]), Number(ymd[2]), Number(ymd[3]));
   const mdy = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
   if (mdy) return localDate(Number(mdy[3]), Number(mdy[1]), Number(mdy[2]));
-  const d = new Date(s);
-  return Number.isNaN(d.getTime()) ? null : d;
+  const variable = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
+  return variable ? localDate(Number(variable[1]), Number(variable[2]), Number(variable[3])) : null;
+}
+
+/** Use local calendar boundaries, including days on which clocks change. */
+export function recentRange(days = 30, now = Date.now()) {
+  const today = new Date(now);
+  today.setHours(0, 0, 0, 0);
+  const first = new Date(today);
+  first.setDate(first.getDate() - days + 1);
+  const includes = (raw: string | undefined | null) => {
+    const date = parseInstallDate(raw);
+    return date && date >= first && date <= today ? date.getTime() : null;
+  };
+  return { first, includes };
 }
 
 export function isRecentInstall(raw: string | undefined | null, days = 30, now = Date.now()): boolean {
-  const d = parseInstallDate(raw);
-  if (!d) return false;
-  const age = now - d.getTime();
-  return age >= 0 && age <= days * 24 * 60 * 60 * 1000;
-}
-
-/** Heuristic uninstall-candidate score from size + install age only (no fake usage). */
-export function recommendScore(
-  app: InstalledApp,
-  sizeKb: number,
-  now = Date.now(),
-): number {
-  let score = 0;
-  if (sizeKb >= 2 * 1024 * 1024) score += 50;
-  else if (sizeKb >= 1024 * 1024) score += 35;
-  else if (sizeKb >= 500 * 1024) score += 20;
-  const d = parseInstallDate(app.install_date);
-  if (d) {
-    const days = (now - d.getTime()) / (24 * 60 * 60 * 1000);
-    if (days >= 365) score += 30;
-    else if (days >= 180) score += 20;
-    else if (days >= 90) score += 12;
-  }
-  const hasCmd = Boolean((app.quiet_uninstall_string || app.uninstall_string || "").trim());
-  if (!hasCmd) score = Math.min(score, 10);
-  return score;
-}
-
-export function isRecommendedCleanup(
-  app: InstalledApp,
-  sizeKb: number,
-  now = Date.now(),
-): boolean {
-  const hasCmd = Boolean((app.quiet_uninstall_string || app.uninstall_string || "").trim());
-  if (!hasCmd) return false;
-  if (sizeKb >= 2 * 1024 * 1024) return true;
-  if (sizeKb >= 1024 * 1024) {
-    const d = parseInstallDate(app.install_date);
-    if (!d) return false;
-    return now - d.getTime() >= 90 * 24 * 60 * 60 * 1000;
-  }
-  return false;
+  return recentRange(days, now).includes(raw) !== null;
 }
 
 /** Fact-only health label — never claims leftovers without a scan. */
@@ -114,7 +86,6 @@ export function decisionChips(
     chipDesktop: string;
     chipNoUninstall: string;
     chipHasPath: string;
-    chipRecommend?: string;
   },
   opts?: { largeKb?: number; recentDays?: number; now?: number; compact?: boolean },
 ): DecisionChip[] {
@@ -128,9 +99,6 @@ export function decisionChips(
   if (!hasCmd) {
     out.push({ id: "no-uninstall", label: L.chipNoUninstall, tone: "warn" });
   }
-  if (L.chipRecommend && isRecommendedCleanup(app, sizeKb, now)) {
-    out.push({ id: "recommend", label: L.chipRecommend, tone: "accent" });
-  }
   if (sizeKb >= largeKb) {
     out.push({
       id: "large",
@@ -141,7 +109,7 @@ export function decisionChips(
   }
  // List rows: at most one high-signal chip —full metadata lives in detail panel.
   if (compact) {
-    const priority = ["no-uninstall", "recommend", "large"] as const;
+    const priority = ["no-uninstall", "large"] as const;
     for (const id of priority) {
       const hit = out.find((c) => c.id === id);
       if (hit) return [hit];

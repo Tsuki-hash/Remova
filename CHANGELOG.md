@@ -12,6 +12,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Compare desktop registrations with one list you explicitly save on this PC. Review version changes and filter a fresh orphan scan by a missing registration’s previous folder. A match cannot authorize cleanup.
 
+### Changed
+
+- Recent installs use the same 30 local calendar days in the list, overview, badges and offline filter. All matches are shown.
+
+### Removed
+
+- Removed cleanup recommendations based on app size and age, the corresponding sort orders and the idle-app radar. Use the large-app filter to check space. File dates cannot establish when an app was last used.
+- Removed scanning for privacy permissions pointing at missing files. Use Windows privacy settings to manage permissions. Remova still checks broken file associations and retains the portable catalog.
+
 ## [1.5.3]
 
 本版提供未签名 Windows 安装包。Windows 可能显示发布者或 SmartScreen 提示。

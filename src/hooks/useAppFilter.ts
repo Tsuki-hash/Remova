@@ -2,7 +2,7 @@ import { useCallback, useMemo } from "react";
 import type { InstalledApp } from "../types";
 import { appKey } from "../lib/appKey";
 import { isAppIgnored } from "../lib/ignoreApps";
-import { recommendScore, LARGE_APP_KB } from "../lib/decision";
+import { recentRange, LARGE_APP_KB } from "../lib/decision";
 import type { CategoryId, SortCol, SortSoftware } from "../lib/categories";
 
 export type { CategoryId, SortCol };
@@ -54,10 +54,11 @@ export function useAppFilter({
         .filter((a) => sizeOf(a) > LARGE_APP_KB)
         .sort((a, b) => sizeOf(b) - sizeOf(a));
     } else if (category === "recent") {
-      list = [...list]
-        .filter((a) => a.install_date)
-        .sort((a, b) => (b.install_date || "").localeCompare(a.install_date || ""))
-        .slice(0, 50);
+      const range = recentRange();
+      list = list.flatMap(app => {
+        const time = range.includes(app.install_date);
+        return time === null ? [] : [{ app, time }];
+      }).sort((a,b) => b.time - a.time).map(row => row.app);
     }
     if (needle) {
       list = list.filter(
@@ -76,21 +77,7 @@ export function useAppFilter({
         return Number(aKb === 0) - Number(bKb === 0) || direction * (aKb - bKb);
       });
     }
-    // performance fix: decorate-sort-undecorate. The comparator used to call
-    // `recommendScore` (regex + `Date` parsing) inside every comparison —
-    // O(n log n) evaluations, about 5,000 regexes for a 300-row list. Each row is
-    // scored exactly once here instead.
-    const decorated = [...list].map((app) => ({
-      app,
-      name: (app.name || "").toLowerCase(),
-      // `recommendScore` is only meaningful for the recommend column; higher
-      // score sorts first, which the descending comparator below reproduces.
-      score: sortCol === "recommend" ? recommendScore(app, sizeOf(app)) : 0,
-    }));
-    decorated.sort((a, b) =>
-      sortCol === "name" ? a.name.localeCompare(b.name) : b.score - a.score,
-    );
-    const s = decorated.map((d) => d.app);
+    const s = [...list].sort((a,b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
     return sortDesc ? s.reverse() : s;
   }, [apps, copilotList, deferredQ, sortCol, sortDesc, sizeOf, ignorePub, ignoreName, category]);
 

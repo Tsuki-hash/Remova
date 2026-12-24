@@ -7,14 +7,13 @@ import { useHistoryRevision } from "../hooks/useMoreHistory";
 import { ToolGlyph, type ToolIconName } from "./ToolIcons";
 import "./TaskHome.css";
 
-export function TaskHome({ onSoftware, onSpace, onRadar, onOrphans, onHistory, onPending, onIdle }: {
+export function TaskHome({ onSoftware, onSpace, onRadar, onOrphans, onHistory, onPending }: {
   onSoftware: () => void;
   onSpace: () => void;
   onRadar: () => void;
   onOrphans: () => void;
   onHistory: () => void;
   onPending: () => void;
-  onIdle: () => void;
 }) {
   const L = t();
   const historyRevision = useHistoryRevision();
@@ -56,7 +55,6 @@ export function TaskHome({ onSoftware, onSpace, onRadar, onOrphans, onHistory, o
             </button>
           ))}
         </div>
-        <button type="button" className="remova-home-link remova-home-idle" onClick={onIdle}>{L.toolboxIdle}</button>
       </section>
       <section className="remova-home-record" aria-labelledby="task-home-record">
         <div>

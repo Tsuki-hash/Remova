@@ -22,7 +22,7 @@ const report = { app_name: "Orphan", deleted: 1, failed: 0, skipped: 0, aborted:
 const noop = () => {};
 const home = () => render(
   <TaskHome onSoftware={noop} onSpace={noop} onRadar={noop} onOrphans={noop}
-    onHistory={noop} onPending={noop} onIdle={noop} />,
+    onHistory={noop} onPending={noop} />,
 );
 
 let entries = [previous];

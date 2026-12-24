@@ -134,7 +134,6 @@ it("searching hides non-matching cards, reports the count and can be cleared", a
   const search = screen.getByLabelText(L.moreSearchTools);
   fireEvent.change(search, { target: { value: L.firewallTitle } });
   expect(screen.getByText(L.firewallTitle)).toBeTruthy();
-  expect(screen.queryByText(L.toolboxIdle)).toBeNull();
   expect(screen.queryByText(L.moreSectionSpace)).toBeNull();
   expect(screen.queryByText(L.restore)).toBeNull();
   expect(screen.getByRole("status").textContent).toBe(L.moreSearchResults(1));

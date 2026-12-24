@@ -1,4 +1,4 @@
-import type { CleanupItem, IdleApp, IdleScanResult, OrphanScanResult, ScanCompleteness, ScopedScanResult } from "../types";
+import type { CleanupItem, OrphanScanResult, ScanCompleteness, ScopedScanResult } from "../types";
 
 export const COMPLETE_SCAN: ScanCompleteness = {
   status: "complete",
@@ -28,11 +28,6 @@ export function normalizeOrphanScan(raw: OrphanScanResult | CleanupItem[] | null
     scopeRevision: !Array.isArray(raw) ? raw?.scope_revision : undefined,
     cleanupAllowed: !Array.isArray(raw) && raw?.cleanup_allowed === true,
   };
-}
-
-export function normalizeIdleScan(raw: IdleScanResult | IdleApp[] | null | undefined) {
-  const normalized = normalizeScan<IdleApp>(raw);
-  return normalized;
 }
 
 /**

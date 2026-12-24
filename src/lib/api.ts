@@ -32,7 +32,6 @@ import type {
   MigrationRollbackReport,
   MigrationState,
   ToolchainAuditResult,
-  TraceScanResult,
   PortableScanResult,
   CleanupItem,
   CleanupReport,
@@ -43,8 +42,6 @@ import type {
   FolderReferenceSource,
   HistoryEntry,
   HistoryRead,
-  IdleApp,
-  IdleScanResult,
   IgnoreSuggestion,
   InstalledApp,
   InventoryComparison,
@@ -233,8 +230,6 @@ export const api = {
   migrateStatus: (source: string, target: string) =>
     invoke<MigrationState>("migrate_status", { source, target }),
   pendingMigrations: () => invoke<{ entries: { source: string; target: string; state: MigrationState; manual_only?: boolean }[]; incomplete: boolean }>("list_pending_migrations"),
-  /** orphaned ConsentStore entries (read-only, evaluation-gated). */
-  consentOrphans: () => invoke<TraceScanResult>("scan_consent_orphans"),
   installVectors: () => invoke<ProductFamilyInventory>("scan_install_vectors"),
   msiConsistency: () => invoke<MsiConsistencyReport>("scan_msi_consistency"),
   cliResidue: () => invoke<CliResidueReport>("scan_cli_residue"),
@@ -257,8 +252,6 @@ export const api = {
   /** bounded read-only registry key search. */
   deepRegistryCheck: (appName: string) =>
     invoke<RegistryCheckResult>("deep_registry_check", { appName }),
-  rankIdleApps: (scanId?: number) =>
-    invoke<IdleScanResult | IdleApp[]>("rank_idle_apps", { scanId }),
   scanInstallerCaches: (scanId?: number) => invoke<ScopedScanResult>("scan_installer_caches", { scanId }),
   scanToolCaches: (scanId?: number) => invoke<ScopedScanResult>("scan_tool_caches", { scanId }),
   listLocalDrives: () => invoke<DriveInfo[]>("list_local_drives"),

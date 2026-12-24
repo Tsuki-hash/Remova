@@ -59,7 +59,8 @@ Deep uninstall runs the app's uninstaller first and scans for leftovers after ve
 ### Installed apps
 - Sources: HKLM64 / HKLM32 / HKCU / Microsoft Store (MSIX), deduplicated
 - Icons come from Windows app packages, uninstall records, MSI products, or matching local shortcuts and executables.
-- Decision chips: large / recent / recommended / no uninstaller / store vs desktop
+- In Software, preview and save one local list of desktop registrations. Compare changes and filter a new orphan scan by a previous installation folder. Sparse, nested and custom folders may be missed. Review any cleanup independently on the Orphans page.
+- Decision chips: large / installed in the last 30 local calendar days / no uninstaller / store vs desktop
 - Search, sort, virtualized list; drop exe or install folder to analyze
 - Review the app names before confirming a batch uninstall. Ignoring an app name or publisher removes the matching apps from the selection.
 - Open Disk Radar from the app list, or drop an unfamiliar folder to check local installation records, Desktop and Start menu shortcuts, and service program paths. The result calls out sources that could not be fully checked.
@@ -82,7 +83,7 @@ Deep uninstall runs the app's uninstaller first and scans for leftovers after ve
 
 Restore Backup and Cleanup History are at the top. Browse the remaining tools by purpose or use search.
 - Orphans page, startup / services / scheduled tasks; broken MSI records and orphan firewall rules  
-- Installer & updater caches, specialty caches, and the idle-app radar note “N more not shown” on their main lists (cache cleanup also lists the locations it could not read)  
+- Installer, updater and specialty caches note “N more not shown” on their main lists (cache cleanup also lists the locations it could not read)
 - **Disk radar**: a read-only view of what takes the space; the overview pins each root's total ahead of size-ranked children (24 rows on the system drive, 12 elsewhere and when drilling down), unfinished directories show a `>=` floor with the entries checked, drill-down lists note “N more not shown”, and the system-drive overview states it covers the five known roots only  
 - **Space tracking**: when free space drops, save a Disk Radar baseline and rescan the same volume and scope. Compare the scan times, drive letters, and scopes to see which folders grew, then inspect their references. For a verified regenerable cache, open a fresh cleanup preview of just that folder. Nothing is selected by default. Growth is not an estimate of how much space you can free.
 - **C: drive space checkup**: overview (volume shape and junction ledger with dead links), cleanup & migration (action list with cleanable rows pinned and selectable, migration candidates handed off), and component store (read-only WinSxS DISM analysis)
@@ -90,7 +91,7 @@ Restore Backup and Cleanup History are at the top. Browse the remaining tools by
 - **Directory migration (junction)**: start with an empty destination, verify each file, then switch the original path to the destination. Rollback is available while the target and backup match. After an interrupted switch or rollback, Remova can restore the original folder when the receipt is valid, the original path is vacant, and both copies match. Finishing removes the verified backup and ends rollback.
   Automatic copying requires Windows 10 version 1709 or later and local NTFS volumes for both the source and destination. Keep the originals and follow the [manual migration guidance](RECOVERY.md#57-目录迁移的手工处理) if the source contains links, EFS encryption or named directory streams, or if the destination inherits EFS encryption.
 - **Global CLI packages**: inspect npm, pnpm and Yarn Classic. Back up npm packages before removal. With a standard Windows user token, back up and remove standalone Yarn Classic packages in the default folders. Restoring the backup moves the original Yarn folder back into place. For pnpm, inspect command shims and find uninstall instructions.
-- **System traces & portable apps**: review orphaned ConsentStore entries and keep a local catalog of portable apps to find them again.
+- **System traces & portable apps**: review broken file associations and keep a local catalog of portable apps. Manage app permissions in Windows privacy settings.
 - History timeline, CSV export, install monitor  
 - Dark / light / follow-system theme, Chinese / English
 

@@ -19,7 +19,6 @@ mod folder_references;
 pub mod fsutil;
 pub mod history;
 pub mod icon;
-pub mod idle;
 pub mod ignore;
 pub mod installers;
 pub mod installmon;
@@ -49,7 +48,6 @@ pub mod storeapps;
 pub mod sysops;
 pub mod toolcache;
 pub mod toolchain_audit;
-pub mod traces;
 pub mod triage;
 pub mod vectors;
 pub mod winsxs;
@@ -1813,14 +1811,6 @@ async fn list_pending_migrations() -> Result<migrate::PendingMigrations, String>
         .map_err(|e| e.to_string())?
 }
 
-/// Orphaned ConsentStore NonPackaged entries (read-only, evaluation-gated).
-#[tauri::command]
-async fn scan_consent_orphans() -> Result<traces::TraceScanResult, String> {
-    tauri::async_runtime::spawn_blocking(traces::scan_consent_orphans)
-        .await
-        .map_err(|e| e.to_string())
-}
-
 /// Portable-app candidates from firewall rules x install records (read-only).
 #[tauri::command]
 async fn scan_portable_candidates() -> Result<portable::PortableScanResult, String> {
@@ -1906,23 +1896,6 @@ async fn deep_registry_check(app_name: String) -> Result<deep_reg::RegistryCheck
     tauri::async_runtime::spawn_blocking(move || deep_reg::deep_registry_check(&app_name))
         .await
         .map_err(|e| e.to_string())?
-}
-
-/// Idle software radar (read-only ranking).
-#[tauri::command]
-async fn rank_idle_apps(scan_id: Option<u32>) -> Result<idle::IdleScanResult, String> {
-    let id = scan_id.map_or_else(scan_task::begin, Ok)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        scan_task::run_scoped(id, "idle", || {
-            scan_task::checkpoint("registry", 0);
-            let result = idle::rank_installed_idle_apps(crate::sysops::is_elevated_for_gate());
-            #[cfg(windows)]
-            icon::remember_additional_icon_apps(result.items.iter().map(|row| row.app.clone()));
-            result
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?
 }
 
 /// Installer packages + updater caches (scoped delete allow-list).
@@ -2332,7 +2305,6 @@ pub fn run() {
         // `suggest_ignore_rules`
         // `apply_ignore_suggestions`
         // `scan_orphan_leftovers`
-        // `rank_idle_apps`
         // `scan_broken_installs`
         // `cleanup_broken_install`
         // `scan_firewall_orphans`
@@ -2356,7 +2328,6 @@ pub fn run() {
         // `migrate_status`
         // `list_pending_migrations`
         // `cancel_migrate_copy`
-        // `scan_consent_orphans`
         // `scan_install_vectors`
         // `scan_msi_consistency`
         // `scan_cli_residue`
@@ -2448,7 +2419,6 @@ pub fn run() {
             commands::ignore_cmd::suggest_ignore_rules,
             commands::ignore_cmd::apply_ignore_suggestions,
             scan_orphan_leftovers,
-            rank_idle_apps,
             scan_broken_installs,
             cleanup_broken_install,
             scan_firewall_orphans,
@@ -2472,7 +2442,6 @@ pub fn run() {
             migrate_status,
             list_pending_migrations,
             cancel_migrate_copy,
-            scan_consent_orphans,
             scan_install_vectors,
             scan_msi_consistency,
             scan_cli_residue,

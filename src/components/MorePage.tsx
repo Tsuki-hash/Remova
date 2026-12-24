@@ -6,7 +6,6 @@ import { RestorePanel } from "./RestorePanel";
 import { MonitorPanel } from "./MonitorPanel";
 import { AiSettingsPanel } from "./AiSettingsPanel";
 import { WhitelistPanel } from "./WhitelistPanel";
-import { IdleRadarPanel } from "./IdleRadarPanel";
 import { ScopedScanPanel } from "./ScopedScanPanel";
 import { BrokenInstallsPanel } from "./BrokenInstallsPanel";
 import { FirewallRulesPanel } from "./FirewallRulesPanel";
@@ -33,7 +32,7 @@ import { useMoreTools } from "../hooks/useMoreTools";
 import { loadNav, saveLaunchPage, type LaunchPage } from "../lib/theme";
 
 export type MorePageHandle = { returnToRoot: () => void };
-export type ToolboxRequest = { tool: "diskoverview" | "history" | "restore" | "monitor" | "idle" | "migrate"; migration?: { source: string; target: string } };
+export type ToolboxRequest = { tool: "diskoverview" | "history" | "restore" | "monitor" | "migrate"; migration?: { source: string; target: string } };
 
 export function MorePage({
   ref,
@@ -321,13 +320,6 @@ export function MorePage({
       icon: "task-command",
       action: () => tools.toggleTool("cliglobals"),
     },
-    {
-      id: "idle",
-      title: L.toolboxIdle,
-      desc: L.idleHint,
-      icon: "idle",
-      action: () => tools.toggleTool("idle"),
-    },
   ];
 
   const traces: ToolItem[] = [
@@ -498,13 +490,6 @@ export function MorePage({
         />
       )}
       {openTool === "ai" && <AiSettingsPanel onClose={returnToRoot} onEnabledChange={onAiEnabledChange} />}
-      {openTool === "idle" && (
-        <IdleRadarPanel
-          onClose={returnToRoot}
-          onGoSoftware={onGoSoftware}
-          onError={onError}
-        />
-      )}
       {openTool === "installers" && (
         <ScopedScanPanel
           title={L.installerTitle}

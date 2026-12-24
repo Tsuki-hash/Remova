@@ -6,7 +6,7 @@ import { ToolchainPanel } from "../components/ToolchainPanel";
 import { TracesPanel } from "../components/TracesPanel";
 
 const core = vi.hoisted(() => ({ appIconData: vi.fn(async () => null), auditToolchains: vi.fn(),
-  findProjectConsumers: vi.fn(), consentOrphans: vi.fn(), portableCandidates: vi.fn(),
+  findProjectConsumers: vi.fn(), portableCandidates: vi.fn(),
   shellAssocOrphans: vi.fn() }));
 vi.mock("../lib/api", () => ({ api: core }));
 const complete = { status: "complete", roots_scanned: 1, failed_roots: [] };
@@ -14,7 +14,6 @@ const noop = () => {};
 beforeEach(() => {
   vi.resetAllMocks();
   localStorage.clear();
-  core.consentOrphans.mockResolvedValue({ consent_orphans: [], omitted: 0, completeness: complete });
   core.portableCandidates.mockResolvedValue({ candidates: [], omitted: 0, incomplete: false });
   core.shellAssocOrphans.mockResolvedValue({ orphans: [], omitted: 0, completeness: complete });
 });
@@ -54,7 +53,6 @@ it.each(["zh", "en"] as const)("keyboard retry keeps focus inside the trace pane
   await act(async () => release({ candidates: [], omitted: 0, incomplete: false }));
   expect(await screen.findByText(t().tracesPortableEmpty)).toBeTruthy();
   expect(document.activeElement).toBe(back);
-  expect(core.consentOrphans).toHaveBeenCalledTimes(1);
   expect(core.portableCandidates).toHaveBeenCalledTimes(2);
 });
 

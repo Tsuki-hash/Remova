@@ -103,7 +103,7 @@ export type InstalledAppsSnapshot = {
 
 export type InventoryScan<T> = { items: T[]; completeness: ScanCompleteness };
 
-/** Orphan/idle scans used to truncate at their cap with no signal. */
+/** Orphan scans report how many candidates exceeded their cap. */
 export type OrphanScanResult = {
   items: CleanupItem[];
   scope_revision?: number;
@@ -111,7 +111,6 @@ export type OrphanScanResult = {
   completeness: ScanCompleteness;
   cleanup_allowed?: boolean;
 };
-export type IdleScanResult = InventoryScan<IdleApp> & { omitted: number };
 
 /** An MSI product whose install directory is gone but whose record remains. */
 export type BrokenInstall = {
@@ -360,18 +359,6 @@ export type ConsumerSearchResult = {
   completeness: ScanCompleteness;
 };
 
-/** system traces — ConsentStore orphan (read-only this cycle). */
-export type ConsentOrphan = {
-  capability: string;
-  key: string;
-  exe_path: string;
-};
-export type TraceScanResult = {
-  consent_orphans: ConsentOrphan[];
-  omitted: number;
-  completeness: ScanCompleteness;
-};
-
 /** portable-app candidates (read-only). */
 export type PortableCandidate = {
   exe_path: string;
@@ -493,16 +480,6 @@ export type IgnoreSuggestion = {
   kind: string;
   value: string;
   reason: string;
-};
-
-export type IdleEvidence = { code: string; detail: string };
-
-export type IdleApp = {
-  app: InstalledApp;
-  idle_days: number;
-  size_kb: number;
-  evidence: IdleEvidence[];
-  score: number;
 };
 
 export type DirSizeRow = {

@@ -5,7 +5,7 @@ import { t } from "../i18n";
 import { cssStyles as css } from "../styles";
 import { formatError } from "../lib/format";
 import { toast } from "../lib/toast";
-import { parseInstallDate } from "../lib/decision";
+import { parseInstallDate, recentRange } from "../lib/decision";
 import { useRequestSeq } from "../hooks/useRequestSeq";
 import type { InstalledApp, NlIntent } from "../types";
 
@@ -83,20 +83,9 @@ export function ruleParseFilter(apps: InstalledApp[], text: string): {
   let installedAfter: string | null = null;
   if (/最近(?:30天)?安装|recently installed|installed in the last 30 days/i.test(raw)) {
     const dateKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-    const today = dateKey(new Date());
-    const cutoff = new Date();
-    cutoff.setDate(cutoff.getDate() - 30);
-    const after = dateKey(cutoff);
-    installedAfter = after;
-    // hand-rolled slicing only understood `YYYY-MM-DD`, so `2024/01/15`
-    // produced `"/0"` → NaN and the filter silently matched nothing. `parseInstallDate`
-    // already handles every shape the registry emits.
-    list = list.filter(a => {
-      const parsed = parseInstallDate(a.install_date);
-      if (!parsed) return false;
-      const key = dateKey(parsed);
-      return key >= after && key <= today;
-    });
+    const range = recentRange();
+    installedAfter = dateKey(range.first);
+    list = list.filter(a => range.includes(a.install_date) !== null);
   }
   if (/启动项|startup|可能.*残留|possible.*leftover/i.test(raw) ||
     (!nameLike && !pubLike && !sizeGtKb && !installedAfter && !/^(所有软件|全部软件|all apps)$/i.test(raw))) {

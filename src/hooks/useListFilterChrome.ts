@@ -8,7 +8,7 @@ export function useListFilterChrome() {
 
   const setQ = useCallback((value: string) => dispatch({ type: "q/set", value }), []);
   const setSortCol = useCallback(
-    (value: "name" | "size" | "recommend" | null) => dispatch({ type: "sortCol/set", value }),
+    (value: "name" | "size" | null) => dispatch({ type: "sortCol/set", value }),
     [],
   );
   const setSortDesc = useCallback((value: boolean | ((d: boolean) => boolean)) => {

@@ -31,14 +31,6 @@ vi.mock("../lib/api", () => ({
 vi.mock("../lib/confirm", () => ({ requestConfirm: vi.fn(async () => true) }));
 vi.mock("../lib/toast", () => ({ toast: { info: vi.fn(), error: vi.fn(), success: vi.fn() } }));
 
-// performance fix: count `recommendScore` evaluations without changing its behaviour.
-const decision = vi.hoisted(() => ({ recommendScore: vi.fn() }));
-vi.mock("../lib/decision", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../lib/decision")>();
-  decision.recommendScore.mockImplementation(actual.recommendScore);
-  return { ...actual, recommendScore: decision.recommendScore };
-});
-
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 const app = (name: string, over: Partial<InstalledApp> = {}): InstalledApp => ({
@@ -54,33 +46,20 @@ const task = (over: Partial<ManageItem> = {}): ManageItem => ({
   last_run: "2026-01-01 10:00:00", next_run: "2026-02-01 10:00:00", ...over,
 });
 
-describe("sort scores each row once", () => {
-  it("calls recommendScore O(n), not O(n log n)", () => {
-    const apps = Array.from({ length: 60 }, (_, i) => app(`App ${String(i).padStart(2, "0")}`));
-    const { result } = renderHook(() => useAppFilter({
-      apps, copilotList: null, deferredQ: "", category: "all", sortCol: "recommend", sortDesc: false,
-      sizeOf: (a) => a.estimated_size_kb, ignorePub: [], ignoreName: [],
-      setSortCol: vi.fn(), setSortDesc: vi.fn(),
-    }));
-    expect(result.current.filtered).toHaveLength(60);
-    // A comparator-based sort would evaluate this ~n·log₂n ≈ 350 times.
-    expect(decision.recommendScore.mock.calls.length).toBe(60);
+describe("software list filtering and ordering", () => {
+  it("applies the 30 local calendar days before sorting and never caps recent installs", () => {
+    const time = vi.spyOn(Date, "now").mockReturnValue(new Date(2026, 0, 10, 23, 59).getTime());
+    try {
+      const apps = Array.from({ length: 70 }, (_, i) => app(String(i), { install_date: "12/12/2025" }));
+      const excluded = ["", "20251211", "20260111", "2025-12-32"].map(install_date => app("Other", {install_date}));
+      const { result } = renderHook(() => useAppFilter({
+        apps: [...excluded, ...apps, app("Today", {install_date: "2026.01.10"})], copilotList: null,
+        deferredQ: "", category: "recent", sortCol: null, sortDesc: false,
+        sizeOf: () => 0, ignorePub: [], ignoreName: [], setSortCol: vi.fn(), setSortDesc: vi.fn(),
+      }));
+      expect(result.current.filtered.map(a => a.name)).toEqual(["Today", ...apps.map(a => a.name)]);
+    } finally { time.mockRestore(); }
   });
-
-  it("keeps the recommend column ordered by descending score", () => {
-    const apps = [
-      app("Huge", { estimated_size_kb: 4 * 1024 * 1024, install_date: "2020-01-01" }),
-      app("Tiny", { estimated_size_kb: 1024, install_date: "2024-01-01" }),
-      app("NoCmd", { estimated_size_kb: 4 * 1024 * 1024, uninstall_string: "", quiet_uninstall_string: "", install_date: "2020-01-01" }),
-    ];
-    const { result } = renderHook(() => useAppFilter({
-      apps, copilotList: null, deferredQ: "", category: "all", sortCol: "recommend", sortDesc: false,
-      sizeOf: (a) => a.estimated_size_kb, ignorePub: [], ignoreName: [],
-      setSortCol: vi.fn(), setSortDesc: vi.fn(),
-    }));
-    expect(result.current.filtered.map(a => a.name)).toEqual(["Huge", "Tiny", "NoCmd"]);
-  });
-
   it("keeps size and name ordering intact", () => {
     const apps = [
       app("Beta", { estimated_size_kb: 100 }),

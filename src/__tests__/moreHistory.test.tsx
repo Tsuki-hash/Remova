@@ -57,7 +57,7 @@ it.each(["delete", "clear", "failed-clear", "late-read"] as const)("refreshes th
   if (action === "late-read") {
     vi.mocked(api.history).mockImplementationOnce(() => new Promise(resolve => { lateRead = resolve; }));
   }
-  render(<TaskHome onSoftware={noop} onSpace={noop} onRadar={noop} onOrphans={noop} onHistory={noop} onPending={noop} onIdle={noop} />);
+  render(<TaskHome onSoftware={noop} onSpace={noop} onRadar={noop} onOrphans={noop} onHistory={noop} onPending={noop} />);
   if (action === "late-read") await waitFor(() => expect(lateRead).toBeTypeOf("function"));
   else await screen.findByText(demoEntry.app_name);
   await act(async () => { finish(); await write; });

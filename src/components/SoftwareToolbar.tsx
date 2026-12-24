@@ -50,8 +50,6 @@ export function SoftwareToolbar({
     ["name", true, L.softwareSortNameReverse],
     ["size", true, L.softwareSortSize],
     ["size", false, L.softwareSortSizeReverse],
-    ["recommend", false, L.softwareSortRecommend],
-    ["recommend", true, L.softwareSortRecommendReverse],
   ] as const;
   const currentSort = sortOptions.findIndex(([column, descending]) => column === sortCol && descending === sortDesc);
   const [guideOpen, setGuideOpen] = useState(false);

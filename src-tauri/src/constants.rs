@@ -69,13 +69,6 @@ pub const UPDATER_CACHE_LEAVES: &[&str] = &[
 /// name, or an archive). Installers smaller than this are usually stubs.
 pub const MIN_AMBIGUOUS_PACKAGE_BYTES: u64 = 1024 * 1024;
 
-/// Idle-radar result cap.
-pub const IDLE_RESULT_CAP: usize = 50;
-
-/// Idle radar thresholds (soft evidence only).
-pub const IDLE_MIN_DAYS: i64 = 90;
-pub const IDLE_MIN_SIZE_KB: i64 = 100 * 1024;
-
 /// Disk radar rows per parent root.
 pub const DISK_RADAR_TOP_N: usize = 12;
 

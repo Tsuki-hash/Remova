@@ -36,11 +36,11 @@ describe("ruleParseFilter", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-01-10T12:00:00"));
     try {
-      const invalid = ["", "2026-02-01", "2025-12-32", "2025-13-01", "invalid"]
+      const invalid = ["", "2025-12-11", "2026-02-01", "2025-12-32", "2025-13-01", "invalid"]
         .map((install_date, i) => ({ ...apps[1]!, name: `Invalid ${i}`, install_date }));
       const result = ruleParseFilter([...apps, ...invalid], "最近安装的软件");
       expect(result.list.map(a => a.name)).toEqual(["TinyTool"]);
-      expect(result.intent.filter.installed_after).toBe("2025-12-11");
+      expect(result.intent.filter.installed_after).toBe("2025-12-12");
       for (const query of ["可能是残留的软件", "apps with startup items", "unrecognized condition"])
         expect(() => ruleParseFilter(apps, query)).toThrow();
     } finally { vi.useRealTimers(); }

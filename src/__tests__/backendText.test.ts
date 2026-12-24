@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { setLang, t } from "../i18n";
 import { backendErrorText, backendText } from "../lib/backendText";
 afterEach(() => setLang("zh"));
-it.each(["zh", "en"] as const)("localizes execution, scan and idle diagnostics in %s", lang => {
+it.each(["zh", "en"] as const)("localizes execution and scan diagnostics in %s", lang => {
   setLang(lang);
   const L = t();
   expect(backendText("manage:query_failed")).toBe(L.manageQueryFailed);
@@ -30,9 +30,8 @@ it.each(["zh", "en"] as const)("localizes execution, scan and idle diagnostics i
   expect(backendText("sc delete Vendor: failed or not found")).toBe(L.backendNativeDeleteFailed);
   expect(backendText("programFiles", "scan")).toBe(L.linkedProgramFiles);
   expect(backendText("Windows service leftover: Vendor", "scan")).toBe(L.backendService);
-  expect(backendText("idle_size_partial", "idle")).toBe(L.idleEvSizePartial);
   expect(backendText("future_unknown: raw")).toBe(L.backendDetailUnavailable);
-  expect(backendText("future_unknown", "idle")).toBe(L.backendDetailUnavailable);
+  expect(backendText("future_unknown")).toBe(L.backendDetailUnavailable);
   expect(backendText("future scanner reason", "scan")).toBe(L.backendDetailUnavailable);
   expect(backendText("AppData folder matching product name", "scan")).toBe(L.linkedConfigFiles);
   expect(backendText("WebView2 / Electron cache folder", "scan")).toBe(L.linkedConfigFiles);
@@ -59,7 +58,7 @@ it.each(["zh", "en"] as const)("localizes execution, scan and idle diagnostics i
   expect(backendErrorText("future_unknown")).toBe("future_unknown");
   expect(backendText("")).toBe("");
   for (const code of ["constructor", "toString", "__proto__"]) {
-    for (const context of ["cleanup", "scan", "idle"] as const) {
+    for (const context of ["cleanup", "scan"] as const) {
       expect(backendText(code, context)).toBe(L.backendDetailUnavailable);
     }
   }

@@ -105,11 +105,9 @@ mod tests {
             });
             let broken = crate::apps::scan_broken_installs();
             let vectors = scan_install_vectors();
-            let idle = crate::idle::rank_installed_idle_apps(false);
-            assert!(broken.items.is_empty() && vectors.items.is_empty() && idle.items.is_empty());
+            assert!(broken.items.is_empty() && vectors.items.is_empty());
             assert_eq!(broken.completeness, expected);
             assert_eq!(vectors.completeness, expected);
-            assert_eq!(idle.completeness, expected);
         }
     }
 

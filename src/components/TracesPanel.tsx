@@ -36,16 +36,13 @@ function useTraceSource<T>(read: () => Promise<T>) {
 export function TracesPanel({ onClose }: { onClose: () => void }) {
   const L = t();
   const heading = useRef<HTMLHeadingElement>(null);
-  const consent = useTraceSource(api.consentOrphans);
   const candidates = useTraceSource(api.portableCandidates);
   const associations = useTraceSource(api.shellAssocOrphans);
-  const { result: traces } = consent;
   const { result: portable } = candidates;
   const { result: shellAssoc } = associations;
-  const completeness = traces?.completeness ?? { status: "unknown" as const, roots_scanned: 0, failed_roots: ["legacy_payload"] };
   const [catalog, setCatalog] = useState(loadPortableCatalog);
-  const busy = consent.loading || candidates.loading || associations.loading;
-  const scan = () => Promise.all([consent.refresh(), candidates.refresh(), associations.refresh()]);
+  const busy = candidates.loading || associations.loading;
+  const scan = () => Promise.all([candidates.refresh(), associations.refresh()]);
 
   const copyPath = (path: string) => {
     if (!navigator.clipboard) return;
@@ -76,10 +73,11 @@ export function TracesPanel({ onClose }: { onClose: () => void }) {
         </div>
       </div>
 
-      <p className="remova-tool-note">{L.tracesIntro}</p>
+      <p className="remova-tool-note">{L.tracesIntro}{" "}
+        <button type="button" onClick={openPrivacySettings} style={css.btnGhost}>{L.openPrivacySettings}</button>
+      </p>
 
       {[
-        { source: consent, label: L.tracesConsent },
         { source: candidates, label: L.tracesPortable },
         { source: associations, label: L.shellAssocFailed },
       ].map(({ source, label }) => source.error !== undefined && (
@@ -92,68 +90,6 @@ export function TracesPanel({ onClose }: { onClose: () => void }) {
         </div>
       ))}
       {busy && <p role="status" style={css.muted}>{L.loadingGeneric}</p>}
-      {traces && <ScanCompletenessNotice completeness={completeness} />}
-
-      {traces && (
-        <>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            <div style={{ fontWeight: 600 }}>{L.tracesConsent}</div>
-            {traces.consent_orphans.length > 0 && (
-              <button
-                type="button"
-                style={{ ...css.btnGhost, height: 26, marginLeft: "auto" }}
-                onClick={openPrivacySettings}
-              >
-                {L.tracesConsentSettings}
-              </button>
-            )}
-          </div>
-          <div style={{ ...css.muted, fontSize: 12, margin: "4px 0 6px" }}>{L.tracesConsentHint}</div>
-          {traces.consent_orphans.length === 0 ? (
-            <p style={css.muted}>
-              {completeness.status === "complete" ? L.tracesConsentEmpty : L.scanEmptyNone}
-            </p>
-          ) : (
-            <div style={{ border: "1px solid var(--border)", borderRadius: 8, maxHeight: 180, overflow: "auto" }}>
-              {traces.consent_orphans.map((o) => (
-                <div
-                  key={`${o.key}|${o.exe_path}`}
-                  style={{
-                    display: "flex",
-                    gap: 8,
-                    padding: "6px 8px",
-                    borderBottom: "1px solid var(--border)",
-                    fontSize: 12,
-                  }}
-                >
-                  <LocalItemIcon path={o.exe_path} />
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div className="ell" style={{ fontFamily: "var(--mono)", fontSize: 11.5 }} title={o.exe_path}>
-                      {o.exe_path}
-                    </div>
-                    <div style={{ ...css.muted, fontSize: 11 }}>
-                      {L.tracesCapabilityPrefix}
-                      {o.capability}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    style={{ ...css.btnGhost, height: 26, padding: "0 8px", flexShrink: 0, alignSelf: "flex-start" }}
-                    aria-label={`${L.copyPath}: ${o.exe_path}`}
-                    onClick={() => copyPath(o.exe_path)}
-                  >
-                    {L.copyPath}
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-          {traces.omitted > 0 && (
-            <div style={{ ...css.muted, fontSize: 12, marginTop: 4 }}>{L.scanOmitted(traces.omitted)}</div>
-          )}
-        </>
-      )}
-
       {portable && (
         <>
           <div style={{ fontWeight: 600, marginTop: 12 }}>{L.tracesPortable}</div>

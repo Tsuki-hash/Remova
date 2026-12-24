@@ -4,13 +4,12 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@t
 import { useMoreRestore } from "../hooks/useMoreRestore";
 import { RestorePanel } from "../components/RestorePanel";
 import { DiskRadarPanel } from "../components/DiskRadarPanel";
-import { IdleRadarPanel } from "../components/IdleRadarPanel";
 import { t, formatSize, setLang } from "../i18n";
 import { requestConfirm } from "../lib/confirm";
 import { toast } from "../lib/toast";
 import type { BackupSessionStatus } from "../lib/backupSession";
 
-const native = vi.hoisted(() => ({ previewRestore: vi.fn(), backupSessions: vi.fn(), deleteBackupSession: vi.fn(), restoreSessionByName: vi.fn(), listLocalDrives: vi.fn(), listTopDirSizes: vi.fn(), listDirChildren: vi.fn(), openPath: vi.fn(), rankIdleApps: vi.fn(),
+const native = vi.hoisted(() => ({ previewRestore: vi.fn(), backupSessions: vi.fn(), deleteBackupSession: vi.fn(), restoreSessionByName: vi.fn(), listLocalDrives: vi.fn(), listTopDirSizes: vi.fn(), listDirChildren: vi.fn(), openPath: vi.fn(),
   cancelRestorePreview: vi.fn(async (_operationId: string) => true),
   beginAssociationScan: vi.fn(async () => 201), cancelAssociationScan: vi.fn(async () => {}),
   associationScanProgress: vi.fn(async () => null) }));
@@ -33,13 +32,12 @@ function renderVisibleRestore(onError: (message: string) => void = vi.fn()) {
   return hook;
 }
 
-it.each(["disk", "idle"] as const)("rejects a late successful %s result after cancellation", async mode => {
-  const scan = mode === "disk" ? native.listTopDirSizes : native.rankIdleApps;
+it("rejects a late successful disk result after cancellation", async () => {
+  const scan = native.listTopDirSizes;
   let finish!: (rows: []) => void;
   scan.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
   const onError = vi.fn();
-  render(mode === "disk" ? <DiskRadarPanel onClose={vi.fn()} onError={onError} />
-    : <IdleRadarPanel onClose={vi.fn()} onError={onError} onGoSoftware={vi.fn()} />);
+  render(<DiskRadarPanel onClose={vi.fn()} onError={onError} />);
   await waitFor(() => expect(scan).toHaveBeenCalledOnce());
   fireEvent.click(screen.getByRole("button", { name: t().cancelScan }));
   await act(async () => { finish([]); });
@@ -48,11 +46,11 @@ it.each(["disk", "idle"] as const)("rejects a late successful %s result after ca
   expect(screen.getByRole("status").textContent).toBe(
     // First load: there is no previous result to keep, so the radar
     // says so instead of promising one.
-    mode === "disk" ? t().diskRadarCancelledEmpty : t().scanCancelledIncomplete,
+    t().diskRadarCancelledEmpty,
   );
   expect(onError).not.toHaveBeenCalled();
   expect(native.cancelAssociationScan).toHaveBeenCalledWith(201);
-  expect(screen.queryByText(mode === "disk" ? t().radarEmpty : t().idleEmpty)).toBeNull();
+  expect(screen.queryByText(t().radarEmpty)).toBeNull();
 });
 
 it("shows the radar wording for the progress counter", async () => {

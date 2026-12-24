@@ -6,7 +6,6 @@ export type ToolIconName =
   | "history"
   | "restore"
   | "whitelist"
-  | "idle"
   | "installers"
   | "disk"
   | "drive"
@@ -72,13 +71,6 @@ const PATHS: Record<ToolIconName, ReactNode> = {
   whitelist: (
     <>
       <path d="M12 3 4 6v5c0 5 3 8 8 10 5-2 8-5 8-10V6l-8-3Zm-3 9 2 2 4-4" />
-    </>
-  ),
-  idle: (
-    <>
-      <circle cx="12" cy="12" r="8" />
-      <path d="M12 8v4l-2.5 1.5" />
-      <path d="M5 5 8 3" />
     </>
   ),
   installers: (

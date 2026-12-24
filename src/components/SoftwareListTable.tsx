@@ -46,7 +46,7 @@ export function SoftwareListTable({
   uninstallingKey: string | null;
   appKey: (a: InstalledApp) => string;
   sizeOf: (a: InstalledApp) => number;
-  sortBy: (col: "name" | "size" | "recommend") => void;
+  sortBy: (col: "name" | "size") => void;
   selectApp: (a: InstalledApp) => void;
   startUninstall: (a: InstalledApp) => void;
   analyze: (a: InstalledApp) => void;

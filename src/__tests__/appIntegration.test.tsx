@@ -296,10 +296,6 @@ it("routes the remaining home choices and dismisses pending work", async () => {
   fireEvent.click(screen.getByRole("button", { name: L.history }));
   await screen.findByTestId("more");
   expect(more().toolRequest).toEqual({ tool: "history" });
-  goHome();
-  fireEvent.click(screen.getByRole("button", { name: L.toolboxIdle }));
-  await screen.findByTestId("more");
-  expect(more().toolRequest).toEqual({ tool: "idle" });
 });
 
 it("shows actionable local backup and migration reminders in the global pending dialog", async () => {

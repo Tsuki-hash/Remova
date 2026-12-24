@@ -8,7 +8,6 @@ import {
   defaultSelectable,
   groupByOrigin,
   isKeepItem,
-  isRecommendedCleanup,
   isRecentInstall,
   isSuggestItem,
   gateReasonText,
@@ -16,7 +15,6 @@ import {
   maxRiskOf,
   originLabel,
   parseInstallDate,
-  recommendScore,
   riskTierLabel,
   summarizeLeftovers,
   buildCleanupRiskBits,
@@ -98,18 +96,17 @@ describe("decisionChips compact", () => {
         source: "Store",
       }),
       3 * 1024 * 1024,
-      { ...L, chipRecommend: "推荐清理" },
+      L,
       { compact: true, now: NOW },
     );
- // 3 GB app with an uninstall cmd → exactly the recommend chip, nothing else.
-    expect(chips.map((c) => c.id)).toEqual(["recommend"]);
+    expect(chips.map((c) => c.id)).toEqual(["large"]);
   });
 
   it("prefers no-uninstall warning when command is missing", () => {
     const chips = decisionChips(
       app({ uninstall_string: "", quiet_uninstall_string: "" }),
       3 * 1024 * 1024,
-      { ...L, chipRecommend: "推荐清理" },
+      L,
       { compact: true },
     );
     expect(chips[0]?.id).toBe("no-uninstall");
@@ -290,16 +287,7 @@ describe("isKeepItem / isSuggestItem", () => {
   });
 });
 
-describe("recommendScore / health / progress", () => {
-  it("recommends large + old apps with uninstall cmd", () => {
-    const a = app({ install_date: "20200101" });
-    expect(isRecommendedCleanup(a, 3 * 1024 * 1024, NOW)).toBe(true);
-    expect(isRecommendedCleanup(a, 10, NOW)).toBe(false);
- // 1 GB + 90 days old → recommend; recent install → not yet.
-    expect(isRecommendedCleanup(app({ install_date: "20260301" }), 1024 * 1024, NOW)).toBe(true);
-    expect(isRecommendedCleanup(app({ install_date: "20260601" }), 1024 * 1024, NOW)).toBe(false);
-    expect(recommendScore(a, 3 * 1024 * 1024, NOW)).toBeGreaterThan(50);
-  });
+describe("health / progress", () => {
   it("health attention without uninstall cmd", () => {
     const Lh = { healthOk: "OK", healthAttention: "Review" };
     expect(appHealth(app({ uninstall_string: "" }), 10, Lh).id).toBe("attention");

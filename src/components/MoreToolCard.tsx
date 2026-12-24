@@ -14,7 +14,6 @@ export type ToolId =
   | "csv"
   | "report"
   | "ai"
-  | "idle"
   | "installers"
   | "diskradar"
   | "toolcache"

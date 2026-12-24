@@ -986,7 +986,6 @@ export default function App() {
             onOrphans={() => goNav("orphans")}
             onHistory={() => openHomeTool({ tool: "history" })}
             onPending={() => setPendingOpen(true)}
-            onIdle={() => openHomeTool({ tool: "idle" })}
           />}
           {nav === "startup" && (
             <ManageListPage tab="startup" onError={core.setError} />
