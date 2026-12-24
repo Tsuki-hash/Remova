@@ -105,6 +105,34 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn display_name_and_rule_id_never_replace_the_firewall_application_path() {
+        let tmp = crate::test_support::TempDir::new("portable-label");
+        let exe = tmp.join("editor.exe");
+        std::fs::write(&exe, []).unwrap();
+        let _source = crate::apps::inventory_test_support::use_source(|| {
+            (vec![], crate::scan_contract::ScanCompleteness::complete())
+        });
+        let rules = vec![
+            (
+                "opaque-id".into(),
+                format!("v2.0|Name=Inbound audio|App={}|", exe.display()),
+            ),
+            (
+                "editor.exe".into(),
+                format!(
+                    "v2.0|Name=editor.exe|App={}|",
+                    tmp.join("absent.exe").display()
+                ),
+            ),
+        ];
+        let result = candidates_from_rules(rules, &crate::apps::scan_install_owners(), false);
+        assert_eq!(result.candidates.len(), 1);
+        assert_eq!(result.candidates[0].exe_path, exe.to_str().unwrap());
+        assert_eq!(result.candidates[0].rule_name, "Inbound audio");
+    }
+
+    #[test]
+    #[cfg(windows)]
     fn counts_only_distinct_valid_executables_before_limiting_results() {
         let tmp = crate::test_support::TempDir::new("portable-unique");
         let rows: Vec<_> = (0..105)

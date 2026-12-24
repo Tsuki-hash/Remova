@@ -133,3 +133,36 @@ it("surfaces a server refusal without retrying", async () => {
   await waitFor(() => expect(view.container.textContent).toContain(t().lockImageChanged));
   expect(onRetry).not.toHaveBeenCalled();
 });
+
+it.each(["zh", "en"] as const)("distinguishes a read-only file and access failure from a proven lock in %s", lang => {
+  setLang(lang);
+  const L = t();
+  render(<CleanupResultDetails allowElevatedRestart={false} items={[
+    { ...item, kind:"file", message:"access denied with read-only attribute" },
+    { ...item, kind:"file", message:"Access is denied. (os error 5)" },
+  ]}/>);
+  expect(screen.getByText(L.reportReadOnly)).toBeTruthy();
+  expect(screen.getByText(L.reportPermissionDenied)).toBeTruthy();
+  expect(screen.queryByText(L.lockDiagnose)).toBeNull();
+  expect(endLockingProcess).not.toHaveBeenCalled();
+});
+
+it("never stops a repeated helper, browser or shared service without a confirmed lock and explicit consent", async () => {
+  diagnoseLockedPath.mockResolvedValue([
+    ...procs, {pid: 500, name:"Browser",path:"C:\\Browser\\browser.exe"},
+    {pid: 501, name:"Host",path:"C:\\Windows\\System32\\svchost.exe"},
+  ]);
+  const retry = vi.fn();
+  const view = render(<CleanupResultDetails items={[{...item, message:"unknown"}]} lockRoot={root} onRetry={retry}/>);
+  fireEvent.click(screen.getByRole("button", { name: t().lockDiagnose }));
+  await screen.findByText("C:\\Apps\\Demo\\demo.exe");
+  expect(screen.queryByText(t().lockEndRetry)).toBeNull();
+  view.rerender(<CleanupResultDetails items={[item]} lockRoot={root} onRetry={retry}/>);
+  fireEvent.click(screen.getByRole("button", { name: t().lockDiagnose }));
+  await screen.findByText("C:\\Browser\\browser.exe");
+  requestConfirmEx.mockResolvedValueOnce({ok:false});
+  fireEvent.click(screen.getByRole("button", {name:t().lockEndRetry}));
+  await waitFor(()=>expect(requestConfirmEx).toHaveBeenCalledTimes(1));
+  expect(endLockingProcess).not.toHaveBeenCalled();
+  expect(retry).not.toHaveBeenCalled();
+});

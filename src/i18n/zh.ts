@@ -1,5 +1,6 @@
 /** Language dictionary — keep zh/en key parity. */
 export const dict = {
+    reportReadOnly: "访问被拒绝，文件带有只读属性。请核对文件属性和权限。",
     auditCopy: "复制复核摘要",
     auditCopied: "复核摘要已复制",
     auditCopyFailed: "无法复制到剪贴板，可导出审计摘要。",

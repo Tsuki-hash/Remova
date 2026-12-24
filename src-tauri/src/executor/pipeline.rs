@@ -510,6 +510,19 @@ fn delete_registry_target(
     }
 }
 
+// Re-open only verified local metadata. Access denied is not evidence of a lock.
+fn file_failure_message(path: &Path, error: &std::io::Error) -> String {
+    if error.kind() == std::io::ErrorKind::PermissionDenied
+        && crate::fsutil::pin_local_scan_path(path)
+            .ok()
+            .and_then(|pins| crate::fsutil::pin_metadata(pins.last()?).ok())
+            .is_some_and(|meta| meta.is_file() && meta.permissions().readonly())
+    {
+        return "access denied with read-only attribute".into();
+    }
+    error.to_string()
+}
+
 fn delete_planned_items_with_io(
     items: &[CleanupItem],
     delete_fs: &mut impl FnMut(&CleanupItem) -> Result<(), FilesystemDeleteError>,
@@ -716,13 +729,14 @@ fn delete_planned_items_with_io(
                             });
                         } else {
                             failed += 1;
-                            errors.push(format!("{}: delete failed: {error}", it.path));
+                            let message = file_failure_message(p, &error);
+                            errors.push(format!("{}: delete failed: {message}", it.path));
                             details.push(ItemDetail {
                                 scope: None,
                                 path: it.path.clone(),
                                 kind: format!("{:?}", it.kind).to_lowercase(),
                                 status: "failed".into(),
-                                message: error.to_string(),
+                                message,
                             });
                         }
                     }
@@ -1305,6 +1319,35 @@ fn run_full_cleanup_with_preflight(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(windows)]
+    fn distinguish_exclusive_read_lock_from_attributes_and_access_denied() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let temp = crate::test_support::TempDir::new("file-diagnostics");
+        let path = temp.join("independent.bin");
+        std::fs::write(&path, b"preserved").unwrap();
+        let denied = std::io::Error::from_raw_os_error(5);
+        assert_eq!(file_failure_message(&path, &denied), denied.to_string());
+        let handle = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        let lock = std::fs::File::open(&path).unwrap_err();
+        assert_eq!(lock.raw_os_error(), Some(32));
+        assert_eq!(file_failure_message(&path, &lock), lock.to_string());
+        drop(handle);
+        let original = std::fs::metadata(&path).unwrap().permissions();
+        let mut readonly = original.clone();
+        readonly.set_readonly(true);
+        std::fs::set_permissions(&path, readonly).unwrap();
+        let message = file_failure_message(&path, &denied);
+        assert!(std::fs::metadata(&path).unwrap().permissions().readonly());
+        std::fs::set_permissions(&path, original).unwrap();
+        assert_eq!(message, "access denied with read-only attribute");
+        assert_eq!(std::fs::read(&path).unwrap(), b"preserved");
+    }
 
     #[test]
     fn a_failed_scheduled_task_removal_never_falls_back_to_registry() {

@@ -151,7 +151,10 @@ function ResultGroup({
       {items.slice(0, limit).map((item, index) => {
         const canLocate = ["file", "dir", "path"].includes(item.kind) && /^[a-z]:[\\/]/i.test(item.path)
           && !item.path.includes('"') && ![...item.path].some(char => char.charCodeAt(0) < 32);
-        const lock = lockInfo[item.path];
+        const reason = cleanupItemReasonText(item.message, L);
+        const canDiagnose = item.status === "failed" && canLocate && ["dir", "file"].includes(item.kind)
+          && reason !== L.reportPermissionDenied && reason !== L.reportReadOnly;
+        const lock = canDiagnose ? lockInfo[item.path] : undefined;
         // App cleanups authorize the install root; orphan cleanups authorize
         // the reported directory (or the failed file's parent). The backend
         // authorization map remains authoritative.
@@ -165,7 +168,7 @@ function ResultGroup({
         return <div key={`${item.path}-${index}`} style={{ padding: "6px 0", borderBottom: "1px solid var(--border)" }}>
           {item.scope && <span>{item.scope === "User" ? L.rvScopeUser : L.rvScopeMachine}</span>}
           <code style={{ display: "block", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{item.path}</code>
-          {item.message && <div>{cleanupItemReasonText(item.message, L)}</div>}
+          {item.message && <div>{reason}</div>}
           {item.status === "failed" && <button style={{ ...css.btnGhost, height: 28 }} disabled={!canLocate}
             title={canLocate ? item.path : L.reportLocateUnavailable} aria-label={`${L.openLocation}: ${item.path}`}
             onClick={() => { setOpenError(null); void api.openPath(item.path).catch(e => setOpenError(`${item.path}: ${formatError(e)}`)); }}>{L.openLocation}</button>}
@@ -175,8 +178,8 @@ function ResultGroup({
               {L.elevateAskOk}
             </button>
           )}
-          {item.status === "failed" && (
-            <button style={{ ...css.btnGhost, height: 28 }} disabled={!canLocate}
+          {canDiagnose && (
+            <button type="button" style={{ ...css.btnGhost, height: 28 }}
               onClick={() => void diagnose(item.path)}>{L.lockDiagnose}</button>
           )}
           {lock && (
@@ -189,7 +192,7 @@ function ResultGroup({
                       <div key={proc.pid}>
                         {proc.name} ({proc.pid})
                         {proc.path ? <code style={{ marginLeft: 6 }}>{proc.path}</code> : null}
-                        {(onRetry || onRescan) && imageUnderRoot(proc.path, effectiveLockRoot) && (
+                        {reason === L.reportFileBusy && (onRetry || onRescan) && imageUnderRoot(proc.path, effectiveLockRoot) && (
                           <button
                             style={{ ...css.btnGhost, height: 24, marginLeft: 6 }}
                             disabled={lock.busyPid !== undefined}

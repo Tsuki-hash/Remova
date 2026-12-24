@@ -20,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Distinguish a read-only file from permission failures and verified file locks. A failed operation alone does not offer to stop another process.
 - Preview the verification summary before copying. Detailed audit exports use reason categories and withhold protected locations even when full paths are enabled.
 - Review the selected version, retained data, uncertain locations and backup scope in a single confirmation before vendor uninstall.
 - Wait for slow uninstallers without terminating them. A verified MSI restart requirement postpones that item, while an initiated restart stops the queue.

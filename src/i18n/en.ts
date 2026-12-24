@@ -12,6 +12,7 @@ type EnDict = {
 };
 
 export const dict: EnDict = {
+    reportReadOnly: "Access was denied and the file is read-only. Check the file attributes and permissions.",
     auditCopy: "Copy verification summary",
     auditCopied: "Verification summary copied",
     auditCopyFailed: "Clipboard unavailable. You can export the audit summary instead.",

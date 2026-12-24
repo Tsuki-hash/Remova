@@ -5,6 +5,7 @@ import { gateReasonText } from "./decision";
 import { toast } from "./toast";
 
 export function cleanupItemReasonText(message: string, L: Strings): string {
+  if (message === "access denied with read-only attribute") return L.reportReadOnly;
   const known = gateReasonText(message, L);
   if (known !== L.backendDetailUnavailable) return known;
   if (/os error (32|33)\b|sharing violation|being used by another process|另一个进程|另一进程/i.test(message)) return L.reportFileBusy;
