@@ -46,7 +46,7 @@ function focusableItems(element: HTMLElement) {
 
 function focusDialog(dialog: Dialog, preferred?: HTMLElement | null) {
   const items = focusableItems(dialog.element);
-  const target = preferred && items.includes(preferred) ? preferred : items[0] ?? dialog.element;
+  const target = preferred && items.includes(preferred) ? preferred : items.find(item => item.hasAttribute("data-initial-focus")) ?? items[0] ?? dialog.element;
   target.focus();
 }
 

@@ -235,6 +235,12 @@ function ConfirmBody({ opts }: { opts: NonNullable<ReturnType<typeof getConfirm>
           {opts.message}
         </div>
       )}
+      {opts.actions?.map((action, i) => (
+        <button key={i} type="button" onClick={action.run}
+          style={{ ...css.btnGhost, height: "auto", textAlign: "left", whiteSpace: "normal", overflowWrap: "anywhere" }}>
+          {action.label}
+        </button>
+      ))}
       {opts.checkbox && (
         <label
           style={{
@@ -274,6 +280,7 @@ function ConfirmBody({ opts }: { opts: NonNullable<ReturnType<typeof getConfirm>
         <button
           type="button"
           style={css.btnGhost}
+          data-initial-focus={opts.actions ? "" : undefined}
           onClick={() => settleConfirm(false, opts.id)}
         >
           {opts.cancelLabel || L.cancel}

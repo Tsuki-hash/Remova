@@ -36,6 +36,7 @@ const elevateRestart = vi.fn();
 const requestConfirmEx = vi.hoisted(() =>
   vi.fn(async (_options: { title: string; message?: string }) => ({ ok: true, checked: false })),
 );
+vi.mock("../lib/vendorReview", () => ({ confirmVendor: async () => "reviewed" }));
 vi.mock("../lib/api", () => ({
   api: {
     appIconData: vi.fn(async () => null),
@@ -91,7 +92,7 @@ it("re-runs the vendor uninstaller and rescans afterwards", async () => {
   panel();
   await screen.findByText("Broken App");
   fireEvent.click(action(t().brokenInstallsRerun));
-  await waitFor(() => expect(officialUninstall).toHaveBeenCalledWith(row.app));
+  await waitFor(() => expect(officialUninstall).toHaveBeenCalledWith(row.app, "reviewed"));
   await waitFor(() => expect(brokenInstalls).toHaveBeenCalledTimes(3));
   await screen.findByText(t().brokenInstallsEmpty);
 });
@@ -330,7 +331,7 @@ it("re-runs the confirmed record while another registration shares its product c
   await screen.findByText(row.app.install_location);
   fireEvent.click(action(t().brokenInstallsRerun));
   await waitFor(() => expect(officialUninstall).toHaveBeenCalledTimes(1));
-  expect(officialUninstall).toHaveBeenCalledWith(row.app);
+  expect(officialUninstall).toHaveBeenCalledWith(row.app, "reviewed");
 });
 
 it("hands the re-run the record as the fresh scan read it", async () => {
@@ -343,5 +344,5 @@ it("hands the re-run the record as the fresh scan read it", async () => {
   panel();
   await screen.findByText(row.app.install_location);
   fireEvent.click(action(t().brokenInstallsRerun));
-  await waitFor(() => expect(officialUninstall).toHaveBeenCalledWith(fresh.app));
+  await waitFor(() => expect(officialUninstall).toHaveBeenCalledWith(fresh.app, "reviewed"));
 });

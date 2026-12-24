@@ -18,6 +18,12 @@ export function backendText(raw: string, context: "cleanup" | "scan" = "cleanup"
   if (raw === "manage:query_truncated") return L.manageQueryTruncated;
   if (raw === "manage:query_failed") return L.manageQueryFailed;
   if (!raw) return "";
+  if (raw === "personal:identity") return L.reviewIdentity;
+  if (raw === "personal:review") return L.reviewNeeded;
+  if (raw === "personal:changed" || raw === "protected scope changed") return L.reviewChanged;
+  if (raw === "personal data check incomplete") return L.reviewUnknown;
+  if (raw === "protected personal data") return L.reviewProtected;
+  if (raw === "another installation uses this location") return L.reviewShared;
   const buckets: Record<string, string> = { programFiles: L.linkedProgramFiles,
     configFiles: L.linkedConfigFiles, registry: L.linkedRegistry, shortcuts: L.linkedShortcuts,
     startup: L.linkedStartup, other: L.linkedOther,

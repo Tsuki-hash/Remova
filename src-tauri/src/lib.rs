@@ -33,6 +33,7 @@ pub mod orphans;
 pub mod path_seal;
 pub mod policy;
 pub mod portable;
+mod protection;
 pub mod regenclean;
 pub mod regops;
 pub mod regscan;
@@ -533,6 +534,12 @@ mod cleanup_trust_tests {
                     let root = fixture.subdir(&format!("scan-{backup}-{case}-{moment}"));
                     let directory = root.join("CandidateOwnerFixture");
                     std::fs::create_dir(&directory).unwrap();
+                    // The late owner can claim an unchanged tree, independently
+                    // of the membership guard that now rejects a newly added file.
+                    let new_file = directory.join("new-installation.bin");
+                    if moment == "held-tree" {
+                        std::fs::write(&new_file, b"new installed data").unwrap();
+                    }
                     let old_file = directory.join("app.exe");
                     std::fs::write(&old_file, b"old residue").unwrap();
                     let original_id = crate::fsutil::local_directory_id(&directory).unwrap();
@@ -544,9 +551,9 @@ mod cleanup_trust_tests {
                         let mut state = read_state.lock().unwrap();
                         if state.armed {
                             state.reads += 1;
-                            if state.reads == 2 {
-                                // First read is the plan. The second must run
-                                // after the final source tree is already held.
+                            // Plan, optional three backup checks, then the
+                            // last owner check with the source tree pinned.
+                            if state.reads == if backup { 5 } else { 2 } {
                                 assert!(std::fs::rename(
                                     &read_directory,
                                     read_directory.with_extension("moved")
@@ -595,6 +602,7 @@ mod cleanup_trust_tests {
                     assert!(scan.cleanup_allowed, "{backup}/{case}/{moment}");
                     assert_eq!(scan.items.len(), 1);
                     let options = FullCleanupOptions {
+                        vendor_review: None,
                         dry_run: false,
                         skip_official_uninstall: true,
                         backup_enabled: backup,
@@ -619,8 +627,9 @@ mod cleanup_trust_tests {
                     assert_eq!(preview.skipped, u32::from(refused));
                     // The installer reuses the existing root, without renaming
                     // it, and adds data before confirmation/execution.
-                    let new_file = directory.join("new-installation.bin");
-                    std::fs::write(&new_file, b"new installed data").unwrap();
+                    if moment != "held-tree" {
+                        std::fs::write(&new_file, b"new installed data").unwrap();
+                    }
                     assert_eq!(
                         crate::fsutil::local_directory_id(&directory).unwrap(),
                         original_id
@@ -732,6 +741,7 @@ mod cleanup_trust_tests {
                     target.clone(),
                     scan.items,
                     FullCleanupOptions {
+                        vendor_review: None,
                         dry_run: false,
                         skip_official_uninstall: true,
                         backup_enabled: backup,
@@ -751,6 +761,10 @@ mod cleanup_trust_tests {
                 } else {
                     assert_eq!((report.deleted, report.skipped), (1, 0), "{report:?}");
                     assert!(!directory.exists());
+                    assert!(
+                        directory.parent().unwrap().exists(),
+                        "no consent for the empty parent"
+                    );
                 }
             }
         }
@@ -791,6 +805,7 @@ mod cleanup_trust_tests {
                     let items = vec![candidate];
                     let revision = orphans::remember_orphan_items(&items);
                     let options = FullCleanupOptions {
+                        vendor_review: None,
                         dry_run: false,
                         skip_official_uninstall: true,
                         backup_enabled: backup,
@@ -918,6 +933,7 @@ mod cleanup_trust_tests {
         let app = app("Fixture", "orphan", "");
         let mut trusted = item(&directory.to_string_lossy());
         let options = FullCleanupOptions {
+            vendor_review: None,
             dry_run: false,
             skip_official_uninstall: true,
             backup_enabled: false,
@@ -1047,14 +1063,15 @@ mod cleanup_trust_tests {
     }
 
     #[test]
-    fn cleanup_resolution_uses_the_server_install_root() {
+    fn cleanup_resolution_rejects_changed_identity_and_uses_the_server_install_root() {
         let _g = apps::trust_test_support::guard();
         let scanned = app("ResolvedDemo", "HKLM64", r"C:\Program Files\ResolvedDemo");
         apps::remember_uninstall_commands(std::slice::from_ref(&scanned));
         let mut forged = scanned.clone();
         forged.install_location = r"D:\Data\Victim".into();
+        assert!(resolve_cleanup_app(forged, CleanupSource::Uninstall, false).is_err());
         let resolved =
-            resolve_cleanup_app(forged, CleanupSource::Uninstall, false).expect("server identity");
+            resolve_cleanup_app(scanned, CleanupSource::Uninstall, false).expect("server identity");
         assert_eq!(resolved.install_location, r"C:\Program Files\ResolvedDemo");
     }
 }
@@ -1096,8 +1113,9 @@ fn resolve_cleanup_app(
     if source.is_scoped_scan() {
         return Ok(app);
     }
-    let app =
-        apps::trusted_app(&app).ok_or_else(|| "app is not from the latest scan".to_string())?;
+    let app = apps::trusted_app(&app)
+        .filter(|live| protection::same_registration(live, &app))
+        .ok_or_else(|| "app is not from the latest scan".to_string())?;
     if hkcu_refused_when_elevated(&app.source, elevated) {
         // Name-based associations can still point at machine directories, so
         // elevated deletion based on a user-writable HKCU record is refused
@@ -1213,7 +1231,7 @@ async fn analyze_associations(
                 result.app_key = apps::app_key(&app);
             }
             let key = executor::uninstall_review::analysis_key(&app, uninstall_review);
-            result.scope_revision = scan_allow::remember_uninstall_items(&key, &result.items);
+            result.scope_revision = scan_allow::remember_for_display(&key, &mut result.items);
             result
         };
         match scan_id {
@@ -1303,12 +1321,16 @@ fn validate_cleanup_intent(
 #[tauri::command]
 async fn run_official_uninstall(
     app: InstalledApp,
+    vendor_review: Option<String>,
 ) -> Result<executor::OfficialUninstallResult, String> {
-    let app =
-        apps::trusted_app(&app).ok_or_else(|| "app is not from the latest scan".to_string())?;
-    tauri::async_runtime::spawn_blocking(move || executor::run_official_uninstall(&app))
-        .await
-        .map_err(|e| e.to_string())
+    let app = apps::trusted_app(&app)
+        .filter(|live| protection::same_registration(live, &app))
+        .ok_or_else(|| "app is not from the latest scan".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        executor::run_reviewed_uninstall(&app, vendor_review.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -2260,6 +2282,7 @@ pub fn run() {
         // `update_install_baseline`
         // `match_previous_install`
         // `close_inventory`
+        // `review_before_uninstall`
         // `list_installed_apps`
         // `app_icon_data`
         // `estimate_dir_size_kb`
@@ -2374,6 +2397,7 @@ pub fn run() {
             inventory::update_install_baseline,
             inventory::match_previous_install,
             inventory::close_inventory,
+            protection::vendor::review_before_uninstall,
             list_installed_apps,
             app_icon_data,
             estimate_dir_size_kb,

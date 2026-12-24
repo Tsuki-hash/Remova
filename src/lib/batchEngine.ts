@@ -54,6 +54,7 @@ export async function runBatchCleanup(
   let nextIndex = 0;
   let rebootPending = false;
   let failed = false;
+  let paused = "";
   try {
     while (nextIndex < queue.length && !cb.cancelRef.current) {
       if (stopOnFailure && results.at(-1)?.status === "failed") {
@@ -168,6 +169,11 @@ export async function runBatchCleanup(
           );
           break;
         }
+        if (runOfficial && report.aborted && report.uninstall_message.startsWith("personal:")) {
+          paused = backendText(report.uninstall_message);
+          record({ key, name: app.name, status: "review", detail: paused, officialDone });
+          break;
+        }
         const emptyResidual = report.aborted && !items.length && !runOfficial
           && report.uninstall_message === "no items" && report.errors.every(isLegacyHistoryWarning);
         if (report.aborted && cb.cancelRef.current) {
@@ -269,13 +275,13 @@ export async function runBatchCleanup(
         key,
         name: app.name,
         status: "not_run",
-        detail: rebootPending ? L.batchReboot : failed ? L.batchStoppedAfterFailure : L.batchCancelled,
+        detail: paused || (rebootPending ? L.batchReboot : failed ? L.batchStoppedAfterFailure : L.batchCancelled),
         officialDone: reviewReceipts.has(key),
       });
     }
     cb.onResults([...results]);
     if (!rebootPending) {
-      toast.info(cb.cancelRef.current ? L.batchCancelled : failed ? L.batchStoppedAfterFailure : L.batchDone);
+      toast.info(paused || (cb.cancelRef.current ? L.batchCancelled : failed ? L.batchStoppedAfterFailure : L.batchDone));
     }
     cb.onDoneKeys([...okKeys]);
     cb.onShowSummary(true);

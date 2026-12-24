@@ -584,6 +584,17 @@ fn exe_token_end(s: &str) -> Option<usize> {
 /// SOP §2.3: a directory referenced by a service is a service data directory,
 /// not a leftover — deleting it breaks a still-installed service. The match is
 /// component-wise on the resolved key, so `C:\App` does not claim `C:\AppData`.
+pub(crate) fn service_uses_directory(path: &std::path::Path, snapshot: &[ServiceSnapshot]) -> bool {
+    crate::fsutil::path_key(path).is_some_and(|key| {
+        service_keys_for(snapshot).iter().any(|image| {
+            image == &key
+                || image
+                    .strip_prefix(&key)
+                    .is_some_and(|rest| rest.starts_with('\\'))
+        })
+    })
+}
+
 pub(crate) fn mark_service_bound(items: &mut [CleanupItem]) {
     let snapshot = service_snapshot();
     mark_service_bound_snapshot(items, snapshot.as_slice());

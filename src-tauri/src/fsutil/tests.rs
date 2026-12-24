@@ -718,32 +718,6 @@ fn copy_dir_roundtrip() {
     );
     let _ = fs::remove_dir_all(&root);
 }
-/// only empty, matching vendor/product shells below a known
-/// root are removed; the root and sibling directories survive.
-#[test]
-fn prune_removes_only_empty_matching_shells() {
-    let root = unique_tmp("prune");
-    let root_key = PathBuf::from(path_key(root.path()).unwrap());
-    let roots = [root_key.clone()];
-    let vendor = root.join("Vendor");
-    let app = vendor.join("App");
-    std::fs::create_dir_all(app.join("bin")).unwrap();
-    std::fs::write(app.join("bin").join("a.bin"), b"x").unwrap();
-    std::fs::create_dir_all(root.join("Unrelated").join("App")).unwrap();
-
-    std::fs::remove_dir_all(&app).unwrap();
-    let removed = prune_empty_ancestors_under(&app, &["Vendor".into()], &roots);
-    assert_eq!(removed, vec![vendor.clone()]);
-    assert!(!vendor.exists(), "the empty vendor shell must be gone");
-    assert!(root.exists(), "the known root must survive");
-
-    let other = root.join("Unrelated").join("App");
-    std::fs::remove_dir_all(&other).unwrap();
-    let removed = prune_empty_ancestors_under(&other, &["Vendor".into()], &roots);
-    assert!(removed.is_empty(), "a non-matching name must not be pruned");
-    assert!(root.join("Unrelated").exists());
-}
-
 #[test]
 fn attribute_retry_is_limited_to_access_denied_with_protected_attributes() {
     assert!(super::should_clear_attributes(

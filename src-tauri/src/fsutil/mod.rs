@@ -1681,11 +1681,13 @@ pub fn remove_tree_no_reparse(p: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(windows)]
+#[cfg(test)]
 pub(crate) fn remove_scanned_tree(path: &Path, expected: (u32, u64)) -> std::io::Result<()> {
     remove_scanned_object(path, expected, None)
 }
 
 #[cfg(windows)]
+#[cfg(test)]
 pub(crate) fn remove_scanned_object(
     path: &Path,
     expected: (u32, u64),
@@ -1870,6 +1872,60 @@ impl PinnedLocalDeleteTree {
         after_open: &mut impl FnMut(&Path) -> std::io::Result<()>,
     ) -> std::io::Result<Self> {
         Self::collect_with(path, 20_000, 0x10081, after_open)
+    }
+
+    /// Read and copy only the preflight set through stable, non-following handles.
+    pub(crate) fn copy_reviewed(
+        path: &Path,
+        dest: &Path,
+        expected: &crate::protection::tree::Tree,
+    ) -> std::io::Result<()> {
+        let tree = Self::collect_with(path, expected.members.len(), 0x81, &mut |_| {
+            if crate::executor::cleanup_cancelled() {
+                return Err(std::io::Error::other("cleanup cancelled"));
+            }
+            Ok(())
+        })?;
+        tree.check_reviewed(expected)?;
+        for (current, dir, pin) in &tree.objects {
+            if crate::executor::cleanup_cancelled() {
+                return Err(std::io::Error::other("cleanup cancelled"));
+            }
+            pin.check_data_streams()?;
+            let rel = current.strip_prefix(path).map_err(std::io::Error::other)?;
+            let target = if rel.as_os_str().is_empty() {
+                dest.to_path_buf()
+            } else {
+                dest.join(rel)
+            };
+            if *dir {
+                std::fs::create_dir_all(&target)?;
+            } else {
+                let parent = target
+                    .parent()
+                    .ok_or_else(|| std::io::Error::other("no copy parent"))?;
+                let _dest_pins = create_dirs_pinned(parent)?;
+                let source = clone_pinned_regular_file(pin)?;
+                copy_stream_atomic(source, &target, reject_named_data_streams)?;
+            }
+        }
+        tree.check_reviewed(expected)
+    }
+
+    pub(crate) fn check_reviewed(
+        &self,
+        expected: &crate::protection::tree::Tree,
+    ) -> std::io::Result<()> {
+        use crate::protection::tree::{Mark, CHANGED};
+        if expected.blocked().is_some() || self.objects.len() != expected.members.len() {
+            return Err(std::io::Error::other(CHANGED));
+        }
+        for (path, _, pin) in &self.objects {
+            if expected.members.get(path) != Some(&Mark::read(pin)?) {
+                return Err(std::io::Error::other(CHANGED));
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn with_entry_limit(path: &Path, limit: usize) -> std::io::Result<Self> {
@@ -2995,80 +3051,6 @@ pub fn dir_has_payload(root: &Path, max_entries: usize, max_depth: usize) -> boo
     // Depth cap reached with subtrees still unexplored: assume there may be
     // payload below rather than silently discarding a real cache.
     true
-}
-
-/// remove empty ancestor shells left after deleting an app
-/// directory (e.g. `Program Files\Vendor`). Only directories that are empty,
-/// below one of the known roots, not reparse points, and whose name matches a
-/// product/publisher token are removed; the root itself is never touched.
-pub fn prune_empty_ancestors(path: &Path, tokens: &[String]) -> Vec<PathBuf> {
-    let mut roots: Vec<PathBuf> = Vec::new();
-    for env in [
-        "ProgramFiles",
-        "ProgramFiles(x86)",
-        "PROGRAMDATA",
-        "LOCALAPPDATA",
-        "APPDATA",
-    ] {
-        if let Some(v) = std::env::var_os(env) {
-            if let Some(key) = path_key(Path::new(&v)) {
-                roots.push(PathBuf::from(key));
-            }
-        }
-    }
-    prune_empty_ancestors_under(path, tokens, &roots)
-}
-
-fn prune_empty_ancestors_under(path: &Path, tokens: &[String], roots: &[PathBuf]) -> Vec<PathBuf> {
-    let mut removed = Vec::new();
-    let normalized: Vec<String> = tokens
-        .iter()
-        .map(|t| crate::scanner::normalize_for_match(t))
-        .filter(|t| t.len() >= 3)
-        .collect();
-    if normalized.is_empty() {
-        return removed;
-    }
-    let Some(mut current) = path.parent().map(Path::to_path_buf) else {
-        return removed;
-    };
-    while let Some(dir_key) = path_key(&current) {
-        let inside_root = roots.iter().any(|root| {
-            let root = root.to_string_lossy();
-            dir_key != root.as_ref() && dir_key.starts_with(&format!("{root}\\"))
-        });
-        if !inside_root {
-            break;
-        }
-        if is_reparse_point(&current) {
-            break;
-        }
-        let name = crate::scanner::normalize_for_match(
-            &current
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default(),
-        );
-        if !normalized.iter().any(|t| t == &name) {
-            break;
-        }
-        let mut entries = match std::fs::read_dir(&current) {
-            Ok(entries) => entries,
-            Err(_) => break,
-        };
-        if entries.next().is_some() {
-            break;
-        }
-        if std::fs::remove_dir(&current).is_err() {
-            break;
-        }
-        removed.push(current.clone());
-        let Some(parent) = current.parent() else {
-            break;
-        };
-        current = parent.to_path_buf();
-    }
-    removed
 }
 
 /// Sibling temp name for an atomic replace.

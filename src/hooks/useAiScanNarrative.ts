@@ -63,7 +63,7 @@ export function useAiScanNarrative({
     const seq = ++aiExplainSeqRef.current;
     setAiBusy(true);
     try {
-      const items = scan.items.slice(0, 12).map((it) => ({
+      const items = scan.items.filter((it) => !it.user_data && !it.user_library).slice(0, 12).map((it) => ({
         path: it.path,
         kind: String(it.kind),
         confidence: String(it.confidence),

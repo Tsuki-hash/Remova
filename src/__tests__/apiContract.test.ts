@@ -30,6 +30,7 @@ const COMMAND_KEYS = [
   "associationScanProgress",
   "dryRun",
   "fullCleanup",
+  "reviewBeforeUninstall",
   "officialUninstall",
   "verifyLeftovers",
   "orphanScan",

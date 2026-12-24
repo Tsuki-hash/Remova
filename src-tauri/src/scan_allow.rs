@@ -1,5 +1,9 @@
 //! Server-side cleanup authorization from the latest scans.
 
+use crate::protection::{
+    tree::{Budget, Tree},
+    Observation,
+};
 use crate::scanner::{CleanupItem, ItemKind};
 use std::collections::HashMap;
 use std::path::Path;
@@ -17,6 +21,7 @@ pub enum AllowScope {
 struct ScopedItem {
     item: CleanupItem,
     file_id: Option<(u32, u64)>,
+    observed: Option<Observation>,
 }
 
 type ScopedItems = HashMap<String, ScopedItem>;
@@ -31,7 +36,12 @@ fn maps() -> &'static ScopedMaps {
 /// Per-app cleanup authorization from the latest analysis, bounded so a long
 /// session cannot retain every app's paths forever.
 type FileId = (u32, u64);
-type AppPaths = HashMap<String, (u64, HashMap<String, Option<FileId>>)>;
+#[derive(Clone)]
+struct Object {
+    id: FileId,
+    observed: Observation,
+}
+type AppPaths = HashMap<String, (u64, HashMap<String, Option<Object>>)>;
 type AppMaps = Mutex<AppPaths>;
 static APP_MAPS: OnceLock<AppMaps> = OnceLock::new();
 static APP_GENERATION: AtomicU64 = AtomicU64::new(0);
@@ -41,11 +51,20 @@ pub(crate) const APP_OBJECT_CHANGED: &str = "cleanup object no longer matches th
 
 /// Selected objects from a single server-side analysis. Hold it through the
 /// operation so another scan cannot replace the identities mid-cleanup.
-pub(crate) struct AppFileSnapshot(HashMap<String, FileId>);
+pub(crate) struct AppFileSnapshot(HashMap<String, Object>);
 
 impl AppFileSnapshot {
     pub(crate) fn expected(&self, item: &CleanupItem) -> Option<FileId> {
-        authorized_item_key(item).and_then(|key| self.0.get(&key).copied())
+        authorized_item_key(item).and_then(|key| self.0.get(&key).map(|item| item.id))
+    }
+
+    pub(crate) fn check_tree(&self, item: &CleanupItem, tree: &Tree) -> Result<(), &'static str> {
+        let key = authorized_item_key(item).ok_or(APP_OBJECT_CHANGED)?;
+        self.0
+            .get(&key)
+            .ok_or(APP_OBJECT_CHANGED)?
+            .observed
+            .check(tree)
     }
 
     pub(crate) fn matches(&self, item: &CleanupItem) -> bool {
@@ -78,12 +97,14 @@ fn item_key(path: &str, item: &CleanupItem) -> String {
     // snapshot. A renderer may not clear shared/service/user-data flags
     // while keeping the same path and kind.
     format!(
-        "{path}\0{}\0{}\0{}\0{}\0{}",
+        "{path}\0{}\0{}\0{}\0{}\0{}\0{:?}\0{:?}",
         item_kind_tag(&item.kind),
         item.shared,
         item.service_bound,
         item.user_data,
-        item.user_library
+        item.user_library,
+        item.risk,
+        item.confidence
     )
 }
 
@@ -91,17 +112,43 @@ fn item_key(path: &str, item: &CleanupItem) -> String {
 /// later uninstall cleanup may perform for that app. The scan identity, the
 /// item kind and the service-bound flag all come from the backend, not from the
 /// cleanup request.
+#[cfg(test)]
 pub fn remember_uninstall_items(app_key: &str, items: &[CleanupItem]) -> Option<u64> {
+    observe(app_key, &mut items.to_vec(), false)
+}
+
+pub(crate) fn remember_for_display(app_key: &str, items: &mut [CleanupItem]) -> Option<u64> {
+    observe(app_key, items, true)
+}
+
+fn observe(app_key: &str, items: &mut [CleanupItem], display: bool) -> Option<u64> {
+    let mut budget = Budget::new();
     let normalized = items
-        .iter()
+        .iter_mut()
         .take_while(|_| !crate::scan_task::cancelled())
         .filter_map(|item| {
-            let key = authorized_item_key(item)?;
             let identity = match item.kind {
-                ItemKind::File | ItemKind::Dir => file_identity(item).ok(),
+                ItemKind::File | ItemKind::Dir => {
+                    let object = file_identity(item).ok().map(|id| Object {
+                        id,
+                        observed: Observation::read(&item.path, &mut budget),
+                    });
+                    if display {
+                        let reason = match &object {
+                            None => Some(crate::protection::tree::UNKNOWN),
+                            Some(value) => value.observed.refusal(),
+                        };
+                        if let Some(block) = reason {
+                            item.user_data = true;
+                            item.risk = crate::scanner::RiskLevel::High;
+                            item.reason = block.into();
+                        }
+                    }
+                    object
+                }
                 ItemKind::Registry | ItemKind::Path => None,
             };
-            Some((key, identity))
+            Some((authorized_item_key(item)?, identity))
         })
         .collect();
     let mut revision = None;
@@ -178,7 +225,7 @@ pub(crate) fn resolve_app_files(
     let mut selected = HashMap::new();
     for item in items.iter().filter(|item| !item.path.trim().is_empty()) {
         let Some((key, identity)) = authorized_item_key(item)
-            .and_then(|key| originals.get(&key).map(|identity| (key, *identity)))
+            .and_then(|key| originals.get(&key).map(|identity| (key, identity.clone())))
         else {
             return Err(format!(
                 "cleanup item not from the latest analysis: {}",
@@ -234,6 +281,7 @@ fn file_identity(item: &CleanupItem) -> std::io::Result<(u32, u64)> {
 }
 
 fn scope_items(items: &[CleanupItem]) -> ScopedItems {
+    let mut budget = Budget::new();
     items
         .iter()
         .filter_map(|item| {
@@ -247,6 +295,7 @@ fn scope_items(items: &[CleanupItem]) -> ScopedItems {
                 item_key(&item.path, item),
                 ScopedItem {
                     item: item.clone(),
+                    observed: file_id.map(|_| Observation::read(&item.path, &mut budget)),
                     file_id,
                 },
             ))
@@ -323,6 +372,12 @@ pub(crate) fn resolve_scoped_items(
                     entry.item.path
                 ));
             }
+            if let Some(observed) = entry.observed.as_ref() {
+                observed.check(&Tree::inspect(
+                    Path::new(&entry.item.path),
+                    &mut Budget::new(),
+                ))?;
+            }
             Ok(entry.item)
         })
         .collect()
@@ -364,6 +419,7 @@ pub(crate) fn remember_for_test(scope: AllowScope, items: &[CleanupItem]) {
                 ScopedItem {
                     item: item.clone(),
                     file_id: None,
+                    observed: None,
                 },
             )
         })
@@ -382,7 +438,7 @@ pub(crate) fn was_recent(scope: AllowScope, path: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]

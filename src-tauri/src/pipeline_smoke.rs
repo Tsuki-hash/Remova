@@ -90,6 +90,7 @@ fn pipeline_dry_run_backup_delete_restore() {
         &app,
         &items,
         &FullCleanupOptions {
+            vendor_review: None,
             dry_run: false,
             skip_official_uninstall: true,
             backup_enabled: true,
@@ -175,6 +176,7 @@ fn pipeline_empty_items_aborts() {
         &app,
         &[],
         &FullCleanupOptions {
+            vendor_review: None,
             dry_run: false,
             skip_official_uninstall: true,
             backup_enabled: false,

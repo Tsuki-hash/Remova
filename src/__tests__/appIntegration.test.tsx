@@ -44,6 +44,7 @@ const pages = vi.hoisted(() => ({
   detail: undefined as ComponentProps<typeof AppDetailPanel> | undefined,
 }));
 
+vi.mock("../lib/vendorReview", () => ({ confirmVendor: async () => "reviewed" }));
 vi.mock("../lib/api", () => ({ api: {
   ...native,
   pendingUninstallReviews: vi.fn(async () => []),
@@ -994,7 +995,7 @@ describe("App orchestration", () => {
     native.requestConfirmEx.mockResolvedValue({ ok: true, checked });
     await mount();
     act(() => software().listStartUninstall(demo));
-    await waitFor(() => expect(native.officialUninstall).toHaveBeenCalledWith(demo));
+    await waitFor(() => expect(native.officialUninstall).toHaveBeenCalledWith(demo, "reviewed"));
     await waitFor(() => expect(software().uninstallReviews[0]?.app).toEqual(demo));
     if (checked) await waitFor(() => expect(software().scan).toEqual(scan));
     else expect(software().scan).toBeNull();
@@ -1522,7 +1523,7 @@ it("holds an already claimed path through confirmation and the accepted uninstal
   } finally {
     act(() => settleConfirm(true));
   }
-  await waitFor(() => expect(native.officialUninstall).toHaveBeenCalledWith(demo));
+  await waitFor(() => expect(native.officialUninstall).toHaveBeenCalledWith(demo, "reviewed"));
   expect(native.analyze).not.toHaveBeenCalled();
   await act(async () => { finishUninstall({ ok: true, had_command: true, message: "finished" }); });
   await waitFor(() => expect(native.analyze).toHaveBeenCalledTimes(1));

@@ -767,7 +767,10 @@ fn scan_candidates(
     // Replace the previous allow-list too: an older complete scan cannot
     // authorize a request after this scan encountered unreadable owners.
     let scope_revision = if publish {
-        remember_orphan_items(if cleanup_allowed { &out } else { &[] })
+        crate::scan_allow::remember_for_display(
+            crate::scan_allow::ORPHAN_SCAN_KEY,
+            if cleanup_allowed { &mut out } else { &mut [] },
+        )
     } else {
         None
     };
@@ -793,6 +796,7 @@ fn normalize_orphan_key(path: &str) -> Option<String> {
     crate::fsutil::path_key(std::path::Path::new(path))
 }
 
+#[cfg(test)]
 pub(crate) fn remember_orphan_items(items: &[CleanupItem]) -> Option<u64> {
     crate::scan_allow::remember_uninstall_items(crate::scan_allow::ORPHAN_SCAN_KEY, items)
 }

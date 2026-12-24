@@ -1,3 +1,4 @@
+import { confirmVendor } from "../lib/vendorReview";
 import { BackButton } from "./ui/BackButton";
 import { useCallback, useEffect, useState } from "react";
 import { InstalledAppIcon } from "./AppIcon";
@@ -89,7 +90,9 @@ export function BrokenInstallsPanel({
         toast.info(L.brokenInstallsRerunStale);
         return;
       }
-      const result = await api.officialUninstall(confirmed[0]!.app);
+      const review = await confirmVendor(confirmed[0]!.app, false);
+      if (!review) return;
+      const result = await api.officialUninstall(confirmed[0]!.app, review);
       if (result.ok) {
         toast.success(L.brokenInstallsRerunOk);
         await scan();

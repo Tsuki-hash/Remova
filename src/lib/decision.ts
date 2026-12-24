@@ -263,9 +263,11 @@ export function leftoverReasonLine(
     reasonHigh: string;
     reasonSuspect: string;
     reasonUserData: string;
+    reviewUnknown?: string;
     reasonUserLibrary: string;
   },
 ): string {
+  if (it.reason === "personal data check incomplete" && L.reviewUnknown) return L.reviewUnknown;
   if (it.user_data) return L.reasonUserData;
   if (it.user_library) return L.reasonUserLibrary;
   if (it.service_bound) return L.reasonServiceBound;

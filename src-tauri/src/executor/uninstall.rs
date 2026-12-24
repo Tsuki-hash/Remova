@@ -560,6 +560,19 @@ fn pending_result() -> OfficialUninstallResult {
 
 /// Public official-uninstall entry. It shares the destructive-operation lock
 /// with full cleanup, broken records and firewall deletion.
+pub(crate) fn run_reviewed_uninstall(
+    app: &crate::apps::InstalledApp,
+    review: Option<&str>,
+) -> Result<OfficialUninstallResult, String> {
+    let _guard = super::CLEANUP_LOCK.lock().map_err(|_| "cleanup:busy")?;
+    crate::protection::vendor::validate(app, review, true)?;
+    Ok(run_official_uninstall_locked(
+        app,
+        crate::sysops::is_elevated_for_gate(),
+    ))
+}
+
+#[cfg(test)]
 pub fn run_official_uninstall(app: &crate::apps::InstalledApp) -> OfficialUninstallResult {
     if super::reboot::any_pending() {
         return pending_result();

@@ -10,6 +10,7 @@ const requestConfirmEx = vi.fn();
 const fullCleanup = vi.fn();
 const analyze = vi.fn();
 
+vi.mock("../lib/vendorReview", () => ({ confirmVendor: async () => "reviewed" }));
 vi.mock("../lib/confirm", () => ({
   requestConfirmEx: (...a: unknown[]) => requestConfirmEx(...a),
   requestConfirm: vi.fn(),

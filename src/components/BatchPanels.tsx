@@ -1,7 +1,7 @@
 import { t } from "../i18n";
 import { cssStyles as css } from "../styles";
 
-export type BatchStatus = "ok" | "failed" | "skipped" | "reboot" | "not_run";
+export type BatchStatus = "ok" | "failed" | "skipped" | "reboot" | "not_run" | "review";
 type SkipReason = "cancelled" | "protected" | "no-leftovers";
 export type BatchItemResult = {
   key: string;
@@ -84,7 +84,7 @@ export function BatchSummaryPanel({
           {results.filter((r) => r.status === "failed").length} · {L.batchReboot}{" "}
           {results.filter((r) => r.status === "reboot").length} · {L.batchSkipped}{" "}
           {results.filter((r) => r.status === "skipped").length} · {L.batchNotRun}{" "}
-          {results.filter((r) => r.status === "not_run").length}
+          {results.filter((r) => r.status === "not_run").length} · {L.batchReview} {results.filter(r => r.status === "review").length}
         </span>
         <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
           {results.some((r) => r.status === "failed") && (
@@ -113,7 +113,7 @@ export function BatchSummaryPanel({
                 marginRight: 8,
               }}
             >
-              {r.status === "skipped"
+              {r.status === "review" ? L.batchReview : r.status === "skipped"
                 ? skipLabels[r.skipReason]
                 : r.status === "ok"
                   ? L.batchOk

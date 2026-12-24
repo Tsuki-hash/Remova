@@ -184,6 +184,7 @@ impl BackupReceipt {
         path: &Path,
         scanned_id: Option<(u32, u64)>,
         directory: bool,
+        reviewed: Option<&crate::protection::tree::Tree>,
         before_remove: impl FnOnce() -> Result<(), FilesystemDeleteError>,
     ) -> Result<(), FilesystemDeleteError> {
         let unverified = FilesystemDeleteError::Unverified;
@@ -214,6 +215,8 @@ impl BackupReceipt {
                 return Err(FilesystemDeleteError::ScanChanged);
             }
         }
+        tree.check_reviewed(reviewed.ok_or(FilesystemDeleteError::ScanChanged)?)
+            .map_err(|_| FilesystemDeleteError::Refused(crate::protection::tree::CHANGED))?;
         tree.verify_cleanup_backup(identities, &files.manifest, root_key)
             .map_err(|error| unverified(error.to_string()))?;
         let _backup = files
@@ -228,6 +231,7 @@ impl BackupReceipt {
         _: &Path,
         _: Option<(u32, u64)>,
         _: bool,
+        _: Option<&crate::protection::tree::Tree>,
         _: impl FnOnce() -> Result<(), FilesystemDeleteError>,
     ) -> Result<(), FilesystemDeleteError> {
         Err(FilesystemDeleteError::Unverified(

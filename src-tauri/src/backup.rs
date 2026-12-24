@@ -464,7 +464,16 @@ pub fn backup_item(item: &CleanupItem, session: &Path) -> Result<(), String> {
 }
 
 pub fn backup_items(items: &[CleanupItem], session: &Path) -> (u32, u32, Vec<String>) {
-    match backup_batch(items, session) {
+    backup_reviewed(items, session, None, &|| Ok(()))
+}
+
+pub(crate) fn backup_reviewed(
+    items: &[CleanupItem],
+    session: &Path,
+    trees: Option<&crate::protection::Trees>,
+    verify_scope: &dyn Fn() -> Result<(), String>,
+) -> (u32, u32, Vec<String>) {
+    match backup_batch(items, session, trees, verify_scope) {
         Ok(result) => result,
         Err(e) => (0, items.len().max(1) as u32, vec![e]),
     }
@@ -731,7 +740,12 @@ pub(crate) fn publish_verified_stage(
     write_seal_with_manifest(session, map, digests, manifest_digest)
 }
 
-fn backup_batch(items: &[CleanupItem], session: &Path) -> Result<(u32, u32, Vec<String>), String> {
+fn backup_batch(
+    items: &[CleanupItem],
+    session: &Path,
+    trees: Option<&crate::protection::Trees>,
+    verify_scope: &dyn Fn() -> Result<(), String>,
+) -> Result<(u32, u32, Vec<String>), String> {
     if crate::executor::cleanup_cancelled() {
         return Err("cleanup cancelled during backup".into());
     }
@@ -754,6 +768,14 @@ fn backup_batch(items: &[CleanupItem], session: &Path) -> Result<(u32, u32, Vec<
     let private: &Path = return Err("seal:windows_required".into());
     fs::create_dir_all(private.join("files")).map_err(|e| e.to_string())?;
     fs::create_dir_all(private.join("registry")).map_err(|e| e.to_string())?;
+    let validate = || -> Result<(), String> {
+        if let Some(trees) = trees {
+            crate::protection::verify_all(trees)?;
+            verify_scope()?;
+        }
+        Ok(())
+    };
+    validate()?;
     backup_path_entries(items, private)?;
     let mut map = std::collections::BTreeMap::new();
     let (mut ok, mut fail) = (0, 0);
@@ -762,7 +784,7 @@ fn backup_batch(items: &[CleanupItem], session: &Path) -> Result<(u32, u32, Vec<
         if crate::executor::cleanup_cancelled() {
             return Err("cleanup cancelled during backup".into());
         }
-        match backup_item_with_map(item, private, &mut map) {
+        match backup_item_with_map(item, private, &mut map, trees) {
             Ok(()) => ok += 1,
             Err(e) => {
                 fail += 1;
@@ -784,7 +806,8 @@ fn backup_batch(items: &[CleanupItem], session: &Path) -> Result<(u32, u32, Vec<
     stage.verify_snapshots()?;
     let digests = crate::path_seal::collect_reg_digests(private)?;
     #[cfg(windows)]
-    publish_verified_stage(private, session, &map, &digests, |_| Ok(()))?;
+    validate()?;
+    publish_verified_stage(private, session, &map, &digests, |_| validate())?;
     Ok((ok, fail, errors))
 }
 
@@ -792,6 +815,7 @@ fn backup_item_with_map(
     item: &CleanupItem,
     session: &Path,
     path_map: &mut std::collections::BTreeMap<String, String>,
+    trees: Option<&crate::protection::Trees>,
 ) -> Result<(), String> {
     match item.kind {
         ItemKind::Path => Ok(()), // staged together before any per-item backup
@@ -918,7 +942,20 @@ fn backup_item_with_map(
             }
             let rel = backup_rel_name(src, &item.path);
             let dest = session.join("files").join(&rel);
-            if metadata.is_dir() {
+            if let Some(trees) = trees {
+                let expected = trees
+                    .get(&item.path)
+                    .ok_or(crate::protection::tree::UNKNOWN)?;
+                crate::fsutil::PinnedLocalDeleteTree::copy_reviewed(src, &dest, expected).map_err(
+                    |error| {
+                        if error.to_string().contains("named data streams") {
+                            "named data streams cannot be backed up or restored"
+                        } else {
+                            crate::protection::tree::CHANGED
+                        }
+                    },
+                )?;
+            } else if metadata.is_dir() {
                 // copy_dir pins each level (including this root) with a
                 // non-following handle. A second outer pin that requests
                 // DELETE without FILE_SHARE_DELETE conflicts with that open

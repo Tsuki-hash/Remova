@@ -225,6 +225,15 @@ pub fn gate_cleanup_item(
         return GateDecision::Skip("path not associated with app");
     }
     // Never trust client-only flags — recompute red lines server-side.
+    if item.user_data {
+        use crate::protection::tree::{PROTECTED, SHARED, UNKNOWN};
+        match item.reason.as_str() {
+            UNKNOWN => return GateDecision::Skip(UNKNOWN),
+            SHARED => return GateDecision::Skip(SHARED),
+            PROTECTED => return GateDecision::Skip(PROTECTED),
+            _ => {}
+        }
+    }
     if item.user_data || crate::safety::is_user_data_path(&item.path) {
         return GateDecision::Skip("user_data red line");
     }
@@ -667,6 +676,7 @@ mod tests {
             &a,
             &items,
             &crate::executor::FullCleanupOptions {
+                vendor_review: None,
                 dry_run: true,
                 skip_official_uninstall: true,
                 backup_enabled: false,

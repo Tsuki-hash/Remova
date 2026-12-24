@@ -1,3 +1,4 @@
+import { confirmVendor } from "../lib/vendorReview";
 import { cleanupItemKey } from "../lib/cleanupPlan";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, type FullCleanupOptions } from "../lib/api";
@@ -316,7 +317,7 @@ export function useCleanupHandlers({
     invalidateReview,
   ]);
 
-  const execReal = useCallback(async (opts?: { slotHeld?: boolean }) => {
+  const execReal = useCallback(async (opts?: { slotHeld?: boolean; vendorReview?: string }) => {
     if (!scan || !selected) {
       if (opts?.slotHeld) busyRef.current = false;
       return;
@@ -340,6 +341,7 @@ export function useCleanupHandlers({
  // Residual cleanup after official uninstall never re-runs official uninstaller.
  // Normal analysis runs official uninstall unless advanced direct cleanup is selected.
         skip_official_uninstall: !runOfficial,
+        ...(opts?.vendorReview && { vendor_review: opts.vendorReview }),
         backup_enabled: backupEnabledRef.current,
         // the user can decline a restore point; the backend still
         // owns the decision when this is absent.
@@ -540,10 +542,13 @@ export function useCleanupHandlers({
       busyRef.current = false;
       return;
     }
+    const vendorReview = runOfficial && selected ? await confirmVendor(selected, checked, undefined, stillCurrent) : undefined;
+    if (!stillCurrent() || (runOfficial && !vendorReview)) return;
     backupEnabledRef.current = checked;
     transferred = true;
-    await execReal({ slotHeld: true });
-    } catch {
+    await execReal({ slotHeld: true, vendorReview });
+    } catch (error) {
+      toast.error(formatError(error, "cleanup"));
       busyRef.current = false;
     } finally {
       if (!transferred) busyRef.current = false;

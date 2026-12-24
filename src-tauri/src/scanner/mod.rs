@@ -1009,6 +1009,9 @@ fn path_key_for_dedup(path: &str) -> String {
 /// The set is app-independent; re-reading five roots per analyzed app was the
 /// largest fixed cost of a batch on a machine with many products.
 fn named_root_children() -> std::sync::Arc<Vec<PathBuf>> {
+    named_roots(false)
+}
+fn named_roots(refresh: bool) -> std::sync::Arc<Vec<PathBuf>> {
     use std::sync::{Mutex, OnceLock};
     use std::time::{Duration, Instant};
     type Cache = Mutex<Option<(Instant, std::sync::Arc<Vec<PathBuf>>)>>;
@@ -1017,7 +1020,7 @@ fn named_root_children() -> std::sync::Arc<Vec<PathBuf>> {
     let cache = CACHE.get_or_init(|| Mutex::new(None));
     if let Ok(guard) = cache.lock() {
         if let Some((at, children)) = guard.as_ref() {
-            if at.elapsed() < TTL {
+            if !refresh && at.elapsed() < TTL {
                 return std::sync::Arc::clone(children);
             }
         }
@@ -1082,6 +1085,10 @@ fn named_root_children() -> std::sync::Arc<Vec<PathBuf>> {
         }
     }
     out
+}
+
+pub(crate) fn refresh_named_roots() {
+    named_roots(true);
 }
 
 /// Test-only: how many Known Folder children the batch cache holds, so the

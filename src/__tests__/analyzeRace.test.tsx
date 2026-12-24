@@ -10,6 +10,7 @@ const { analyzeMock, suggestMock, officialMock } = vi.hoisted(() => ({
   officialMock: vi.fn(),
 }));
 
+vi.mock("../lib/vendorReview", () => ({ confirmVendor: async () => "reviewed" }));
 vi.mock("../lib/api", () => ({
   api: { analyze: analyzeMock, suggestIgnoreRules: suggestMock, officialUninstall: officialMock,
     beginAssociationScan: vi.fn(async () => 1), cancelAssociationScan: vi.fn(async () => {}),

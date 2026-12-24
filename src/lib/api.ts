@@ -69,7 +69,15 @@ export type CleanupSourceId =
   | "installer"
   | "toolcache";
 
+export type VendorReview = {
+  id: string;
+  reasons: ("accounts" | "keys" | "connections" | "messages" | "database" | "saves" | "external" | "shared" | "unverified")[];
+  locations: string[];
+  siblings: string[];
+};
+
 export type FullCleanupOptions = {
+  vendor_review?: string;
   dry_run: boolean;
   skip_official_uninstall: boolean;
   backup_enabled: boolean;
@@ -178,8 +186,10 @@ export const api = {
     notifyHistoryChanged();
     return report;
   },
-  officialUninstall: (app: InstalledApp) =>
-    invoke<OfficialUninstallResult>("run_official_uninstall", { app }),
+  reviewBeforeUninstall: (app: InstalledApp, scanId: number) =>
+    invoke<VendorReview>("review_before_uninstall", { app, scanId }),
+  officialUninstall: (app: InstalledApp, vendorReview?: string) =>
+    invoke<OfficialUninstallResult>("run_official_uninstall", { app, ...(vendorReview && { vendorReview }) }),
   verifyLeftovers: (items: CleanupItem[]) =>
     invoke<VerifyRow[]>("verify_cleanup_leftovers", { items }),
   orphanScan: (scanId?: number, extended?: boolean) =>

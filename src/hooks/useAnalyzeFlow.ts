@@ -1,3 +1,4 @@
+import { confirmVendor } from "../lib/vendorReview";
 import { cleanupItemKey } from "../lib/cleanupPlan";
 import { useCallback, useEffect, useRef } from "react";
 import { api } from "../lib/api";
@@ -92,7 +93,7 @@ export function useAnalyzeFlow({
     setEvidence,
   } = flow;
   const analyzeSeqRef = useRef(0);
-  const { run: runScan, cancel: cancelScan, progress: scanProgress } = useAssociationScan();
+  const { run: runScan, runReadOnly, cancel: cancelScan, progress: scanProgress } = useAssociationScan();
   useEffect(() => () => { analyzeSeqRef.current++; }, []);
   // Only the holder of the foreground slot calls this. Official uninstall
   // keeps its slot through the nested scan and the installed-app refresh.
@@ -221,13 +222,9 @@ export function useAnalyzeFlow({
         strings.uninstallFlowStepBackup,
       ];
       const defaultRescan = loadRescanAfterUninstall();
-      const command = (app.uninstall_string || app.quiet_uninstall_string || "").trim();
-      const commandLine = command
-        ? `\n\n${strings.uninstallCommand}: ${command.length > 180 ? `${command.slice(0, 180)}…` : command}`
-        : "";
       const { ok, checked } = await requestConfirmEx({
         title: strings.uninstallConfirmDeepTitle || strings.uninstallFlowDeep,
-        message: `${strings.uninstallConfirmDeepBody(label)}\n\n${steps.map((s, i) => `${i + 1}. ${s}`).join("\n")}${commandLine}`,
+        message: `${strings.uninstallConfirmDeepBody(label)}\n\n${steps.map((s, i) => `${i + 1}. ${s}`).join("\n")}`,
         confirmLabel: strings.uninstallFlowStepOfficial,
         checkbox: {
           label: strings.uninstallRescanAfter,
@@ -242,8 +239,10 @@ export function useAnalyzeFlow({
       setSelected(app);
       busyRef.current = true;
       try {
+        const review = await confirmVendor(app, false, runReadOnly);
+        if (!review) return;
         setUninstallStage("official");
-        const r = await api.officialUninstall(app);
+        const r = await api.officialUninstall(app, review);
         setUninstallStage("idle");
         const rebootPending = Boolean(r.had_command && r.ok && r.reboot_initiated);
         notifyUninstall(r, strings);
@@ -268,6 +267,7 @@ export function useAnalyzeFlow({
       refreshApps,
       setSelected,
       rememberUninstall,
+      runReadOnly,
       setUninstallingKey,
       setUninstallStage,
       setError,
@@ -299,8 +299,10 @@ const openOfficialOnly = useCallback(
       setSelected(app);
       busyRef.current = true;
       try {
+        const review = await confirmVendor(app, false, runReadOnly);
+        if (!review) return;
         setUninstallStage("official");
-        const r = await api.officialUninstall(app);
+        const r = await api.officialUninstall(app, review);
         setUninstallStage("idle");
         const rebootPending = Boolean(r.had_command && r.ok && r.reboot_initiated);
         notifyUninstall(r, strings);
@@ -319,7 +321,7 @@ const openOfficialOnly = useCallback(
         setUninstallingKey(null);
       }
     },
-    [refreshApps, setSelected, rememberUninstall, setUninstallingKey, setError, busyRef, scanApp, setUninstallStage],
+    [refreshApps, setSelected, rememberUninstall, runReadOnly, setUninstallingKey, setError, busyRef, scanApp, setUninstallStage],
   );
 
   const openAnalyzeFromDrawer = useCallback(

@@ -154,6 +154,7 @@ fn cleanup_with_backup_preserves_files_and_directories_with_named_streams() {
             &app(&source),
             &[selected_item],
             &crate::executor::FullCleanupOptions {
+                vendor_review: None,
                 dry_run: false,
                 skip_official_uninstall: true,
                 backup_enabled: true,
@@ -374,6 +375,7 @@ fn publication_faults_fail_backup_and_abort_real_pipeline_without_deleting_sourc
             &app(&source),
             &[item],
             &crate::executor::FullCleanupOptions {
+                vendor_review: None,
                 dry_run: false,
                 skip_official_uninstall: true,
                 backup_enabled: true,
@@ -495,6 +497,7 @@ fn publication_readback_failure_aborts_real_pipeline_before_delete() {
         &app(&source),
         &[item(&source)],
         &crate::executor::FullCleanupOptions {
+            vendor_review: None,
             dry_run: false,
             skip_official_uninstall: true,
             backup_enabled: true,
