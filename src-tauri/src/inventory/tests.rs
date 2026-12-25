@@ -303,3 +303,46 @@ fn renamed_product_code_in_another_view_vetoes_missing_and_old_location() {
         &IgnoreList::default()
     ));
 }
+
+#[test]
+fn live_msi_target_prevents_cross_view_misidentification() {
+    let product = "{0DECBE0C-422D-46B2-BBF6-190E11CB1FAB}";
+    let mut old = app("Old");
+    old.registry_key = format!(r"HKLM64\Uninstall\{product}");
+    let baseline = rows(&[old]).entries;
+    for key in [
+        format!("App{product}"),
+        format!("{product}_is1"),
+        "New".to_string(),
+    ] {
+        for name in ["New x86", "新版"] {
+            let mut new = app(name);
+            new.source = "HKLM32".into();
+            new.registry_key = format!(r"HKLM32\Uninstall\{key}");
+            new.install_location = r"D:\Moved".into();
+            for quiet in [false, true] {
+                new.uninstall_string = format!("helper.exe /log {product}");
+                new.quiet_uninstall_string.clear();
+                assert!(still_missing(
+                    &baseline[0],
+                    &baseline,
+                    std::slice::from_ref(&new),
+                    &IgnoreList::default()
+                ));
+                if quiet {
+                    new.quiet_uninstall_string = format!("msiexec /x {product} /qn");
+                } else {
+                    new.uninstall_string = format!("MsiExec.exe /X{product}");
+                }
+                let raw = std::slice::from_ref(&new);
+                assert!(differences(&baseline, &rows(raw))
+                    .iter()
+                    .all(|c| c.kind == Kind::Review));
+                let mut rules = IgnoreList::default();
+                assert!(!still_missing(&baseline[0], &baseline, raw, &rules));
+                rules.names.push(name.into());
+                assert!(!still_missing(&baseline[0], &baseline, raw, &rules));
+            }
+        }
+    }
+}

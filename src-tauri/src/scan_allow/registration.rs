@@ -147,3 +147,21 @@ fn monitor_authorization_expires_when_a_key_or_run_value_is_replaced() {
     }
     MOCK.with(|v| v.replace(None));
 }
+
+#[test]
+fn initial_capture_keeps_only_verified_monitor_objects() {
+    for root in ["HKCU", "HKLM32", "HKLM64"] {
+        for suffix in [r"Run|Example", r"Uninstall\Example"] {
+            let path = format!(r"{root}\Software\Microsoft\Windows\CurrentVersion\{suffix}");
+            let mut item = super::tests::cleanup_item(&path);
+            item.kind = crate::scanner::ItemKind::Registry;
+            for mark in [Mark::Missing, Mark::Unverified] {
+                MOCK.with(|v| v.replace(Some(mark)));
+                assert!(super::scope_items(std::slice::from_ref(&item)).is_empty());
+            }
+            MOCK.with(|v| v.replace(Some(Mark::Key(3, None))));
+            assert_eq!(super::scope_items(&[item]).len(), 1);
+            MOCK.with(|v| v.replace(None));
+        }
+    }
+}

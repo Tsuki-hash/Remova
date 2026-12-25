@@ -94,6 +94,7 @@ struct Capture {
     other_keys: HashSet<String>,
     other_roots: HashSet<String>,
     lost_commands: HashSet<String>,
+    msi_targets: HashMap<String, HashSet<String>>,
 }
 
 fn capture(raw: &[InstalledApp], rules: &IgnoreList) -> Capture {
@@ -102,9 +103,21 @@ fn capture(raw: &[InstalledApp], rules: &IgnoreList) -> Capture {
         other_keys: HashSet::new(),
         other_roots: HashSet::new(),
         lost_commands: HashSet::new(),
+        msi_targets: HashMap::new(),
     };
     let mut view = HashMap::<String, (usize, &InstalledApp)>::new();
     for a in raw.iter().filter(|a| DESKTOP.contains(&a.source.as_str())) {
+        // A live MSI command can veto a match but never authorize a merge.
+        // Keep these targets out of the persisted baseline and display rows.
+        for command in [&a.uninstall_string, &a.quiet_uninstall_string] {
+            if let Some(code) = crate::apps::msiexec_uninstall_guid_public(command) {
+                result
+                    .msi_targets
+                    .entry(a.registry_key.to_lowercase())
+                    .or_default()
+                    .insert(code);
+            }
+        }
         let entry = Entry::from_app(a);
         if !entry.visible(rules)
             || crate::apps::looks_system_update(&a.name)
@@ -226,6 +239,7 @@ fn differences(old: &[Entry], capture: &Capture) -> Vec<Change> {
         .flat_map(Entry::keys)
         .chain(capture.other_keys.iter().cloned())
         .filter_map(|key| product_code(&key))
+        .chain(capture.msi_targets.values().flatten().cloned())
         .collect();
     let mut unmatched = Vec::new();
     let mut unpaired_names = HashSet::new();
@@ -281,6 +295,12 @@ fn differences(old: &[Entry], capture: &Capture) -> Vec<Change> {
                 .keys()
                 .filter_map(|key| product_code(&key))
                 .any(|id| previous_codes.contains(&id))
+            || row.keys().any(|key| {
+                capture
+                    .msi_targets
+                    .get(&key)
+                    .is_some_and(|codes| !codes.is_disjoint(&previous_codes))
+            })
             || capture.other_roots.contains(&normalized(&row.location))
         {
             Kind::Review

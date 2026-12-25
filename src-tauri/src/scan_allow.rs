@@ -393,8 +393,18 @@ fn scope_items(items: &[CleanupItem]) -> ScopedItems {
                 item_key(&item.path, item),
                 ScopedItem {
                     item: item.clone(),
-                    registry: (item.kind == ItemKind::Registry)
-                        .then(|| registration::Mark::capture(item)),
+                    registry: if item.kind == ItemKind::Registry {
+                        let mark = registration::Mark::capture(item);
+                        if matches!(
+                            mark,
+                            registration::Mark::Missing | registration::Mark::Unverified
+                        ) {
+                            return None;
+                        }
+                        Some(mark)
+                    } else {
+                        None
+                    },
                     observed: file_id.map(|_| Observation::read(&item.path, &mut budget)),
                     file_id,
                 },
