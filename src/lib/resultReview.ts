@@ -1,4 +1,5 @@
 import type { FullCleanupReport, RegistryCheckResult } from "../types";
+import { projectionOf, reviewSource } from "./reportVisibility";
 import { api } from "./api";
 import { reviewSessionFor } from "./rescanRounds";
 
@@ -20,6 +21,7 @@ type Store = {
   value: Review;
   job?: Job;
   deepJob?: Job;
+  exitRevision: number;
   listeners: Set<() => void>;
   subscribe: (listener: () => void) => () => void;
   snapshot: () => Review;
@@ -38,12 +40,13 @@ export function deletedIds(report: FullCleanupReport) {
 }
 
 export function reviewStore(report: FullCleanupReport): Store {
+  report = reviewSource(report);
   const current = stores.get(report);
   if (current) return current;
   const listeners = new Set<() => void>();
   const total = deletedIds(report).length;
   const store: Store = {
-    listeners, value: {
+    listeners, exitRevision: 0, value: {
       phase: !report.report_id ? "legacy" : total !== report.deleted ? "failed" : total ? "ready" : "empty",
       results: {}, round: 0, deepPhase: "ready", deepRound: 0,
     },
@@ -61,6 +64,7 @@ export function retainObservedReview(previous:FullCleanupReport,updated:FullClea
   const store=stores.get(previous);
   if (!store) return;
   stores.set(updated,store);
+  store.exitRevision++;
   if (store.value.deepRound) publish(store,{beforeExit:true});
 }
 
@@ -140,6 +144,7 @@ export async function reviewRegistry(report:FullCleanupReport, retry = false) {
   const store = reviewStore(report);
   const id = report.report_id;
   const {deep,deepRound} = store.value;
+  const startRevision = store.exitRevision;
   if (!id || store.deepJob || store.value.deepPhase === "expired") return;
   const sources = retry ? deep?.sources?.filter(s=>s.state!=="complete").map(s=>s.root) ?? [] : [];
   const job:Job = {stopped:false};
@@ -162,7 +167,8 @@ export async function reviewRegistry(report:FullCleanupReport, retry = false) {
     publish(store,{
       deep:{sources:all,hits,scanned:all.reduce((sum,s)=>sum+s.scanned,0),
         truncated:result.truncated,timed_out:result.timed_out},
-      beforeExit:sources.length ? store.value.beforeExit : false,
+      // A delayed response cannot certify the state after the vendor exited.
+      beforeExit:sources.length ? store.value.beforeExit : store.exitRevision !== startRevision,
       deepPhase:all.every(s=>s.state==="complete") ? "complete" : "partial",
     });
   } catch (error) {
@@ -180,7 +186,7 @@ function countResults(rows: readonly number[], results: Review["results"]) {
 }
 
 export function reviewCounts(report: FullCleanupReport, state:Review) {
-  const rows = deletedIds(report);
+  const rows = deletedIds(reviewSource(report));
   const {removed,present} = state.totals ?? countResults(rows,state.results);
   const unknown = Math.max(report.deleted, rows.length) - removed - present;
   const agreement = state.phase !== "complete" || !state.prior ? "unknown"
@@ -191,13 +197,14 @@ export function reviewCounts(report: FullCleanupReport, state:Review) {
 /** A deliberately small export: no receipt, paths, newly seen names or arguments. */
 export function auditEvidence(report: FullCleanupReport) {
   const state=reviewStore(report).value;
-  const rounds=reviewSessionFor(report)?.rounds ?? [];
+  const indices=projectionOf(report)?.indices;
+  const rounds=reviewSessionFor(reviewSource(report))?.rounds ?? [];
   const last=rounds.at(-1);
   return {
     phase: state.phase, round:state.round, ...reviewCounts(report,state),
     scopes: deletedIds(report).map(i=>({row:i,kind:report.item_details[i]!.kind,
-      scope:report.item_details[i]!.scope, result:state.results[i] ?? "unknown"})),
-    registry: {phase:state.deepPhase, round:state.deepRound, hits:state.deep?.hits.length, sources:state.deep?.sources},
+      scope:report.item_details[i]!.scope, result:state.results[indices?.[i] ?? i] ?? "unknown"})),
+    registry: {before_exit:state.beforeExit, phase:state.deepPhase, round:state.deepRound, hits:state.deep?.hits.length, sources:state.deep?.sources},
     rescan: {rounds:rounds.length, complete:last?.complete, candidates:last?.items.length, omitted:last?.omitted},
   };
 }

@@ -1,8 +1,11 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { CleanupResultDetails } from "./CleanupResultDetails";
 import { ResultReview } from "./ResultReview";
 import { targetLabel, eligible, lastExecution } from "../lib/batchSession";
 import type { FullCleanupReport, OfficialUninstallResult, InstalledApp } from "../types";
+import { isAppIgnored } from "../lib/ignoreApps";
+import type { IgnoreLists } from "../lib/api";
+import { visibleReport } from "../lib/reportVisibility";
 import { t } from "../i18n";
 import { cssStyles as css } from "../styles";
 
@@ -88,17 +91,37 @@ export function BatchProgress({
 }
 
 export function BatchSummaryPanel({
-  results, actions, launch,
+  results, actions, launch, rules,
   onRetryFailed,
   onDismiss,
 }: {
   results: BatchItemResult[];
+  rules?: IgnoreLists;
   actions?: BatchActions;
   launch?: Launcher;
   onRetryFailed: () => void;
   onDismiss: () => void;
 }) {
   const L = t();
+  const label = L.backendAppIgnored;
+  const display = useMemo(() => results.map(row => {
+    if (!rules) return row;
+    const {publishers, names, paths = []} = rules;
+    const hidden = row.app ? isAppIgnored(row.app, publishers, names, paths)
+      : names.some(name => name.toLowerCase() === row.name.trim().toLowerCase());
+    if (hidden) return {
+      ...row, name: label, app: undefined, report: undefined, previous: undefined, detail: "",
+      historyWarning: undefined, operationId: undefined, readOnly: true,
+    };
+    const project = (report?: FullCleanupReport) => report
+      ? visibleReport(report, [], row.app ?? null, publishers, names, paths, label) ?? undefined
+      : undefined;
+    const report = project(row.report);
+    const previous = project(row.previous);
+    return report === row.report && previous === row.previous ? row : {
+      ...row, report, previous, detail: "", historyWarning: undefined,
+    };
+  }), [results, rules, label]);
   const skipLabels = {
     cancelled: L.batchSkippedCancelled,
     protected: L.batchSkippedBlocked,
@@ -123,10 +146,10 @@ export function BatchSummaryPanel({
           {results.some(r => r.status === "running") && <> · {L.batchRunningItem} {results.filter(r => r.status === "running").length}</>}
         </span>
         <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
-          {actions && results.some(r => eligible(r, "resume")) && (
+          {actions && display.some(r => eligible(r, "resume")) && (
             <button style={{ ...css.btnGhost, height: 32 }} onClick={actions.resume}>{L.batchResume}</button>
           )}
-          {results.some((r) => eligible(r, "retry")) && (
+          {display.some((r) => eligible(r, "retry")) && (
             <button style={{ ...css.btnGhost, height: 32 }} onClick={onRetryFailed}>
               {L.batchRetryFailed}
             </button>
@@ -137,7 +160,7 @@ export function BatchSummaryPanel({
         </div>
       </div>
       <div style={{ maxHeight: 180, overflow: "auto" }}>
-        {results.map((r) => (
+        {display.map((r, i) => (
           <div key={r.number ?? r.key} style={{ overflowWrap: "anywhere", padding: "7px 0", borderBottom: "1px solid var(--border)" }}>
             <span
               style={{
@@ -164,9 +187,9 @@ export function BatchSummaryPanel({
             </span>
             {r.number && <span style={css.muted}>{r.number}. </span>}{r.app ? targetLabel(r.app) : r.name}
             {actions && r.status === "unknown" && r.operationId &&
-              <button style={css.btnGhost} onClick={() => void actions.check(r)}>{L.batchRefresh}</button>}
+              <button style={css.btnGhost} onClick={() => void actions.check(results[i]!)}>{L.batchRefresh}</button>}
             {launch && actions && !r.readOnly && r.app && (r.status === "review" || eligible(r,"resume")) &&
-              <button style={css.btnGhost} aria-label={L.batchSeparate + " · " + targetLabel(r.app)} onClick={() => void actions.single(r, launch)}>{L.batchSeparate}</button>}
+              <button style={css.btnGhost} aria-label={L.batchSeparate + " · " + targetLabel(r.app)} onClick={() => void actions.single(results[i]!, launch)}>{L.batchSeparate}</button>}
             {r.detail ? <span style={css.muted}> · {r.detail}</span> : null}
             {r.report && <AttemptReport key="current" report={r.report} previous={false} />}
             {r.previous && lastExecution(r) === r.previous &&

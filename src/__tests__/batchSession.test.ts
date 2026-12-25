@@ -101,3 +101,27 @@ describe("session batches", () => {
     expect(candidates([updated],"retry")).toEqual([]);
   });
 });
+
+it.each([true, false])("checks recovered batches while collapsed, late exit %s", async (late) => {
+  const item = {...row(apps[1]!, "unknown"), operationId: 51};
+  const recovered = {
+    app_key: item.key, report_id: "receipt", uninstall_message: "ok", deleted: 80,
+    item_details: Array.from({length:80}, (_,i)=>({path:String(i), status:"deleted"})),
+  } as FullCleanupReport;
+  const launch = late ? {ok:true, had_command:true, message:"ok"} : null;
+  vi.spyOn(api,"beginAssociationScan").mockResolvedValue(1);
+  vi.spyOn(api,"cancelAssociationScan").mockResolvedValue(true);
+  const verify = vi.spyOn(api,"verifyCleanupReport").mockImplementation(async (_id, rows)=>
+    rows.map(row=>({row,state:"removed" as const})));
+  try {
+    expect(observation(item, {...recovered, app_key:"other"}, launch)).toBe(item);
+    const different = {...item,report:{...recovered,report_id:"different"}};
+    expect(observation(different, recovered, launch)).toBe(different);
+    expect(verify).not.toHaveBeenCalled();
+    const next=observation(item,recovered,launch);
+    const {beginReview,auditEvidence}=await import("../lib/resultReview");
+    await vi.waitFor(()=>expect(auditEvidence(next.report!).removed).toBe(80));
+    beginReview(next.report!);
+    expect(verify.mock.calls.map(args=>args[1].length)).toEqual([64,16]);
+  } finally {vi.restoreAllMocks();}
+});

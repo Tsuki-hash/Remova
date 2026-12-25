@@ -12,7 +12,7 @@ import { toast } from "../lib/toast";
 import { cleanupProgress } from "../lib/decision";
 import { CleanupResultDetails } from "./CleanupResultDetails";
 import { DeepRegistryCheck } from "./DeepRegistryCheck";
-import { recoveryFor } from "../lib/reportVisibility";
+import { backupPresent, projectionOf, recoveryFor, reviewSource } from "../lib/reportVisibility";
 import { requestBackupSession } from "../lib/backupSessionNavigation";
 import { backendText } from "../lib/backendText";
 import { cleanupAbortText, cleanupReportNextStep, hasHistorySaveWarning, type CleanupDetailOutcome } from "../lib/cleanupFeedback";
@@ -71,12 +71,13 @@ export function ReportPanel({
   const exportAudit = async (format: "json" | "md" | "copy", summaryOnly: boolean) => {
     if (!("deleted" in report) || report.dry_run) return;
     for (;;) {
-      const session = reviewSessionFor(report);
+      const source = reviewSource(report);
+      const session = reviewSessionFor(source);
       const capturedAt = new Date().toISOString();
       const evidence = auditEvidence(report);
       const state = reviewStore(report).value;
       const latest = session?.rounds.at(-1);
-      const changed = () => reviewStore(report).value !== state || reviewSessionFor(report)?.rounds.at(-1) !== latest;
+      const changed = () => reviewStore(report).value !== state || reviewSessionFor(source)?.rounds.at(-1) !== latest;
       const rounds = session?.rounds.length ?? 0;
       const verdict = reviewVerdictFor(session);
       // "Fewer than two rounds" and "a round failed" are different answers; the
@@ -100,6 +101,8 @@ export function ReportPanel({
           report.delayed && L.reportDelayedNote(report.delayed)].filter(Boolean).join(" · "),
         evidence.agreement === "stable" ? L.rvStable : evidence.agreement === "changed" ? L.rvChanged :
           evidence.agreement === "empty" ? L.rvEmpty : "",
+        state.beforeExit && L.reviewBeforeExit,
+        backupPresent(report) ? report.backup_verified ? L.reportBackupHidden : L.unverifiedBackupThisRun : L.noBackupThisRun,
         [L.rvSources, phaseLabel(state.deepPhase), L.rvRound + " " + state.deepRound,
           state.deep?.hits.length ? L.deepRegistryHits(state.deep.hits.length) : ""].filter(Boolean).join(" · "),
         ...state.deep?.sources?.map(s => s.root + " · " + s.scanned + " · " + registryStateLabel(s.state)) ?? [],
@@ -255,7 +258,7 @@ export function ReportPanel({
             </>
           ) : result && (
             <span role="note" style={{ alignSelf: "center", color: "var(--warn-ink)" }}>
-              {backupDir ? L.unverifiedBackupThisRun : L.noBackupThisRun}
+              {result && backupPresent(result) ? L.unverifiedBackupThisRun : L.noBackupThisRun}
             </span>
           )}
           {onRescan && (
@@ -380,7 +383,7 @@ export function ReportPanel({
         </div>
       )}
       {result && <ResultReview report={result} deep={!!deepCheckApp} />}
-      {!result?.report_id && deepCheckApp && <DeepRegistryCheck key={deepCheckApp.name} appName={deepCheckApp.name} />}
+      {!result?.report_id && !projectionOf(report) && deepCheckApp && <DeepRegistryCheck key={deepCheckApp.name} appName={deepCheckApp.name} />}
       {!!report.item_details.length && (
         <CleanupResultDetails
           key={JSON.stringify(report.item_details)}

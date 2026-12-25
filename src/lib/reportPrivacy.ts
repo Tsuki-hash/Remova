@@ -5,13 +5,13 @@ export function uninstallStatus(report: FullCleanupReport): NonNullable<FullClea
   if (report.uninstall_status) return report.uninstall_status;
   // Legacy reports use stable native result codes. Never infer terminal
   // failure from an arbitrary error string or an aborted cleanup.
-  const message = report.uninstall_message;
+  const message = report.uninstall_message ?? "";
   if (message === "vendor:timeout" || message === "vendor:wait") return "observing";
   if (message === "uninstall requires reboot before verification" || message.startsWith("uninstaller finished (reboot required): ")) return "reboot_required";
   if (message === "official uninstaller initiated reboot; residual cleanup skipped") return "reboot_initiated";
   if (report.uninstall_ok) return "ok";
   if (["skipped", "no items", "no uninstall string"].includes(message)) return "skipped";
-  if (report.errors.includes("official uninstaller failed; leftover cleanup skipped")) return "failed";
+  if (report.errors?.includes("official uninstaller failed; leftover cleanup skipped")) return "failed";
   if (message.startsWith("backup failed") || ["cleanup cancelled","backup session failed","system reboot pending; uninstall skipped"].includes(message)) return "not_run";
   return "unknown";
 }
@@ -19,9 +19,10 @@ export function uninstallStatus(report: FullCleanupReport): NonNullable<FullClea
 /** Only these categories can leave the local diagnostic view. Never echo a native error. */
 export function reportReason(message: string) {
   if (!message) return "";
+  if (message === "PATH entry removed") return "deleted";
   if (/PATH scope unreadable|cleanup object no longer matches the scan|backup source could not be verified|orphan ownership could not be verified/i.test(message)) return "unverified";
   if (/^(PATH scope|registry source) could not be verified against backup\b/i.test(message)) return "unverified";
-  if (/personal data check incomplete|protected scope changed|personal:changed/i.test(message)) return "unverified";
+  if (/partial removal; ownership changed|personal data check incomplete|protected scope changed|personal:changed/i.test(message)) return "unverified";
   if (/personal data|user[ _]data|user[ _]library|sync[ _]conflict|personal:review|用户资料|用户数据/i.test(message)) return "personal_data";
   if (/another installation|shared|service data directory/i.test(message)) return "shared";
   if (/ignored|已忽略|忽略列表/i.test(message)) return "ignored";
@@ -40,4 +41,19 @@ export function reportReason(message: string) {
 
 export function withholdLocation(message: string) {
   return ["personal_data", "unverified", "ignored"].includes(reportReason(message));
+}
+
+// Project only fixed native messages. The original diagnostic may contain a
+// different row's location. Keep the distinction between both PATH outcomes.
+export function safeDiagnostic(message: string) {
+  if (message === "PATH entry removed" || message === "not found in PATH" ||
+      message === "partial removal; ownership changed") return message;
+  const reason = reportReason(message);
+  return {
+    "": "", unknown: "", personal_data: "protected personal data", unverified: "personal data check incomplete",
+    ignored: "ignored", shared: "another installation uses this location", protected: "protected path",
+    busy: "sharing violation", read_only: "readonly attribute", access_denied: "access is denied",
+    missing: "path missing", reboot: "reboot", backup: "backup", cancelled: "cancelled",
+    history: "history", ok: "ok", skipped: "skipped", deleted: "deleted",
+  }[reason];
 }

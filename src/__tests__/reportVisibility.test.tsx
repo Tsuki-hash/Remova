@@ -5,9 +5,11 @@ import { visibleReport, recoveryFor } from "../lib/reportVisibility";
 import { appCoreReducer, initialAppCoreState } from "../hooks/reducers/appCore";
 import { t } from "../i18n";
 import { appKey } from "../lib/appKey";
-import { historyRecordDetail, historyIndex } from "../lib/historyRecord";
+import { visibleHistory, historyRecordDetail, historyIndex } from "../lib/historyRecord";
 import { observation } from "../lib/batchSession";
-import { reviewStore } from "../lib/resultReview";
+import { buildAuditJson, buildAuditMarkdown } from "../lib/exportAuditReport";
+import { buildHtmlReport } from "../lib/exportHtmlReport";
+import { auditEvidence, reviewStore } from "../lib/resultReview";
 import { BatchSummaryPanel, type BatchItemResult } from "../components/BatchPanels";
 import type { FullCleanupReport, InstalledApp } from "../types";
 
@@ -157,4 +159,56 @@ it("keeps unrelated actions in a mixed report without exposing cross-row diagnos
   expect(safe.item_details).toEqual([{ ...other, message: "" }]);
   expect(JSON.stringify(safe)).not.toContain("private");
   expect(mixed.item_details).toHaveLength(2);
+});
+
+it.each([true,false])("keeps restricted rows withheld and remaps verification after filtering, full paths %s", (includeUserPaths) => {
+  const source = {
+    ...report, deleted:2, errors:["D:\\ignored\\error"], uninstall_message:"ok", restore_point_msg:"",
+    item_details:["ok","personal:review","personal data check incomplete","ignored","PATH entry removed"].map((message,i)=>({
+      ...report.item_details[0]!, message, path:["D:\\ignored","D:\\personal","D:\\uncertain","D:\\private","D:\\ordinary"][i]!,
+      status:i===0 || i===4 ? "deleted" as const : "skipped" as const,
+    })),
+  };
+  const store=reviewStore(source);
+  store.value={...store.value,phase:"complete",round:2,results:{0:"present",4:"removed"},beforeExit:true,deepRound:1,deepPhase:"complete"};
+  const masked=visibleReport(source,[app],app,[],[],["D:/ignored"],"hidden")!;
+  expect(auditEvidence(masked)).toMatchObject({removed:1,present:1,scopes:[{row:3,result:"removed"}],registry:{before_exit:true}});
+  const json=buildAuditJson(masked,0,null,{includeUserPaths});
+  expect(json.report).toMatchObject({backup_present:true,backup_verified:true,error_count:1});
+  const md=buildAuditMarkdown(masked,0,null,{includeUserPaths});
+  const html=buildHtmlReport(masked,t());
+  for (const text of [JSON.stringify(json),md,html]) {
+    expect(text).toContain("ordinary");
+    expect(text).not.toMatch(/D:\\+(?:ignored|personal|uncertain|private)|ExampleApp-session/i);
+    expect(text).toContain("withheld");
+  }
+  const all=visibleReport(source,[app],app,[],[app.name],[],"hidden")!;
+  expect(auditEvidence(all)).toMatchObject({removed:1,present:1,round:2,scopes:[]});
+  expect(visibleReport(source,[app],app,[],[],[],"hidden")).toBe(source);
+});
+
+it("masks both attempts and action names for only the ignored installation", () => {
+  const results=[app,twin].map((a,i)=>({
+    app:a, key:appKey(a), name:a.name, detail:a.install_location, operationId:i+1,
+    status:"unknown" as const, report:{...report, app_key:appKey(a)}, previous:report,
+  }));
+  const panel=(publishers:string[])=><BatchSummaryPanel results={results} rules={{publishers,names:[]}}
+    onDismiss={vi.fn()} onRetryFailed={vi.fn()} />;
+  const view=render(panel([]));
+  expect(view.container.textContent).toContain(app.install_location);
+  view.rerender(panel([app.publisher]));
+  expect(view.container.innerHTML).not.toContain(app.install_location);
+  expect(view.container.textContent).toContain(twin.install_location);
+  expect(view.container.querySelectorAll("details")).toHaveLength(1);
+  view.rerender(panel([]));
+  expect(view.container.textContent).toContain(app.install_location);
+});
+it("withdraws history names and session suffixes without changing identity or same-second disambiguation", () => {
+  const rows=["one", "two"].map(id=>({id,app_name:app.name,created_at:"2026-10-25T01:02:03Z",
+    backup_dir:report.backup_dir,deleted:1,failed:0}));
+  const visible=rows.map(row=>visibleHistory(row,[app.name.toUpperCase()],"hidden"));
+  expect(JSON.stringify(visible)).not.toContain(app.name);
+  expect(visible.map(row=>row.id)).toEqual(["one","two"]);
+  expect(new Set(visible.map(row=>historyRecordDetail(row,visible,t()))).size).toBe(2);
+  expect(visibleHistory(rows[0]!,[],"hidden")).toBe(rows[0]);
 });

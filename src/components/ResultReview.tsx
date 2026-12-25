@@ -4,6 +4,7 @@ import { t } from "../i18n";
 import type { FullCleanupReport } from "../types";
 import { cssStyles as css } from "../styles";
 import { beginReview, cancelReview, deletedIds, reviewCounts, reviewRegistry, reviewStore, verifyReport, type Review } from "../lib/resultReview";
+import { projectionOf, reviewSource } from "../lib/reportVisibility";
 import { reviewSessionFor } from "../lib/rescanRounds";
 
 export function phaseLabel(phase: Review["phase"]) {
@@ -37,8 +38,11 @@ export function ResultReview({report, deep=false}:{report:FullCleanupReport; dee
   const state=useSyncExternalStore(store.subscribe,store.snapshot);
   const L=t();
   const {phase,results,deepPhase}=state;
-  useEffect(()=>{ beginReview(report); },[report]);
-  const last=reviewSessionFor(report)?.rounds.at(-1);
+  const projection=projectionOf(report);
+  const source=reviewSource(report);
+  const hidden=projection?.hidden;
+  useEffect(()=>{ if (!hidden) beginReview(source); },[source,hidden]);
+  const last=reviewSessionFor(source)?.rounds.at(-1);
   const retry=["partial","failed","cancelled"].includes(phase);
   const counts=reviewCounts(report,state);
   const deepResult=state.deep;
@@ -62,8 +66,9 @@ export function ResultReview({report, deep=false}:{report:FullCleanupReport; dee
         {rows.slice(start,start+64).map(i=>{
           const item=report.item_details[i]!;
           const scope=cleanupKindLabel(item,L);
+          const status=results[projection?.indices[i] ?? i];
           return <li key={i}>
-            <strong>{results[i]==="removed" ? L.verifyRemoved : results[i]==="present" ? L.verifyStillPresent : L.rvUnknown}</strong>
+            <strong>{status==="removed" ? L.verifyRemoved : status==="present" ? L.verifyStillPresent : L.rvUnknown}</strong>
             {" · "}{scope} · <code>{item.path}</code>
           </li>;
         })}
@@ -75,23 +80,23 @@ export function ResultReview({report, deep=false}:{report:FullCleanupReport; dee
       </div>}
       </>}
     </details>}
-    {phase==="running" ? <button type="button" style={css.btnGhost} onClick={()=>cancelReview(report)}>{L.cancel}</button>
-      : (retry || phase==="complete") && rows.length===report.deleted && rows.length>0 &&
-        <button type="button" style={css.btnGhost} onClick={()=>void verifyReport(report,retry)}>{retry ? L.rvFailedOnly : L.rvAgain}</button>}
+    {phase==="running" ? <button type="button" style={css.btnGhost} onClick={()=>cancelReview(source)}>{L.cancel}</button>
+      : (retry || phase==="complete") && !hidden && deletedIds(source).length===report.deleted && report.deleted>0 &&
+        <button type="button" style={css.btnGhost} onClick={()=>void verifyReport(source,retry)}>{retry ? L.rvFailedOnly : L.rvAgain}</button>}
     {last && <div>{L.rvRescan} · {last.items.length}{!last.complete && " · "+L.rvRescanIncomplete}</div>}
     {deep && <div style={{borderTop:"1px solid var(--border)",paddingTop:6,marginTop:6}}>
       {state.beforeExit && <p role="status">{L.reviewBeforeExit}</p>}
       <span style={css.muted}>{L.deepRegistryReadOnly}</span>{" "}
-      {deepPhase==="running" ? <button type="button" style={css.btnGhost} onClick={()=>cancelReview(report,true)}>{L.cancel}</button> :
-        deepPhase!=="expired" && <button type="button" style={css.btnGhost} onClick={()=>void reviewRegistry(report,retrySources)}>
+      {deepPhase==="running" ? <button type="button" style={css.btnGhost} onClick={()=>cancelReview(source,true)}>{L.cancel}</button> :
+        !hidden && deepPhase!=="expired" && <button type="button" style={css.btnGhost} onClick={()=>void reviewRegistry(source,retrySources)}>
           {retrySources ? L.rvFailedOnly : L.deepRegistryCheck}
         </button>}
-      {retrySources && <button type="button" style={css.btnGhost} onClick={()=>void reviewRegistry(report,false)}>{L.rvAgain}</button>}
+      {!hidden && retrySources && <button type="button" style={css.btnGhost} onClick={()=>void reviewRegistry(source,false)}>{L.rvAgain}</button>}
       {deepPhase!=="ready" && <div role="status">{phaseLabel(deepPhase)} · {L.rvRound} {state.deepRound}</div>}
       {deepResult && <>
         <strong>{L.rvSources}</strong>
         {deepResult.sources?.map(src=><div key={src.root}>{src.root} · {src.scanned} · {registryStateLabel(src.state)}</div>)}
-        {deepResult.hits.length>0 ? <details><summary>{L.deepRegistryHits(deepResult.hits.length)}</summary>
+        {deepResult.hits.length>0 ? projection ? <span>{L.deepRegistryHits(deepResult.hits.length)}</span> : <details><summary>{L.deepRegistryHits(deepResult.hits.length)}</summary>
           {deepResult.hits.map(hit=><div key={hit.key}><code>{hit.key}</code></div>)}</details> :
           deepPhase==="complete" && <span>{L.deepRegistryEmpty}</span>}
       </>}

@@ -7,7 +7,7 @@ import { installIdentity } from "./batchSelection";
 import { backendText, uninstallNeedsRestart } from "./backendText";
 import { sourceLabel, prettyAppName } from "./format";
 import { getConfirmChecked, requestConfirmEx } from "./confirm";
-import { retainObservedReview } from "./resultReview";
+import { beginReview, retainObservedReview } from "./resultReview";
 import { toast } from "./toast";
 
 export type Intent = "new" | "retry" | "resume";
@@ -88,9 +88,17 @@ export function mergeAttempt(original: BatchItemResult[], queue: InstalledApp[],
 export function observation(row: BatchItemResult, report: FullCleanupReport | null, late: OfficialUninstallResult | null): BatchItemResult {
   if (row.status !== "unknown" || !row.app) return row;
   const L = t();
+  const observed = report ?? row.report;
+  if (observed && ((report || observed.app_key) && observed.app_key !== row.key || appKey(row.app) !== row.key ||
+    (row.report?.report_id && row.report.report_id !== observed.report_id))) return row;
+  // The observer already matched the native operation. Its receipt may
+  // expire before the first expansion of a collapsed batch row.
+  function reviewRecovered(current: FullCleanupReport | undefined) {
+    if (!row.operationId || !current?.report_id || current.app_key !== row.key) return;
+    if (row.report && row.report !== current && late) retainObservedReview(row.report, current);
+    beginReview(current);
+  }
   if (late) {
-    const observed = report ?? row.report;
-    if (report && (report.app_key!==row.key || (row.report?.report_id && row.report.report_id!==report.report_id))) return row;
     const result:BatchItemResult = {
       ...row, status: late.reboot_initiated || uninstallNeedsRestart(late.message) ? "reboot" : late.ok ? "ok" : "review",
       officialDone: late.ok, readOnly: true, report: observed && {
@@ -101,10 +109,11 @@ export function observation(row: BatchItemResult, report: FullCleanupReport | nu
       detail: [L.batchAfterExit, backendText(late.message), late.reboot_gate_persisted === false && L.rebootGateNotPersisted,
         late.review_record_failed && L.pendingReviewSaveFailed].filter(Boolean).join(" "),
     };
-    if (row.operationId && row.report && result.report) retainObservedReview(row.report,result.report);
+    reviewRecovered(result.report);
     return result;
   }
-  if (!report || report.app_key !== row.key || report.uninstall_message.startsWith("vendor:")) return row;
+  if (!report || report.uninstall_message.startsWith("vendor:")) return row;
+  reviewRecovered(report);
   return { ...row, report, readOnly: true, officialDone: report.uninstall_ok || row.officialDone,
     status: report.reboot_pending || uninstallNeedsRestart(report.uninstall_message) ? "reboot" :
       report.aborted || report.failed ? "review" : "ok",

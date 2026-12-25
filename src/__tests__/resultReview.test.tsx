@@ -5,7 +5,7 @@ import type { FullCleanupReport, RegistryCheckResult } from "../types";
 import { t } from "../i18n";
 import { ResultReview } from "../components/ResultReview";
 import { api } from "../lib/api";
-import { auditEvidence, cancelReview, reviewRegistry, reviewStore, verifyReport } from "../lib/resultReview";
+import { auditEvidence, cancelReview, retainObservedReview, reviewRegistry, reviewStore, verifyReport } from "../lib/resultReview";
 import { buildAuditJson, buildAuditMarkdown } from "../lib/exportAuditReport";
 const report = (id="private-receipt", count=8) => ({
   report_id:id,app_name:"Fixture",deleted:count,failed:0,skipped:3,delayed:1,errors:[],backup_dir:"",
@@ -148,4 +148,22 @@ it("retains hits in a failing view until a complete read replaces that view",asy
     expect(auditEvidence(r).registry).toMatchObject({hits:state==="complete"?0:1,round:1});
     expect(reader.mock.calls.at(-1)?.[1]).toEqual(["B"]);
   }
+});
+
+it("keeps an earlier empty read marked until a new full registry check finishes", async()=>{
+  const prior={...report(),app_key:"current"};
+  const observed={...prior,uninstall_ok:true};
+  const empty:RegistryCheckResult={scanned:3,hits:[],timed_out:false,truncated:false,
+    sources:["A","B","C"].map(root=>({root,scanned:1,state:"complete"}))};
+  let finish!:(r:RegistryCheckResult)=>void;
+  const read=vi.spyOn(api,"reviewRegistrySources").mockReturnValueOnce(new Promise(resolve=>{finish=resolve;}))
+    .mockResolvedValueOnce(empty);
+  const pending=reviewRegistry(prior);
+  await vi.waitFor(()=>expect(read).toHaveBeenCalledOnce());
+  retainObservedReview(prior,observed);
+  finish(empty);
+  await pending;
+  expect(auditEvidence(observed).registry).toMatchObject({before_exit:true,hits:0,phase:"complete"});
+  await reviewRegistry(observed);
+  expect(auditEvidence(observed).registry).toMatchObject({before_exit:false,round:2});
 });

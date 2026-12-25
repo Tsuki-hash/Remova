@@ -1,4 +1,5 @@
 import { reportSizes } from "./reportSizes";
+import { backupPresent } from "./reportVisibility";
 import { reportReason, withholdLocation, uninstallStatus } from "./reportPrivacy";
 import { auditEvidence } from "./resultReview";
 import type { FullCleanupReport } from "../types";
@@ -64,7 +65,7 @@ function redactReport<T>(report: T, profileRoot?: string): T {
 function summarizeReport(report: FullCleanupReport) {
   return {
     dry_run: report.dry_run,
-    backup_present: Boolean(report.backup_dir),
+    backup_present: backupPresent(report),
     backup_verified: report.backup_verified,
     uninstall_ok: report.uninstall_ok,
     uninstall_status: uninstallStatus(report),
@@ -175,7 +176,7 @@ export function buildAuditMarkdown(
 ): string {
   const summaryOnly = options.summaryOnly === true;
   const r = summaryOnly ? report : auditDetails(report, options);
-  const backupStatus = !r.backup_dir ? "none" : r.backup_verified === true ? "verified" : "unverified";
+  const backupStatus = !backupPresent(report) ? "none" : r.backup_verified === true ? "verified" : "unverified";
   const backupLocation = !summaryOnly && r.backup_dir ? ` · ${markdownInline(r.backup_dir)}` : "";
   const review = options.evidence ?? auditEvidence(report);
   const sizes = reportSizes(report, true);
@@ -191,6 +192,7 @@ export function buildAuditMarkdown(
     reviewLine(reviewRounds, reviewConverged, reviewReason),
     "- Verification round " + review.round + " · " + review.phase + " · Removed " + review.removed +
       " · Present " + review.present + " · Unknown " + review.unknown + " · " + review.agreement,
+    ...(review.registry.before_exit ? ["- Registry results predate the observed uninstaller exit"] : []),
     "- Registry round " + review.registry.round + " · " + review.registry.phase + " · Hits " + (review.registry.hits ?? "?"),
     ...(review.registry.sources ?? []).map(s => "- " + s.root + " · " + s.state + " · " + s.scanned),
     "- New candidates " + (review.rescan.candidates ?? "?") + " · Incomplete sources " + (review.rescan.omitted ?? "?"),

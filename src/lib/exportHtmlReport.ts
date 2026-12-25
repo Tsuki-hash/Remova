@@ -1,6 +1,7 @@
 import { reportSizes } from "./reportSizes";
 import { escapeHtml } from "./format";
 import { cleanupKindLabel } from "./cleanupPlan";
+import { backupPresent } from "./reportVisibility";
 import { reportReason, withholdLocation, uninstallStatus } from "./reportPrivacy";
 import { currentLang, t } from "../i18n";
 import type { FullCleanupReport } from "../types";
@@ -29,7 +30,7 @@ type Strings = {
   reasonRebootDelete: string;
 };
 
-export function exportHtmlReport(r: FullCleanupReport, L: Strings) {
+export function buildHtmlReport(r: FullCleanupReport, L: Strings) {
   const labels = t();
   const reasons: Record<ReturnType<typeof reportReason>, string> = {
     "": "",
@@ -73,11 +74,15 @@ export function exportHtmlReport(r: FullCleanupReport, L: Strings) {
 <p>${r.dry_run ? L.dryRunSummary : L.batchSummary} · ${L.batchOk}: ${r.deleted} · ${L.batchFailed}: ${r.failed} · ${L.batchSkipped}: ${r.skipped}${r.aborted ? ` · ${L.reportAborted}` : ""}</p>
 <p>${escapeHtml(outcome)}</p>
 <p>${escapeHtml(reportSizes(r))}</p>
-<p>${L.reportBackup}: ${escapeHtml(r.backup_dir || "")}</p>
+<p>${L.reportBackup}: ${escapeHtml(r.backup_dir || (backupPresent(r) ? r.backup_verified ? labels.reportBackupHidden : labels.unverifiedBackupThisRun : labels.noBackupThisRun))}</p>
 <table><tr><th>${L.reportKind}</th><th>${L.reportStatus}</th><th>${L.reportPath}</th><th>${L.reportMessage}</th></tr>${rows}</table>
 <details><summary>${escapeHtml(labels.backendTechnicalDetails)}</summary><pre>${escapeHtml([r.restore_point_msg, ...r.errors].filter(Boolean).map(displayReason).join("\n"))}</pre></details>
 </body></html>`;
-  const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+  return html;
+}
+
+export function exportHtmlReport(r: FullCleanupReport, L: Strings) {
+  const blob = new Blob([buildHtmlReport(r,L)], { type: "text/html;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
