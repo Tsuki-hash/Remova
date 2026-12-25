@@ -55,7 +55,7 @@ export function BatchActionBar({ apps, filtered, multi, batching, blocked, onCan
       <button style={css.btnGhost} onClick={onCancelOrClear} disabled={!batching && blocked}>
         {batching ? L.batchCancel : L.batchDismiss}
       </button>
-      <button style={{ ...css.btn, marginLeft: "auto", background: "var(--danger-text)", color: "var(--surface)" }}
+      <button data-batch-start="" style={{ ...css.btn, marginLeft: "auto", background: "var(--danger-text)", color: "var(--surface)" }}
           disabled={busy || !count} title={L.dangerScopeHint}
           onClick={() => { setScope(undefined); onStart(includeOutside); }}>
         {L.batchUninstall + " (" + count + ")"}

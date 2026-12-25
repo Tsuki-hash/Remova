@@ -296,6 +296,39 @@ it("counts visible installations after rule changes and keeps an unavailable tot
   expect(screen.queryByText(i18n.t().installedCount(1))).toBeNull();
   await act(async()=>software().refreshInventory?.());
   expect(screen.getByText(i18n.t().installedCount(1))).toBeTruthy();
+  expect(software().error).toBeNull();
+});
+
+it("does not reveal the latest history name before the ignore rules arrive", async()=>{
+  localStorage.removeItem("remova_launch_page");
+  let finish!:(rules:{names:string[];publishers:string[]})=>void;
+  vi.mocked((await import("../lib/api")).api.loadIgnore).mockReturnValueOnce(new Promise(resolve=>{finish=resolve;}));
+  native.history.mockResolvedValue([{id:"record",app_name:demo.name,deleted:1,failed:0,skipped:0}]);
+  render(<App/>);
+  await screen.findByText(i18n.t().homeCleanupCounts(1,0,0));
+  expect(screen.queryByText(demo.name)).toBeNull();
+  await act(async()=>finish({names:[demo.name],publishers:[]}));
+  expect(screen.queryByText(demo.name)).toBeNull();
+  expect(screen.getByText(i18n.t().backendAppIgnored)).toBeTruthy();
+});
+
+it("restores omitted rows after removing a rule and ignores stale reads without clearing another error", async()=>{
+  vi.mocked((await import("../lib/api")).api.loadIgnore).mockResolvedValueOnce({names:[demo.name],publishers:[]});
+  native.listApps.mockResolvedValueOnce(inventory(other));
+  await mount();
+  expect(software().apps).toHaveLength(1);
+  await nav("more");
+  let reject!:(e:string)=>void;
+  native.listApps.mockReturnValueOnce(new Promise((_,fail)=>{reject=fail;}));
+  act(()=>more().onIgnoreListsChange?.({names:[],publishers:[],paths:[]}));
+  expect(native.listApps).toHaveBeenCalledTimes(2);
+  await nav("software");
+  act(()=>software().setError("unrelated"));
+  await act(async()=>software().refreshInventory?.());
+  await act(async()=>reject("stale"));
+  expect(software().inventoryIncomplete).toBe(false);
+  expect(software().apps).toHaveLength(2);
+  expect(software().error).toBe("unrelated");
 });
 
 it("guides the first uninstall without starting a write", async () => {

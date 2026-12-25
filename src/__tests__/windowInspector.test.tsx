@@ -256,3 +256,31 @@ it("retires an expired icon queue across picks until opening another session", a
   fireEvent.click(screen.getByText("↻ " + t().refreshEvidence));
   await waitFor(() => expect(icons).toHaveBeenCalledWith("new", "a"));
 });
+
+it("retains successful, empty and pending icons across a cancelled pick",async()=>{
+  const stable=Array.from({length:4},(_,i)=>({...row,id:String(i),label:"stable-"+i}));
+  let resolveList!:(value:{items:typeof stable;omitted:number})=>void;
+  const list=vi.mocked(api.listWindows);
+  list.mockResolvedValueOnce({items:stable,omitted:0}).mockImplementationOnce(()=>new Promise(resolve=>{resolveList=resolve;}));
+  const icons=vi.mocked(api.windowIcon);
+  icons.mockClear();
+  let resolveIcon!:(v:string)=>void;
+  icons.mockResolvedValueOnce("data:image/png;base64,AA").mockResolvedValueOnce(null)
+    .mockImplementationOnce(()=>new Promise(resolve=>{resolveIcon=resolve;})).mockRejectedValueOnce("window:denied");
+  vi.mocked(api.pickWindow).mockImplementationOnce(()=>new Promise(()=>{}));
+  open();
+  await screen.findByText("stable-3");
+  await waitFor(()=>expect(icons).toHaveBeenCalledTimes(4));
+  const picker=screen.getByText(t().winPick);
+  Object.assign(picker,{setPointerCapture:vi.fn()});
+  const event=new Event("pointerdown",{bubbles:true});
+  Object.assign(event,{pointerType:"mouse",button:0,pointerId:1,isPrimary:true});
+  fireEvent(picker,event);
+  await waitFor(()=>expect(api.pickWindow).toHaveBeenCalled());
+  fireEvent.blur(window);
+  await waitFor(()=>expect(resolveList).toBeDefined());
+  await act(async()=>resolveIcon("data:image/png;base64,AQ"));
+  await act(async()=>resolveList({items:[...stable,{...row,id:"extra"}],omitted:0}));
+  await waitFor(()=>expect(icons).toHaveBeenCalledWith("session","extra"));
+  expect(icons).toHaveBeenCalledTimes(5);
+});

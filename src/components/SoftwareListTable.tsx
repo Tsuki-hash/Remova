@@ -10,6 +10,8 @@ import type { SortCol, CategoryId } from "../lib/categories";
 
 export function SoftwareListTable({
   filtered,
+  returnRow,
+  focusSearch,
   allApps,
   loading,
   q,
@@ -33,6 +35,8 @@ export function SoftwareListTable({
   setSelected,
 }: {
   filtered: InstalledApp[];
+  returnRow?: {current:string | null};
+  focusSearch?: () => void;
   /** Unfiltered list — variant badges must not disappear with a search. */
   allApps?: InstalledApp[];
   loading: boolean;
@@ -80,20 +84,39 @@ export function SoftwareListTable({
   });
   const virtualRows = rowVirtualizer.getVirtualItems();
   const totalSize = rowVirtualizer.getTotalSize();
-  const pendingFocus = useRef<{ index: number; key: string } | null>(null);
+  const pendingFocus = useRef<{ index: number; key: string; returning?:boolean } | null>(null);
   const focusRow = (index: number, app: InstalledApp) => {
     const row = listScrollRef.current?.querySelector<HTMLTableRowElement>(`tbody tr[data-index="${index}"]`);
     if (!row) return false;
+    const returning=pendingFocus.current?.returning;
     pendingFocus.current = null;
     row.focus();
+    if (returning) return true;
     if (!window.matchMedia?.("(max-width: 1020px)").matches && (!selected || appKey(selected) !== appKey(app))) {
       selectApp(app);
     }
     return true;
   };
   useLayoutEffect(() => {
+    if (returnRow && returnRow.current!==null) {
+      const key=returnRow.current;
+      returnRow.current=null;
+      pendingFocus.current={key,index:-1,returning:true};
+    }
     const pending = pendingFocus.current;
     if (!pending) return;
+    if (pending.returning) {
+      const index=filtered.findIndex(row=>appKey(row)===pending.key);
+      if (index<0) {
+        pendingFocus.current=null;
+        focusSearch?.();
+        return;
+      }
+      if (pending.index!==index) {
+        pending.index=index;
+        rowVirtualizer.scrollToIndex(index,{align:"auto"});
+      }
+    }
     const app = filtered[pending.index];
     if (!app || appKey(app) !== pending.key) {
       pendingFocus.current = null;

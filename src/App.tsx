@@ -19,7 +19,7 @@ import type { FolderInspection } from "./components/DirectoryWorkspace";
 import type { MorePageHandle, ToolboxRequest } from "./components/MorePage";
 import type { LinkedBucketId } from "./lib/linkedItems";
 import { visibleReport } from "./lib/reportVisibility";
-import { filterInventory } from "./lib/ignoreApps";
+import { filterInventory, isAppIgnored } from "./lib/ignoreApps";
 import { appKey, scanMatchesApp } from "./lib/appKey";
 import { hasPendingNativeWrites } from "./lib/nativeActivity";
 import { getConfirm, requestConfirm } from "./lib/confirm";
@@ -145,6 +145,15 @@ export default function App() {
     setCheckupOpen: shellSetCheckupOpen,
     actions: shellActions,
   } = shell;
+  const ignoreRules = useMemo(() => ({publishers: ignorePub, names: ignoreName, paths: ignorePaths}),
+    [ignorePub, ignoreName, ignorePaths]);
+  const [historyRulesReady, setHistoryRulesReady] = useState(false);
+  const historyNames = historyRulesReady ? ignoreName : null;
+  const [inventoryError, setInventoryError] = useState<string | null>(null);
+  const setPageError = useCallback((message:string|null) => {
+    if (message === null && !error) setInventoryError(null);
+    coreSetError(message);
+  }, [coreSetError,error]);
   const ignoredLabel = t().backendAppIgnored;
   const { report, lastReport } = useMemo(() => {
     const args = [apps, core.scanTarget ?? selected, ignorePub, ignoreName, ignorePaths, ignoredLabel] as const;
@@ -187,7 +196,7 @@ export default function App() {
       setIgnoreName: coreSetIgnoreName,
       setIgnorePaths: coreSetIgnorePaths,
       setUseOfficial: coreSetUseOfficial,
-      setError: coreSetError,
+      setError: setPageError,
       setReport: coreSetReport,
     }),
     [
@@ -197,7 +206,7 @@ export default function App() {
       coreSetIgnoreName,
       coreSetIgnorePaths,
       coreSetUseOfficial,
-      coreSetError,
+      setPageError,
       coreSetReport,
     ],
   );
@@ -322,6 +331,7 @@ export default function App() {
   const [inventoryIncomplete, setInventoryIncomplete] = useState(false);
   const inventoryCount = loading || inventoryIncomplete ? undefined : visibleApps.length;
   const setInventory = useCallback((inventory: InstalledAppsSnapshot) => {
+    setInventoryError(null);
     setInventoryIncomplete(inventory.completeness.status !== "complete");
     const excluded = new Set(inventory.sample_exclusions);
     coreSetApps(inventory.sample_exclusions
@@ -329,6 +339,7 @@ export default function App() {
       : inventory.apps);
   }, [coreSetApps]);
   const inventoryRequest = useRef(0);
+  useEffect(() => () => { inventoryRequest.current++; }, []);
   const startInventoryRequest = useCallback(() => {
     const request = ++inventoryRequest.current;
     return () => request === inventoryRequest.current;
@@ -339,9 +350,24 @@ export default function App() {
       const inventory = await api.listApps();
       if (isCurrent()) setInventory(inventory);
     } catch (e) {
-      if (isCurrent()) { setInventoryIncomplete(true); coreSetError(formatError(e)); }
+      if (isCurrent()) { setInventoryIncomplete(true); setInventoryError(formatError(e)); }
     }
-  }, [startInventoryRequest, setInventory, coreSetError]);
+  }, [startInventoryRequest, setInventory]);
+
+  // Native inventory is already filtered. A less restrictive rule set can
+  // restore rows that were never sent to this process.
+  const lastRules = useRef(ignoreRules);
+  useEffect(() => {
+    const previous = lastRules.current;
+    lastRules.current = ignoreRules;
+    if (previous === ignoreRules) return;
+    const relaxed = (before: string[], after: string[]) => before.some(rule => !after.includes(rule));
+    if (relaxed(previous.names, ignoreName) || relaxed(previous.publishers, ignorePub) ||
+        relaxed(previous.paths, ignorePaths)) {
+      setInventoryIncomplete(true);
+      void refreshApps();
+    }
+  }, [ignoreRules, ignoreName, ignorePub, ignorePaths, refreshApps]);
 
   const onAfterCleanup = useCallback(
     (app: InstalledApp, report: FullCleanupReport) => {
@@ -457,6 +483,7 @@ export default function App() {
     canCancelCleanup,
     previewStale,
     batching,
+    batchStarting,
     batchIndex,
     batchTotal,
     batchCurrent,
@@ -584,11 +611,11 @@ export default function App() {
     startInventoryRequest,
     setInventory,
     setLoading: core.setLoading,
-    setError: core.setError,
+    setError: setInventoryError,
     setAdmin: core.setAdmin,
     setAiEnabled,
     setIgnorePub: core.setIgnorePub,
-    setIgnoreName: core.setIgnoreName,
+    setIgnoreName: names => { coreSetIgnoreName(names); setHistoryRulesReady(true); },
     setDisk: core.setDisk,
     setIgnorePaths: coreSetIgnorePaths,
     home: nav==="home",
@@ -625,6 +652,10 @@ export default function App() {
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [batching, dryRunning, cleaning]);
 
+  const workspaceBusy = scanning || batching || cleaning || dryRunning || uninstallingKey !== null;
+  const taskNavigationBlocked = () => workspaceBusy || batchStarting.current || busyRef.current || Boolean(getConfirm());
+  const dropBlocked = () => showInspector || showInventory || directoryCacheBusy.current || taskNavigationBlocked();
+
   usePendingAnalyze({
     blocked: showInspector || showInventory || directoryOpen || loading || scanning || batching || cleaning || dryRunning || uninstallingKey !== null,
     busyRef,
@@ -636,10 +667,10 @@ export default function App() {
     apps:visibleApps,
     preferFolder: directoryOpen,
     analyze: (a) => {
-      if (!showInspector && !showInventory && !getConfirm()) void analyze(a);
+      if (!dropBlocked()) void analyze(a);
     },
     onUnmatched: path => {
-      if (!showInspector && !showInventory && !directoryCacheBusy.current && !busyRef.current && !scanning && !getConfirm()) {
+      if (!dropBlocked()) {
         setInspection(current => ({ path, returnToRadar: current?.returnToRadar }));
       }
     },
@@ -725,8 +756,6 @@ export default function App() {
     }
   };
 
-  const workspaceBusy = scanning || batching || cleaning || dryRunning || uninstallingKey !== null;
-  const taskNavigationBlocked = () => workspaceBusy || busyRef.current || Boolean(getConfirm());
   const openHomeTool = (request: ToolboxRequest) => {
     if (taskNavigationBlocked()) return;
     setPendingOpen(false);
@@ -771,6 +800,8 @@ export default function App() {
     ],
   );
 
+  const visibleReviews = useMemo(() => uninstallReviews.filter(review =>
+    !isAppIgnored(review.app,ignorePub,ignoreName,ignorePaths)), [uninstallReviews,ignorePub,ignoreName,ignorePaths]);
   const softwareProps = useSoftwareController({
     apps: visibleApps,
     inventory: apps,
@@ -805,7 +836,8 @@ export default function App() {
     setSelectedPaths,
     ignoreSuggestions,
     residualFromUninstall,
-    uninstallReviews,
+    ignoreRules,
+    uninstallReviews: visibleReviews,
     scanReviewReceipt: uninstallReviewReceipt,
     useOfficial,
     aiBusy,
@@ -818,7 +850,7 @@ export default function App() {
     canCancelCleanup,
     forceBusy,
     batching,
-    error,
+    error: error ?? inventoryError,
     report: report?.dry_run && previewStale ? null : report,
     aiReportBusy,
     aiReportNote: report===rawReport ? aiReportNote : null,
@@ -950,6 +982,9 @@ export default function App() {
           </>
         }
       >
+        {inventoryError && !error && nav !== "software" && (
+          <ErrorBanner error={inventoryError} onDismiss={() => setInventoryError(null)} />
+        )}
         {error && nav !== "software" && (
           <div style={{ flexShrink: 0, overflow: "visible" }}>
             <ErrorBanner error={error} onDismiss={() => core.setError(null)} />
@@ -987,6 +1022,7 @@ export default function App() {
           }
         >
           {nav === "home" && <TaskHome
+            ignoredNames={historyNames}
             installed={inventoryCount}
             disk={disk}
             onSoftware={() => goNav("software")}
@@ -1018,6 +1054,7 @@ export default function App() {
           )}
           {(nav === "more" || nav === "settings") && (
             <MorePage
+              ignoredNames={historyNames}
               ref={morePage}
               key={nav}
               settingsOnly={nav === "settings"}
@@ -1060,6 +1097,7 @@ export default function App() {
                 setAiConfigVersion(version => version + 1);
               }}
               onIgnoreListsChange={(lists) => {
+                setHistoryRulesReady(true);
                 coreSetIgnorePub(lists.publishers);
                 coreSetIgnoreName(lists.names);
                 coreSetIgnorePaths(lists.paths ?? []);

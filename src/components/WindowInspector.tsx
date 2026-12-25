@@ -52,7 +52,7 @@ function References({ value }: { value: FolderReferences | null }) {
   </section>;
 }
 
-function useIcons(session: string, rows: WindowChoice[], gone: ReadonlySet<string>) {
+function useIcons(session: string, rows: WindowChoice[], gone: ReadonlySet<string>, reconciling: boolean) {
   const [icons, setIcons] = useState<Record<string,string>>({});
   const pool = useRef({ pending: new Set<string>(), queue: [] as string[], active: 0, expired: false });
   useEffect(() => {
@@ -61,7 +61,9 @@ function useIcons(session: string, rows: WindowChoice[], gone: ReadonlySet<strin
   }, [session]);
   useEffect(() => {
     const cache = pool.current;
-    if (cache.expired) return;
+    // Reconciliation temporarily withdraws every row until the native list
+    // arrives. Only a committed list can evict an icon from this session.
+    if (cache.expired || reconciling) return;
     const ids = new Set(rows.filter(r => !r.denied && !gone.has(r.id)).map(r => r.id));
     // The session owns both in-flight requests and completed (even empty)
     // icons. Picking a window only adds work for previously unseen IDs.
@@ -94,7 +96,7 @@ function useIcons(session: string, rows: WindowChoice[], gone: ReadonlySet<strin
       while (cache.active < 2 && cache.queue.length) void worker();
     }, 60);
     return () => clearTimeout(timer);
-  }, [rows,session,gone]);
+  }, [rows,session,gone,reconciling]);
   return icons;
 }
 
@@ -114,7 +116,7 @@ export function WindowInspector({ apps, onBack, onSelect, onManage }: {
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
   const capture = useRef<{ element: HTMLButtonElement; id: number } | null>(null);
   const [gone, setGone] = useState<Set<string>>(() => new Set());
-  const icons = useIcons(sessionId,rows,gone);
+  const icons = useIcons(sessionId,rows,gone,phase==="list");
   const [reviewing, setReviewing] = useState(false);
   const handoff = useRef(0);
   const withdraw = () => { handoff.current++; setReviewing(false); };

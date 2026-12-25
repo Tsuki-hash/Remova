@@ -13,6 +13,7 @@ import type { CategoryId, SortCol, SortSoftware } from "../lib/categories";
 import type { LinkedBucketId } from "../lib/linkedItems";
 import { findReportApp, scanMatchesApp } from "../lib/appKey";
 import { shouldRescanAfterUninstall } from "../lib/cleanupFeedback";
+import { projectionOf } from "../lib/reportVisibility";
 import { reviewSessionFor } from "../lib/rescanRounds";
 import { canRescanReview, sameReviewApp, uninstallRescanText, type UninstallReview } from "../lib/uninstallReview";
 import { prettyAppName } from "../lib/format";
@@ -94,6 +95,7 @@ export type SoftwarePageProps = {
   onIgnoreApplied: (pubs: string[], names: string[], paths:string[]) => void;
   onDismissIgnore: () => void;
   residualFromUninstall: boolean;
+  ignoreRules?: import("../lib/api").IgnoreLists;
   uninstallReviews: readonly UninstallReview[];
   scanReviewReceipt?: number;
   useOfficial: boolean;
@@ -171,28 +173,61 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
   const softwareSearch = useRef<HTMLInputElement>(null);
   const lastListFocus = useRef<HTMLElement | null>(null);
   const hasInventoryDetail = !p.scan && Boolean(p.selected && p.detailPanel);
+  const restoreBatch = useRef(false);
+  const returnRow = useRef<string | null>(null);
+  const wasOpen = useRef(false);
   useLayoutEffect(() => {
     const compact=window.matchMedia?.("(max-width: 1020px)");
-    const adjust=()=>{
+    const adjust=(opening=false)=>{
       const root=inventoryRef.current;
       const back=root?.querySelector<HTMLButtonElement>(".software-detail-back");
       const current=document.activeElement;
       if (hasInventoryDetail && compact?.matches) {
-        if (current instanceof HTMLElement && current.closest(".software-inventory-list")) lastListFocus.current=current;
-        back?.focus();
+        const inList=current instanceof HTMLElement && current.closest(".software-inventory-list");
+        if (inList) lastListFocus.current=current;
+        if (opening || inList || !current || current===document.body) back?.focus();
       } else if (lastListFocus.current && (!hasInventoryDetail || current===back)) {
         const previous=lastListFocus.current;
-        if (previous.isConnected) previous.focus({ preventScroll:true });
-        else softwareSearch.current?.focus();
+        if (!p.scan && (current===back || !current || current===document.body)) {
+          if (previous.isConnected) previous.focus({ preventScroll:true });
+          else softwareSearch.current?.focus();
+        }
         lastListFocus.current=null;
+      } else if (current===back && !compact?.matches) {
+        root?.querySelector<HTMLElement>('tr[aria-selected="true"]')?.focus();
+        if (document.activeElement===back) softwareSearch.current?.focus();
       }
     };
-    adjust();
-    compact?.addEventListener?.("change",adjust);
-    return ()=>compact?.removeEventListener?.("change",adjust);
-  }, [hasInventoryDetail]);
+    adjust(hasInventoryDetail && !wasOpen.current);
+    wasOpen.current=hasInventoryDetail;
+    const resize=()=>adjust();
+    compact?.addEventListener?.("change",resize);
+    return ()=>compact?.removeEventListener?.("change",resize);
+  }, [hasInventoryDetail,p.scan]);
+  useLayoutEffect(()=>{
+    if (p.batching || !restoreBatch.current) return;
+    restoreBatch.current=false;
+    if (p.scan || !p.multi.size) return;
+    const button=inventoryRef.current?.querySelector<HTMLButtonElement>("[data-batch-start]");
+    if (button && !button.disabled) button.focus();
+    else softwareSearch.current?.focus();
+  },[p.batching,p.multi,p.scan]);
+  function returnToList() {
+    lastListFocus.current=null;
+    const target=p.scanTarget ?? p.selected;
+    returnRow.current=target ? p.appKey(target) : "";
+    if (window.matchMedia?.("(max-width: 1020px)").matches) p.setSelected(null);
+    p.onBack();
+  }
+  useLayoutEffect(()=>{
+    if (!p.scan && returnRow.current!==null) {
+      returnRow.current=null;
+      softwareSearch.current?.focus();
+    }
+  },[p.scan]);
   const report = p.report;
-  const liveReportApp = report ? findReportApp(report, p.apps, p.selected) : undefined;
+  const projected = report && projectionOf(report);
+  const liveReportApp = report && !projected ? findReportApp(report, p.apps, p.selected) : undefined;
   // A successful uninstall removes the app from the refreshed list and the
   // reducer clears `selected`. Keep the last resolved app for this exact
   // report so rescan/deep-check/lock-root keep working; never let a different
@@ -203,7 +238,7 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
   const reportIdentity = report ? `${report.app_name}\u0000${report.app_key ?? ""}` : "";
   const reportApp =
     (report && reviewSessionFor(report)?.target) ?? liveReportApp ??
-    (report ? cachedReportApp(reportIdentity) : undefined);
+    (report && !projected ? cachedReportApp(reportIdentity) : undefined);
   const reportReceipt = report && "uninstall_review" in report ? report.uninstall_review : undefined;
   const reportReview = reportReceipt === undefined ? undefined : p.uninstallReviews.find(review =>
     review.receipt === reportReceipt && report?.app_key === p.appKey(review.app) &&
@@ -337,7 +372,7 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
           aiBusy={p.aiBusy}
           selectedPaths={p.selectedPaths}
           busy={p.busy}
-          onBack={p.onBack}
+          onBack={returnToList}
           onUseOfficial={p.setUseOfficial}
           onDryRun={p.onDryRun}
           onCleanup={p.onCleanup}
@@ -410,6 +445,7 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
       {!p.batching && p.showBatchSummary && p.batchResults.length > 0 && (
         <BatchSummaryPanel
           results={p.batchResults}
+          rules={p.ignoreRules}
           actions={p.batchActions}
           launch={p.batchLaunch}
           onRetryFailed={p.retryFailedBatch}
@@ -494,6 +530,8 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
               </div>
             )}
             {(!p.inventoryIncomplete || p.apps.length > 0) && <SoftwareListTable
+              returnRow={returnRow}
+              focusSearch={()=>softwareSearch.current?.focus()}
               filtered={p.filtered}
               allApps={p.apps}
               loading={p.loading}
@@ -532,7 +570,10 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
                 blocked={p.loading || p.busy || !!p.inventoryIncomplete}
                 batching={p.batching}
                 onCancelOrClear={() => p.setMulti(new Set<string>())}
-                onStart={p.batchCleanup}
+                onStart={includeOutside=>{
+                  restoreBatch.current=true;
+                  p.batchCleanup(includeOutside);
+                }}
               />
             )}
           </div>

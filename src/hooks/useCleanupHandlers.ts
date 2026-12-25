@@ -775,6 +775,7 @@ export function useCleanupHandlers({
     canCancelCleanup: cleanupId !== undefined && cancelRequestedId !== cleanupId,
     previewStale: previewSelection !== null && (previewSelection.scan !== scan || previewSelection.keys !== selectedPaths),
     batching: batching || checking,
+    batchStarting: starting,
     batchIndex,
     batchTotal,
     batchCurrent,

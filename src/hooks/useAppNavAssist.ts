@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { api } from "../lib/api";
 import { getConfirm, subscribeConfirm } from "../lib/confirm";
 import type { InstalledApp } from "../types";
@@ -128,7 +128,7 @@ export function useDragDropAnalyze({
  // read the latest inputs through a ref so the webview channel is subscribed once
  // instead of being torn down and rebuilt every time the app list changes.
   const latest = useRef({ apps, analyze, onUnmatched, preferFolder });
-  useEffect(() => {
+  useLayoutEffect(() => {
     latest.current = { apps, analyze, onUnmatched, preferFolder };
   }, [apps, analyze, onUnmatched, preferFolder]);
 

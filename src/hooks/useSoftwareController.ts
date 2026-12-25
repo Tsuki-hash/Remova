@@ -51,6 +51,7 @@ export type SoftwareControllerInput = {
   setSelectedPaths: SoftwarePageProps["setSelectedPaths"];
   ignoreSuggestions: IgnoreSuggestion[];
   residualFromUninstall: boolean;
+  ignoreRules?: SoftwarePageProps["ignoreRules"];
   uninstallReviews: SoftwarePageProps["uninstallReviews"];
   scanReviewReceipt?: number;
   useOfficial: boolean;
@@ -195,6 +196,7 @@ export function useSoftwareController(input: SoftwareControllerInput): SoftwareP
         },
         onDismissIgnore: () => residualActions.clearIgnoreSuggestions(),
         residualFromUninstall: input.residualFromUninstall,
+        ignoreRules: input.ignoreRules,
         uninstallReviews: input.uninstallReviews,
         scanReviewReceipt: input.scanReviewReceipt,
         useOfficial: input.useOfficial,
@@ -304,6 +306,7 @@ export function useSoftwareController(input: SoftwareControllerInput): SoftwareP
       input.setSelectedPaths,
       input.ignoreSuggestions,
       input.residualFromUninstall,
+      input.ignoreRules,
       input.uninstallReviews,
       input.scanReviewReceipt,
       input.useOfficial,
