@@ -371,7 +371,8 @@ export function useCleanupHandlers({
       }
       if (r.aborted) {
         invalidateReview(r.uninstall_message);
-        const msg = cleanupAbortText(r, L);
+        const msg = [cleanupAbortText(r, L), r.reboot_gate_persisted === false && L.rebootGateNotPersisted,
+          r.review_record_failed && L.pendingReviewSaveFailed].filter(Boolean).join(" ");
         // A 1641/pending report is not a failure: the uninstaller succeeded and
         // deletion was postponed until the restart. Do not style it as one.
         if (r.reboot_pending) toast.info(msg);
@@ -700,7 +701,11 @@ export function useCleanupHandlers({
       write.cancelRequested = true;
       void api.cancelCleanup(write.id).then(accepted => {
         if (!accepted && activeWrite.current === write) toast.info(L.cleanupCancelTooLate);
-      }).catch(error => toast.error(formatError(error, "cleanup")));
+      }).catch(error => {
+        if (activeWrite.current !== write || activeBatch.current !== batch) return;
+        write.cancelRequested = false;
+        toast.error(formatError(error, "cleanup"));
+      });
     }
     toast.info(L.batchCancelHint);
   }, [L, batchId]);

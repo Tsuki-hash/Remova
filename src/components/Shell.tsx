@@ -19,16 +19,19 @@ const NAV_ICONS: Record<NavId, ToolIconName> = {
 export function Sidebar({
   nav,
   onNav,
+  disabledPage,
   collapsed,
 }: {
   nav: NavId;
   onNav: (n: NavId) => void;
+  disabledPage?: (page: NavId) => boolean;
   collapsed: boolean;
 }) {
   const L = t();
   const button = (id: NavId, label: string) => (
     <button
       type="button"
+      disabled={disabledPage?.(id)}
       onClick={() => onNav(id)}
       aria-label={label}
       aria-current={nav === id ? "page" : undefined}
@@ -66,6 +69,7 @@ export function Sidebar({
 export function Shell({
   nav,
   onNav,
+  disabledPage,
   title,
   subtitle,
   actions,
@@ -75,6 +79,7 @@ export function Shell({
 }: {
   nav: NavId;
   onNav: (n: NavId) => void;
+  disabledPage?: (page: NavId) => boolean;
   title: string;
   subtitle?: string;
   actions?: ReactNode;
@@ -89,7 +94,7 @@ export function Shell({
       data-page={nav}
       data-maintenance={maintenance || undefined}
     >
-      <SidebarNav nav={nav} onNav={onNav} />
+      <SidebarNav nav={nav} onNav={onNav} disabledPage={disabledPage} />
       <div className="shell-frame">
         <header className="shell-bar" data-tauri-drag-region>
           <div className="shell-title" data-tauri-drag-region>
@@ -114,7 +119,7 @@ export function Shell({
 }
 
 /** Responsive wrapper: collapses sidebar on narrow windows. */
-function SidebarNav({ nav, onNav }: { nav: NavId; onNav: (n: NavId) => void }) {
+function SidebarNav(props: Omit<React.ComponentProps<typeof Sidebar>, "collapsed">) {
   const [narrow, setNarrow] = useState(
     typeof window !== "undefined" ? window.innerWidth < 1100 : false,
   );
@@ -123,5 +128,5 @@ function SidebarNav({ nav, onNav }: { nav: NavId; onNav: (n: NavId) => void }) {
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
-  return <Sidebar nav={nav} onNav={onNav} collapsed={narrow} />;
+  return <Sidebar {...props} collapsed={narrow} />;
 }

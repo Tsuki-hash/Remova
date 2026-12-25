@@ -3,16 +3,8 @@ import { api } from "./api";
 import { BeforeDispatch } from "./batchSelection";
 import { t } from "../i18n";
 import { formatError, prettyAppName } from "../lib/format";
-import { backendText, uninstallNeedsRestart } from "./backendText";
 import { defaultSelectable } from "../lib/decision";
-import {
-  cleanupAbortText,
-  cleanupAccomplishedSomething,
-  cleanupNothingText,
-  cleanupOutcomeText,
-  isLegacyHistoryWarning,
-} from "../lib/cleanupFeedback";
-import { saveWarnings } from "./batchOutcome";
+import { classifyOutcome, saveWarnings, type DispatchContext } from "./batchOutcome";
 import { toast } from "../lib/toast";
 import type { InstalledApp, ScanResult } from "../types";
 import type { BatchItemResult } from "../components/BatchPanels";
@@ -67,6 +59,7 @@ export async function runBatchCleanup(
       if (!app) continue;
       const key = appKey(app);
       let dispatched = false;
+      let context: DispatchContext | undefined;
       let receipt = reviewReceipts.get(key);
       const runOfficial = useOfficial && receipt === undefined;
       let officialDone = receipt !== undefined;
@@ -124,6 +117,7 @@ export async function runBatchCleanup(
         const items = r.items.filter(defaultSelectable);
  // do not skip the whole app when there are no default-selectable leftovers.
  // Official uninstall still runs (batchUseOfficial); residual delete is a no-op.
+        context = {runOfficial, empty: !items.length};
         dispatched = true;
         const report = await cb.runCleanup(app, items, {
           dry_run: false,
@@ -138,129 +132,28 @@ export async function runBatchCleanup(
         });
         receipt = report.uninstall_review ?? receipt;
         if (report.review_record_failed) toast.error(L.pendingReviewSaveFailed);
-        const record = (result: BatchItemResult) => results.push({ ...result, report, dispatched,
-          ...saveWarnings(report),
-          ...(receipt !== undefined && { uninstallReview: receipt }),
-        });
         officialDone ||= runOfficial && report.uninstall_ok;
-        // A 1641 (or the global pending gate) means the machine is about to
-        // restart. Do not start another app's uninstall/delete in this batch.
+        const outcome = classifyOutcome(report, context);
+        results.push({key, name:app.name, report, dispatched, ...outcome, ...saveWarnings(report),
+          ...(receipt !== undefined && {uninstallReview:receipt}),
+          ...(outcome.status === "unknown" && {readOnly:true, context}),
+          officialDone: report.reboot_pending ? runOfficial && report.uninstall_ok : officialDone,
+        });
         if (report.reboot_pending) {
           rebootPending = true;
-          const appOfficialDone = runOfficial && report.uninstall_ok;
-          const gateWarning = report.reboot_gate_persisted === false ? L.rebootGateNotPersisted : "";
-          record({
-            key,
-            name: app.name,
-            // Not a failure: either this uninstaller started a reboot, or a
-            // previous one did and this app was blocked before uninstall. The
-            // summary must only mark it "official done" in the first case.
-            status: "reboot",
-            detail: [backendText(report.uninstall_message) || L.backendRebootInitiated, gateWarning]
-              .filter(Boolean)
-              .join(" "),
-            officialDone: appOfficialDone,
-          });
-          // Results are published once after the queue stops: spreading the
-          // growing array on every app made the UI update quadratic.
-          toast.info(
-            [backendText(report.uninstall_message) || L.backendRebootInitiated, gateWarning]
-              .filter(Boolean)
-              .join(" "),
-          );
+          toast.info(outcome.detail);
           break;
         }
-        if (report.uninstall_message.startsWith("vendor:") || report.uninstall_message === "batch:running") {
-          paused = backendText(report.uninstall_message);
-          record({ key, name: app.name, status: "unknown", detail: paused, officialDone, readOnly: true });
+        if (outcome.status === "unknown" || outcome.status === "review") {
+          paused = outcome.detail;
           break;
         }
-        if (runOfficial && report.aborted && report.uninstall_message.startsWith("personal:")) {
-          paused = backendText(report.uninstall_message);
-          record({ key, name: app.name, status: "review", detail: paused, officialDone });
-          break;
-        }
-        const emptyResidual = report.aborted && !items.length && !runOfficial
-          && report.uninstall_message === "no items" && report.errors.every(isLegacyHistoryWarning);
-        // Stopping the queue does not imply that the current action was cancelled.
-        // Older reports have only the exact cancellation code from the backup stage.
-        const backupStopped = report.backup_cancelled ?? (
-          /^backup failed for \d+ item\(s\); aborted$/.test(report.uninstall_message)
-          && report.errors.some(error => error === "cleanup cancelled during backup" || error === "backup metadata read cancelled")
-          && report.errors.every(error => error === "cleanup cancelled during backup" || error === "backup metadata read cancelled" || isLegacyHistoryWarning(error))
-        );
-        if (report.aborted && (report.uninstall_message === "cleanup cancelled" || backupStopped)) {
-          record({
-            key,
-            name: app.name,
-            status: "skipped",
-            skipReason: "cancelled",
-            detail: backupStopped ? L.backendCleanupCancelledBackup : backendText(report.uninstall_message) || L.batchCancelled,
-            officialDone,
-          });
-          // Results are published once after the queue stops: spreading the
-          // growing array on every app made the UI update quadratic.
-          break;
-        }
-        const needsRestart = uninstallNeedsRestart(report.uninstall_message);
-        if (runOfficial && needsRestart) {
-          record({ key, name: app.name, status: "reboot", detail: backendText(report.uninstall_message), officialDone });
-          continue;
-        }
-        if ((report.aborted && !emptyResidual) || (runOfficial && !report.uninstall_ok)) {
- // backup/session abort must not look like success.
-          record({
-            key,
-            name: app.name,
-            status: "failed",
-            detail: cleanupAbortText(report, L),
-            officialDone,
-          });
-          // Results are published once after the queue stops: spreading the
-          // growing array on every app made the UI update quadratic.
-          continue;
-        }
-        if (emptyResidual) {
-          record({ key, name: app.name, status: "skipped", skipReason: "no-leftovers", detail: "" });
-          okKeys.add(key);
-          // Results are published once after the queue stops: spreading the
-          // growing array on every app made the UI update quadratic.
-          continue;
-        }
-        // the per-app line states all four counts, not just deleted/failed,
-        // so a run that deleted nothing is legible in the batch summary too.
-        const outcome = cleanupOutcomeText(report, L);
-        const detail = needsRestart ? `${backendText(report.uninstall_message)} ${outcome}` : outcome;
-        if (report.failed > 0) {
-          record({ key, name: app.name, status: "failed", detail, officialDone });
-        } else if (!items.length && report.uninstall_ok) {
-          record({
-            key,
-            name: app.name,
-            status: "ok",
-            detail: needsRestart ? detail : L.batchDetail(0, 0),
-          });
-          okKeys.add(key);
-        } else if (!cleanupAccomplishedSomething(report)) {
-          // `failed === 0` counted the app as "processed" even when the
-          // keep rules refused every hand-picked row. Report it as skipped so
-          // the batch summary does not claim the app was cleaned.
-          record({
-            key,
-            name: app.name,
-            status: "skipped",
-            skipReason: report.skipped > 0 ? "protected" : "no-leftovers",
-            detail: cleanupNothingText(report, L),
-            officialDone,
-          });
-        } else {
-          record({ key, name: app.name, status: "ok", detail });
-          okKeys.add(key);
-        }
+        if (outcome.status === "skipped" && outcome.skipReason === "cancelled") break;
+        if (outcome.status === "ok" || (outcome.status === "skipped" && outcome.skipReason === "no-leftovers" && report.aborted)) okKeys.add(key);
       } catch (e) {
         if (dispatched && !(e instanceof BeforeDispatch)) {
           paused = L.batchUnclear;
-          results.push({ key, name: app.name, status: "unknown", dispatched, officialDone, detail: paused, readOnly: true });
+          results.push({ key, name: app.name, status: "unknown", context, dispatched, officialDone, detail: paused, readOnly: true });
           break;
         }
         if (cb.cancelRef.current) {

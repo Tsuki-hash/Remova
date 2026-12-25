@@ -9,7 +9,7 @@ import { ToolGlyph, type ToolIconName } from "./ToolIcons";
 import { AppStack } from "./AppStack";
 import "./TaskHome.css";
 
-export function TaskHome({ ignoredNames, installed, disk, onSoftware, onSpace, onRadar, onOrphans, onHistory, onPending, pendingBlocked }: {
+export function TaskHome({ ignoredNames, installed, disk, onSoftware, onSpace, onRadar, onOrphans, onHistory, onPending, pendingBlocked, batchActive }: {
   ignoredNames?: readonly string[] | null;
   installed?: number;
   disk?: string;
@@ -19,6 +19,7 @@ export function TaskHome({ ignoredNames, installed, disk, onSoftware, onSpace, o
   onOrphans: () => void;
   onHistory: () => void;
   pendingBlocked?:boolean;
+  batchActive?:boolean;
   onPending: () => void;
 }) {
   const L = t();
@@ -61,7 +62,7 @@ export function TaskHome({ ignoredNames, installed, disk, onSoftware, onSpace, o
         </div>
         <div className="remova-home-tasks">
           {actions.map(([icon, label, hint, onClick]) => (
-            <button type="button" className="remova-home-task" key={icon} data-icon={icon} onClick={onClick} aria-label={label}>
+            <button type="button" className="remova-home-task" key={icon} data-icon={icon} disabled={batchActive && icon !== "apps"} onClick={onClick} aria-label={label}>
               <span className="remova-home-task-icon"><ToolGlyph name={icon} size={26} /></span>
               <span><strong>{label}</strong><span className="remova-home-task-hint">{hint}</span></span>
               <span aria-hidden="true" className="remova-home-task-arrow"><ToolGlyph name="arrow" size={19} /></span>
@@ -87,7 +88,7 @@ export function TaskHome({ ignoredNames, installed, disk, onSoftware, onSpace, o
             : history === undefined ? <p role="status">{L.loadingGeneric}</p>
             : history === null && <p>{L.homeNoCleanup}</p>}
         </div>
-        <button type="button" className="remova-home-link" onClick={onHistory}>{L.history}</button>
+        <button type="button" className="remova-home-link" disabled={batchActive} onClick={onHistory}>{L.history}</button>
       </section>
       <section className="remova-home-record" aria-labelledby="task-home-pending">
         <div>

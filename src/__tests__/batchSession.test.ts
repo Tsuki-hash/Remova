@@ -17,6 +17,22 @@ const initial = apps.map((app,i) => row(app, (["ok","failed","not_run","not_run"
 const state = { account:"same", rules:"v1", stamps:["1","2"], states:["ready","changed"] as ("ready"|"changed")[] };
 const ids = (list: {app:InstalledApp}[]) => list.map(x=>x.app.registry_key);
 describe("session batches", () => {
+  it.each([
+    ["cleanup cancelled",true,0,"skipped","cancelled"],
+    ["backup failed for 1 item(s); aborted",true,0,"failed",undefined],
+    ["failed",false,1,"failed",undefined],
+    ["ok",false,0,"ok",undefined],
+  ] as const)("preserves the final outcome for recovered %s", (message,aborted,failed,status,reason)=>{
+    const unknown={...row(apps[0]!,"unknown"),operationId:42};
+    const report={app_key:unknown.key,uninstall_ok:!aborted,uninstall_message:message,aborted,failed,errors:[],
+      item_details:[],deleted:1,skipped:0,delayed:0,backup_dir:""} as unknown as FullCleanupReport;
+    const observed=observation(unknown,report,null);
+    expect(observed.status).toBe(status);
+    expect(observed.status === "skipped" ? observed.skipReason : undefined).toBe(reason);
+    expect(observed.readOnly).toBe(true);
+    expect(candidates([observed],"retry")).toEqual([]);
+    expect(candidates([observed],"resume")).toEqual([]);
+  });
   it.each([true,false])("preserves the other group and never repeats success, retry first %s", retryFirst => {
     let rows = initial;
     const done = new Set(["A"]);

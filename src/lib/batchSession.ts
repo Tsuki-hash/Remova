@@ -8,7 +8,7 @@ import { backendText, uninstallNeedsRestart } from "./backendText";
 import { sourceLabel, prettyAppName } from "./format";
 import { getConfirmChecked, requestConfirmEx } from "./confirm";
 import { beginReview, retainObservedReview } from "./resultReview";
-import { saveWarnings } from "./batchOutcome";
+import { classifyOutcome, saveWarnings } from "./batchOutcome";
 import { toast } from "./toast";
 
 export type Intent = "new" | "retry" | "resume";
@@ -118,12 +118,12 @@ export function observation(row: BatchItemResult, report: FullCleanupReport | nu
     reviewRecovered(result.report);
     return result;
   }
-  if (!report || report.uninstall_message.startsWith("vendor:")) return row;
+  if (!report) return row;
+  const outcome = classifyOutcome(report, row.context ?? {runOfficial:!row.officialDone, empty:false});
+  if (outcome.status === "unknown") return row;
   reviewRecovered(report);
-  return { ...row, ...saveWarnings(report), report, readOnly: true, officialDone: report.uninstall_ok || row.officialDone,
-    status: report.reboot_pending || uninstallNeedsRestart(report.uninstall_message) ? "reboot" :
-      report.aborted || report.failed ? "review" : "ok",
-    detail: backendText(report.uninstall_message) || L.batchRefresh };
+  return { ...row, ...saveWarnings(report), ...outcome, report, readOnly: true,
+    officialDone: report.uninstall_ok || row.officialDone };
 }
 
 export async function confirmAttempt(targets: Target[], intent: Intent, session: Session | undefined,

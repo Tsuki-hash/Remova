@@ -9,6 +9,7 @@ import { useOnboarding } from "./hooks/useOnboarding";
 import { navSubtitle, navTitle } from "./lib/appNav";
 import { ToolGlyph } from "./components/ToolIcons";
 import { Shell } from "./components/Shell";
+import { BatchProgress } from "./components/BatchProgress";
 import { TaskHome } from "./components/TaskHome";
 import { PendingTasks } from "./components/PendingTasks";
 import { ConfirmHost } from "./components/ui/ConfirmHost";
@@ -76,6 +77,8 @@ const OrphanPage = lazy(() =>
 );
 
 declare const __APP_VERSION__: string;
+
+const blocksBatchControls = (page: NavId) => page !== "home" && page !== "software";
 
 export default function App() {
   const requestedBackup = useBackupSessionRequest();
@@ -167,10 +170,6 @@ export default function App() {
     },
     [shellActions],
   );
-  const goNav = shellActions.goNav;
-  useEffect(() => {
-    if (requestedBackup) goNav("more");
-  }, [requestedBackup, goNav]);
 
   // The safety card lives outside a single page: reopening it from More must
   // show it there rather than only setting hidden state. Scroll it into view on
@@ -528,6 +527,17 @@ export default function App() {
     busyRef,
   });
 
+  // Only pages which keep this batch cancellable can open during preflight
+  // and execution. Also check the ref before the first render of the batch.
+  const navigate = shellActions.goNav;
+  const goNav = useCallback((next: NavId) => {
+    if ((batching || batchStarting.current) && blocksBatchControls(next)) return;
+    navigate(next);
+  }, [batching, batchStarting, navigate]);
+  useEffect(() => {
+    if (requestedBackup) goNav("more");
+  }, [requestedBackup, goNav]);
+
   const {
     analyze,
     cancelScan,
@@ -752,6 +762,7 @@ export default function App() {
       goNav(next);
       return;
     }
+    if (batching || batchStarting.current) return;
     if (next === "more" || next === "settings") {
       morePage.current?.returnToRoot();
     } else if (next === "software" && !busyRef.current && !scanning && !getConfirm()) {
@@ -921,6 +932,7 @@ export default function App() {
       <Shell
         nav={nav}
         onNav={selectNavigation}
+        disabledPage={batching ? blocksBatchControls : undefined}
         title={navTitle(nav, L)}
         subtitle={inventoryCount===undefined ? undefined : navSubtitle(nav, L, inventoryCount)}
         status={
@@ -988,6 +1000,9 @@ export default function App() {
           </>
         }
       >
+        {nav !== "software" && batching && batchTotal > 0 && (
+          <BatchProgress index={batchIndex} total={batchTotal} current={batchCurrent} onCancel={cancelBatch} />
+        )}
         {inventoryError && !error && nav !== "software" && (
           <ErrorBanner error={inventoryError} onDismiss={() => setInventoryError(null)} />
         )}
@@ -1036,7 +1051,7 @@ export default function App() {
             onRadar={openRadar}
             onOrphans={() => goNav("orphans")}
             onHistory={() => openHomeTool({ tool: "history" })}
-            pendingBlocked={workspaceBusy} onPending={() => { if (!taskNavigationBlocked()) setPendingOpen(true); }}
+            batchActive={batching} pendingBlocked={workspaceBusy} onPending={() => { if (!taskNavigationBlocked()) setPendingOpen(true); }}
           />}
           {nav === "startup" && (
             <ManageListPage tab="startup" onError={core.setError} />

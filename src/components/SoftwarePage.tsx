@@ -209,6 +209,10 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
     if (p.batching || !restoreBatch.current || p.scan) return;
     const intent = restoreBatch.current;
     restoreBatch.current = null;
+    // A user may have already moved to an input or opened another control.
+    // Only replace focus lost with the original button or the progress strip.
+    const active = document.activeElement;
+    if (active && active !== document.body && active.isConnected) return;
     const summary = summaryRef.current;
     const inventory = inventoryRef.current;
     const trigger = intent === "start"

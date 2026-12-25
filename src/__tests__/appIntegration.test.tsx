@@ -1278,14 +1278,45 @@ describe("App orchestration", () => {
     expect(pending.disabled).toBe(true);
     fireEvent.click(pending);
     expect(screen.queryByRole("dialog")).toBeNull();
+    for (const name of [i18n.t().navStartup,i18n.t().navServices,i18n.t().navMore]) {
+      const button = screen.getByRole<HTMLButtonElement>("button",{name});
+      expect(button.disabled).toBe(true);
+      fireEvent.click(button);
+      expect(screen.getByTestId("software")).toBeTruthy();
+    }
     act(()=>{ software().onShowInspector?.(); software().onShowInventory?.(); });
-    act(()=>software().cancelBatch());
+    fireEvent.click(screen.getByRole("button",{name:i18n.t().navHome}));
+    await screen.findByText(i18n.t().homeChooseTask);
+    expect(screen.getByRole<HTMLButtonElement>("button",{name:i18n.t().homeOpenPending}).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button",{name:i18n.t().batchCancel}));
     await act(async()=>finish());
+    await nav("software");
     expect(software().batching).toBe(false);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(native.fullCleanup).not.toHaveBeenCalled();
     expect(native.beginCleanupOperation).not.toHaveBeenCalled();
     expect(software().multi.has(appKey(demo))).toBe(true);
+  });
+
+  it("allows retry after a failed cancellation transport but never sends a duplicate",async()=>{
+    let finish!:(value:FullCleanupReport)=>void;
+    native.fullCleanup.mockReturnValueOnce(new Promise<FullCleanupReport>(resolve=>{finish=resolve;}));
+    native.requestConfirmEx.mockResolvedValue({ok:true,checked:false});
+    native.cancelCleanup.mockRejectedValueOnce(new Error("cancel failed")).mockResolvedValueOnce(true);
+    await mount();
+    act(()=>software().toggleMulti(appKey(demo)));
+    act(()=>software().batchCleanup());
+    await waitFor(()=>expect(native.fullCleanup).toHaveBeenCalledOnce());
+    try{
+      await act(async()=>{software().cancelBatch();software().cancelBatch();});
+      expect(native.cancelCleanup).toHaveBeenCalledOnce();
+      await act(async()=>{software().cancelBatch();software().cancelBatch();});
+      expect(native.cancelCleanup).toHaveBeenCalledTimes(2);
+      expect(native.cancelCleanup.mock.calls[0]).toEqual(native.cancelCleanup.mock.calls[1]);
+      act(()=>software().cancelBatch());
+      expect(native.cancelCleanup).toHaveBeenCalledTimes(2);
+    }finally{await act(async()=>finish(report));}
+    expect(native.fullCleanup).toHaveBeenCalledOnce();
   });
 
   it("protects unload during a batch and releases it when the batch completes", async () => {
