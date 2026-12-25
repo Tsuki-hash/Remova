@@ -55,6 +55,8 @@ Get-FileHash -LiteralPath '.\Remova_1.6.0_x64-setup.exe' -Algorithm SHA256
 
 #### 修复
 
+- 从批次找回操作结果或隐藏应用后，重启保护、复查提醒和历史记录的保存告警仍会显示。清理中断会在报告和导出中提示，目录内容变化时重新核对保留容量。
+- 新备份仅恢复已核实移除的 PATH 段，已占用的注册表目标会保留。
 - 卸载 MSI 软件前核对实际操作的产品码、安装范围和两条卸载命令。软件清单也会识别改名或迁址后重新登记的产品。
 - 清理同一目录时，复制和删除都会持续核对文件归属。若其他软件或服务中途接管，剩余内容会保留。已有文件被删除时，报告会提示部分失败和容量未核实。
 - 连续处理多个目录时，安装登记未变就复用已核对的安装清单。发现变化会重新读取，减少大批量任务的等待。
@@ -156,6 +158,8 @@ Updates require a manual download. Before upgrading, let any uninstaller finish,
 
 #### Fixed
 
+- Batch results keep warnings about saving reboot protection, reminders and history after recovery or filtering. Reports and exports flag partial removal and recheck retained sizes when folder contents change.
+- New backups restore only confirmed PATH removals and keep occupied registry destinations intact.
 - MSI uninstalls check the action’s product code, installation scope and both uninstall commands. Inventory comparisons also recognize a product registered under a new name or location.
 - Backup and deletion keep checking ownership within a folder. If another app or service takes it over, cleanup stops and preserves the remaining files. The report flags any partial removal and marks the size as uncertain.
 - Cleanup reuses the installation list across folders while registrations remain unchanged and refreshes it on changes, reducing delays in large batches.
