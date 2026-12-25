@@ -50,6 +50,21 @@ const READ_ONLY_COMMANDS = new Set([
 let active = 0;
 let writes = 0;
 let updating = false;
+let exiting = false;
+let writeGeneration = 0;
+
+export const nativeWriteGeneration = () => writeGeneration;
+
+/** Keep the final window handoff synchronous with respect to new writes. */
+export async function withNativeExit(close: () => Promise<void>) {
+  if (exiting) throw new Error(UPDATE_BUSY);
+  exiting = true;
+  try {
+    await close();
+  } finally {
+    exiting = false;
+  }
+}
 
 export function hasPendingNativeWrites(): boolean {
   return updating || writes > 0;
@@ -61,9 +76,12 @@ export async function trackNativeCall<T>(
   readOnly = false,
 ): Promise<T> {
   const writing = !readOnly && (!command || !READ_ONLY_COMMANDS.has(command));
-  if (updating && writing) throw new Error(UPDATE_BUSY);
+  if ((updating || exiting) && writing) throw new Error(UPDATE_BUSY);
   active++;
-  if (writing) writes++;
+  if (writing) {
+    writes++;
+    writeGeneration++;
+  }
   try {
     return await call();
   } finally {
@@ -73,7 +91,8 @@ export async function trackNativeCall<T>(
 }
 
 export function acquireUpdateSlot(): (() => void) | null {
-  if (updating || active > 0) return null;
+  if (updating || exiting || active > 0) return null;
   updating = true;
+  writeGeneration++;
   return () => { updating = false; };
 }

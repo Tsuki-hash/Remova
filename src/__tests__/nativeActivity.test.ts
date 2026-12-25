@@ -1,7 +1,17 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../lib/api";
 import { invoke } from "@tauri-apps/api/core";
-import { acquireUpdateSlot, hasPendingNativeWrites, trackNativeCall, UPDATE_BUSY } from "../lib/nativeActivity";
+import { acquireUpdateSlot, hasPendingNativeWrites, trackNativeCall, UPDATE_BUSY, withNativeExit } from "../lib/nativeActivity";
+
+it("reserves the last quit step and releases it when closing fails", async () => {
+  await expect(withNativeExit(async () => {
+    expect(acquireUpdateSlot()).toBeNull();
+    await expect(trackNativeCall(async () => 1, "run_full_cleanup")).rejects.toThrow(UPDATE_BUSY);
+    await expect(trackNativeCall(async () => 2, "list_services")).resolves.toBe(2);
+    throw new Error("window still open");
+  })).rejects.toThrow("window still open");
+  await expect(trackNativeCall(async () => 3, "run_full_cleanup")).resolves.toBe(3);
+});
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => "ready") }));
 

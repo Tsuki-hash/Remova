@@ -7,7 +7,7 @@ import { t } from "../i18n";
 import { compareSemver } from "../semver";
 import { checkLatestRelease, type UpdateInfo } from "../lib/updateCheck";
 import { consumeQuitIntent, markQuitIntent, loadCloseMode, resolveCloseAction } from "../lib/closeMode";
-import { hasPendingNativeWrites } from "../lib/nativeActivity";
+import { hasPendingNativeWrites, nativeWriteGeneration, withNativeExit } from "../lib/nativeActivity";
 import type { InstalledAppsSnapshot } from "../types";
 import { useRequestSeq } from "./useRequestSeq";
 
@@ -115,6 +115,13 @@ export function useAppBoot({
     let unlistenElevate: (() => void) | null = null;
     let closePending = false;
     let chromeDisposed = false;
+    const busy = () => busyRef.current || hasPendingNativeWrites();
+    const approveBusyClose = () => requestConfirm({
+      title: t().closeConfirmBusy,
+      confirmLabel: t().confirmOk,
+      cancelLabel: t().cancel,
+      danger: true,
+    });
     void (async () => {
       try {
         const { getCurrentWindow } = await import("@tauri-apps/api/window");
@@ -126,39 +133,24 @@ export function useAppBoot({
           if (closePending) return;
           closePending = true;
           try {
-            if (busyRef.current || hasPendingNativeWrites()) {
-              const ok = await requestConfirm({
-                title: t().closeConfirmBusy,
-                confirmLabel: t().confirmOk,
-                cancelLabel: t().cancel,
-                danger: true,
-              });
-              if (!ok) { consumeQuitIntent(); return; }
-            }
-            if (consumeQuitIntent() || loadCloseMode() === "quit") {
-              try {
-                await win.destroy();
-              } catch {
-                // ignore
-              }
+            let approved = busy() ? nativeWriteGeneration() : undefined;
+            if (approved !== undefined && !(await approveBusyClose())) {
+              consumeQuitIntent();
               return;
             }
-            const action = await resolveCloseAction();
-            if (action === "quit") {
-              try {
-                await win.destroy();
-              } catch {
-                // ignore
-              }
-              return;
+            if (chromeDisposed) return;
+            const action = consumeQuitIntent() || loadCloseMode() === "quit"
+              ? "quit" : await resolveCloseAction();
+            if (action === "cancel" || chromeDisposed) return;
+            // Work can start while the user is deciding how to close.
+            while (busy() && approved !== nativeWriteGeneration()) {
+              approved = nativeWriteGeneration();
+              if (!(await approveBusyClose()) || chromeDisposed) return;
             }
-            if (action === "tray") {
-              try {
-                await win.hide();
-              } catch {
-                // ignore
-              }
-            }
+            try {
+              if (action === "quit") await withNativeExit(() => win.destroy());
+              else await win.hide();
+            } catch { /* The window may already have closed. */ }
           } finally { closePending = false; }
         });
  // the effect may already be gone when the dynamic import resolved.
@@ -177,18 +169,18 @@ export function useAppBoot({
             await win.show();
             await win.unminimize();
             await win.setFocus();
-            if (busyRef.current || hasPendingNativeWrites()) {
-              const ok = await requestConfirm({
-                title: t().closeConfirmBusy,
-                confirmLabel: t().confirmOk,
-                cancelLabel: t().cancel,
-                danger: true,
-              });
-              if (!ok) return;
+            if (chromeDisposed) return;
+            let approved: number | undefined;
+            while (busy() && approved !== nativeWriteGeneration()) {
+              approved = nativeWriteGeneration();
+              if (!(await approveBusyClose()) || chromeDisposed) return;
             }
             // UAC cancellation/failure leaves the original window alive.
-            await api.elevateRestart(true);
-            await win.destroy();
+            const elevation = api.elevateRestart(true);
+            await withNativeExit(async () => {
+              await elevation;
+              if (!chromeDisposed) await win.destroy();
+            });
           } catch (e) {
             toast.error(formatError(e, "elevate"));
           } finally { closePending = false; }

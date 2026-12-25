@@ -44,6 +44,7 @@ import { toast } from "../lib/toast";
 import { formatError } from "../lib/format";
 import { trackNativeCall } from "../lib/nativeActivity";
 import { requestConfirm } from "../lib/confirm";
+import { resolveCloseAction } from "../lib/closeMode";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "../lib/api";
 
@@ -144,6 +145,68 @@ it.each(["restore_session_by_name", "run_full_cleanup"])("guards window and tray
     view.unmount();
     expect(closeOff).toHaveBeenCalledOnce();
     expect(quitOff).toHaveBeenCalledOnce();
+    vi.mocked(getCurrentWindow).mockImplementation(() => { throw new Error("not in tauri"); });
+  }
+});
+
+it.each(["run_full_cleanup","restore_session_by_name"])("rechecks %s started while choosing to quit",async command=>{
+  vi.clearAllMocks();
+  listApps.mockResolvedValue(inventory());
+  checkLatestRelease.mockResolvedValue({ok:false});
+  let close!:(e:{preventDefault:()=>void})=>Promise<void>;
+  const win={
+    onCloseRequested:vi.fn(async(handler:typeof close)=>{close=handler;return vi.fn();}),
+    listen:vi.fn(async()=>vi.fn()),destroy:vi.fn(),hide:vi.fn(),
+  };
+  vi.mocked(getCurrentWindow).mockReturnValue(win as unknown as ReturnType<typeof getCurrentWindow>);
+  const view=mountBoot(bootSpies());
+  let finish!:()=>void;
+  let choose!:(choice:"quit")=>void;
+  await vi.waitFor(()=>expect(win.listen).toHaveBeenCalledTimes(2));
+  vi.mocked(resolveCloseAction).mockReturnValueOnce(new Promise(resolve=>{choose=resolve;}));
+  vi.mocked(requestConfirm).mockResolvedValueOnce(false);
+  const pending=close({preventDefault:vi.fn()});
+  const task=trackNativeCall(()=>new Promise<void>(resolve=>{finish=resolve;}),command);
+  try{
+    await act(async()=>{choose("quit");await pending;});
+    expect(requestConfirm).toHaveBeenCalledOnce();
+    expect(win.destroy).not.toHaveBeenCalled();
+    expect(win.hide).not.toHaveBeenCalled();
+  }finally{
+    finish();await task;view.unmount();
+    vi.mocked(getCurrentWindow).mockImplementation(()=>{throw new Error("not in tauri");});
+  }
+});
+
+it("does not reuse approval when the native write changes before quit", async () => {
+  vi.clearAllMocks();
+  listApps.mockResolvedValue(inventory());
+  checkLatestRelease.mockResolvedValue({ok:false});
+  let close!: (event: { preventDefault: () => void }) => Promise<void>;
+  const win = {
+    onCloseRequested: vi.fn(async (handler: typeof close) => { close = handler; return vi.fn(); }),
+    listen: vi.fn(async () => vi.fn()), destroy: vi.fn(), hide: vi.fn(),
+  };
+  vi.mocked(getCurrentWindow).mockReturnValue(win as unknown as ReturnType<typeof getCurrentWindow>);
+  const view = mountBoot(bootSpies());
+  await vi.waitFor(() => expect(win.listen).toHaveBeenCalledTimes(2));
+  let choose!: (choice: "quit") => void;
+  vi.mocked(resolveCloseAction).mockReturnValueOnce(new Promise(resolve => { choose = resolve; }));
+  vi.mocked(requestConfirm).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+  let finish!: () => void;
+  const first = trackNativeCall(() => new Promise<void>(resolve => { finish = resolve; }), "run_full_cleanup");
+  const pending = close({ preventDefault: vi.fn() });
+  finish();
+  await first;
+  const second = trackNativeCall(() => new Promise<void>(resolve => { finish = resolve; }), "restore_session_by_name");
+  try {
+    await act(async () => { choose("quit"); await pending; });
+    expect(win.destroy).not.toHaveBeenCalled();
+    expect(requestConfirm).toHaveBeenCalledTimes(2);
+  } finally {
+    finish();
+    await second;
+    view.unmount();
     vi.mocked(getCurrentWindow).mockImplementation(() => { throw new Error("not in tauri"); });
   }
 });
