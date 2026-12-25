@@ -169,18 +169,16 @@ fn build_match_index<'a>(
     installed: &[InstalledApp],
     install_roots: impl IntoIterator<Item = &'a str>,
 ) -> InstalledMatch {
-    let roots = install_roots
-        .into_iter()
-        .filter_map(|raw| {
-            if raw.contains('%') {
-                normalize_orphan_key(&crate::regops::expand_env_string(raw))
-            } else {
-                normalize_orphan_key(raw)
-            }
-        })
-        .filter(|path| path.split('\\').filter(|s| !s.is_empty()).count() >= 2)
-        .collect::<Vec<_>>();
-    let roots = crate::protection::ProtectedRoots::collect(roots.iter().map(String::as_str));
+    let roots =
+        crate::protection::ProtectedRoots::collect(install_roots.into_iter().filter(|raw| {
+            raw.contains('%')
+                || raw
+                    .replace('/', "\\")
+                    .split('\\')
+                    .filter(|s| !s.is_empty())
+                    .count()
+                    >= 2
+        }));
     let tokens = installed
         .iter()
         .flat_map(|app| slug_tokens(&app.name))
@@ -787,10 +785,6 @@ fn scan_candidates(
         cleanup_allowed: publish && cleanup_allowed,
         scope_revision,
     }
-}
-
-fn normalize_orphan_key(path: &str) -> Option<String> {
-    crate::fsutil::path_key(std::path::Path::new(path))
 }
 
 #[cfg(test)]

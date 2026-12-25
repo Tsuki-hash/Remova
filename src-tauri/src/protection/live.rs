@@ -24,17 +24,42 @@ impl RemovalOwner<'_> {
     }
 }
 
-struct Generation {
-    index: Index,
-    watch: Option<crate::regops::InstallationWatch>,
+use crate::regops::InstallationWatch;
+
+struct Generation<T> {
+    index: T,
+    watch: Option<InstallationWatch>,
+}
+
+impl<T> Generation<T> {
+    fn current(&self) -> bool {
+        self.watch
+            .as_ref()
+            .is_some_and(InstallationWatch::unchanged)
+    }
+    fn invalidated(&self) -> bool {
+        self.watch.as_ref().is_some_and(|w| !w.unchanged())
+    }
+}
+
+// Bound repeated full reads across the whole operation, including a
+// permanently unavailable watcher. Never fall back to a stale generation.
+const MAX_READS: usize = 3;
+fn charge(reads: &mut usize, simulated: bool) -> Result<(), &'static str> {
+    if !simulated && *reads >= MAX_READS {
+        return Err(UNKNOWN);
+    }
+    *reads += 1;
+    Ok(())
 }
 
 pub(crate) struct LiveOwnership<'a> {
     owner: RemovalOwner<'a>,
     scan: Option<&'a AppFileSnapshot>,
-    generation: Option<Generation>,
-    #[cfg(test)]
+    generation: Option<Generation<Index>>,
+    services: Option<Generation<super::ProtectedRoots>>,
     refreshes: usize,
+    service_reads: usize,
 }
 
 impl<'a> LiveOwnership<'a> {
@@ -43,8 +68,9 @@ impl<'a> LiveOwnership<'a> {
             owner,
             scan,
             generation: None,
-            #[cfg(test)]
+            services: None,
             refreshes: 0,
+            service_reads: 0,
         }
     }
 
@@ -56,50 +82,72 @@ impl<'a> LiveOwnership<'a> {
     ) -> impl FnMut() -> Result<(), &'static str> + 'b + use<'a, 'b> {
         let mut checked = false;
         move || {
-            let changed = self
-                .generation
-                .as_ref()
-                .and_then(|g| g.watch.as_ref())
-                .is_none_or(|w| !w.unchanged());
-            if changed {
-                #[cfg(test)]
-                {
-                    self.refreshes += 1;
-                }
-                // Substituted inventories have no corresponding native events.
-                #[cfg(test)]
-                let simulated = crate::apps::inventory_test_support::current().is_some();
-                #[cfg(not(test))]
-                let simulated = false;
+            #[cfg(test)]
+            let simulated = crate::apps::inventory_test_support::current().is_some();
+            #[cfg(not(test))]
+            let simulated = false;
+            if !self.generation.as_ref().is_some_and(Generation::current) {
+                charge(&mut self.refreshes, simulated)?;
                 let watch = if simulated {
                     None
                 } else {
-                    crate::regops::InstallationWatch::start()
+                    Some(InstallationWatch::start().ok_or(UNKNOWN)?)
                 };
                 if let Some(scan) = self.scan {
                     scan.verify_registration()
                         .map_err(|_| crate::scan_allow::APP_OBJECT_CHANGED)?;
                 }
-                let index = self.owner.read();
-                self.generation = Some(Generation { index, watch });
+                self.generation = Some(Generation {
+                    index: self.owner.read(),
+                    watch,
+                });
+                checked = false;
+            }
+            if !self.services.as_ref().is_some_and(Generation::current) {
+                charge(&mut self.service_reads, simulated)?;
+                let watch = if simulated {
+                    None
+                } else {
+                    Some(InstallationWatch::services().ok_or(UNKNOWN)?)
+                };
+                let index = if simulated {
+                    #[cfg(test)]
+                    {
+                        SERVICE_SAMPLE.with_borrow(|s| {
+                            super::ProtectedRoots::collect(s.iter().map(String::as_str))
+                        })
+                    }
+                    #[cfg(not(test))]
+                    {
+                        unreachable!()
+                    }
+                } else {
+                    crate::scanner::reg_scans::live_service_roots()?
+                };
+                self.services = Some(Generation { index, watch });
                 checked = false;
             }
             let generation = self.generation.as_ref().ok_or(UNKNOWN)?;
+            let services = self.services.as_ref().ok_or(UNKNOWN)?;
             if !checked {
                 match &generation.index {
                     Index::Orphan(index) => index.verify(Path::new(path))?,
                     Index::Registered(index) => index.verify(path)?,
                 }
+                services.index.verify(path)?;
                 checked = true;
             }
-            // An event during enumeration or authorization invalidates that
-            // read as well. If notification setup failed, never cache the read.
-            if generation.watch.as_ref().is_some_and(|w| !w.unchanged()) {
+            if generation.invalidated() || services.invalidated() {
                 return Err(UNKNOWN);
             }
             Ok(())
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static SERVICE_SAMPLE:std::cell::RefCell<Option<String>>=const{std::cell::RefCell::new(None)};
 }
 
 #[cfg(test)]
@@ -116,6 +164,15 @@ mod tests {
         sync::{Arc, Mutex},
     };
 
+    #[test]
+    fn exhausted_observation_never_reuses_approval() {
+        let mut reads = 0;
+        let results: Vec<_> = (0..35).map(|_| charge(&mut reads, false)).collect();
+        assert!(results[..MAX_READS].iter().all(Result::is_ok));
+        assert!(results[MAX_READS..].iter().all(|r| *r == Err(UNKNOWN)));
+        assert_eq!(reads, MAX_READS);
+    }
+
     pub(super) fn app(path: &Path) -> InstalledApp {
         InstalledApp {
             name: "Example owner".into(),
@@ -129,6 +186,130 @@ mod tests {
             estimated_size_kb: 0,
             install_date: String::new(),
             display_icon: String::new(),
+        }
+    }
+
+    #[test]
+    fn service_registration_at_each_write_boundary_protects_remaining_members() {
+        let _source = fixture::use_source(|| (vec![], ScanCompleteness::complete()));
+        for backed in [false, true] {
+            for timing in 0..3 {
+                SERVICE_SAMPLE.with_borrow_mut(|s| *s = None);
+                let dir = TempDir::new("shared-service");
+                let root = dir.subdir("Product Name");
+                let component = dir.subdir("Product Name/Component");
+                let service = component.join("Service Image.exe");
+                let first = component.join("Other Image.exe");
+                std::fs::write(&first, b"keep").unwrap();
+                std::fs::write(&service, b"keep").unwrap();
+                let image = if timing == 2 {
+                    service.display().to_string()
+                } else {
+                    fsutil::short_path_form(&service)
+                        .unwrap_or_else(|| service.display().to_string())
+                };
+                if timing == 0 {
+                    SERVICE_SAMPLE.with_borrow_mut(|s| *s = Some(image.clone()));
+                }
+                let text = root.display().to_string();
+                let mut live = LiveOwnership::new(RemovalOwner::Registered(None), None);
+                let mut guard = live.for_tree(&text);
+                let tree = fsutil::PinnedLocalDeleteTree::new(&root).unwrap();
+                let alternate = first.display().to_string();
+                let outcome: io::Result<()> = fsutil::with_delete_observer(
+                    move |path, closed| {
+                        if (timing == 1 && !closed) || (timing == 2 && closed) {
+                            // Directory enumeration order is unspecified. After a
+                            // close, register the other, still present image.
+                            let new = if closed && path == Path::new(&image) {
+                                &alternate
+                            } else {
+                                &image
+                            };
+                            SERVICE_SAMPLE.with_borrow_mut(|s| {
+                                s.get_or_insert_with(|| new.clone());
+                            });
+                        }
+                    },
+                    || {
+                        let check = || guard().map_err(io::Error::other);
+                        if backed {
+                            tree.remove_backed_up_checked(check)
+                        } else {
+                            tree.remove_scanned_checked(check)
+                        }
+                    },
+                );
+                let registered = SERVICE_SAMPLE.with_borrow_mut(Option::take).unwrap();
+                assert!(outcome.is_err());
+                assert_eq!(std::fs::read(registered).unwrap(), b"keep");
+                assert_eq!(
+                    [service, first].iter().filter(|p| p.exists()).count(),
+                    if timing == 2 { 1 } else { 2 }
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn ownership_reference_forms_preserve_the_same_objects() {
+        let _lock = crate::test_support::EnvLock::new();
+        let dir = TempDir::new("protected-location");
+        let _env = crate::test_support::EnvVar::set("REMOVA_TEST_OWNER_ROOT", dir.path());
+        for backed in [false, true] {
+            for mode in 0..4 {
+                let base = format!("App{mode}{backed}");
+                let root = dir.subdir(&base);
+                let child = dir.subdir(&format!("{base}/Other"));
+                let first = root.join("one.tmp");
+                let second = child.join("two.tmp");
+                std::fs::write(&first, b"one").unwrap();
+                std::fs::write(&second, b"two").unwrap();
+                let mut row = app(&child);
+                row.install_location = if mode == 3 {
+                    dir.subdir("Neighbor")
+                        .join("..")
+                        .join(&base)
+                        .join("Other")
+                        .display()
+                        .to_string()
+                } else {
+                    format!(r"%REMOVA_TEST_OWNER_ROOT%\{base}\Other")
+                };
+                let rows = Arc::new(Mutex::new(if mode < 2 {
+                    Vec::new()
+                } else {
+                    vec![row.clone()]
+                }));
+                let src = rows.clone();
+                let _source = fixture::use_source(move || {
+                    (src.lock().unwrap().clone(), ScanCompleteness::complete())
+                });
+                let mut live = LiveOwnership::new(RemovalOwner::Registered(None), None);
+                let text = root.display().to_string();
+                let tree = fsutil::PinnedLocalDeleteTree::new(&root).unwrap();
+                let mut guard = live.for_tree(&text);
+                let result: io::Result<()> = fsutil::with_delete_observer(
+                    move |_, closed| {
+                        if (mode == 0 && closed) || (mode == 1 && !closed) {
+                            rows.lock().unwrap().push(row.clone());
+                        }
+                    },
+                    || {
+                        let check = || guard().map_err(io::Error::other);
+                        if backed {
+                            tree.remove_backed_up_checked(check)
+                        } else {
+                            tree.remove_scanned_checked(check)
+                        }
+                    },
+                );
+                assert!(result.is_err() && child.exists() && root.exists());
+                assert!(first.exists() || second.exists());
+                if mode != 0 {
+                    assert!(first.exists() && second.exists());
+                }
+            }
         }
     }
 
@@ -288,7 +469,8 @@ fn stable_ownership_batch() {
                 "the original index should still be valid"
             );
             println!(
-                "roots={count} targets={size} index={built:?} total={:?}",
+                "roots={count} targets={size} index={built:?} service_reads={} total={:?}",
+                live.service_reads,
                 begin.elapsed()
             );
         }

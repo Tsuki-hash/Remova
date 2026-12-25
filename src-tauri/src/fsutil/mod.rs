@@ -299,22 +299,41 @@ fn relative_child(
 /// Read identities only, including when the delete pipeline already holds
 /// an exclusive rename pin. Never use these handles to authorize a write.
 pub(crate) fn path_id_chain(path: &Path) -> std::io::Result<Vec<(u32, u64)>> {
-    validate_local_scan_path(path)?;
-    let mut components = path.ancestors().collect::<Vec<_>>().into_iter().rev();
-    let mut pin = pin_scan_component(
-        components
-            .next()
-            .ok_or_else(|| std::io::Error::other("missing root"))?,
-    )?;
-    let mut ids = vec![pin.file_identity()?];
-    for part in components {
-        let name = part
-            .file_name()
-            .ok_or_else(|| std::io::Error::other("missing name"))?;
-        pin = open_relative_with_share(&pin, name, 0x80, 7, false)?;
-        ids.push(pin.file_identity()?);
+    IdentityWalk::default().read(path)
+}
+
+/// Reuse the common ancestors of adjacent registrations during one read.
+/// Only identities are retained after the read, never permissions or handles.
+#[derive(Default)]
+pub(crate) struct IdentityWalk {
+    chain: Vec<(PathBuf, DirPin, (u32, u64))>,
+}
+
+impl IdentityWalk {
+    pub(crate) fn read(&mut self, path: &Path) -> std::io::Result<Vec<(u32, u64)>> {
+        validate_local_scan_path(path)?;
+        while self
+            .chain
+            .last()
+            .is_some_and(|(p, _, _)| !path.starts_with(p))
+        {
+            self.chain.pop();
+        }
+        let pieces = path.ancestors().collect::<Vec<_>>();
+        for part in pieces.into_iter().rev().skip(self.chain.len()) {
+            let pin = if let Some((_, parent, _)) = self.chain.last() {
+                let name = part
+                    .file_name()
+                    .ok_or_else(|| std::io::Error::other("missing name"))?;
+                open_relative_with_share(parent, name, 0x80, 7, false)?
+            } else {
+                pin_scan_component(part)?
+            };
+            let id = pin.file_identity()?;
+            self.chain.push((part.into(), pin, id));
+        }
+        Ok(self.chain.iter().map(|(_, _, id)| *id).collect())
     }
-    Ok(ids)
 }
 
 /// Hold the exact source through a non-replacing sibling rename.

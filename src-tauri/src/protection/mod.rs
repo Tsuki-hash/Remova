@@ -58,6 +58,7 @@ pub(crate) fn same_registration(a: &InstalledApp, b: &InstalledApp) -> bool {
 #[derive(Default)]
 pub(crate) struct ProtectedRoots {
     paths: Vec<String>,
+    incomplete: bool,
     roots: std::collections::HashSet<(u32, u64)>,
     ancestors: std::collections::HashSet<(u32, u64)>,
 }
@@ -65,39 +66,98 @@ pub(crate) struct ProtectedRoots {
 impl ProtectedRoots {
     pub(crate) fn collect<'a>(paths: impl Iterator<Item = &'a str>) -> Self {
         let mut index = Self::default();
+        let mut seen = std::collections::HashSet::new();
+        let mut walk = crate::fsutil::IdentityWalk::default();
         for path in paths {
-            let raw = path.trim().trim_matches('"').trim_start_matches(r"\\?\");
-            let Some(key) = crate::fsutil::path_key(Path::new(raw)) else {
+            let raw = path.trim().trim_matches('"');
+            if raw.is_empty() {
                 continue;
-            };
-            index.paths.push(key.clone());
-            if let Ok(ids) = crate::fsutil::path_id_chain(Path::new(raw)) {
-                if let Some(id) = ids.last() {
-                    index.roots.insert(*id);
-                }
-                index.ancestors.extend(ids);
-            } else if key.contains('~') {
-                // For a missing suffix still check the deepest accessible
-                // prefix, without following redirects or touching a share.
-                for parent in Path::new(raw).ancestors().skip(1) {
-                    if let Ok(ids) = crate::fsutil::path_id_chain(parent) {
-                        index.ancestors.extend(ids);
-                        break;
-                    }
-                }
             }
+            // A registration is evidence against deletion, never a new write
+            // target. Keep the literal spelling as well as its local expansion.
+            let expanded = crate::regops::expand_env_string(raw);
+            if expanded != raw {
+                index.insert_literal(raw, &mut seen, &mut walk);
+            }
+            if expanded.contains('%') && expanded.matches('%').count() >= 2 {
+                index.incomplete = true;
+            }
+            index.insert_literal(&expanded, &mut seen, &mut walk);
         }
         index
     }
 
+    fn insert_literal(
+        &mut self,
+        value: &str,
+        seen: &mut std::collections::HashSet<String>,
+        walk: &mut crate::fsutil::IdentityWalk,
+    ) {
+        let raw = value
+            .trim_start_matches(r"\\?\")
+            .trim_start_matches(r"\??\")
+            .replace('/', "\\");
+        let mut path = std::path::PathBuf::new();
+        for piece in Path::new(&raw).components() {
+            if piece == std::path::Component::ParentDir {
+                // A reference containing a parent component is not itself
+                // suitable for opening. Only collapse an ordinary local prefix.
+                if crate::fsutil::path_id_chain(&path).is_err() || !path.pop() {
+                    self.incomplete = true;
+                    return;
+                }
+            } else {
+                path.push(piece);
+            }
+        }
+        let Some(key) = crate::fsutil::path_key(&path) else {
+            return;
+        };
+        if !seen.insert(key.clone()) {
+            return;
+        }
+        self.paths.push(key.clone());
+        if let Ok(ids) = walk.read(&path) {
+            if let Some(id) = ids.last() {
+                self.roots.insert(*id);
+            }
+            self.ancestors.extend(ids);
+        } else if key.contains('~') {
+            for parent in path.ancestors().skip(1) {
+                if let Ok(ids) = crate::fsutil::path_id_chain(parent) {
+                    self.ancestors.extend(ids);
+                    return;
+                }
+            }
+            self.incomplete = true;
+        }
+    }
+
+    pub(crate) fn verify(&self, path: &str) -> Result<(), &'static str> {
+        if self.incomplete {
+            return Err(UNKNOWN);
+        }
+        if self.overlaps(path) {
+            return Err(SHARED);
+        }
+        Ok(())
+    }
+
     pub(crate) fn overlaps(&self, path: &str) -> bool {
+        if self.incomplete {
+            return true;
+        }
         if self.paths.is_empty() {
             return false;
         }
+        let Some(key) = crate::fsutil::path_key(Path::new(path)) else {
+            return true;
+        };
+        let child_of = |a: &str, b: &str| a.strip_prefix(b).is_some_and(|s| s.starts_with('\\'));
         if self
             .paths
             .iter()
-            .any(|p| crate::inventory::overlaps(p, path))
+            .any(|p| p == &key || child_of(p, &key) || child_of(&key, p))
         {
             return true;
         }
@@ -145,10 +205,7 @@ impl Owners {
         if !self.complete {
             return Err(UNKNOWN);
         }
-        if self.roots.overlaps(path) {
-            return Err(SHARED);
-        }
-        Ok(())
+        self.roots.verify(path)
     }
 }
 

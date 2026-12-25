@@ -107,6 +107,7 @@ pub(super) fn before_delete(
     let policy = current_policy(app, source, &mut plan.allowed);
     let present = after_vendor.then(|| refreshed(app, receipt));
     let mut owners = None;
+    let mut dependency_changed = false;
     plan.allowed.retain(|it| {
         let mut refusal = || -> Result<(), &'static str> {
             if receipt.is_some()
@@ -153,6 +154,7 @@ pub(super) fn before_delete(
             Ok(())
         };
         if let Err(message) = refusal() {
+            dependency_changed |= !matches!(message,"path missing"|"registry entry missing");
             if protection::is_fs(it) && message != "path missing" {
                 plan.protected.push(it.clone());
             }
@@ -167,6 +169,25 @@ pub(super) fn before_delete(
         }
         true
     });
+    // Only items that had already passed selection can invalidate this
+    // dependency. An independently protected document is never a prerequisite.
+    if dependency_changed && !after_vendor && !source.is_scoped_scan() {
+        plan.allowed.retain(|item| {
+            if item.kind != scanner::ItemKind::Registry
+                || !item.path.eq_ignore_ascii_case(&app.registry_key)
+            {
+                return true;
+            }
+            plan.refused.push(super::ItemDetail {
+                scope: None,
+                path: item.path.clone(),
+                kind: "registry".into(),
+                status: "skipped".into(),
+                message: crate::scan_allow::APP_OBJECT_CHANGED.into(),
+            });
+            false
+        });
+    }
 }
 
 #[cfg(test)]

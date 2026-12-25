@@ -104,16 +104,24 @@ struct ChangeEvent(HANDLE);
 
 impl ChangeEvent {
     fn watch(key: HKEY) -> Result<Self, String> {
+        Self::arm(key, false)
+    }
+
+    fn arm(key: HKEY, missing: bool) -> Result<Self, String> {
         let event = Self(
             unsafe { CreateEventW(None, true, false, PCWSTR::null()) }
                 .map_err(|error| error.to_string())?,
         );
-        let filter = REG_NOTIFY_CHANGE_NAME
-            | REG_NOTIFY_CHANGE_LAST_SET
-            | REG_NOTIFY_CHANGE_ATTRIBUTES
-            | REG_NOTIFY_CHANGE_SECURITY
-            | REG_NOTIFY_THREAD_AGNOSTIC;
-        unsafe { RegNotifyChangeKeyValue(key, true, filter, event.0, true) }
+        let filter = if missing {
+            REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_SECURITY | REG_NOTIFY_THREAD_AGNOSTIC
+        } else {
+            REG_NOTIFY_CHANGE_NAME
+                | REG_NOTIFY_CHANGE_LAST_SET
+                | REG_NOTIFY_CHANGE_ATTRIBUTES
+                | REG_NOTIFY_CHANGE_SECURITY
+                | REG_NOTIFY_THREAD_AGNOSTIC
+        };
+        unsafe { RegNotifyChangeKeyValue(key, !missing, filter, event.0, true) }
             .ok()
             .map_err(|error| error.to_string())?;
         Ok(event)
@@ -134,35 +142,103 @@ impl Drop for ChangeEvent {
 
 /// Arm before reading the inventory. Every handle stays open until the
 /// operation finishes or a change invalidates this generation.
-pub(crate) struct InstallationWatch(Vec<(OpenKey, ChangeEvent)>);
+pub(crate) struct InstallationWatch(Vec<WatchedRoot>);
+
+struct WatchedRoot {
+    key: OpenKey,
+    event: std::cell::RefCell<ChangeEvent>,
+    missing: Option<Location>,
+}
+
+impl WatchedRoot {
+    fn unchanged(&self) -> bool {
+        let mut event = self.event.borrow_mut();
+        if event.unchanged() {
+            return true;
+        }
+        let Some(child) = self.missing.as_ref() else {
+            return false;
+        };
+        // A new sibling is unrelated. Subscribe before probing the missing
+        // child, and refuse to reuse the generation if this read raced.
+        let Ok(next) = ChangeEvent::arm(self.key.0, true) else {
+            return false;
+        };
+        if !matches!(child.open(KEY_NOTIFY), Ok(None)) || !next.unchanged() {
+            return false;
+        }
+        *event = next;
+        true
+    }
+}
 
 impl InstallationWatch {
     pub(crate) fn start() -> Option<Self> {
-        let mut watched = Vec::new();
-        for source in [
+        let sources = [
             r"HKLM64\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
             r"HKLM32\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
             r"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
             r"HKCU\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages",
             r"HKLM64\SOFTWARE\Microsoft\Windows\CurrentVersion\Appx\AppxAllUserStore",
-        ] {
-            let (root, sub, view) = parse(source)?;
-            let mut location = Location { root, sub, view };
+        ];
+        Self::from_locations(
+            sources
+                .into_iter()
+                .map(|source| {
+                    let (root, sub, view) = parse(source)?;
+                    Some(Location { root, sub, view })
+                })
+                .collect::<Option<Vec<_>>>()?,
+        )
+    }
+    pub(crate) fn services() -> Option<Self> {
+        let (root, sub, view) = parse(r"HKLM64\SYSTEM\CurrentControlSet\Services")?;
+        Self::from_locations(vec![Location { root, sub, view }])
+    }
+
+    fn from_locations(locations: Vec<Location>) -> Option<Self> {
+        let mut watched = Vec::new();
+        for mut location in locations {
+            let mut missing = None;
             loop {
-                if let Ok(Some(key)) = location.open(KEY_NOTIFY) {
-                    let event = ChangeEvent::watch(key.0).ok()?;
-                    watched.push((key, event));
-                    break;
+                match location.open(KEY_NOTIFY) {
+                    Ok(Some(key)) => {
+                        let event = ChangeEvent::arm(key.0, missing.is_some()).ok()?;
+                        // Close the walk/subscribe gap. A new direct child
+                        // invalidates the negative observation immediately.
+                        let missing = if let Some(child) = missing {
+                            let probe = Location {
+                                root: location.root,
+                                sub: child,
+                                view: location.view,
+                            };
+                            if probe.open(KEY_NOTIFY).ok()?.is_some() {
+                                return None;
+                            }
+                            Some(probe)
+                        } else {
+                            None
+                        };
+                        watched.push(WatchedRoot {
+                            key,
+                            event: event.into(),
+                            missing,
+                        });
+                        break;
+                    }
+                    Ok(None) => {
+                        missing = Some(location.sub.clone());
+                        location.sub.truncate(location.sub.rfind('\\')?);
+                    }
+                    Err(_) => return None,
                 }
-                // A missing root must be observed too, including first creation.
-                location.sub.truncate(location.sub.rfind('\\')?);
             }
         }
         Some(Self(watched))
     }
 
     pub(crate) fn unchanged(&self) -> bool {
-        self.0.iter().all(|(_, event)| event.unchanged())
+        self.0.iter().all(WatchedRoot::unchanged)
     }
 }
 
@@ -358,6 +434,82 @@ mod tests {
             unsafe { RegSetValueExW(key, PCWSTR(wide.as_ptr()), 0, typ, Some(data)) },
             ERROR_SUCCESS
         );
+    }
+
+    #[test]
+    fn missing_installation_root_ignores_sibling_writes_but_sees_creation() {
+        let temp = TempDir::new("watch-missing");
+        let hive = app_hive(&temp);
+        let sibling = create(hive.0, r"Parent\Sibling");
+        let watch = InstallationWatch::from_locations(vec![Location {
+            root: hive.0,
+            sub: r"Parent\Uninstall".into(),
+            view: REG_SAM_FLAGS(0),
+        }])
+        .unwrap();
+        for value in 0..7u32 {
+            write(sibling.0, "value", REG_DWORD, &value.to_le_bytes());
+            let _other = create(hive.0, &format!(r"Parent\Another{value}"));
+            assert!(watch.unchanged());
+        }
+        let _key = create(hive.0, r"Parent\Uninstall\App");
+        assert!(!watch.unchanged());
+    }
+
+    #[test]
+    fn observed_inventory_aliases_veto_the_same_ownership_after_refresh() {
+        use windows::Win32::System::Registry::{REG_EXPAND_SZ, REG_SZ};
+        let _lock = crate::test_support::EnvLock::new();
+        let temp = TempDir::new("private-registration");
+        let _value = crate::test_support::EnvVar::set("REMOVA_TEST_PRIVATE_LOCATION", temp.path());
+        let hive = app_hive(&temp);
+        let root = temp.subdir("Editor");
+        let child = temp.subdir("Editor/Companion");
+        let other = temp.subdir("Independent");
+        let raw = r"%REMOVA_TEST_PRIVATE_LOCATION%\Editor\Companion";
+        for alias in ["HKLM32", "HKLM64", "HKCU"] {
+            let sub = format!(r"{alias}\Software\Uninstall");
+            let product = create(hive.0, &format!(r"{sub}\Fixture"));
+            let set = |ty, text: &str| {
+                let bytes: Vec<_> = crate::fsutil::to_wide(text)
+                    .into_iter()
+                    .flat_map(u16::to_le_bytes)
+                    .collect();
+                write(product.0, "InstallLocation", ty, &bytes);
+            };
+            for (ty, text) in [
+                (REG_SZ, child.to_str().unwrap()),
+                (REG_EXPAND_SZ, child.to_str().unwrap()),
+                (REG_EXPAND_SZ, raw),
+            ] {
+                set(REG_SZ, other.to_str().unwrap());
+                let watch = InstallationWatch::from_locations(vec![Location {
+                    root: hive.0,
+                    sub: sub.clone(),
+                    view: REG_SAM_FLAGS(0),
+                }])
+                .unwrap();
+                assert!(watch.unchanged());
+                set(ty, text);
+                assert!(!watch.unchanged());
+                let mut rows = Vec::new();
+                crate::apps::collect_uninstall(hive.0, &sub, REG_SAM_FLAGS(0), alias, &mut rows)
+                    .unwrap();
+                assert_eq!(rows.len(), 1);
+                let index = crate::protection::Owners::from_rows(&rows, None, true);
+                assert!(index.verify(root.to_str().unwrap()).is_err());
+                assert!(index.verify(other.to_str().unwrap()).is_ok());
+                let _fixture = crate::apps::inventory_test_support::use_source(move || {
+                    (
+                        rows.clone(),
+                        crate::scan_contract::ScanCompleteness::complete(),
+                    )
+                });
+                let orphan = crate::orphans::CleanupOwnership::read();
+                assert!(orphan.verify(&root).is_err());
+                assert!(orphan.verify(&other).is_ok());
+            }
+        }
     }
 
     #[test]

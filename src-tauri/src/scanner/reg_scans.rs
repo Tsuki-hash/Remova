@@ -246,6 +246,7 @@ fn clsid_roots(alias: &str) -> Vec<String> {
 /// One enumeration of the Services key shared by service/driver scanning and
 /// service-bound marking. Each analyze used to enumerate the same tree three
 /// times (and once more for every batch item).
+#[derive(PartialEq, Clone)]
 pub(crate) struct ServiceSnapshot {
     pub name: String,
     pub key_path: String,
@@ -312,42 +313,81 @@ pub(crate) fn invalidate_service_snapshot() {
     }
 }
 
-type ServiceKeyCache = std::sync::Mutex<Option<(std::time::Instant, std::sync::Arc<Vec<String>>)>>;
+use crate::protection::ProtectedRoots;
+use std::sync::Arc;
+
+type ServiceKeyCache = std::sync::Mutex<Option<(Vec<ServiceSnapshot>, Arc<ProtectedRoots>)>>;
 
 fn service_key_cache() -> &'static ServiceKeyCache {
     static CACHE: std::sync::OnceLock<ServiceKeyCache> = std::sync::OnceLock::new();
     CACHE.get_or_init(|| std::sync::Mutex::new(None))
 }
 
-/// Resolved service image keys for `snapshot`, cached for the same window as the
-/// snapshot itself. Rebuilding 900 `path_key` values for every analyzed app was
-/// pure repetition; the snapshot's invalidation clears this too.
-fn service_keys_for(snapshot: &[ServiceSnapshot]) -> std::sync::Arc<Vec<String>> {
-    use std::time::{Duration, Instant};
-    const TTL: Duration = Duration::from_secs(30);
-    let cache = service_key_cache();
-    if let Ok(guard) = cache.lock() {
-        if let Some((at, keys)) = guard.as_ref() {
-            if at.elapsed() < TTL {
-                return std::sync::Arc::clone(keys);
+/// Only reuse identities derived from this exact list. Never authorize a
+/// write from the display cache.
+fn service_keys_for(snapshot: &[ServiceSnapshot]) -> Arc<ProtectedRoots> {
+    if let Ok(guard) = service_key_cache().lock() {
+        if let Some((rows, keys)) = guard.as_ref() {
+            if rows == snapshot {
+                return Arc::clone(keys);
             }
         }
     }
-    let mut keys = Vec::new();
-    for svc in snapshot {
-        if let Some(exe) = service_image_exe(&svc.image) {
-            if let Some(key) = crate::fsutil::path_key(&exe) {
-                keys.push(key);
-            }
-        }
-    }
-    let keys = std::sync::Arc::new(keys);
+    let mut paths: Vec<_> = snapshot
+        .iter()
+        .filter_map(|s| service_image_exe(&s.image))
+        .collect();
+    paths.sort_unstable();
+    let keys = Arc::new(ProtectedRoots::collect(
+        paths.iter().filter_map(|p| p.to_str()),
+    ));
     if !crate::scan_task::cancelled() {
-        if let Ok(mut guard) = cache.lock() {
-            *guard = Some((Instant::now(), std::sync::Arc::clone(&keys)));
+        if let Ok(mut guard) = service_key_cache().lock() {
+            *guard = Some((snapshot.to_vec(), Arc::clone(&keys)));
         }
     }
     keys
+}
+
+/// A missing ImagePath is normal for some service entries. A failed read
+/// cannot establish that there are no services using the selected tree.
+pub(crate) fn live_service_roots() -> Result<ProtectedRoots, &'static str> {
+    use crate::protection::tree::UNKNOWN;
+    const ROOT: &str = r"HKLM64\SYSTEM\CurrentControlSet\Services";
+    const LIMIT: usize = 10_000;
+    let stopped = || crate::executor::scoped_cleanup_cancelled() == Some(true);
+    let names = crate::regscan::review_subkeys(ROOT, LIMIT, stopped).map_err(|_| UNKNOWN)?;
+    if names.len() > LIMIT || names.is_empty() {
+        return Err(UNKNOWN);
+    }
+    let mut paths = Vec::new();
+    for name in names {
+        if stopped() {
+            return Err(UNKNOWN);
+        }
+        let Some((data, typ)) =
+            crate::regops::read_reg_value_bytes(&format!(r"{ROOT}\{name}"), "ImagePath")
+                .map_err(|_| UNKNOWN)?
+        else {
+            continue;
+        };
+        if !matches!(typ, 1 | 2) || data.len() % 2 != 0 {
+            return Err(UNKNOWN);
+        }
+        let image = crate::fsutil::wstring_from_reg_data(&data);
+        if image.trim().is_empty() {
+            continue;
+        }
+        let path = service_image_exe(&image).ok_or(UNKNOWN)?;
+        if !path.is_absolute() {
+            return Err(UNKNOWN);
+        }
+        paths.push(path);
+    }
+    paths.sort_unstable();
+    Ok(ProtectedRoots::collect(
+        paths.iter().filter_map(|p| p.to_str()),
+    ))
 }
 
 /// Kernel/file-system drivers under Services (Type=1) (per uninstall SOP).
@@ -541,10 +581,22 @@ pub(super) fn scan_services(
 /// `%ProgramFiles%`, and an unresolved `%VAR%` cannot be matched safely.
 pub(crate) fn service_image_exe(image: &str) -> Option<std::path::PathBuf> {
     let expanded = crate::regops::expand_env_string(image.trim());
-    if expanded.contains('%') {
+    let exe = image_exe_token(&expanded)?;
+    if exe.contains('%') {
         return None;
     }
-    image_exe_token(&expanded).map(std::path::PathBuf::from)
+    let local = exe.strip_prefix(r"\??\").unwrap_or(exe);
+    let lower = local.to_ascii_lowercase();
+    if lower.starts_with(r"\systemroot\") || lower.starts_with(r"system32\") {
+        let root = std::env::var_os("SystemRoot")?;
+        let suffix = if lower.starts_with(r"\systemroot\") {
+            &local[12..]
+        } else {
+            local
+        };
+        return Some(std::path::PathBuf::from(root).join(suffix));
+    }
+    Some(local.into())
 }
 
 pub(crate) fn image_exe_token(command: &str) -> Option<&str> {
@@ -585,14 +637,7 @@ fn exe_token_end(s: &str) -> Option<usize> {
 /// not a leftover — deleting it breaks a still-installed service. The match is
 /// component-wise on the resolved key, so `C:\App` does not claim `C:\AppData`.
 pub(crate) fn service_uses_directory(path: &std::path::Path, snapshot: &[ServiceSnapshot]) -> bool {
-    crate::fsutil::path_key(path).is_some_and(|key| {
-        service_keys_for(snapshot).iter().any(|image| {
-            image == &key
-                || image
-                    .strip_prefix(&key)
-                    .is_some_and(|rest| rest.starts_with('\\'))
-        })
-    })
+    service_keys_for(snapshot).overlaps(&path.to_string_lossy())
 }
 
 pub(crate) fn mark_service_bound(items: &mut [CleanupItem]) {
@@ -605,30 +650,18 @@ pub(crate) fn mark_service_bound_snapshot(items: &mut [CleanupItem], snapshot: &
     mark_service_bound_with(items, &service_keys);
 }
 
-fn mark_service_bound_with(items: &mut [CleanupItem], service_keys: &[String]) {
-    if service_keys.is_empty() {
-        return;
-    }
+fn mark_service_bound_with(items: &mut [CleanupItem], service_keys: &ProtectedRoots) {
     for item in items.iter_mut() {
         if !matches!(item.kind, ItemKind::Dir | ItemKind::File) {
             continue;
         }
-        let Some(key) = crate::fsutil::path_key(std::path::Path::new(&item.path)) else {
-            continue;
-        };
-        let hit = service_keys.iter().find(|svc| {
-            svc.as_str() == key
-                || svc
-                    .strip_prefix(key.as_str())
-                    .is_some_and(|rest| rest.starts_with('\\'))
-        });
-        if let Some(svc) = hit {
+        if service_keys.overlaps(&item.path) {
             item.service_bound = true;
             item.evidence.push(Evidence {
                 code: "service_bound".into(),
                 label: "Registered service uses this path".into(),
                 weight: 0,
-                detail: svc.chars().take(120).collect(),
+                detail: item.path.chars().take(120).collect(),
             });
         }
     }
@@ -1111,7 +1144,10 @@ mod tests {
             mk(r"C:\AppData", ItemKind::Dir),
             mk(r"C:\App\svc.exe", ItemKind::File),
         ];
-        super::mark_service_bound_with(&mut items, &[r"c:\app\svc.exe".to_string()]);
+        super::mark_service_bound_with(
+            &mut items,
+            &super::ProtectedRoots::collect([r"c:\app\svc.exe"].into_iter()),
+        );
         assert!(
             items[0].service_bound,
             "the hosting directory must be bound"
@@ -1124,6 +1160,34 @@ mod tests {
             items[2].service_bound,
             "the service image itself must be bound"
         );
+    }
+
+    #[test]
+    fn registered_service_alias_blocks_the_parent_only() {
+        let dir = crate::test_support::TempDir::new("service-alias");
+        let root = dir.subdir("Example Service App");
+        let other = dir.subdir("Example Service App Plus");
+        let image = root.join("Service Helper.exe");
+        std::fs::write(&image, b"test").unwrap();
+        let short =
+            crate::fsutil::short_path_form(&image).unwrap_or_else(|| image.display().to_string());
+        let alternate = dir
+            .subdir("Origin")
+            .join("..")
+            .join("Example Service App")
+            .join("Service Helper.exe");
+        for spelling in [short, alternate.display().to_string()] {
+            super::invalidate_service_snapshot();
+            let list = [super::ServiceSnapshot {
+                name: "Fixture".into(),
+                key_path: String::new(),
+                image: format!("\"{spelling}\" --run"),
+                svc_type: Some(16),
+            }];
+            assert!(super::service_uses_directory(&root, &list), "{spelling}");
+            assert!(!super::service_uses_directory(&other, &list));
+        }
+        super::invalidate_service_snapshot();
     }
 
     #[test]

@@ -397,8 +397,20 @@ fn delete_planned_items_with_native(
             _ => None,
         },
     );
-    delete_planned_items_with_io(
-        items,
+    // Keep the approval's own registration until all dependent writes
+    // succeed. A failed or changed file must leave a route to a fresh scan.
+    let primary = match owner {
+        RemovalOwner::Registered(Some(app)) => Some(app.registry_key.as_str()),
+        _ => None,
+    };
+    let order = |it: &&CleanupItem| {
+        it.kind == ItemKind::Registry
+            && primary.is_some_and(|key| it.path.eq_ignore_ascii_case(key))
+    };
+    let (last, first): (Vec<_>, Vec<_>) = items.iter().partition(order);
+    let mut result = delete_planned_items_with_io(
+        first.into_iter().chain(last),
+        primary,
         &mut |item| {
             let path = Path::new(&item.path);
             let mut check = live.for_tree(&item.path);
@@ -506,7 +518,23 @@ fn delete_planned_items_with_native(
                 }
             })
         },
-    )
+    );
+    if let Some(key) = primary {
+        if let Some(index) = items
+            .iter()
+            .position(|it| it.kind == ItemKind::Registry && it.path.eq_ignore_ascii_case(key))
+        {
+            if let Some(pos) = result
+                .details
+                .iter()
+                .position(|d| d.kind == "registry" && d.path.eq_ignore_ascii_case(key))
+            {
+                let row = result.details.remove(pos);
+                result.details.insert(index.min(result.details.len()), row);
+            }
+        }
+    }
+    result
 }
 
 enum RegistryDelete {
@@ -582,8 +610,9 @@ fn file_failure_message(path: &Path, error: &std::io::Error) -> String {
     error.to_string()
 }
 
-fn delete_planned_items_with_io(
-    items: &[CleanupItem],
+fn delete_planned_items_with_io<'a>(
+    items: impl IntoIterator<Item = &'a CleanupItem>,
+    primary: Option<&str>,
     delete_fs: &mut impl FnMut(&CleanupItem) -> Result<(), FilesystemDeleteError>,
     schedule: &mut impl FnMut(&str) -> bool,
     delete_registry: &mut impl FnMut(&str) -> RegistryDelete,
@@ -597,11 +626,13 @@ fn delete_planned_items_with_io(
     let mut protected = vec![];
     let mut errors = vec![];
     let mut details = vec![];
+    let mut kept_dependency = false;
 
     for it in items {
         match it.kind {
             ItemKind::Path => {
                 let mut result = scrub_path(it);
+                kept_dependency |= result.kept;
                 if result.scopes.is_empty() {
                     result.scopes.push((
                         crate::scanner::path_scope(it).unwrap_or(""),
@@ -649,7 +680,15 @@ fn delete_planned_items_with_io(
                 }
             }
             ItemKind::Registry => {
-                let (status, message) = match delete_registry(&it.path) {
+                let is_primary = primary.is_some_and(|key| it.path.eq_ignore_ascii_case(key));
+                let result = if is_primary
+                    && (kept_dependency || !protected.is_empty() || failed != 0 || delayed != 0)
+                {
+                    RegistryDelete::Kept(crate::scan_allow::APP_OBJECT_CHANGED.into())
+                } else {
+                    delete_registry(&it.path)
+                };
+                let (status, message) = match result {
                     RegistryDelete::Deleted(note) => {
                         deleted += 1;
                         ("deleted", note)
@@ -659,6 +698,7 @@ fn delete_planned_items_with_io(
                         ("skipped", "registry entry missing".into())
                     }
                     RegistryDelete::Kept(reason) => {
+                        kept_dependency = true;
                         skipped += 1;
                         if reason == crate::scan_allow::APP_OBJECT_CHANGED
                             || reason.starts_with("scheduled task")
@@ -1625,6 +1665,7 @@ mod tests {
             for kept in [false, true] {
                 let out = delete_planned_items_with_io(
                     std::slice::from_ref(&item),
+                    None,
                     &mut |_| panic!(),
                     &mut |_| panic!(),
                     &mut |_| panic!(),
@@ -2180,6 +2221,7 @@ mod tests {
         failed_items[0].path = locked.to_string_lossy().into_owned();
         let outcome = delete_planned_items_with_io(
             &failed_items,
+            None,
             &mut |_| {
                 Err(FilesystemDeleteError::Io(std::io::Error::new(
                     std::io::ErrorKind::PermissionDenied,
@@ -3047,8 +3089,9 @@ mod tests {
 
                 // Run the real backup/cleanup pipeline, taking over a single
                 // pinned tree after the first file has already been closed.
-                for short in [false, true] {
-                    let target = install.join(format!("Cache group {backup} {short}"));
+                let _base = crate::test_support::EnvVar::set("REMOVA_OWNER_FIXTURE", &install);
+                for form in 0..4 {
+                    let target = install.join(format!("Cache group {backup} {form}"));
                     let child = target.join("Shared location");
                     std::fs::create_dir_all(&child).unwrap();
                     let files = [child.join("first.bin"), child.join("second.bin")];
@@ -3063,11 +3106,18 @@ mod tests {
                     let mut other = app.clone();
                     other.registry_key.push_str("-new");
                     other.name = "NewOwner".into();
-                    other.install_location = if short {
-                        crate::fsutil::short_path_form(&child)
-                            .unwrap_or_else(|| child.display().to_string())
-                    } else {
-                        child.display().to_string()
+                    other.install_location = match form {
+                        0 => child.display().to_string(),
+                        1 => crate::fsutil::short_path_form(&child)
+                            .unwrap_or_else(|| child.display().to_string()),
+                        2 => format!(
+                            r"%REMOVA_OWNER_FIXTURE%\Cache group {backup} {form}\Shared location"
+                        ),
+                        _ => child
+                            .join("..")
+                            .join("Shared location")
+                            .display()
+                            .to_string(),
                     };
                     let rows = live.clone();
                     let mut takeover = Some(other);
@@ -3716,6 +3766,95 @@ mod tests {
 mod protected_children {
     use super::*;
     use std::path::Path;
+    #[test]
+    fn primary_registration_outlives_its_dependent_files() {
+        let _guard = crate::scan_allow::test_lock();
+        let root = crate::test_support::TempDir::new("registration-order");
+        for order in [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ] {
+            let app = crate::apps::InstalledApp {
+                source: "HKCU".into(),
+                name: "Ordered".into(),
+                version: "1".into(),
+                registry_key: r"HKCU\Fixture\Ordered".into(),
+                install_location: root.path().display().to_string(),
+                publisher: String::new(),
+                uninstall_string: "unused.exe".into(),
+                quiet_uninstall_string: String::new(),
+                estimated_size_kb: 0,
+                install_date: String::new(),
+                display_icon: String::new(),
+            };
+            let mut key = crate::scan_allow::tests::cleanup_item(&app.registry_key);
+            key.kind = ItemKind::Registry;
+            let paths = [root.join("app.lnk"), root.join("other.lnk")];
+            let files = paths.each_ref().map(|p| {
+                std::fs::write(p, b"sample").unwrap();
+                let mut file = crate::scan_allow::tests::cleanup_item(p.to_str().unwrap());
+                file.kind = ItemKind::File;
+                file
+            });
+            let all = [key, files[0].clone(), files[1].clone()];
+            let mut items = order.map(|i| all[i].clone());
+            let rows = std::sync::Arc::new(std::sync::Mutex::new(vec![app.clone()]));
+            let src = rows.clone();
+            let _input = crate::apps::inventory_test_support::use_source(move || {
+                (
+                    src.lock().unwrap().clone(),
+                    crate::scan_contract::ScanCompleteness::complete(),
+                )
+            });
+            crate::ignore::with_test_ignore_path(root.join("ignore.json"), || {
+                let rev = crate::scan_allow::remember_app(&app, &mut items);
+                let snap =
+                    crate::scan_allow::resolve_app_files(&crate::apps::app_key(&app), rev, &items)
+                        .unwrap();
+                let mut reviewed = crate::protection::Trees::new();
+                for file in &files {
+                    reviewed.insert(
+                        file.path.clone(),
+                        crate::protection::tree::Tree::inspect(
+                            Path::new(&file.path),
+                            &mut crate::protection::tree::Budget::new(),
+                        ),
+                    );
+                }
+                let out = delete_planned_items_with_native(
+                    &items,
+                    &mut |target, verify| {
+                        assert_eq!(target, app.registry_key);
+                        assert!(verify());
+                        assert!(paths.iter().all(|p| !p.exists()), "order {order:?}");
+                        rows.lock().unwrap().clear();
+                        Some((true, "removed".into()))
+                    },
+                    None,
+                    None,
+                    Some(&snap),
+                    RemovalOwner::Registered(Some(&app)),
+                    &reviewed,
+                );
+                assert_eq!(
+                    (out.deleted, out.skipped, out.failed),
+                    (3, 0, 0),
+                    "{:?}",
+                    out.errors
+                );
+                assert!(out
+                    .details
+                    .iter()
+                    .zip(&items)
+                    .all(|(d, it)| d.path == it.path));
+            });
+        }
+    }
+
     #[test]
     fn final_tree_check_observes_new_registrations_and_distinguishes_missing_paths() {
         let f = crate::test_support::TempDir::new("tree-owner-change");
