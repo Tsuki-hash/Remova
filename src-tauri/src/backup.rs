@@ -966,11 +966,19 @@ fn backup_item_with_map(
                     .get(&item.path)
                     .ok_or(crate::protection::tree::UNKNOWN)?;
                 let mut verify = live.for_tree(&item.path);
+                let mut refusal = None;
                 crate::fsutil::PinnedLocalDeleteTree::copy_reviewed(src, &dest, expected, || {
-                    verify().map_err(std::io::Error::other)
+                    verify().map_err(|reason| {
+                        refusal = Some(reason);
+                        std::io::Error::other(reason)
+                    })
                 })
                 .map_err(|error| {
-                    if error.to_string().contains("named data streams") {
+                    // Retain the policy's controlled reason without returning
+                    // arbitrary operating-system diagnostics or member names.
+                    if let Some(reason) = refusal {
+                        reason
+                    } else if error.to_string().contains("named data streams") {
                         "named data streams cannot be backed up or restored"
                     } else {
                         crate::protection::tree::CHANGED

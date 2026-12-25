@@ -327,10 +327,72 @@ fn oversized_registry_export_prevents_mixed_backup_publication_and_legacy_restor
     assert_eq!(fs::metadata(export).unwrap().len(), 64 * 1024 * 1024 + 1);
 }
 
+fn isolated_inventory() -> crate::apps::inventory_test_support::Guard {
+    crate::apps::inventory_test_support::use_source(|| {
+        (
+            Vec::new(),
+            crate::scan_contract::ScanCompleteness::complete(),
+        )
+    })
+}
+
+#[test]
+fn ownership_loss_stops_before_publication_and_keeps_the_refusal_reason() {
+    use crate::protection::{tree, LiveOwnership, RemovalOwner, Trees};
+    let _env = lock_backup_env();
+    let root = crate::test_support::TempDir::new("backup-ownership");
+    let _store = crate::path_seal::TestStore::new(root.join("seals"));
+    let _backup = crate::test_support::EnvVar::set("REMOVA_BACKUP_DIR", root.join("Backup"));
+    let source = source(&root);
+    let mut trees = Trees::new();
+    trees.insert(
+        source.display().to_string(),
+        tree::Tree::inspect(&source, &mut tree::Budget::new()),
+    );
+    let _fault = FaultGuard::new(Fault::Copy);
+    for shared in [true, false] {
+        crate::executor::begin_cleanup_control();
+        let session = create_session(if shared { "shared" } else { "unknown" }).unwrap();
+        let owner = app(&source.join("nested"));
+        let _rows = crate::apps::inventory_test_support::use_source(move || {
+            let mut scope = crate::scan_contract::ScanCompleteness::complete();
+            if shared {
+                (vec![owner.clone()], scope)
+            } else {
+                scope.failed_roots.push("Unavailable".into());
+                (vec![], scope)
+            }
+        });
+        let (ok, failed, errors) = backup_reviewed(
+            &[item(&source)],
+            &session,
+            Some(&trees),
+            None,
+            &mut LiveOwnership::new(RemovalOwner::Registered(None), None),
+            &|| Ok(()),
+        );
+        assert_eq!((ok, failed, REACHED.with(Cell::get)), (0, 1, 0));
+        assert!(crate::path_seal::verified_seal(&session).is_err());
+        assert_eq!(
+            fs::read(source.join("nested/payload.bin")).unwrap(),
+            b"complete backup bytes"
+        );
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains(if shared { tree::SHARED } else { tree::UNKNOWN })),
+            "{errors:?}"
+        );
+    }
+}
+
 #[test]
 #[cfg(windows)]
 fn publication_faults_fail_backup_and_abort_real_pipeline_without_deleting_sources() {
     let _env = lock_backup_env();
+    // This test must reach the real publication boundary on every run.
+    // Host registration changes are independent of the injected I/O faults.
+    let _rows = isolated_inventory();
     for fault in [
         Fault::FirstEntry,
         Fault::MiddleEntry,
@@ -490,6 +552,7 @@ fn publication_expected_map_and_snapshot_inventory_cannot_be_replaced_by_empty_t
 #[cfg(windows)]
 fn publication_readback_failure_aborts_real_pipeline_before_delete() {
     let _env = lock_backup_env();
+    let _rows = isolated_inventory();
     let root = crate::test_support::TempDir::new("publication-readback");
     let _store = crate::path_seal::TestStore::new(root.join("seals"));
     let _backup = crate::test_support::EnvVar::set("REMOVA_BACKUP_DIR", root.join("Backup"));
@@ -532,12 +595,7 @@ fn verified_cleanup_preview_and_repeated_restore_preserve_later_writes() {
     let root = crate::test_support::TempDir::new("restore-roundtrip");
     let _store = crate::path_seal::TestStore::new(root.join("seals"));
     let _backup = crate::test_support::EnvVar::set("REMOVA_BACKUP_DIR", root.join("Backup"));
-    let _rows = crate::apps::inventory_test_support::use_source(|| {
-        (
-            Vec::new(),
-            crate::scan_contract::ScanCompleteness::complete(),
-        )
-    });
+    let _rows = isolated_inventory();
     let source = source(&root);
     let sibling = root.join("outside.txt");
     fs::write(&sibling, b"keep").unwrap();
