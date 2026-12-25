@@ -55,9 +55,25 @@ Get-FileHash -LiteralPath '.\Remova_1.6.0_x64-setup.exe' -Algorithm SHA256
 
 #### 修复
 
+- 清理同一目录时，复制和删除都会持续核对文件归属。若其他软件中途接管，剩余内容会保留。已有文件被删除时，报告会提示部分失败和容量未核实。
+- 连续处理多个目录时，安装登记未变就复用已核对的安装清单。发现变化会重新读取，减少大批量任务的等待。
+- 单项和联合卸载会在启动厂商程序前再次核对安装记录。桌面软件或商店应用即使在同一天重装了相同版本，也需要重新确认。
+- 软件改名或迁址后，如果当前 MSI 卸载命令仍指向原产品码，旧位置复查会保留关联，不再把它当作已消失的安装。
+- 卸载器移走原先受保护的文件夹后，报告不会把它计入保留或释放空间。同名目录被重建时，容量会标为未核实。
+- 安装追踪仍显示无法核实的登记差异，但不会把这些条目加入清理选择。其他有效项目可继续处理。
+- 启用或禁用启动文件前会核对所列文件。文件已替换、移走或无法读取时，保留当前设置并提示重新核对。
+- 损坏的启动标识不会解除重启保护。工具箱会重新读取记录，区分仍需重启、保护已解除、已归档和无法确认，并防止重复提交。
+- 忽略部分路径后，JSON、Markdown 和 HTML 明细仍会遮挡个人资料和未核实的位置，并保留其他行的操作范围、结果与原因。
+- 忽略软件或路径后，报告仍保留备份状态、复核结果和复扫次数。隐藏提示不会再被当作软件名发起注册表核查。
+- 批次汇总、上次尝试和卸载复查会同步隐藏已忽略的安装。按名称忽略时，首页、清理历史、删除确认和 CSV 也会遮挡名称和相关备份路径。
+- 移除忽略规则后，软件清单和首页数量会重新读取。重试成功会清除已恢复的清单错误，其他操作的错误仍可查看。
+- 批量任务找回丢失的清理报告后会立即复核，无需先展开明细。卸载器退出前发起的深度核查，即使稍后才返回，也会标明核查时点。
+- 批量预检或执行时拖入文件夹不会遮住取消按钮。取消批量确认或预检失败后，键盘焦点会回到批选操作。
+- 缩小窗口时，搜索框和智能筛选可以继续输入。扫描页返回列表后，焦点会回到原安装行，若该行已被筛掉则回到搜索框。
+- 取消窗口拾取后，未变的窗口会沿用已加载的图标或空结果。新窗口按需加载，临时读取失败仍可重试。
+- 补充了当前用户安装的权限切换说明，并区分重启保护记录的几种恢复结果。
 - 批量卸载从首次核对到启动厂商程序都检查安装登记。即使同一天在原目录重装相同版本，继续任务或重试也会跳过已换过的副本。
-- 同一安装同时出现在两个登记视图时，保留执行目标自己的安装日期。软件改名并迁址后，旧位置会提示复查。
-- 清理多个目录时逐个复查归属，保留中途被其他软件接管的子目录。卸载器已移除的目录不再计入受保护容量。
+- 同一安装同时出现在两个登记视图时，保留执行目标自己的安装日期。
 - 安装追踪会核对启动值及卸载登记的变化。扫描后被替换的登记不会进入备份或删除。
 - 重启提醒文件被临时占用时，重新读取会保留有效提醒。损坏记录的诊断副本不会覆盖旧副本。
 - 恢复旧启动项前会核对原文件。文件已替换、目标同名或写入结果不确定时，分别给出对应提示。
@@ -139,9 +155,25 @@ Updates require a manual download. Before upgrading, let any uninstaller finish,
 
 #### Fixed
 
+- Backup and deletion keep checking ownership within a folder. If another app takes it over, cleanup stops and preserves the remaining files. The report flags any partial removal and marks the size as uncertain.
+- Cleanup reuses the installation list across folders while registrations remain unchanged and refreshes it on changes, reducing delays in large batches.
+- Individual and combined uninstalls recheck the installation immediately before launch. Reinstalling the same desktop or Store version on the same day requires fresh confirmation.
+- Old-location checks recognize a renamed or moved MSI installation when its current uninstall command still refers to the original product code.
+- Folders removed by the vendor no longer count toward protected or reclaimed space. The size is marked unknown if a folder is recreated at the same path.
+- Install tracking keeps unverified registry changes visible in the comparison and excludes them from cleanup, so verified selections can proceed.
+- Startup changes now verify the listed file. If it was replaced, moved or cannot be read, Remova leaves the setting unchanged and asks you to review it again.
+- Malformed boot identifiers keep restart protection active. Toolbox rechecks the record, distinguishes a pending restart, a cleared block, an archived file and an unknown state, and prevents duplicate requests.
+- After a path is ignored, JSON, Markdown and HTML details still withhold personal and unverified locations and retain the scope, outcome and reason for other entries.
+- Reports retain backup status, verification results and rescan counts after exclusions change. Registry checks no longer use a hidden app’s placeholder as a search term.
+- Batch results, previous attempts and uninstall reviews respect ignored installations. Name rules also mask the app name and related backup path on Home, in history, in deletion prompts and in CSV exports.
+- Removing an ignore rule refreshes the app list and Home count. A successful retry clears the inventory error while keeping unrelated errors visible.
+- Recovered batch reports are verified immediately, even while collapsed. Deep checks started before the uninstaller exited keep that label even if the results arrive later.
+- Dropping a folder during batch checks or execution leaves Cancel accessible. Cancelling confirmation or failing a preflight check returns keyboard focus to the batch controls.
+- Search and Smart filter keep keyboard focus when the window narrows. Returning from a scan focuses the original installation row or the search box if that row is filtered out.
+- Cancelling window selection preserves loaded icons and empty results for unchanged windows. New windows load their icons as needed, and transient failures can be retried.
+- Clarified what can be recovered after switching privileges for a per-user uninstall and how to interpret restart protection recovery results.
 - Batch uninstall now checks the installation from the first review through vendor launch. Resume and retry skip a replacement even if its version, folder and install date match.
-- Duplicate registry views retain the selected installation’s own date. A renamed app that moved to another folder now prompts a review of its old location.
-- Cleanup rechecks ownership for each directory and preserves subfolders claimed by another app. Folders already removed by an uninstaller no longer count toward protected space.
+- Duplicate registry views retain the selected installation’s own installation date.
 - Install tracking rechecks startup values and uninstall records before backup and deletion. Replaced records are preserved.
 - A temporary file lock no longer clears a valid restart reminder. Diagnostic copies of damaged records keep their predecessors.
 - Restoring a legacy startup item checks the original file and distinguishes a replacement, a name conflict and an unconfirmed write.

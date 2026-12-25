@@ -97,7 +97,8 @@ Deep uninstall runs the app’s uninstaller first and scans for leftovers after 
 - **Combined uninstall and cleanup.** If selected, Remova backs up eligible selected leftovers before launching the vendor. A failed backup stops the operation before launch. After verified removal, cleanup runs automatically on the remaining eligible selection without another prompt.
 - **Batch uninstall.** Each app follows the combined sequence. With no eligible leftovers, there is no empty backup session and the vendor may still run. Some items pause for individual review. Check unknown outcomes in the summary before considering another attempt.
 - Toolbox → Restore backup recovers successfully backed up files and settings. A cleanup backup cannot reverse vendor changes. Save important data separately. Regenerable cache tools explain their cleanup process before confirmation.
-- Creating a sealed backup requires administrator rights. Run the vendor uninstaller for a per-user (HKCU) registration in the original account without elevation. If you need both, uninstall separately first, then scan again with administrator rights under the same account and verify the leftovers before backing them up. Keep any unverified files.
+- **Per-user installations (HKCU).** Save important data separately before running the vendor uninstaller in the original account without elevation. Review leftovers in the same session. Closing Remova or restarting it as administrator ends that review. An elevated process cannot resume the HKCU task, even if its registration remains.
+- **If you need a verified cleanup backup**, open **Orphans** as administrator in the same account. Run a fresh scan and check ownership before enabling backup for eligible folders found by that scan. Registered or uncertain folders may be absent. This scan cannot recover individual registry values or PATH entries from the original selection. Keep anything you cannot verify.
 - The system restore point setting is independent of backup. It defaults to on and can be changed under Settings & help.
 - Shared runtimes (VC++ / .NET, …) unchecked by default  
 - Backup root: `%PROGRAMDATA%\Remova\Backup\`
@@ -194,7 +195,7 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for conventions.
 ## Safety
 
 - Real deletes require UI confirmation and pass `safety` checks. If you cannot press and hold, choose **Use two-step confirmation**, then confirm the specific action.
-- Analysis and cleanup use the latest server-side scan identity and paths. Same-name HKCU and HKLM entries are never merged; an elevated process refuses to analyze, uninstall or clean HKCU apps.
+- Analysis and cleanup use the identity and paths from the latest scan. HKCU and HKLM installations with the same name remain separate. Elevated Remova refuses HKCU analysis, uninstall and cleanup. Never substitute a same-named machine-wide installation to continue a per-user task.
 - Choose **Check cleanup plan** to review the selection. This dry run leaves programs and files in place.
 - Backups are best-effort and **not** a system backup substitute; the backup tree uses a private DACL (SYSTEM / Administrators / current user).
 - Cleanup with backup keeps files that changed or appeared after backup. It also keeps originals whose backup copies are missing or fail verification, and originals with named NTFS data streams the backup format cannot save.
