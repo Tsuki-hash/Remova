@@ -485,12 +485,7 @@ pub(crate) fn registration_stamp(app: &InstalledApp) -> Option<u64> {
             .then(|| inventory_test_support::REGISTRATION_TIME.with(std::cell::Cell::get));
     }
     if app.source == "Store" {
-        let (rows, complete) = crate::storeapps::scan_store_apps_with_completeness();
-        return (complete
-            && rows
-                .iter()
-                .any(|row| crate::protection::same_registration(row, app)))
-        .then_some(1);
+        return crate::storeapps::registration_stamp(app);
     }
     let (hive, access) = match app.source.as_str() {
         "HKCU" => (HKEY_CURRENT_USER, KEY_WOW64_64KEY),

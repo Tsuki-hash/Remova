@@ -465,7 +465,17 @@ pub fn backup_item(item: &CleanupItem, session: &Path) -> Result<(), String> {
 }
 
 pub fn backup_items(items: &[CleanupItem], session: &Path) -> (u32, u32, Vec<String>) {
-    backup_reviewed(items, session, None, None, &|| Ok(()))
+    backup_reviewed(
+        items,
+        session,
+        None,
+        None,
+        &mut crate::protection::LiveOwnership::new(
+            crate::protection::RemovalOwner::Registered(None),
+            None,
+        ),
+        &|| Ok(()),
+    )
 }
 
 pub(crate) fn backup_reviewed(
@@ -473,9 +483,10 @@ pub(crate) fn backup_reviewed(
     session: &Path,
     trees: Option<&crate::protection::Trees>,
     scan: Option<&crate::scan_allow::AppFileSnapshot>,
+    live: &mut crate::protection::LiveOwnership<'_>,
     verify_scope: &dyn Fn() -> Result<(), String>,
 ) -> (u32, u32, Vec<String>) {
-    match backup_batch(items, session, trees, scan, verify_scope) {
+    match backup_batch(items, session, trees, scan, live, verify_scope) {
         Ok(result) => result,
         Err(e) => (0, items.len().max(1) as u32, vec![e]),
     }
@@ -747,6 +758,7 @@ fn backup_batch(
     session: &Path,
     trees: Option<&crate::protection::Trees>,
     scan: Option<&crate::scan_allow::AppFileSnapshot>,
+    live: &mut crate::protection::LiveOwnership<'_>,
     verify_scope: &dyn Fn() -> Result<(), String>,
 ) -> Result<(u32, u32, Vec<String>), String> {
     if crate::executor::cleanup_cancelled() {
@@ -790,7 +802,7 @@ fn backup_batch(
         if let Some(scan) = scan {
             scan.check_registry(std::slice::from_ref(item))?;
         }
-        match backup_item_with_map(item, private, &mut map, trees) {
+        match backup_item_with_map(item, private, &mut map, trees, live) {
             Ok(()) => ok += 1,
             Err(e) => {
                 fail += 1;
@@ -822,6 +834,7 @@ fn backup_item_with_map(
     session: &Path,
     path_map: &mut std::collections::BTreeMap<String, String>,
     trees: Option<&crate::protection::Trees>,
+    live: &mut crate::protection::LiveOwnership<'_>,
 ) -> Result<(), String> {
     match item.kind {
         ItemKind::Path => Ok(()), // staged together before any per-item backup
@@ -952,15 +965,17 @@ fn backup_item_with_map(
                 let expected = trees
                     .get(&item.path)
                     .ok_or(crate::protection::tree::UNKNOWN)?;
-                crate::fsutil::PinnedLocalDeleteTree::copy_reviewed(src, &dest, expected).map_err(
-                    |error| {
-                        if error.to_string().contains("named data streams") {
-                            "named data streams cannot be backed up or restored"
-                        } else {
-                            crate::protection::tree::CHANGED
-                        }
-                    },
-                )?;
+                let mut verify = live.for_tree(&item.path);
+                crate::fsutil::PinnedLocalDeleteTree::copy_reviewed(src, &dest, expected, || {
+                    verify().map_err(std::io::Error::other)
+                })
+                .map_err(|error| {
+                    if error.to_string().contains("named data streams") {
+                        "named data streams cannot be backed up or restored"
+                    } else {
+                        crate::protection::tree::CHANGED
+                    }
+                })?;
             } else if metadata.is_dir() {
                 // copy_dir pins each level (including this root) with a
                 // non-following handle. A second outer pin that requests

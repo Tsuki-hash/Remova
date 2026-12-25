@@ -611,10 +611,12 @@ pub(crate) fn run_reviewed_uninstall(
     if super::dispatch::waiting() {
         return Err("batch:running".into());
     }
-    crate::protection::vendor::validate(app, review, true)?;
-    Ok(run_official_uninstall_locked(
+    let generation = crate::protection::vendor::validate(app, review, true)?;
+    Ok(run_bound_uninstall(
         app,
         crate::sysops::is_elevated_for_gate(),
+        None,
+        Some(generation),
     ))
 }
 
@@ -643,20 +645,22 @@ fn with_no_reboot_pending<T>(work: impl FnOnce() -> T, pending: T) -> T {
 }
 
 /// Internal path for full cleanup, which already owns CLEANUP_LOCK.
+#[cfg(test)]
 pub(crate) fn run_official_uninstall_locked(
     app: &crate::apps::InstalledApp,
     elevated: bool,
 ) -> OfficialUninstallResult {
-    run_bound_uninstall(app, elevated, None)
+    run_bound_uninstall(app, elevated, None, None)
 }
 
 pub(super) fn run_bound_uninstall(
     app: &crate::apps::InstalledApp,
     elevated: bool,
     stamp: Option<&str>,
+    generation: Option<u64>,
 ) -> OfficialUninstallResult {
     with_no_reboot_pending(
-        || run_official_uninstall_unchecked(app, elevated, stamp),
+        || run_official_uninstall_unchecked(app, elevated, stamp, generation),
         pending_result(),
     )
 }
@@ -712,10 +716,28 @@ fn observe_remaining(
     }
 }
 
+fn verify_handoff(
+    requested: &crate::apps::InstalledApp,
+    live: &crate::apps::InstalledApp,
+    stamp: Option<&str>,
+    generation: Option<u64>,
+) -> Result<(), String> {
+    super::dispatch::verify_stamp(live, stamp)?;
+    if let Some(expected) = generation {
+        if !crate::protection::same_registration(requested, live)
+            || crate::apps::registration_stamp(live) != Some(expected)
+        {
+            return Err(crate::protection::vendor::IDENTITY.into());
+        }
+    }
+    Ok(())
+}
+
 fn run_official_uninstall_unchecked(
     app: &crate::apps::InstalledApp,
     elevated: bool,
     stamp: Option<&str>,
+    generation: Option<u64>,
 ) -> OfficialUninstallResult {
     if app.uninstall_string.trim().is_empty() && app.quiet_uninstall_string.trim().is_empty() {
         return OfficialUninstallResult {
@@ -836,7 +858,7 @@ fn run_official_uninstall_unchecked(
             }
             let rest: Vec<String> = parts.cloned().collect();
             let Some(started) = super::cleanup_request::launch_vendor(|| {
-                super::dispatch::verify_stamp(&scanned.app, stamp)?;
+                verify_handoff(app, &scanned.app, stamp, generation)?;
                 super::uninstall_review::retire(&scanned.app);
                 Ok::<_, String>(std::process::Command::new(&exe).args(&rest).spawn())
             }) else {
@@ -1403,7 +1425,7 @@ mod tests {
             display_icon: String::new(),
         };
         crate::apps::remember_uninstall_commands(std::slice::from_ref(&app));
-        let result = super::run_official_uninstall_unchecked(&app, true, None);
+        let result = super::run_official_uninstall_unchecked(&app, true, None, None);
         assert!(!result.ok);
         assert!(result.message.contains("elevated HKCU"));
         assert!(result.had_command);
@@ -1805,5 +1827,39 @@ mod tests {
                 "an unparseable command must still be reported so cleanup aborts"
             );
         }
+    }
+}
+
+#[test]
+fn handoff_checks_the_consumed_generation_for_each_source() {
+    use crate::apps::inventory_test_support as fixture;
+    for source in ["HKCU", "HKLM64", "HKLM32", "Store"] {
+        let app = crate::apps::InstalledApp {
+            name: "App".into(),
+            version: "1".into(),
+            source: source.into(),
+            registry_key: format!(r"{source}\Example"),
+            publisher: "Fixture".into(),
+            install_location: String::new(),
+            display_icon: String::new(),
+            estimated_size_kb: 0,
+            install_date: "2026-01-01".into(),
+            uninstall_string: "unused.exe".into(),
+            quiet_uninstall_string: String::new(),
+        };
+        let row = app.clone();
+        let _guard = fixture::use_source(move || {
+            (
+                vec![row.clone()],
+                crate::scan_contract::ScanCompleteness::complete(),
+            )
+        });
+        let prior = fixture::REGISTRATION_TIME.with(|v| v.replace(133_000_000_000_000_000));
+        let bound = crate::apps::registration_stamp(&app);
+        assert!(verify_handoff(&app, &app, None, bound).is_ok());
+        fixture::REGISTRATION_TIME.with(|v| v.set(v.get() + 300_000_000));
+        assert!(verify_handoff(&app, &app, None, bound).is_err());
+        assert!(verify_handoff(&app, &app, None, crate::apps::registration_stamp(&app)).is_ok());
+        fixture::REGISTRATION_TIME.with(|v| v.set(prior));
     }
 }

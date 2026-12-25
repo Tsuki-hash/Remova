@@ -1198,3 +1198,29 @@ fn dir_has_payload_ignores_a_junction_child_when_proving_emptiness() {
     // payload, and following it would defeat the bounded probe.
     assert!(!dir_has_payload(root.path(), 512, 4));
 }
+
+#[test]
+fn interrupted_copy_never_publishes_a_partial_file() {
+    let dir = crate::test_support::TempDir::new("withdrawn-copy");
+    let dest = dir.join("payload.bin");
+    let data = vec![7u8; 192 * 1024];
+    for stop in [2, 3, 4, 7, 8] {
+        let mut calls = 0;
+        let result = copy_checked_stream(
+            data.as_slice(),
+            &dest,
+            || {
+                calls += 1;
+                if calls == stop {
+                    Err(std::io::Error::other("ownership changed"))
+                } else {
+                    Ok(())
+                }
+            },
+            |_| Ok(()),
+        );
+        assert!(result.is_err());
+        assert_eq!(calls, stop);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+}

@@ -106,6 +106,29 @@ pub fn scan_store_apps() -> Vec<InstalledApp> {
 
 #[cfg(windows)]
 pub(crate) fn scan_store_apps_with_completeness() -> (Vec<InstalledApp>, bool) {
+    scan_with_dates(|_, _| {})
+}
+
+pub(crate) fn registration_stamp(app: &InstalledApp) -> Option<u64> {
+    let mut matches = Vec::new();
+    let (_, complete) = scan_with_dates(|row, time| {
+        if crate::protection::same_registration(row, app) {
+            matches.push(time);
+        }
+    });
+    unique_install_time(&matches, complete)
+}
+
+fn unique_install_time(matches: &[Option<i64>], complete: bool) -> Option<u64> {
+    match matches {
+        [Some(time)] if complete && *time > 0 => Some(*time as u64),
+        _ => None,
+    }
+}
+
+fn scan_with_dates(
+    mut observe: impl FnMut(&InstalledApp, Option<i64>),
+) -> (Vec<InstalledApp>, bool) {
     use windows::Management::Deployment::PackageManager;
     if crate::scan_task::cancelled() {
         return (Vec::new(), false);
@@ -180,8 +203,9 @@ pub(crate) fn scan_store_apps_with_completeness() -> (Vec<InstalledApp>, bool) {
         if is_system_install_path(&install_location) {
             continue;
         }
-        let install_date = pkg.InstalledDate().ok().and_then(|dt| {
-            let unix_100ns = dt.UniversalTime as i128 - 116_444_736_000_000_000i128;
+        let installed = pkg.InstalledDate().ok().map(|dt| dt.UniversalTime);
+        let install_date = installed.and_then(|time| {
+            let unix_100ns = time as i128 - 116_444_736_000_000_000i128;
             if unix_100ns <= 0 {
                 return None;
             }
@@ -204,7 +228,7 @@ pub(crate) fn scan_store_apps_with_completeness() -> (Vec<InstalledApp>, bool) {
             })
             .unwrap_or_else(|| name.clone());
 
-        out.push(InstalledApp {
+        let row = InstalledApp {
             name: display,
             version,
             publisher,
@@ -216,7 +240,9 @@ pub(crate) fn scan_store_apps_with_completeness() -> (Vec<InstalledApp>, bool) {
             estimated_size_kb: 0,
             install_date: install_date.unwrap_or_default(),
             display_icon: String::new(),
-        });
+        };
+        observe(&row, installed);
+        out.push(row);
     }
     (out, complete && !crate::scan_task::cancelled())
 }
@@ -363,5 +389,26 @@ mod tests {
             assert!(!super::is_system_install_path(&a.install_location));
             assert!(!super::is_blocked_package(&a.name));
         }
+    }
+}
+
+#[test]
+fn package_time_requires_one_complete_precise_observation() {
+    let day = 133_700_000_000_000_000_i64;
+    for stamp in [day, day + 1, day + 864_000_000_000] {
+        assert_eq!(
+            unique_install_time(&[Some(stamp)], true),
+            Some(stamp as u64)
+        );
+    }
+    assert_eq!(unique_install_time(&[Some(day)], false), None);
+    for bad in [
+        vec![],
+        vec![None],
+        vec![Some(0)],
+        vec![Some(-1)],
+        vec![Some(day), Some(day)],
+    ] {
+        assert_eq!(unique_install_time(&bad, true), None);
     }
 }

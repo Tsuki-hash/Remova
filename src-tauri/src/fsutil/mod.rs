@@ -1101,8 +1101,17 @@ fn copy_dir_before_file(
 /// `dest`. A mid-copy failure leaves any pre-existing `dest` bytes intact and
 /// removes the tmp — never truncate-in-place.
 fn copy_stream_atomic<R: std::io::Read>(
+    reader: R,
+    dest: &Path,
+    verify_source: impl FnOnce(&R) -> std::io::Result<()>,
+) -> std::io::Result<u64> {
+    copy_checked_stream(reader, dest, || Ok(()), verify_source)
+}
+
+fn copy_checked_stream<R: std::io::Read>(
     mut reader: R,
     dest: &Path,
+    mut check: impl FnMut() -> std::io::Result<()>,
     verify_source: impl FnOnce(&R) -> std::io::Result<()>,
 ) -> std::io::Result<u64> {
     // pid+nonce tmp: a fixed sibling name let a second Remova process (or a
@@ -1120,6 +1129,7 @@ fn copy_stream_atomic<R: std::io::Read>(
                     "cleanup cancelled",
                 ));
             }
+            check()?;
             let n = match reader.read(&mut chunk) {
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                 result => result?,
@@ -1127,11 +1137,13 @@ fn copy_stream_atomic<R: std::io::Read>(
             if n == 0 {
                 break;
             }
+            check()?;
             out.write_all(&chunk[..n])?;
             copied += n as u64;
         }
         out.sync_all()?;
         verify_source(&reader)?;
+        check()?;
         if crate::executor::cleanup_cancelled() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::Interrupted,
@@ -1892,6 +1904,20 @@ pub(crate) struct PinnedLocalDeleteTree {
     _parents: Vec<DirPin>,
 }
 
+/// Earlier members may have closed before the ownership change. This is
+/// never a sharing violation and must not be retried on restart.
+#[derive(Debug)]
+pub(crate) struct OwnershipInterrupted;
+impl OwnershipInterrupted {
+    pub(crate) const MESSAGE: &'static str = "partial removal; ownership changed";
+}
+impl std::fmt::Display for OwnershipInterrupted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(Self::MESSAGE)
+    }
+}
+impl std::error::Error for OwnershipInterrupted {}
+
 impl PinnedLocalDeleteTree {
     pub(crate) fn new(path: &Path) -> std::io::Result<Self> {
         Self::new_with(path, &mut |_| Ok(()))
@@ -1909,6 +1935,7 @@ impl PinnedLocalDeleteTree {
         path: &Path,
         dest: &Path,
         expected: &crate::protection::tree::Tree,
+        mut before_copy: impl FnMut() -> std::io::Result<()>,
     ) -> std::io::Result<()> {
         let tree = Self::collect_with(path, expected.members.len(), 0x81, &mut |_| {
             if crate::executor::cleanup_cancelled() {
@@ -1928,6 +1955,7 @@ impl PinnedLocalDeleteTree {
             } else {
                 dest.join(rel)
             };
+            before_copy()?;
             if *dir {
                 std::fs::create_dir_all(&target)?;
             } else {
@@ -1936,7 +1964,7 @@ impl PinnedLocalDeleteTree {
                     .ok_or_else(|| std::io::Error::other("no copy parent"))?;
                 let _dest_pins = create_dirs_pinned(parent)?;
                 let source = clone_pinned_regular_file(pin)?;
-                copy_stream_atomic(source, &target, reject_named_data_streams)?;
+                copy_checked_stream(source, &target, &mut before_copy, reject_named_data_streams)?;
             }
         }
         tree.check_reviewed(expected)
@@ -2464,12 +2492,19 @@ impl PinnedLocalDeleteTree {
     }
 
     pub(crate) fn remove(self) -> std::io::Result<()> {
-        self.remove_objects(false, false)
+        self.remove_objects(false, false, || Ok(()))
     }
 
-    #[cfg(windows)]
+    #[cfg(test)]
     pub(crate) fn remove_scanned(self) -> std::io::Result<()> {
-        self.remove_objects(false, true)
+        self.remove_objects(false, true, || Ok(()))
+    }
+
+    pub(crate) fn remove_scanned_checked<E: From<std::io::Error>>(
+        self,
+        check: impl FnMut() -> Result<(), E>,
+    ) -> Result<(), E> {
+        self.remove_objects(false, true, check)
     }
 
     pub(crate) fn remove_backed_up(self) -> std::io::Result<()> {
@@ -2478,23 +2513,26 @@ impl PinnedLocalDeleteTree {
 
     pub(crate) fn remove_backed_up_checked<E: From<std::io::Error>>(
         self,
-        before_remove: impl FnOnce() -> Result<(), E>,
+        before_remove: impl FnMut() -> Result<(), E>,
     ) -> Result<(), E> {
         #[cfg(windows)]
         for (_, _, pin) in &self.objects {
             verify_backed_object(pin).map_err(E::from)?;
         }
-        before_remove()?;
-        self.remove_objects(true, true).map_err(E::from)
+        self.remove_objects(true, true, before_remove)
     }
 
-    fn remove_objects(
+    fn remove_objects<E: From<std::io::Error>>(
         mut self,
         verify_streams: bool,
         ignore_readonly: bool,
-    ) -> std::io::Result<()> {
+        mut check: impl FnMut() -> Result<(), E>,
+    ) -> Result<(), E> {
         #[cfg(not(windows))]
         let _ = (verify_streams, ignore_readonly);
+        // Reject a newly owned tree before entering the member loop.
+        check()?;
+        let initial = self.objects.len();
         // Children close before their parents, which must be empty for disposition.
         while let Some((_path, _is_dir, pin)) = self.objects.pop() {
             #[cfg(test)]
@@ -2509,9 +2547,18 @@ impl PinnedLocalDeleteTree {
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::Interrupted,
                         "cleanup cancelled",
-                    ));
+                    )
+                    .into());
                 }
                 let readonly = ignore_readonly && pin_metadata(&pin)?.permissions().readonly();
+                let interrupted = |error: E| {
+                    if self.objects.len() + 1 < initial {
+                        E::from(std::io::Error::other(OwnershipInterrupted))
+                    } else {
+                        error
+                    }
+                };
+                check().map_err(interrupted)?;
                 set_file_disposition(&pin, true, readonly)?;
                 if verify_streams {
                     // A writer may have opened a different stream despite the
@@ -2519,8 +2566,13 @@ impl PinnedLocalDeleteTree {
                     // pending, then undo the mark if the object is not backed up.
                     if let Err(error) = verify_backed_object(&pin) {
                         set_file_disposition(&pin, false, readonly)?;
-                        return Err(error);
+                        return Err(error.into());
                     }
+                }
+                if let Err(error) = check() {
+                    set_file_disposition(&pin, false, readonly)
+                        .map_err(|_| E::from(std::io::Error::other(OwnershipInterrupted)))?;
+                    return Err(interrupted(error));
                 }
             }
             drop(pin);

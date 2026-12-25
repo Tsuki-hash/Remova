@@ -132,6 +132,40 @@ impl Drop for ChangeEvent {
     }
 }
 
+/// Arm before reading the inventory. Every handle stays open until the
+/// operation finishes or a change invalidates this generation.
+pub(crate) struct InstallationWatch(Vec<(OpenKey, ChangeEvent)>);
+
+impl InstallationWatch {
+    pub(crate) fn start() -> Option<Self> {
+        let mut watched = Vec::new();
+        for source in [
+            r"HKLM64\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+            r"HKLM32\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+            r"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+            r"HKCU\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages",
+            r"HKLM64\SOFTWARE\Microsoft\Windows\CurrentVersion\Appx\AppxAllUserStore",
+        ] {
+            let (root, sub, view) = parse(source)?;
+            let mut location = Location { root, sub, view };
+            loop {
+                if let Ok(Some(key)) = location.open(KEY_NOTIFY) {
+                    let event = ChangeEvent::watch(key.0).ok()?;
+                    watched.push((key, event));
+                    break;
+                }
+                // A missing root must be observed too, including first creation.
+                location.sub.truncate(location.sub.rfind('\\')?);
+            }
+        }
+        Some(Self(watched))
+    }
+
+    pub(crate) fn unchanged(&self) -> bool {
+        self.0.iter().all(|(_, event)| event.unchanged())
+    }
+}
+
 enum Baseline {
     Tree(ChangeEvent),
     Value {

@@ -1,5 +1,7 @@
 //! One policy for scan, preview, backup and deletion. Only retained metadata
 //! fingerprints cross the boundary between a scan and a cleanup request.
+mod live;
+pub(crate) use live::{LiveOwnership, RemovalOwner};
 pub(crate) mod tree;
 pub(crate) mod vendor;
 use crate::apps::{self, InstalledApp};

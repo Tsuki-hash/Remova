@@ -173,6 +173,10 @@ fn try_backup_phase(
                     &session,
                     Some(&plan.trees),
                     scan,
+                    &mut LiveOwnership::new(
+                        owner_for(app, cleanup_source_from_opts(opts), false),
+                        scan,
+                    ),
                     &|| {
                         if let Some(snapshot) = scan {
                             snapshot.verify_registration()?;
@@ -356,20 +360,17 @@ struct DeleteOutcome {
 /// Shared with backup/restore copy paths via `fsutil`.
 use crate::fsutil::is_reparse_point;
 
-enum RemovalOwner<'a> {
-    Orphan,
-    Registered(Option<&'a crate::apps::InstalledApp>),
-}
+use crate::protection::{LiveOwnership, RemovalOwner};
 
-impl RemovalOwner<'_> {
-    // Do not share a stale owners snapshot between trees. Another installation
-    // can acquire an existing subtree without changing any of its file IDs.
-    fn verify(&self, path: &str) -> Result<(), FilesystemDeleteError> {
-        match self {
-            Self::Orphan => crate::orphans::CleanupOwnership::read().verify(Path::new(path)),
-            Self::Registered(except) => crate::protection::Owners::read(*except).verify(path),
-        }
-        .map_err(FilesystemDeleteError::Refused)
+fn owner_for(
+    app: &crate::apps::InstalledApp,
+    source: crate::policy::CleanupSource,
+    after_vendor: bool,
+) -> RemovalOwner<'_> {
+    if source == crate::policy::CleanupSource::Orphan {
+        RemovalOwner::Orphan
+    } else {
+        RemovalOwner::Registered((!source.is_scoped_scan() && !after_vendor).then_some(app))
     }
 }
 
@@ -389,11 +390,19 @@ fn delete_planned_items_with_native(
     reviewed: &crate::protection::Trees,
 ) -> DeleteOutcome {
     let mut path_results = None;
+    let mut live = LiveOwnership::new(
+        owner,
+        match owner {
+            RemovalOwner::Registered(Some(_)) => scan,
+            _ => None,
+        },
+    );
     delete_planned_items_with_io(
         items,
         &mut |item| {
             let path = Path::new(&item.path);
-            let verify_ownership = || owner.verify(&item.path);
+            let mut check = live.for_tree(&item.path);
+            let verify_ownership = || check().map_err(FilesystemDeleteError::Refused);
             let expected = reviewed.get(&item.path);
             let scoped_id = specialty
                 .map(|(scope, revision)| crate::scan_allow::scoped_file_id(scope, revision, path))
@@ -431,8 +440,7 @@ fn delete_planned_items_with_native(
                 tree.check_reviewed(expected).map_err(|_| {
                     FilesystemDeleteError::Refused(crate::protection::tree::CHANGED)
                 })?;
-                verify_ownership()?;
-                return tree.remove_scanned().map_err(FilesystemDeleteError::Io);
+                return tree.remove_scanned_checked(verify_ownership);
             }
             if matches!(owner, RemovalOwner::Orphan) {
                 return Err(FilesystemDeleteError::Refused(
@@ -447,11 +455,10 @@ fn delete_planned_items_with_native(
                 tree.check_reviewed(expected).map_err(|_| {
                     FilesystemDeleteError::Refused(crate::protection::tree::CHANGED)
                 })?;
-                verify_ownership()?;
-                return tree.remove_scanned().map_err(FilesystemDeleteError::Io);
+                return tree.remove_scanned_checked(verify_ownership);
             }
-            verify_ownership()?;
-            crate::fsutil::remove_tree_no_reparse(path).map_err(FilesystemDeleteError::Io)
+            crate::fsutil::PinnedLocalDeleteTree::new(path)?
+                .remove_scanned_checked(verify_ownership)
         },
         // The Windows reboot queue stores paths and cannot revalidate identity.
         &mut |_| false,
@@ -785,6 +792,18 @@ fn delete_planned_items_with_io(
                             message,
                         });
                     }
+                    Err(FilesystemDeleteError::PartialRemoval) => {
+                        failed += 1;
+                        let message = crate::fsutil::OwnershipInterrupted::MESSAGE;
+                        errors.push(format!("{}: {message}", it.path));
+                        details.push(ItemDetail {
+                            scope: None,
+                            path: it.path.clone(),
+                            kind: format!("{:?}", it.kind).to_lowercase(),
+                            status: "failed".into(),
+                            message: message.into(),
+                        });
+                    }
                     Err(FilesystemDeleteError::Io(error)) => {
                         // try schedule delete on reboot for locked files
                         if schedule(&it.path) {
@@ -825,6 +844,36 @@ fn delete_planned_items_with_io(
     }
 }
 
+// Keep the refusal reason, but do not count an absent or replaced object
+// as space protected by us. A vendor's own removals are never reclaimed here.
+fn retained_identities(items: &[CleanupItem]) -> Vec<Option<crate::protection::tree::Mark>> {
+    items.iter().map(|item| retained_mark(item).ok()).collect()
+}
+
+fn retained_mark(item: &CleanupItem) -> std::io::Result<crate::protection::tree::Mark> {
+    let pins = crate::fsutil::pin_local_scan_path(Path::new(&item.path))?;
+    crate::protection::tree::Mark::read(
+        pins.last()
+            .ok_or_else(|| std::io::Error::other("missing target"))?,
+    )
+}
+
+fn refresh_retained(
+    items: &mut Vec<CleanupItem>,
+    previous: Vec<Option<crate::protection::tree::Mark>>,
+) {
+    let mut previous = previous.into_iter();
+    items.retain_mut(|item| {
+        let old = previous.next().flatten();
+        match retained_mark(item) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return false,
+            Ok(mark) if Some(mark) == old => {}
+            _ => item.size_kb = None,
+        }
+        true
+    });
+}
+
 /// Only final filesystem dispositions can release space. PATH rows often
 /// contain exactly the same text as a selected directory.
 fn storage_totals(
@@ -852,9 +901,12 @@ fn storage_totals(
         }
     }
     let incomplete = |item: &&CleanupItem| item.size_kb.is_none() || item.size_capped;
+    let interrupted = details
+        .iter()
+        .any(|row| row.message == crate::fsutil::OwnershipInterrupted::MESSAGE);
     let partial = super::IncompleteSizes {
-        reclaimed: freed.iter().any(incomplete),
-        kept: protected.iter().any(|item| incomplete(&item)),
+        reclaimed: interrupted || freed.iter().any(incomplete),
+        kept: interrupted || protected.iter().any(|item| incomplete(&item)),
         delayed: delayed.iter().any(incomplete),
     };
     let totals = (
@@ -942,14 +994,9 @@ fn run_full_cleanup_before_delete(
     opts: &FullCleanupOptions,
     before_delete: impl FnOnce(),
 ) -> FullCleanupReport {
-    run_full_cleanup_with_preflight(
-        app,
-        items,
-        opts,
-        None,
-        before_delete,
-        run_official_uninstall_locked,
-    )
+    run_full_cleanup_with_preflight(app, items, opts, None, before_delete, |app, elevated, _| {
+        run_official_uninstall_locked(app, elevated)
+    })
 }
 
 pub(crate) fn run_full_cleanup_for_scan(
@@ -970,8 +1017,13 @@ pub(crate) fn run_full_cleanup_for_scan(
         opts,
         scan,
         || {},
-        |live, elevated| {
-            super::uninstall::run_bound_uninstall(live, elevated, opts.batch_stamp.as_deref())
+        |live, elevated, generation| {
+            super::uninstall::run_bound_uninstall(
+                live,
+                elevated,
+                opts.batch_stamp.as_deref(),
+                generation,
+            )
         },
     )
 }
@@ -982,7 +1034,11 @@ fn run_full_cleanup_with_preflight(
     opts: &FullCleanupOptions,
     scan: Option<&crate::scan_allow::AppFileSnapshot>,
     before_delete: impl FnOnce(),
-    run_uninstaller: impl FnOnce(&crate::apps::InstalledApp, bool) -> super::OfficialUninstallResult,
+    run_uninstaller: impl FnOnce(
+        &crate::apps::InstalledApp,
+        bool,
+        Option<u64>,
+    ) -> super::OfficialUninstallResult,
 ) -> FullCleanupReport {
     let cancelled = || super::scoped_cleanup_cancelled() == Some(true);
     let Some(_guard) = super::wait_for_cleanup_lock(cancelled).filter(|_| !cancelled()) else {
@@ -1183,6 +1239,7 @@ fn run_full_cleanup_with_preflight(
     }
 
     let mut status = UninstallStatus::Skipped;
+    let retained = (!opts.skip_official_uninstall).then(|| retained_identities(&plan.protected));
     let mut uninstall_ok = false;
     let mut uninstall_message = "skipped".into();
     let mut uninstall_had_command = false;
@@ -1190,10 +1247,14 @@ fn run_full_cleanup_with_preflight(
     let mut review_record_failed = false;
     let mut uninstall_review = opts.uninstall_review;
     if !opts.skip_official_uninstall {
+        let mut generation = None;
         if vendor {
             let valid =
                 crate::protection::vendor::validate(app, opts.vendor_review.as_deref(), true)
-                    .and_then(|_| revalidate::for_backup(app, source, &plan))
+                    .and_then(|stamp| {
+                        generation = Some(stamp);
+                        revalidate::for_backup(app, source, &plan)
+                    })
                     .and_then(|_| crate::protection::verify_all(&plan.trees).map_err(String::from))
                     .and_then(|_| super::dispatch::verify_stamp(app, opts.batch_stamp.as_deref()));
             if let Err(error) = valid {
@@ -1210,7 +1271,7 @@ fn run_full_cleanup_with_preflight(
                 );
             }
         }
-        let official = run_uninstaller(app, crate::sysops::is_elevated_for_gate());
+        let official = run_uninstaller(app, crate::sysops::is_elevated_for_gate(), generation);
         status = if official.reboot_initiated {
             UninstallStatus::RebootInitiated
         } else if super::uninstall::restart_required(&official.message) {
@@ -1367,6 +1428,9 @@ fn run_full_cleanup_with_preflight(
             }
         }
     }
+    if let Some(retained) = retained {
+        refresh_retained(&mut plan.protected, retained);
+    }
     revalidate::before_delete(
         app,
         source,
@@ -1397,13 +1461,7 @@ fn run_full_cleanup_with_preflight(
             .specialty_scope()
             .map(|scope| (scope, opts.scope_revision)),
         scan,
-        if source == crate::policy::CleanupSource::Orphan {
-            RemovalOwner::Orphan
-        } else {
-            RemovalOwner::Registered(
-                (!source.is_scoped_scan() && !(vendor && uninstall_ok)).then_some(app),
-            )
-        },
+        owner_for(app, source, vendor && uninstall_ok),
         &plan.trees,
     );
     // An empty parent is deletable only as a separately authorized directory.
@@ -1859,7 +1917,7 @@ mod tests {
                     &opts,
                     None,
                     || {},
-                    |_, _| panic!("ignored app reached the official uninstall callback"),
+                    |_, _, _| panic!("ignored app reached the official uninstall callback"),
                 );
                 assert!(refused.aborted);
                 assert_eq!(refused.uninstall_message, "app is ignored");
@@ -1870,7 +1928,7 @@ mod tests {
                     &opts,
                     None,
                     || {},
-                    |app, _| {
+                    |app, _, _| {
                         assert_eq!(app.name, visible.name);
                         super::super::OfficialUninstallResult {
                             ok: true,
@@ -1921,7 +1979,7 @@ mod tests {
                 &opts,
                 None,
                 || panic!("no deletion phase after MSI 3010"),
-                |_, _| super::super::OfficialUninstallResult {
+                |_, _, _| super::super::OfficialUninstallResult {
                     ok,
                     message: if ok {
                         "uninstaller finished (reboot required): msiexec.exe"
@@ -1946,7 +2004,7 @@ mod tests {
                 &opts,
                 None,
                 || {},
-                |_, _| super::super::OfficialUninstallResult {
+                |_, _, _| super::super::OfficialUninstallResult {
                     ok: reboot_initiated,
                     message: "uninstall registration could not be verified".into(),
                     had_command: true,
@@ -2987,6 +3045,69 @@ mod tests {
                 assert_eq!(report.backup_verified, backup);
                 assert!(!cache.exists());
 
+                // Run the real backup/cleanup pipeline, taking over a single
+                // pinned tree after the first file has already been closed.
+                for short in [false, true] {
+                    let target = install.join(format!("Cache group {backup} {short}"));
+                    let child = target.join("Shared location");
+                    std::fs::create_dir_all(&child).unwrap();
+                    let files = [child.join("first.bin"), child.join("second.bin")];
+                    for file in &files {
+                        std::fs::write(file, b"data").unwrap();
+                    }
+                    let mut items = [crate::scan_allow::tests::cleanup_item(
+                        target.to_str().unwrap(),
+                    )];
+                    let rev = crate::scan_allow::remember_app(&app, &mut items);
+                    let scan = crate::scan_allow::resolve_app_files(&key, rev, &items).unwrap();
+                    let mut other = app.clone();
+                    other.registry_key.push_str("-new");
+                    other.name = "NewOwner".into();
+                    other.install_location = if short {
+                        crate::fsutil::short_path_form(&child)
+                            .unwrap_or_else(|| child.display().to_string())
+                    } else {
+                        child.display().to_string()
+                    };
+                    let rows = live.clone();
+                    let mut takeover = Some(other);
+                    let report = crate::fsutil::with_delete_observer(
+                        move |_, closed| {
+                            if closed {
+                                if let Some(other) = takeover.take() {
+                                    rows.lock().unwrap().push(other);
+                                }
+                            }
+                        },
+                        || {
+                            run_full_cleanup_for_scan(
+                                &app,
+                                &items,
+                                &FullCleanupOptions {
+                                    scope_revision: rev,
+                                    ..options.clone()
+                                },
+                                Some(&scan),
+                            )
+                        },
+                    );
+                    assert_eq!(
+                        (report.deleted, report.failed, report.delayed),
+                        (0, 1, 0),
+                        "{report:?}"
+                    );
+                    assert_eq!(
+                        report.item_details[0].message,
+                        crate::fsutil::OwnershipInterrupted::MESSAGE
+                    );
+                    assert!(report.size_incomplete.reclaimed && report.size_incomplete.kept);
+                    assert_eq!(report.backup_verified, backup);
+                    assert_eq!(files.iter().filter(|p| p.exists()).count(), 1);
+                    let retained = files.iter().find(|p| p.exists()).unwrap();
+                    assert_eq!(std::fs::read(retained).unwrap(), b"data");
+                    live.lock().unwrap().truncate(1);
+                }
+
                 // A second product takes ownership of an unchanged descendant
                 // while the first tree is being removed. Its files must never
                 // reach disposition, with or without a verified backup.
@@ -3110,7 +3231,7 @@ mod tests {
                             std::fs::write(&path, b"replacement").unwrap();
                         }
                     },
-                    run_official_uninstall_locked,
+                    |app, elevated, _| run_official_uninstall_locked(app, elevated),
                 );
                 assert_eq!(
                     (report.deleted, report.skipped, report.delayed),
@@ -3628,9 +3749,10 @@ mod protected_children {
                 crate::scan_contract::ScanCompleteness::complete(),
             )
         });
-        assert!(owner.verify(&app.install_location).is_ok());
+        let mut live = LiveOwnership::new(owner, None);
+        assert!(live.for_tree(&app.install_location)().is_ok());
         rows.lock().unwrap().push(sibling);
-        assert!(owner.verify(&app.install_location).is_err());
+        assert!(live.for_tree(&app.install_location)().is_err());
         let mut item = crate::scan_allow::tests::cleanup_item(&app.install_location);
         item.reason = "Install location".into();
         item.size_kb = Some(979);
@@ -3791,6 +3913,33 @@ mod protected_children {
                     }
                 });
             }
+        }
+    }
+}
+
+#[test]
+fn vendor_removal_is_neither_reclaimed_nor_retained() {
+    for size in [1024, 32768] {
+        for reason in ["protected personal data", "personal data check incomplete"] {
+            let dir = crate::test_support::TempDir::new("retained-sizes");
+            let root = dir.subdir("Documents");
+            let mut target = crate::scan_allow::test_item(&root.display().to_string());
+            target.kind = ItemKind::Dir;
+            target.reason = reason.into();
+            target.size_kb = Some(size);
+            let mut keep = vec![target];
+            let mut old = retained_identities(&keep);
+            refresh_retained(&mut keep, old.clone());
+            assert_eq!(storage_totals(&[], &[], &keep).0, (0, size, 0));
+            std::fs::rename(&root, dir.join("retired")).unwrap();
+            let mut gone = keep.clone();
+            refresh_retained(&mut gone, old.clone());
+            assert!(gone.is_empty());
+            std::fs::create_dir(&root).unwrap();
+            refresh_retained(&mut keep, std::mem::take(&mut old));
+            let (sizes, incomplete) = storage_totals(&[], &[], &keep);
+            assert_eq!(sizes, (0, 0, 0));
+            assert!(incomplete.kept);
         }
     }
 }

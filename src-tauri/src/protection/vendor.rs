@@ -287,7 +287,7 @@ pub(crate) async fn review_before_uninstall(
     .map_err(|_| STALE)??
 }
 
-pub(crate) fn validate(app: &InstalledApp, id: Option<&str>, consume: bool) -> Result<(), String> {
+pub(crate) fn validate(app: &InstalledApp, id: Option<&str>, consume: bool) -> Result<u64, String> {
     if crate::executor::reboot::any_pending() {
         return Err("reboot:pending".into());
     }
@@ -313,14 +313,15 @@ pub(crate) fn validate(app: &InstalledApp, id: Option<&str>, consume: bool) -> R
         if consume {
             *slot = None;
         }
+        Ok(now.registration)
     } else {
         // A batch never borrows a single-item risk confirmation.
         let (now, _) = inspect(app)?;
         if !now.reasons.is_empty() {
             return Err(REVIEW.into());
         }
+        Ok(now.registration)
     }
-    Ok(())
 }
 
 #[cfg(test)]

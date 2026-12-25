@@ -9,6 +9,7 @@ use crate::scanner::ItemKind;
 pub(super) enum FilesystemDeleteError {
     Unverified(String),
     ScanChanged,
+    PartialRemoval,
     Refused(&'static str),
     BackupUnavailable(io::Error),
     Io(io::Error),
@@ -16,7 +17,14 @@ pub(super) enum FilesystemDeleteError {
 
 impl From<io::Error> for FilesystemDeleteError {
     fn from(error: io::Error) -> Self {
-        Self::Io(error)
+        if error
+            .get_ref()
+            .is_some_and(|e| e.is::<crate::fsutil::OwnershipInterrupted>())
+        {
+            Self::PartialRemoval
+        } else {
+            Self::Io(error)
+        }
     }
 }
 
@@ -191,7 +199,7 @@ impl BackupReceipt {
         scanned_id: Option<(u32, u64)>,
         directory: bool,
         reviewed: Option<&crate::protection::tree::Tree>,
-        before_remove: impl FnOnce() -> Result<(), FilesystemDeleteError>,
+        before_remove: impl FnMut() -> Result<(), FilesystemDeleteError>,
     ) -> Result<(), FilesystemDeleteError> {
         let unverified = FilesystemDeleteError::Unverified;
         let source = path

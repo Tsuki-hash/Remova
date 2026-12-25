@@ -394,7 +394,10 @@ mod tests {
                 .is_some());
             assert_eq!(Tree::inspect(&cache, &mut Budget::new()).blocked(), None);
             let dest = tmp.join("copy");
-            assert!(fsutil::PinnedLocalDeleteTree::copy_reviewed(&root, &dest, &before).is_err());
+            assert!(
+                fsutil::PinnedLocalDeleteTree::copy_reviewed(&root, &dest, &before, || Ok(()))
+                    .is_err()
+            );
             assert!(!dest.exists());
             let pinned =
                 fsutil::PinnedLocalDeleteTree::with_entry_limit(&root, before.members.len())

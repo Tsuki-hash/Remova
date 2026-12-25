@@ -515,7 +515,6 @@ mod cleanup_trust_tests {
         let _backup = crate::backup::lock_backup_env();
         let _allow = crate::scan_allow::test_lock();
         let fixture = crate::test_support::TempDir::new("orphan-live-owners");
-        let _env = crate::test_support::EnvVar::set("REMOVA_BACKUP_DIR", fixture.join("Backup"));
         let _seals = crate::path_seal::TestStore::new(fixture.join("seals"));
         let _history = crate::history::use_history_dir(fixture.path());
         let target = app("Orphan fixture", "Orphan", "");
@@ -534,6 +533,8 @@ mod cleanup_trust_tests {
                 "cancelled",
             ] {
                 for moment in ["before-preview", "after-preview", "held-tree"] {
+                    let backup_root = fixture.join(format!("backup-{backup}-{case}-{moment}"));
+                    let _env = crate::test_support::EnvVar::set("REMOVA_BACKUP_DIR", &backup_root);
                     let root = fixture.subdir(&format!("scan-{backup}-{case}-{moment}"));
                     let directory = root.join("CandidateOwnerFixture");
                     std::fs::create_dir(&directory).unwrap();
@@ -554,9 +555,24 @@ mod cleanup_trust_tests {
                         let mut state = read_state.lock().unwrap();
                         if state.armed {
                             state.reads += 1;
-                            // Plan, optional three backup checks, then the
-                            // last owner check with the source tree pinned.
-                            if state.reads == if backup { 5 } else { 2 } {
+                            // Trigger at the first held-tree check after publication.
+                            // Copying now verifies each member and chunk, so the number
+                            // of inventory reads during staging depends on its contents.
+                            let ready = if backup {
+                                std::fs::read_dir(&backup_root).is_ok_and(|mut entries| {
+                                    entries.any(|e| {
+                                        e.is_ok_and(|e| {
+                                            e.path().join("files/path_map.json").is_file()
+                                        })
+                                    })
+                                })
+                            } else {
+                                state.reads == 2
+                            };
+                            if ready
+                                && !state.held_check
+                                && crate::fsutil::pin_dir_no_reparse(&read_directory).is_err()
+                            {
                                 assert!(std::fs::rename(
                                     &read_directory,
                                     read_directory.with_extension("moved")
@@ -677,7 +693,7 @@ mod cleanup_trust_tests {
                         original_id
                     );
                     if moment == "held-tree" {
-                        assert!(state.lock().unwrap().held_check);
+                        assert!(state.lock().unwrap().held_check, "{backup}/{case}/{moment}");
                         assert_eq!(report.backup_verified, backup);
                     }
                     let fresh =
