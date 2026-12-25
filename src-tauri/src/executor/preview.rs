@@ -59,6 +59,7 @@ pub(crate) fn run_cleanup_dry_for_app_snapshot(
         if let Some(message) = refused {
             skipped += 1;
             details.push(ItemDetail {
+                disposition: None,
                 scope: crate::scanner::path_scope(it).map(str::to_owned),
                 path: it.path.clone(),
                 kind: format!("{:?}", it.kind).to_lowercase(),
@@ -81,6 +82,7 @@ pub(crate) fn run_cleanup_dry_for_app_snapshot(
         if let Some(message) = reason {
             skipped += 1;
             details.push(ItemDetail {
+                disposition: None,
                 scope: crate::scanner::path_scope(it).map(str::to_owned),
                 path: it.path.clone(),
                 kind: format!("{:?}", it.kind).to_lowercase(),
@@ -91,6 +93,7 @@ pub(crate) fn run_cleanup_dry_for_app_snapshot(
         }
         deleted_planned += 1;
         details.push(ItemDetail {
+            disposition: None,
             scope: crate::scanner::path_scope(it).map(str::to_owned),
             path: it.path.clone(),
             kind: format!("{:?}", it.kind).to_lowercase(),
@@ -150,6 +153,7 @@ pub fn run_cleanup_dry(app_name: &str, items: &[CleanupItem]) -> CleanupReport {
         if !ok {
             skipped += 1;
             details.push(ItemDetail {
+                disposition: None,
                 scope: crate::scanner::path_scope(it).map(str::to_owned),
                 path: it.path.clone(),
                 kind: format!("{:?}", it.kind).to_lowercase(),
@@ -169,6 +173,7 @@ pub fn run_cleanup_dry(app_name: &str, items: &[CleanupItem]) -> CleanupReport {
         }
         deleted_planned += 1;
         details.push(ItemDetail {
+            disposition: None,
             scope: crate::scanner::path_scope(it).map(str::to_owned),
             path: it.path.clone(),
             kind: format!("{:?}", it.kind).to_lowercase(),

@@ -176,11 +176,19 @@ pub struct CleanupReport {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ItemDetail {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disposition: Option<Disposition>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<String>,
     pub path: String,
     pub kind: String,
     pub status: String,
     pub message: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Disposition {
+    Partial,
 }
 
 /// Lightweight error alias until thiserror is fully adopted.
@@ -359,6 +367,7 @@ mod tests {
             history_save_failed: true,
             errors: vec!["e".into()],
             item_details: vec![ItemDetail {
+                disposition: None,
                 scope: None,
                 path: "p".into(),
                 kind: "file".into(),

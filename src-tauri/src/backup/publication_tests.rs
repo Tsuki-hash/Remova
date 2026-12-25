@@ -524,3 +524,57 @@ fn publication_readback_failure_aborts_real_pipeline_before_delete() {
         b"complete backup bytes"
     );
 }
+
+#[test]
+#[cfg(windows)]
+fn verified_cleanup_preview_and_repeated_restore_preserve_later_writes() {
+    let _env = lock_backup_env();
+    let root = crate::test_support::TempDir::new("restore-roundtrip");
+    let _store = crate::path_seal::TestStore::new(root.join("seals"));
+    let _backup = crate::test_support::EnvVar::set("REMOVA_BACKUP_DIR", root.join("Backup"));
+    let _rows = crate::apps::inventory_test_support::use_source(|| {
+        (
+            Vec::new(),
+            crate::scan_contract::ScanCompleteness::complete(),
+        )
+    });
+    let source = source(&root);
+    let sibling = root.join("outside.txt");
+    fs::write(&sibling, b"keep").unwrap();
+    crate::executor::begin_cleanup_control();
+    let report = crate::executor::run_full_cleanup(
+        &app(&source),
+        &[item(&source)],
+        &crate::executor::FullCleanupOptions {
+            batch_stamp: None,
+            vendor_review: None,
+            dry_run: false,
+            skip_official_uninstall: true,
+            backup_enabled: true,
+            restore_point: false,
+            cleanup_source: None,
+            scope_revision: None,
+            uninstall_review: None,
+        },
+    );
+    assert!(report.backup_verified && report.deleted == 1, "{report:?}");
+    assert!(!source.exists());
+    let session = Path::new(&report.backup_dir);
+    let key = session.file_name().unwrap().to_str().unwrap();
+    crate::path_seal::verified_seal(session).unwrap();
+    let preview = crate::restore::preview_by_name_with_cancel(
+        key,
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .unwrap();
+    assert_eq!(preview.files, 1);
+    assert!(!source.exists());
+    crate::restore::restore_by_name(key).unwrap();
+    let file = source.join("nested/payload.bin");
+    assert_eq!(fs::read(&file).unwrap(), b"complete backup bytes");
+    assert!(source.join("nested/empty").is_dir());
+    fs::write(&file, b"new owner").unwrap();
+    crate::restore::restore_by_name(key).unwrap();
+    assert_eq!(fs::read(&file).unwrap(), b"new owner");
+    assert_eq!(fs::read(sibling).unwrap(), b"keep");
+}

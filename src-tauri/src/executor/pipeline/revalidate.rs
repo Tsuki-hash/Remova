@@ -159,6 +159,7 @@ pub(super) fn before_delete(
                 plan.protected.push(it.clone());
             }
             plan.refused.push(super::ItemDetail {
+                disposition:None,
                 scope: crate::scanner::path_scope(it).map(str::to_owned),
                 path: it.path.clone(),
                 kind: format!("{:?}", it.kind).to_lowercase(),
@@ -179,6 +180,7 @@ pub(super) fn before_delete(
                 return true;
             }
             plan.refused.push(super::ItemDetail {
+                disposition: None,
                 scope: None,
                 path: item.path.clone(),
                 kind: "registry".into(),

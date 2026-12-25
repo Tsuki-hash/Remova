@@ -19,7 +19,7 @@ impl From<io::Error> for FilesystemDeleteError {
     fn from(error: io::Error) -> Self {
         if error
             .get_ref()
-            .is_some_and(|e| e.is::<crate::fsutil::OwnershipInterrupted>())
+            .is_some_and(|e| e.is::<crate::fsutil::RemovalInterrupted>())
         {
             Self::PartialRemoval
         } else {
@@ -104,7 +104,8 @@ impl BackupReceipt {
             self.path_plan = Some(
                 snapshot
                     .cleanup_plan
-                    .ok_or("seal:missing_path_cleanup_plan")?,
+                    .ok_or("seal:missing_path_cleanup_plan")?
+                    .bind(&seal, true)?,
             );
             self.metadata_pins.push(file);
         }

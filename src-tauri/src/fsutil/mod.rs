@@ -1926,16 +1926,16 @@ pub(crate) struct PinnedLocalDeleteTree {
 /// Earlier members may have closed before the ownership change. This is
 /// never a sharing violation and must not be retried on restart.
 #[derive(Debug)]
-pub(crate) struct OwnershipInterrupted;
-impl OwnershipInterrupted {
-    pub(crate) const MESSAGE: &'static str = "partial removal; ownership changed";
+pub(crate) struct RemovalInterrupted;
+impl RemovalInterrupted {
+    pub(crate) const MESSAGE: &'static str = "partial removal; cleanup interrupted";
 }
-impl std::fmt::Display for OwnershipInterrupted {
+impl std::fmt::Display for RemovalInterrupted {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(Self::MESSAGE)
     }
 }
-impl std::error::Error for OwnershipInterrupted {}
+impl std::error::Error for RemovalInterrupted {}
 
 impl PinnedLocalDeleteTree {
     pub(crate) fn new(path: &Path) -> std::io::Result<Self> {
@@ -2562,36 +2562,42 @@ impl PinnedLocalDeleteTree {
             });
             #[cfg(windows)]
             {
-                if verify_streams && crate::executor::cleanup_cancelled() {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::Interrupted,
-                        "cleanup cancelled",
-                    )
-                    .into());
-                }
-                let readonly = ignore_readonly && pin_metadata(&pin)?.permissions().readonly();
-                let interrupted = |error: E| {
-                    if self.objects.len() + 1 < initial {
-                        E::from(std::io::Error::other(OwnershipInterrupted))
+                let remove = (|| -> Result<(), E> {
+                    if verify_streams && crate::executor::cleanup_cancelled() {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::Interrupted,
+                            "cleanup cancelled",
+                        )
+                        .into());
+                    }
+                    let readonly = ignore_readonly && pin_metadata(&pin)?.permissions().readonly();
+                    check()?;
+                    set_file_disposition(&pin, true, readonly)?;
+                    if verify_streams {
+                        // A writer may have opened a different stream despite the
+                        // default stream's sharing mode. Recheck with deletion
+                        // pending, then undo the mark if the object is not backed up.
+                        if let Err(error) = verify_backed_object(&pin) {
+                            set_file_disposition(&pin, false, readonly)
+                                .map_err(|_| E::from(std::io::Error::other(RemovalInterrupted)))?;
+                            return Err(error.into());
+                        }
+                    }
+                    if let Err(error) = check() {
+                        set_file_disposition(&pin, false, readonly)
+                            .map_err(|_| E::from(std::io::Error::other(RemovalInterrupted)))?;
+                        return Err(error);
+                    }
+                    Ok(())
+                })();
+                // Every error path after a close is a partial operation,
+                // including I/O errors, stream checks and cancellation.
+                if let Err(error) = remove {
+                    return if self.objects.len() + 1 < initial {
+                        Err(E::from(std::io::Error::other(RemovalInterrupted)))
                     } else {
-                        error
-                    }
-                };
-                check().map_err(interrupted)?;
-                set_file_disposition(&pin, true, readonly)?;
-                if verify_streams {
-                    // A writer may have opened a different stream despite the
-                    // default stream's sharing mode. Recheck with deletion
-                    // pending, then undo the mark if the object is not backed up.
-                    if let Err(error) = verify_backed_object(&pin) {
-                        set_file_disposition(&pin, false, readonly)?;
-                        return Err(error.into());
-                    }
-                }
-                if let Err(error) = check() {
-                    set_file_disposition(&pin, false, readonly)
-                        .map_err(|_| E::from(std::io::Error::other(OwnershipInterrupted)))?;
-                    return Err(interrupted(error));
+                        Err(error)
+                    };
                 }
             }
             drop(pin);

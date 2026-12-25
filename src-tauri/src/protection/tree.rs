@@ -236,7 +236,7 @@ impl Tree {
         }
         let inspected = fsutil::pin_local_scan_path(root).and_then(|pins| {
             let pin = pins.last().ok_or_else(|| std::io::Error::other(UNKNOWN))?;
-            tree.visit(pin, root, 0, budget)
+            tree.visit(pin, root, 0, budget, false)
         });
         if inspected.is_err()
             || (budget.stopped)()
@@ -250,12 +250,30 @@ impl Tree {
         tree
     }
 
+    /// Read bounded metadata for size comparisons only. Never return an
+    /// approvable Tree for a protected location. Ignored paths stay opaque.
+    pub(crate) fn retained_stamp(root: &Path, budget: &mut Budget<'_>) -> Option<String> {
+        let mut tree = Self::default();
+        let pins = fsutil::pin_local_scan_path(root).ok()?;
+        tree.visit(pins.last()?, root, 0, budget, true).ok()?;
+        if (budget.stopped)()
+            || tree.members.is_empty()
+            || tree.reasons.contains(&Reason::Unverified)
+            || tree.reasons.contains(&Reason::External)
+        {
+            return None;
+        }
+        let stamp = tree.stamp();
+        (!stamp.is_empty()).then_some(stamp)
+    }
+
     fn visit(
         &mut self,
         pin: &DirPin,
         path: &Path,
         depth: usize,
         budget: &mut Budget<'_>,
+        totals_only: bool,
     ) -> std::io::Result<()> {
         if (budget.stopped)() || depth > budget.depth {
             return Err(std::io::Error::other(UNKNOWN));
@@ -270,7 +288,7 @@ impl Tree {
             .as_ref()
             .ok_or_else(|| std::io::Error::other(UNKNOWN))?;
         if crate::safety::looks_like_sync_conflict(name)
-            || crate::safety::is_user_data_path(name)
+            || (!totals_only && crate::safety::is_user_data_path(name))
             || crate::ignore::should_skip_leftover_path(rules, name)
         {
             self.reasons.insert(Reason::Unverified);
@@ -307,8 +325,9 @@ impl Tree {
                 self.reasons.insert(Reason::Unverified);
                 continue;
             }
-            let result = fsutil::open_local_child(pin, &name)
-                .and_then(|child| self.visit(&child, &path.join(&name), depth + 1, budget));
+            let result = fsutil::open_local_child(pin, &name).and_then(|child| {
+                self.visit(&child, &path.join(&name), depth + 1, budget, totals_only)
+            });
             if result.is_err() {
                 self.reasons.insert(Reason::Unverified);
             }

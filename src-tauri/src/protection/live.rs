@@ -367,6 +367,36 @@ mod tests {
     }
 
     #[test]
+    fn directory_io_failure_after_a_close_is_partial_with_or_without_backup() {
+        for backup in [false, true] {
+            let root = TempDir::new("partial-io");
+            let target = root.subdir("cache");
+            let old = target.join("index.tmp");
+            let late = target.join("late.tmp");
+            std::fs::write(&old, b"old").unwrap();
+            let added = late.clone();
+            let tree = fsutil::PinnedLocalDeleteTree::new(&target).unwrap();
+            let outcome: io::Result<()> = fsutil::with_delete_observer(
+                move |_, closed| {
+                    if closed && !added.exists() {
+                        std::fs::write(&added, b"new").unwrap();
+                    }
+                },
+                || {
+                    if backup {
+                        tree.remove_backed_up_checked(|| Ok(()))
+                    } else {
+                        tree.remove_scanned_checked(|| Ok(()))
+                    }
+                },
+            );
+            assert!(!old.exists());
+            assert_eq!(std::fs::read(&late).unwrap(), b"new");
+            assert!(outcome.unwrap_err().to_string().contains("partial removal"));
+        }
+    }
+
+    #[test]
     fn change_after_mark_rolls_back_disposition() {
         let dir = TempDir::new("rollback-mark");
         let path = dir.join("target.txt");

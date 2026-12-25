@@ -444,7 +444,7 @@ fn backup_path_entries(items: &[CleanupItem], session: &Path) -> Result<(), Stri
     }
     let snapshot = PathSnapshot {
         items: snapshots,
-        cleanup_plan: Some(plan),
+        cleanup_plan: Some(plan.for_backup()),
     };
     let bytes = serde_json::to_vec_pretty(&snapshot).map_err(|error| error.to_string())?;
     if bytes.len() as u64 > MAX_METADATA_BYTES {
@@ -1157,7 +1157,18 @@ mod tests {
             .flatten()
             .any(|e| e.file_name().to_string_lossy().starts_with("stage_")));
         fs::remove_file(&source).unwrap();
-        crate::regops::path_mock::install(r"C:\Other", r"C:\Windows");
+        // Exercise the actual committed write. An external change producing
+        // the same PATH string is deliberately not a restore receipt.
+        let snapshot: PathSnapshot =
+            serde_json::from_slice(&fs::read(session.join("path.json")).unwrap()).unwrap();
+        let result = snapshot
+            .cleanup_plan
+            .unwrap()
+            .bind(&seal, true)
+            .unwrap()
+            .scrub();
+        assert!(result[r"C:\Vendor\Tool"].removed);
+        assert_eq!(crate::regops::path_mock::get("User"), r"C:\Other");
         crate::restore::restore_session(&session).unwrap();
         assert_eq!(fs::read(&source).unwrap(), b"backup bytes");
         assert!(crate::regops::path_mock::get("User").contains(r"C:\Vendor\Tool"));

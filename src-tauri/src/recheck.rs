@@ -192,6 +192,7 @@ mod tests {
     use super::*;
     fn item(status: &str) -> ItemDetail {
         ItemDetail {
+            disposition: None,
             path: r"C:\Fixture".into(),
             kind: "dir".into(),
             scope: None,

@@ -66,11 +66,18 @@ fn validate_session(session: &Path, cancelled: impl Fn() -> bool) -> Result<Rest
     } else {
         None
     };
-    let path_snapshot = path_bytes
+    let mut path_snapshot: Option<crate::backup::PathSnapshot> = path_bytes
         .as_deref()
         .map(serde_json::from_slice)
         .transpose()
         .map_err(|error| format!("seal:path_snapshot_json: {error}"))?;
+    if let Some(snapshot) = &mut path_snapshot {
+        snapshot.cleanup_plan = snapshot
+            .cleanup_plan
+            .take()
+            .map(|plan| plan.bind(&seal, false))
+            .transpose()?;
+    }
     let mut imports = vec![];
     // Every registry export is held in memory until the whole batch validates.
     // A bounded total keeps a bloated session from pinning memory inside the
@@ -480,37 +487,149 @@ fn restore_with_before_copy(
         crate::regops::hide_console(&mut cmd);
         // A registry import can partially apply before it returns, so a timeout
         // must be reported as an incomplete import rather than retried blindly.
-        let import_res = match crate::bounded_cmd::run_bounded(
-            cmd,
-            crate::bounded_cmd::REG_TOOL_TIMEOUT,
-            crate::bounded_cmd::PROBE_OUTPUT_CAP,
-        ) {
-            crate::bounded_cmd::BoundedOutput::Finished { success: true, .. } => Ok(()),
-            crate::bounded_cmd::BoundedOutput::Finished { .. } => Err(
-                crate::error::restore_reg_err(format!(
-                    "reg import failed {}",
-                    target.display()
-                ))
-                .to_ipc(),
-            ),
-            crate::bounded_cmd::BoundedOutput::TimedOut => Err(crate::error::restore_reg_err(
-                format!(
-                    "reg import timed out {}; the registry may be partially updated, review before retrying",
-                    target.display()
-                ),
-            )
-            .to_ipc()),
-            crate::bounded_cmd::BoundedOutput::Failed(e) => Err(e),
+        let exists = |key: &str, value: Option<&str>| match value {
+            Some(name) => {
+                crate::regops::read_reg_value_bytes(key, name).map(|value| value.is_some())
+            }
+            None => crate::regops::key_present(key).ok_or("registry unavailable".into()),
         };
+        let import_res = import_if_vacant(&target, &raw, view, exists, || {
+            match crate::bounded_cmd::run_bounded(
+                cmd,
+                crate::bounded_cmd::REG_TOOL_TIMEOUT,
+                crate::bounded_cmd::PROBE_OUTPUT_CAP,
+            ) {
+                crate::bounded_cmd::BoundedOutput::Finished { success: true, .. } => Ok(()),
+                crate::bounded_cmd::BoundedOutput::Finished { .. } => Err(
+                    crate::error::restore_reg_err(format!(
+                        "reg import failed {}",
+                        target.display()
+                    ))
+                    .to_ipc(),
+                ),
+                crate::bounded_cmd::BoundedOutput::TimedOut => Err(crate::error::restore_reg_err(
+                    format!(
+                        "reg import timed out {}; the registry may be partially updated, review before retrying",
+                        target.display()
+                    ),
+                )
+                .to_ipc()),
+                crate::bounded_cmd::BoundedOutput::Failed(e) => Err(e),
+            }
+        });
         drop(pin);
         let _ = fs::remove_file(&pinned);
         match import_res {
             Ok(()) => messages.push(format!("imported {}", target.display())),
+            Err(e) if e == "registry restore destination already exists; kept" => messages.push(
+                format!("skipped existing restore target: {}", target.display()),
+            ),
             Err(e) => messages.push(format!("registry import failed {}: {e}", target.display())),
         }
     }
 
     Ok(messages)
+}
+
+/// A seal authenticates the backup, not the current destination. A previous
+/// import may have applied only part of a key. Never replay it over that key.
+/// This last check is not a transaction with other writers outside Remova.
+fn import_if_vacant(
+    target: &Path,
+    raw: &str,
+    view: &str,
+    mut present: impl FnMut(&str, Option<&str>) -> Result<bool, String>,
+    import: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let invalid = "registry restore destination could not be verified";
+    let value_only = match target.file_name().and_then(|s| s.to_str()) {
+        Some("value.reg") => true,
+        Some("export.reg") => false,
+        _ => return Err(invalid.into()),
+    };
+    let mut headers = raw.lines().map(str::trim).filter(|s| s.starts_with('['));
+    let parse = |s: &str| -> Result<String, String> {
+        let header = s
+            .strip_prefix('[')
+            .and_then(|s| s.strip_suffix(']'))
+            .ok_or(invalid)?;
+        let key = reg_hive_to_remova(header)?;
+        let (hive, sub) = key.split_once('\\').ok_or(invalid)?;
+        let alias = match (hive.to_ascii_uppercase().as_str(), view) {
+            ("HKLM64" | "HKLM" | "HKLM32", "/reg:32") => "HKLM32",
+            ("HKLM64" | "HKLM" | "HKLM32", "/reg:64") => "HKLM64",
+            ("HKCU", "/reg:64") => "HKCU",
+            _ => return Err(invalid.into()),
+        };
+        Ok(format!(r"{alias}\{sub}"))
+    };
+    let root = parse(headers.next().ok_or(invalid)?)?;
+    let value = if value_only {
+        if headers.next().is_some() {
+            return Err(invalid.into());
+        }
+        let mut names = raw
+            .lines()
+            .map(str::trim)
+            .filter(|s| s.starts_with(['"', '@']));
+        let name = names
+            .next()
+            .and_then(reg_value_name)
+            .filter(|name| !name.is_empty() && name != "@")
+            .ok_or(invalid)?;
+        if names.next().is_some() {
+            return Err(invalid.into());
+        }
+        Some(name.replace(r"\\", r"\"))
+    } else {
+        let prefix = format!(r"{}\", root.to_lowercase());
+        for child in headers {
+            if !parse(child)?.to_lowercase().starts_with(&prefix) {
+                return Err(invalid.into());
+            }
+        }
+        None
+    };
+    if present(&root, value.as_deref())? {
+        return Err("registry restore destination already exists; kept".into());
+    }
+    import()
+}
+
+#[test]
+fn registry_restore_never_overwrites_an_occupied_or_unverified_destination() {
+    for file in ["value.reg", "export.reg"] {
+        for view in ["/reg:32", "/reg:64"] {
+            let raw = r#"Windows Registry Editor Version 5.00
+
+[HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\FixtureProduct]
+"DisplayName"="Demo"
+"#;
+            for occupied in [Some(true), None, Some(false)] {
+                let mut calls = 0;
+                let result = import_if_vacant(
+                    Path::new(file),
+                    raw,
+                    view,
+                    |key, value| {
+                        assert!(key.starts_with(if view == "/reg:32" {
+                            "HKLM32\\"
+                        } else {
+                            "HKLM64\\"
+                        }));
+                        assert_eq!(value, (file == "value.reg").then_some("DisplayName"));
+                        occupied.ok_or("unavailable".into())
+                    },
+                    || {
+                        calls += 1;
+                        Ok(())
+                    },
+                );
+                assert_eq!(calls, usize::from(occupied == Some(false)));
+                assert_eq!(result.is_ok(), occupied == Some(false));
+            }
+        }
+    }
 }
 
 /// Case-/slash-insensitive directory identity check (requested parent vs the
@@ -1307,7 +1426,9 @@ fn remove_confirmed_session(path: &Path, expected: Option<SessionStatus>) -> Res
             crate::fsutil::remove_verified_backup_session(path, || {
                 let inputs = validate_session(path, || false)?;
                 #[cfg(windows)]
-                if inputs.inventory.is_some() && !inputs.map.is_empty() {
+                if inputs.path_snapshot.is_some()
+                    || inputs.inventory.is_some() && !inputs.map.is_empty()
+                {
                     receipt_inputs = Some((inputs.seal, inputs.map));
                 }
                 #[cfg(not(windows))]

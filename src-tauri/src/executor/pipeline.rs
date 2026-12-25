@@ -108,6 +108,7 @@ fn plan_cleanup_items(
                 protected.push(it.clone());
             }
             refused.push(ItemDetail {
+                disposition: None,
                 scope: crate::scanner::path_scope(it).map(str::to_owned),
                 path: it.path.clone(),
                 kind: format!("{:?}", it.kind).to_lowercase(),
@@ -671,6 +672,7 @@ fn delete_planned_items_with_io<'a>(
                         }
                     };
                     details.push(ItemDetail {
+                        disposition: None,
                         path: it.path.clone(),
                         kind: "path".into(),
                         scope: (!scope.is_empty()).then(|| scope.to_owned()),
@@ -715,6 +717,7 @@ fn delete_planned_items_with_io<'a>(
                     }
                 };
                 details.push(ItemDetail {
+                    disposition: None,
                     scope: None,
                     path: it.path.clone(),
                     kind: "registry".into(),
@@ -730,6 +733,7 @@ fn delete_planned_items_with_io<'a>(
                     Ok(false) => {
                         skipped += 1;
                         details.push(ItemDetail {
+                            disposition: None,
                             scope: None,
                             path: it.path.clone(),
                             kind: format!("{:?}", it.kind).to_lowercase(),
@@ -744,6 +748,7 @@ fn delete_planned_items_with_io<'a>(
                         let msg = format!("cannot stat path: {e}");
                         errors.push(format!("{}: {msg}", it.path));
                         details.push(ItemDetail {
+                            disposition: None,
                             scope: None,
                             path: it.path.clone(),
                             kind: format!("{:?}", it.kind).to_lowercase(),
@@ -758,6 +763,7 @@ fn delete_planned_items_with_io<'a>(
                     protected.push(it.clone());
                     skipped += 1;
                     details.push(ItemDetail {
+                        disposition: None,
                         scope: None,
                         path: it.path.clone(),
                         kind: format!("{:?}", it.kind).to_lowercase(),
@@ -782,6 +788,7 @@ fn delete_planned_items_with_io<'a>(
                     Ok(()) => {
                         deleted += 1;
                         details.push(ItemDetail {
+                            disposition: None,
                             scope: None,
                             path: it.path.clone(),
                             kind: format!("{:?}", it.kind).to_lowercase(),
@@ -792,6 +799,7 @@ fn delete_planned_items_with_io<'a>(
                     Err(FilesystemDeleteError::Unverified(reason)) => {
                         skipped += 1;
                         details.push(ItemDetail {
+                            disposition: None,
                             scope: None,
                             path: it.path.clone(),
                             kind: format!("{:?}", it.kind).to_lowercase(),
@@ -802,6 +810,7 @@ fn delete_planned_items_with_io<'a>(
                     Err(FilesystemDeleteError::ScanChanged) => {
                         skipped += 1;
                         details.push(ItemDetail {
+                            disposition: None,
                             scope: None,
                             path: it.path.clone(),
                             kind: format!("{:?}", it.kind).to_lowercase(),
@@ -812,6 +821,7 @@ fn delete_planned_items_with_io<'a>(
                     Err(FilesystemDeleteError::Refused(reason)) => {
                         skipped += 1;
                         details.push(ItemDetail {
+                            disposition: None,
                             scope: None,
                             path: it.path.clone(),
                             kind: format!("{:?}", it.kind).to_lowercase(),
@@ -825,6 +835,7 @@ fn delete_planned_items_with_io<'a>(
                         let message = format!("backup copy could not be verified: {error}");
                         errors.push(format!("{}: {message}", it.path));
                         details.push(ItemDetail {
+                            disposition: None,
                             scope: None,
                             path: it.path.clone(),
                             kind: format!("{:?}", it.kind).to_lowercase(),
@@ -834,9 +845,10 @@ fn delete_planned_items_with_io<'a>(
                     }
                     Err(FilesystemDeleteError::PartialRemoval) => {
                         failed += 1;
-                        let message = crate::fsutil::OwnershipInterrupted::MESSAGE;
+                        let message = crate::fsutil::RemovalInterrupted::MESSAGE;
                         errors.push(format!("{}: {message}", it.path));
                         details.push(ItemDetail {
+                            disposition: Some(super::Disposition::Partial),
                             scope: None,
                             path: it.path.clone(),
                             kind: format!("{:?}", it.kind).to_lowercase(),
@@ -849,6 +861,7 @@ fn delete_planned_items_with_io<'a>(
                         if schedule(&it.path) {
                             delayed += 1;
                             details.push(ItemDetail {
+                                disposition: None,
                                 scope: None,
                                 path: it.path.clone(),
                                 kind: format!("{:?}", it.kind).to_lowercase(),
@@ -860,6 +873,7 @@ fn delete_planned_items_with_io<'a>(
                             let message = file_failure_message(p, &error);
                             errors.push(format!("{}: delete failed: {message}", it.path));
                             details.push(ItemDetail {
+                                disposition: None,
                                 scope: None,
                                 path: it.path.clone(),
                                 kind: format!("{:?}", it.kind).to_lowercase(),
@@ -886,29 +900,51 @@ fn delete_planned_items_with_io<'a>(
 
 // Keep the refusal reason, but do not count an absent or replaced object
 // as space protected by us. A vendor's own removals are never reclaimed here.
-fn retained_identities(items: &[CleanupItem]) -> Vec<Option<crate::protection::tree::Mark>> {
-    items.iter().map(|item| retained_mark(item).ok()).collect()
+type Retained = std::collections::HashMap<String, String>;
+
+fn verified_stamp(tree: &crate::protection::tree::Tree) -> Option<String> {
+    use crate::protection::tree::Reason;
+    if tree.members.is_empty()
+        || tree.reasons.contains(&Reason::Unverified)
+        || tree.reasons.contains(&Reason::External)
+    {
+        return None;
+    }
+    let stamp = tree.stamp();
+    (!stamp.is_empty()).then_some(stamp)
 }
 
-fn retained_mark(item: &CleanupItem) -> std::io::Result<crate::protection::tree::Mark> {
-    let pins = crate::fsutil::pin_local_scan_path(Path::new(&item.path))?;
-    crate::protection::tree::Mark::read(
-        pins.last()
-            .ok_or_else(|| std::io::Error::other("missing target"))?,
-    )
+fn retained_identities(items: &[CleanupItem]) -> Retained {
+    use crate::protection::tree::{Budget, Tree};
+    let mut budget = Budget::new();
+    items
+        .iter()
+        .filter_map(|it| {
+            Some((
+                it.path.clone(),
+                Tree::retained_stamp(Path::new(&it.path), &mut budget)?,
+            ))
+        })
+        .collect()
 }
 
-fn refresh_retained(
-    items: &mut Vec<CleanupItem>,
-    previous: Vec<Option<crate::protection::tree::Mark>>,
-) {
-    let mut previous = previous.into_iter();
+// The final set also contains late refusals and changes seen during deletion.
+// A directory ID alone says nothing about the contents left by an uninstaller.
+fn refresh_retained(items: &mut Vec<CleanupItem>, previous: Retained) {
+    use crate::protection::tree::{Budget, Tree};
+    let mut budget = Budget::new();
     items.retain_mut(|item| {
-        let old = previous.next().flatten();
-        match retained_mark(item) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return false,
-            Ok(mark) if Some(mark) == old => {}
-            _ => item.size_kb = None,
+        let path = Path::new(&item.path);
+        if crate::fsutil::scan_path_metadata(path)
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        {
+            return false;
+        }
+        if !previous
+            .get(&item.path)
+            .is_some_and(|old| Tree::retained_stamp(path, &mut budget).as_ref() == Some(old))
+        {
+            item.size_kb = None;
         }
         true
     });
@@ -943,7 +979,7 @@ fn storage_totals(
     let incomplete = |item: &&CleanupItem| item.size_kb.is_none() || item.size_capped;
     let interrupted = details
         .iter()
-        .any(|row| row.message == crate::fsutil::OwnershipInterrupted::MESSAGE);
+        .any(|row| row.disposition == Some(super::Disposition::Partial));
     let partial = super::IncompleteSizes {
         reclaimed: interrupted || freed.iter().any(incomplete),
         kept: interrupted || protected.iter().any(|item| incomplete(&item)),
@@ -1279,7 +1315,12 @@ fn run_full_cleanup_with_preflight(
     }
 
     let mut status = UninstallStatus::Skipped;
-    let retained = (!opts.skip_official_uninstall).then(|| retained_identities(&plan.protected));
+    let mut retained = retained_identities(&plan.protected);
+    retained.extend(
+        plan.trees
+            .iter()
+            .filter_map(|(path, tree)| Some((path.clone(), verified_stamp(tree)?))),
+    );
     let mut uninstall_ok = false;
     let mut uninstall_message = "skipped".into();
     let mut uninstall_had_command = false;
@@ -1468,9 +1509,6 @@ fn run_full_cleanup_with_preflight(
             }
         }
     }
-    if let Some(retained) = retained {
-        refresh_retained(&mut plan.protected, retained);
-    }
     revalidate::before_delete(
         app,
         source,
@@ -1507,6 +1545,7 @@ fn run_full_cleanup_with_preflight(
     // An empty parent is deletable only as a separately authorized directory.
     // It goes through the identical pinned-tree path and gets its own report row.
     plan.protected.append(&mut del.protected);
+    refresh_retained(&mut plan.protected, retained);
     let ((reclaimed_kb, kept_kb, delayed_kb), size_incomplete) =
         storage_totals(&owned_selected, &del.details, &plan.protected);
     del.skipped += plan.refused.len() as u32;
@@ -1710,6 +1749,7 @@ mod tests {
         entry.kind = ItemKind::Path;
         let selected = [items[0].clone(), entry];
         let mut details = vec![ItemDetail {
+            disposition: None,
             path: items[0].path.clone(),
             kind: "path".into(),
             status: "deleted".into(),
@@ -1736,6 +1776,7 @@ mod tests {
             ("deleted", (100, 0, 0)),
         ] {
             details.push(ItemDetail {
+                disposition: None,
                 kind: "dir".into(),
                 status: status.into(),
                 scope: None,
@@ -2715,6 +2756,52 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn reopened_backup_restores_only_confirmed_path_writes() {
+        use crate::regops::path_mock;
+        let _env = crate::backup::lock_backup_env();
+        let temp = crate::test_support::TempDir::new("path-execution");
+        let _backup = crate::test_support::EnvVar::set("REMOVA_BACKUP_DIR", temp.join("Backup"));
+        let _store = crate::path_seal::TestStore::new(temp.join("seals"));
+        let _lock = path_mock::lock_mock();
+        let a = r"C:\FixtureTools\DemoTool\bin";
+        let b = r"C:\FixtureTools\DemoTool\scripts";
+        let original = format!(r"C:\Tools;{a};{b}");
+        let after = format!(r"C:\Tools;{b}");
+        let mut items = [a, b].map(crate::scan_allow::tests::cleanup_item);
+        for item in &mut items {
+            item.kind = ItemKind::Path;
+        }
+        for wrote in [false, true] {
+            crate::executor::begin_cleanup_control();
+            path_mock::install(&original, "");
+            let session =
+                crate::backup::create_session(if wrote { "applied" } else { "before" }).unwrap();
+            let receipt = BackupReceipt::capture(&items);
+            let (_, failed, errors) = crate::backup::backup_items(&items, &session);
+            assert_eq!(failed, 0, "{errors:?}");
+            let verified = receipt.authenticate(&session).unwrap();
+            if wrote {
+                assert!(verified.scrub_paths(&items[..1])[a].removed);
+                assert_eq!(path_mock::get("User"), after);
+            } else {
+                // Matching the planned final string does not prove that our
+                // operation did anything at all.
+                path_mock::install(r"C:\Tools", "");
+            }
+            drop(verified);
+            let messages = crate::restore::restore_session(&session).unwrap();
+            let expected = if wrote {
+                original.as_str()
+            } else {
+                r"C:\Tools"
+            };
+            assert_eq!(path_mock::get("User"), expected, "{messages:?}");
+            crate::restore::restore_session(&session).unwrap();
+            assert_eq!(path_mock::get("User"), expected);
+        }
+    }
+
+    #[test]
     fn backed_path_pipeline_keeps_changed_scope_and_restores_only_captured_entries() {
         use crate::regops::path_mock;
 
@@ -3148,7 +3235,7 @@ mod tests {
                     );
                     assert_eq!(
                         report.item_details[0].message,
-                        crate::fsutil::OwnershipInterrupted::MESSAGE
+                        crate::fsutil::RemovalInterrupted::MESSAGE
                     );
                     assert!(report.size_incomplete.reclaimed && report.size_incomplete.kept);
                     assert_eq!(report.backup_verified, backup);
@@ -4081,4 +4168,23 @@ fn vendor_removal_is_neither_reclaimed_nor_retained() {
             assert!(incomplete.kept);
         }
     }
+}
+
+#[test]
+fn retained_size_requires_unchanged_contents_at_the_last_check() {
+    let dir = crate::test_support::TempDir::new("retained-content");
+    let root = dir.subdir("Shared");
+    let child = dir.subdir("Shared/Data");
+    let file = child.join("cache.dat");
+    std::fs::write(&file, b"retained").unwrap();
+    let mut item = crate::scan_allow::test_item(&root.display().to_string());
+    item.kind = ItemKind::Dir;
+    item.size_kb = Some(1024);
+    let original = retained_identities(&[item.clone()]);
+    std::fs::rename(&file, dir.join("moved.dat")).unwrap();
+    let mut protected = vec![item];
+    refresh_retained(&mut protected, original);
+    let (totals, incomplete) = storage_totals(&[], &[], &protected);
+    assert_eq!(totals, (0, 0, 0));
+    assert!(incomplete.kept);
 }

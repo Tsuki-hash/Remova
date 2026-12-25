@@ -88,11 +88,42 @@ impl PathValue {
     }
 }
 
+type Entries = BTreeMap<String, [Vec<usize>; 2]>;
+
+/// Private execution evidence contains only positions within the sealed
+/// values. It can narrow that plan, never name a new path or scope.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Applied {
+    version: u8,
+    binding: String,
+    positions: [Vec<usize>; 2],
+}
+
+impl Applied {
+    fn persist(&self) -> Result<(), String> {
+        use std::io::Write;
+        let bytes = serde_json::to_vec(self).map_err(|e| e.to_string())?;
+        if bytes.len() > 1024 * 1024 {
+            return Err("PATH receipt too large".into());
+        }
+        crate::path_seal::RestoreReceiptStore::open()?
+            .replace_receipt(&self.binding, |f| f.write_all(&bytes))
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct BackedPathPlan {
     values: [PathValue; 2],
     // Each position belongs to the exact raw and typed PATH captured above.
-    entries: BTreeMap<String, [Vec<usize>; 2]>,
+    entries: Entries,
+    // A reader predating execution records sees an empty removal set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    planned_v1: Option<Entries>,
+    #[serde(skip)]
+    applied: Option<Applied>,
 }
 
 pub(crate) enum BackedPathRestore {
@@ -134,7 +165,82 @@ impl BackedPathPlan {
                 Ok((entry.to_string(), positions))
             })
             .collect::<Result<_, String>>()?;
-        Ok(Self { values, entries })
+        Ok(Self {
+            values,
+            entries,
+            planned_v1: None,
+            applied: None,
+        })
+    }
+
+    pub(crate) fn for_backup(mut self) -> Self {
+        self.planned_v1 = Some(std::mem::take(&mut self.entries));
+        self
+    }
+
+    pub(crate) fn receipt_name(seal: &crate::path_seal::PathMapSeal) -> String {
+        let digest = seal.reg_digests.get("path.json").map_or("", String::as_str);
+        crate::path_seal::map_digest(format!("PATH/1\n{}\n{digest}", seal.session).as_bytes())
+    }
+
+    pub(crate) fn bind(
+        mut self,
+        seal: &crate::path_seal::PathMapSeal,
+        cleanup: bool,
+    ) -> Result<Self, String> {
+        use std::io::Read;
+        let Some(planned) = self.planned_v1.take() else {
+            return if cleanup {
+                Err("seal:missing_path_cleanup_plan".into())
+            } else {
+                Ok(self)
+            };
+        };
+        let invalid = "seal:path_snapshot_mismatch";
+        if !self.entries.is_empty() {
+            return Err(invalid.into());
+        }
+        self.entries = planned;
+        let mut record = Applied {
+            version: 1,
+            binding: Self::receipt_name(seal),
+            positions: Default::default(),
+        };
+        if record.binding.is_empty() {
+            return Err(invalid.into());
+        }
+        if cleanup {
+            record.persist()?;
+        } else {
+            let store = crate::path_seal::RestoreReceiptStore::open()?;
+            match store.receipt(&record.binding, false, false) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return Err(invalid.into()),
+                Ok(file) => {
+                    if file.metadata().map_err(|_| invalid)?.len() > 1024 * 1024 {
+                        return Err(invalid.into());
+                    }
+                    let stored: Applied = serde_json::from_reader(std::io::BufReader::new(
+                        file.take(1024 * 1024 + 1),
+                    ))
+                    .map_err(|_| invalid)?;
+                    if stored.binding != record.binding || stored.version != 1 {
+                        return Err(invalid.into());
+                    }
+                    for (i, positions) in stored.positions.iter().enumerate() {
+                        let approved = self.removals(i);
+                        if positions.windows(2).any(|pair| pair[0] >= pair[1])
+                            || positions.iter().any(|p| !approved.contains_key(p))
+                        {
+                            return Err(invalid.into());
+                        }
+                    }
+                    record = stored;
+                }
+            }
+        }
+        self.applied = Some(record);
+        Ok(self)
     }
 
     pub(crate) fn limit_to(&mut self, items: &[crate::scanner::CleanupItem]) {
@@ -195,6 +301,7 @@ impl BackedPathPlan {
         let _lock = super::PATH_LOCK
             .lock()
             .unwrap_or_else(|err| err.into_inner());
+        let mut applied = self.applied.clone();
         let mut results: BTreeMap<_, _> = self
             .entries
             .keys()
@@ -255,7 +362,19 @@ impl BackedPathPlan {
             // A smaller result could fit even when the original would be
             // refused on restore. Only clean a scope that can be written back.
             let write = super::validate_path_scope_value(&current.raw)
-                .and_then(|()| super::write_path_scope(scope, &value.raw, value.expand));
+                .and_then(|()| super::write_path_scope(scope, &value.raw, value.expand))
+                .and_then(|()| {
+                    if PathValue::read(scope)? != value {
+                        return Err("PATH write could not be verified".into());
+                    }
+                    if let Some(applied) = applied.as_mut() {
+                        applied.positions[scope_idx] = remove.keys().copied().collect();
+                        applied.persist().map_err(|_| {
+                            "PATH changed but the recovery record could not be saved"
+                        })?;
+                    }
+                    Ok(())
+                });
             for entry in remove.into_values() {
                 let result = results.get_mut(entry).unwrap();
                 match &write {
@@ -288,19 +407,27 @@ impl BackedPathPlan {
                 results.push(Cancelled);
                 break;
             }
-            let remove = self.removals(scope_idx);
+            let mut remove = self.removals(scope_idx);
             let original = &self.values[scope_idx];
             if original.missing || remove.is_empty() {
                 continue;
             }
+            if let Some(applied) = &self.applied {
+                let positions = &applied.positions[scope_idx];
+                remove.retain(|p, _| positions.binary_search(p).is_ok());
+            }
             let result = match PathValue::read(scope) {
                 Ok(current) if current == *original => AlreadyOriginal(scope),
                 Ok(current)
-                    if current == original.without_removals(&remove)
+                    if !remove.is_empty()
+                        && current == original.without_removals(&remove)
                         && original.matches_removals(&remove) =>
                 {
                     match super::write_path_scope(scope, &original.raw, original.expand) {
-                        Ok(()) => Restored(scope),
+                        Ok(()) if PathValue::read(scope).is_ok_and(|v| v == *original) => {
+                            Restored(scope)
+                        }
+                        Ok(()) => Failed(scope, "PATH restore could not be verified".into()),
                         Err(error) => Failed(scope, error),
                     }
                 }
@@ -320,6 +447,70 @@ impl BackedPathPlan {
 mod tests {
     use super::*;
     use crate::regops::path_mock;
+
+    #[test]
+    fn backed_path_execution_is_bound_bounded_and_ignored_by_legacy_readers() {
+        let _env = crate::backup::lock_backup_env();
+        let temp = crate::test_support::TempDir::new("path-receipt");
+        let _store = crate::path_seal::TestStore::new(temp.join("seals"));
+        let _lock = path_mock::lock_mock();
+        let entry = r"C:\FixtureTools\Editor\bin";
+        let original = format!(r"C:\Keep;{entry}");
+        path_mock::install(&original, "");
+        let before = BackedPathPlan::capture(&[entry]).unwrap();
+        let seal = crate::path_seal::PathMapSeal {
+            session: "1700000000_receipt".into(),
+            map_digest: "fixed".into(),
+            targets: vec![],
+            reg_digests: BTreeMap::from([("path.json".into(), "snapshot".into())]),
+            file_digests: None,
+            file_manifest_digest: None,
+        };
+        let v1 = before.clone().for_backup();
+        let mut old = serde_json::to_value(&v1).unwrap();
+        old.as_object_mut().unwrap().remove("planned_v1");
+        let downgraded: BackedPathPlan = serde_json::from_value(old).unwrap();
+        assert!(downgraded.restore().is_empty());
+        assert!(v1.clone().bind(&seal, true).unwrap().scrub()[entry].removed);
+        let name = BackedPathPlan::receipt_name(&seal);
+        let store = crate::path_seal::RestoreReceiptStore::open().unwrap();
+        for data in [
+            b"broken".to_vec(),
+            serde_json::to_vec(&Applied {
+                version: 1,
+                binding: name.clone(),
+                positions: [vec![0], vec![]],
+            })
+            .unwrap(),
+            serde_json::to_vec(&Applied {
+                version: 2,
+                binding: name.clone(),
+                positions: [vec![1], vec![]],
+            })
+            .unwrap(),
+            serde_json::to_vec(&Applied {
+                version: 1,
+                binding: "other".into(),
+                positions: [vec![1], vec![]],
+            })
+            .unwrap(),
+        ] {
+            use std::io::Write;
+            drop(
+                store
+                    .replace_receipt(&name, |file| file.write_all(&data))
+                    .unwrap(),
+            );
+            assert!(v1.clone().bind(&seal, false).is_err());
+            assert_eq!(path_mock::get("User"), r"C:\Keep");
+        }
+        // Already sealed older plans retain their previous type-aware checks.
+        assert!(matches!(
+            before.bind(&seal, false).unwrap().restore().as_slice(),
+            [BackedPathRestore::Restored("User")]
+        ));
+        assert_eq!(path_mock::get("User"), original);
+    }
 
     #[test]
     fn backed_path_skips_changed_order_duplicates_and_registry_value_type() {

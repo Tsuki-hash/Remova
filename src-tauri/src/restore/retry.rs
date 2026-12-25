@@ -28,7 +28,14 @@ fn receipt_name(seal: &PathMapSeal, entry: &str) -> String {
 
 pub(super) fn remove_session_receipts(seal: &PathMapSeal, entries: impl Iterator<Item = String>) {
     if let Ok(store) = RestoreReceiptStore::open() {
-        let names = entries.map(|entry| receipt_name(seal, &entry)).collect();
+        let names = entries
+            .map(|entry| receipt_name(seal, &entry))
+            .chain(
+                seal.reg_digests
+                    .contains_key("path.json")
+                    .then(|| crate::regops::BackedPathPlan::receipt_name(seal)),
+            )
+            .collect();
         store.remove_receipts(&names);
     }
 }
