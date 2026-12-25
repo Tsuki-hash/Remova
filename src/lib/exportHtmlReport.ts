@@ -72,6 +72,8 @@ export function buildHtmlReport(r: FullCleanupReport, L: Strings) {
 <style>body{font:14px/1.5 system-ui,sans-serif;margin:24px;color:#111}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccc;padding:6px 8px;text-align:left;vertical-align:top}th{background:#eef}</style>
 </head><body><h1>Remova — ${escapeHtml(r.app_name)}</h1>
 ${hasPartialRemoval(r) ? `<p>${escapeHtml(labels.partialOwnershipChange)}</p>` : ""}
+${r.reboot_gate_persisted === false ? `<p>${escapeHtml(labels.rebootGateNotPersisted)}</p>` : ""}
+${r.review_record_failed ? `<p>${escapeHtml(labels.pendingReviewSaveFailed)}</p>` : ""}
 <p>${r.dry_run ? L.dryRunSummary : L.batchSummary} · ${L.batchOk}: ${r.deleted} · ${L.batchFailed}: ${r.failed} · ${L.batchSkipped}: ${r.skipped}${r.aborted ? ` · ${L.reportAborted}` : ""}</p>
 <p>${escapeHtml(outcome)}</p>
 <p>${escapeHtml(reportSizes(r))}</p>

@@ -5,11 +5,8 @@ import { reviewSessionFor } from "./rescanRounds";
 
 import { hasPartialRemoval, safeDiagnostic, uninstallStatus, withholdLocation } from "./reportPrivacy";
 
-// Keep identity and evidence out of the serializable display model.
-type Projection = { source: FullCleanupReport; indices: number[]; hidden: boolean };
-const projections = new WeakMap<object, Projection>();
-export const projectionOf = (report: object) => projections.get(report);
-export const reviewSource = (report: FullCleanupReport) => projectionOf(report)?.source ?? report;
+import { linkProjection, reviewSource } from "./reportSource";
+export { projectionOf, reviewSource } from "./reportSource";
 export const backupPresent = (report: FullCleanupReport) => Boolean(reviewSource(report).backup_dir);
 
 const recovery = new WeakMap<object, string>();
@@ -55,7 +52,7 @@ export function visibleReport<T extends CleanupReport | FullCleanupReport>(
     restore_point_msg: safeDiagnostic(report.restore_point_msg),
     backup_dir: "",
   };
-  projections.set(summary, { source: report, indices, hidden });
+  linkProjection(summary, report, indices, hidden);
   if (report.backup_verified && report.backup_dir) {
     const session = report.backup_dir.split(/[\\/]/).filter(Boolean).at(-1);
     if (session) recovery.set(summary, session);

@@ -193,6 +193,8 @@ export function buildAuditMarkdown(
     `- Backup: ${backupStatus}${backupLocation}`,
     ...(hasPartialRemoval(report) ? ["- Partial removal. Some files may already be gone. Rescan and check the backup before retrying."] : []),
     ...(hasHistorySaveWarning(report) ? ["- Cleanup history could not be saved."] : []),
+    ...(report.reboot_gate_persisted === false ? ["- Restart protection could not be saved."] : []),
+    ...(report.review_record_failed ? ["- The follow-up reminder could not be saved."] : []),
     reviewLine(reviewRounds, reviewConverged, reviewReason),
     "- Verification round " + review.round + " · " + review.phase + " · Removed " + review.removed +
       " · Present " + review.present + " · Unknown " + review.unknown + " · " + review.agreement,

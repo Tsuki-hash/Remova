@@ -26,6 +26,8 @@ import { cacheReportApp, clearReportAppCache } from "../lib/reportAppCache";
 import { SoftwarePage } from "../components/SoftwarePage";
 import { appKey } from "../lib/appKey";
 import { visibleReport } from "../lib/reportVisibility";
+import { startReportReview, reviewSessionFor, recordReviewRound, reviewVerdictFor } from "../lib/rescanRounds";
+import { auditEvidence } from "../lib/resultReview";
 
 const demo: InstalledApp = {
   name: "Demo",
@@ -330,6 +332,11 @@ describe("SoftwarePage report identity", () => {
   it("ties a filtered report to the original receipt and keeps its rescan",()=>{
     const current={...report,failed:0,uninstall_ok:true,uninstall_review:42,
       item_details:[{...report.item_details[0]!,path:"D:\\Hidden\\cache"}]};
+    startReportReview(current,demo);
+    const original=reviewSessionFor(current)!;
+    const prior={items:[{path:"D:\\Shown",kind:"dir" as const,score:50,confidence:"suspected" as const,risk:"medium" as const,reason:"cache",evidence:[]}],complete:true};
+    recordReviewRound(original,prior);
+    recordReviewRound(original,prior);
     const shown=visibleReport(current,[demo],demo,[],[],["D:\\Hidden"],"ignored")!;
     expect(shown.app_key).toBeUndefined();
     const listAnalyze=vi.fn();
@@ -338,6 +345,22 @@ describe("SoftwarePage report identity", () => {
     expect(screen.queryByText(t().cleanupRescanUnknown)).toBeNull();
     fireEvent.click(screen.getByRole("button",{name:t().reportRescanApp}));
     expect(listAnalyze).toHaveBeenCalledWith(demo,expect.objectContaining({uninstallReview:42,afterCleanup:true}));
+    const passed=listAnalyze.mock.calls[0]![1].reviewSession;
+    expect(passed).toBe(original);
+    recordReviewRound(passed,{items:[],complete:true});
+    expect(auditEvidence(shown as FullCleanupReport).rescan).toMatchObject({rounds:3,candidates:0});
+    expect(reviewVerdictFor(original).state).toBe("diverged");
+    recordReviewRound(passed,{items:[],complete:false});
+    expect(reviewVerdictFor(original).state).toBe("incomplete_round");
+  });
+
+  it.each([false,true])("shows restart protection failures independently of identity visibility (%s)",hidden=>{
+    const full={...report,aborted:true,reboot_pending:true,reboot_gate_persisted:false,uninstall_message:"restart required"};
+    const shown=visibleReport(full,[demo],demo,[],hidden?[demo.name]:[],[],"ignored");
+    const view=render(<SoftwarePage {...props({report:shown})}/>);
+    expect(screen.getAllByRole("alert").some(a=>a.textContent?.includes(t().rebootGateNotPersisted))).toBe(true);
+    view.rerender(<SoftwarePage {...props({report:{...full,reboot_gate_persisted:true}})}/>);
+    expect(screen.queryByText(t().rebootGateNotPersisted)).toBeNull();
   });
 
   it("does not reuse an uninstall report for a replacement with the same registration key", () => {
@@ -385,6 +408,8 @@ describe("SoftwarePage report identity", () => {
   });
 });
 
+afterEach(cleanup);
+
 it.each(["retry","resume"] as const)("returns focus to the current %s action after preflight closes",intent=>{
   const action=intent==="retry"?t().batchRetryFailed:t().batchResume;
   const base=props({report:null,showBatchSummary:true,batching:false,batchTotal:1,
@@ -397,4 +422,18 @@ it.each(["retry","resume"] as const)("returns focus to the current %s action aft
   view.rerender(<SoftwarePage {...base} batching batchCurrent={t().batchChecking}/>);
   view.rerender(<SoftwarePage {...base}/>);
   expect(document.activeElement).toBe(screen.getByRole("button",{name:action}));
+});
+
+it("does not steal focus from a filter when a batch finishes",()=>{
+  const base=props({report:null,showBatchSummary:true,batching:false,batchTotal:1,
+    batchResults:[{app:demo,key:appKey(demo),name:demo.name,status:"failed",detail:""}],
+    retryFailedBatch:vi.fn(),batchActions:{ids:[1],current:1,choose:vi.fn(),resume:vi.fn(),single:vi.fn(),check:vi.fn()}});
+  const view=render(<SoftwarePage {...base}/>);
+  fireEvent.click(screen.getByRole("button",{name:t().batchRetryFailed}));
+  view.rerender(<SoftwarePage {...base} batching batchCurrent={demo.name}/>);
+  const search=view.container.querySelector<HTMLInputElement>('input[placeholder]')!;
+  search.focus();
+  expect(document.activeElement).toBe(search);
+  view.rerender(<SoftwarePage {...base} batchResults={[{...base.batchResults[0]!,status:"ok"}]}/>);
+  expect(document.activeElement).toBe(search);
 });

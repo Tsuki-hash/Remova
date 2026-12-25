@@ -99,6 +99,9 @@ export function ReportPanel({
         L.rvSnapshot + " " + capturedAt,
         evidenceSummary(report, state),
         hasPartialRemoval(report) && L.partialOwnershipChange,
+        report.reboot_gate_persisted === false && L.rebootGateNotPersisted,
+        report.review_record_failed && L.pendingReviewSaveFailed,
+        hasHistorySaveWarning(report) && L.cleanupHistorySaveFailed,
         [L.reportFailed + " " + report.failed, L.reportSkipped + " " + report.skipped,
           report.delayed && L.reportDelayedNote(report.delayed)].filter(Boolean).join(" · "),
         evidence.agreement === "stable" ? L.rvStable : evidence.agreement === "changed" ? L.rvChanged :
@@ -212,6 +215,7 @@ export function ReportPanel({
           ))}
         </div>
       )}
+      {result?.reboot_gate_persisted === false && <p role="alert">{L.rebootGateNotPersisted}</p>}
       {result?.review_record_failed && <p role="alert">{L.pendingReviewSaveFailed}</p>}
       {result?.aborted && (result.uninstall_message || result.errors.length > 0) && (
         <div role="status" style={{ marginTop: 8, color: "var(--warn-ink)" }}>
