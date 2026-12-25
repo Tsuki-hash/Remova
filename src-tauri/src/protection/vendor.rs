@@ -155,6 +155,7 @@ fn inspect(app: &InstalledApp) -> Result<(State, Vec<String>), String> {
     {
         return Err(IDENTITY.into());
     }
+    crate::msi_target::verify(app, Some(&raw)).map_err(|_| IDENTITY)?;
     let mut state = State {
         target: identity(app)?,
         registration,

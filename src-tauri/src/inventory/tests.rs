@@ -346,3 +346,56 @@ fn live_msi_target_prevents_cross_view_misidentification() {
         }
     }
 }
+
+#[test]
+fn active_product_evidence_vetoes_stale_association() {
+    let a = "{11111111-1111-4111-8111-111111111111}";
+    let b = "{22222222-2222-4222-8222-222222222222}";
+    let mut old = app("Past");
+    old.registry_key = format!(r"HKLM64\Uninstall\{a}");
+    let baseline = rows(&[old]).entries;
+    for key in ["New".to_string(), format!("Vendor{a}"), format!("{a}_is1")] {
+        for source in ["HKCU", "HKLM32"] {
+            for name in ["New", "New x86", "新版", "Other", "Older"] {
+                let mut current = app(name);
+                current.source = source.into();
+                current.install_location = r"D:\Moved".into();
+                current.registry_key = format!(r"{source}\Uninstall\{key}");
+                for (command, occupied) in [
+                    (format!("msiexec /X {a}"), true),
+                    (format!("msiexec /I{a}"), true),
+                    (a.to_owned(), true),
+                    (format!("msiexec /x\"{a}\""), true),
+                    (format!(r#"msiexec /l*v "{b}.log" /x {a}"#), true),
+                    (format!("msiexec /x {b} /log {a}.log"), false),
+                    (format!("helper.exe /x {a}"), false),
+                ] {
+                    for quiet in [false, true] {
+                        current.uninstall_string = if quiet {
+                            String::new()
+                        } else {
+                            command.clone()
+                        };
+                        current.quiet_uninstall_string = if quiet {
+                            command.clone()
+                        } else {
+                            String::new()
+                        };
+                        let raw = std::slice::from_ref(&current);
+                        for hidden in [false, true] {
+                            let mut rules = IgnoreList::default();
+                            if hidden {
+                                rules.names.push(name.into());
+                            }
+                            assert_eq!(
+                                still_missing(&baseline[0], &baseline, raw, &rules),
+                                !occupied,
+                                "{command} {key}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

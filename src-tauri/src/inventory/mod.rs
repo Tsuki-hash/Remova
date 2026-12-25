@@ -110,7 +110,10 @@ fn capture(raw: &[InstalledApp], rules: &IgnoreList) -> Capture {
         // A live MSI command can veto a match but never authorize a merge.
         // Keep these targets out of the persisted baseline and display rows.
         for command in [&a.uninstall_string, &a.quiet_uninstall_string] {
-            if let Some(code) = crate::apps::msiexec_uninstall_guid_public(command) {
+            for code in crate::msi_target::parse(command)
+                .into_iter()
+                .flat_map(|v| v.codes)
+            {
                 result
                     .msi_targets
                     .entry(a.registry_key.to_lowercase())

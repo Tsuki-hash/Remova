@@ -812,7 +812,7 @@ fn merge_app_fields(keep: &mut InstalledApp, other: &InstalledApp) {
 }
 
 #[cfg(windows)]
-fn collect_uninstall(
+pub(crate) fn collect_uninstall(
     hive: HKEY,
     sub: &str,
     access: REG_SAM_FLAGS,
@@ -1134,6 +1134,9 @@ fn broken_install_from(app: &InstalledApp) -> Option<BrokenInstall> {
         app.quiet_uninstall_string.as_str()
     };
     let guid = msiexec_uninstall_guid(cmd)?;
+    if crate::msi_target::registered(app).ok()?? != guid {
+        return None;
+    }
     let location = crate::regops::expand_env_string(app.install_location.trim());
     let location = location.trim().trim_matches('"').trim();
     // An unexpanded variable, relative path, UNC/removable/offline location
@@ -1172,53 +1175,18 @@ fn fixed_local_install_path(location: &str) -> bool {
     crate::diskradar::is_local_fixed_drive(bytes[0] as char)
 }
 
-/// Parse a real `msiexec.exe /x {GUID}` command. A substring match would also
-/// catch wrappers such as `msiexec-helper.exe /x ...`, whose record must not be
-/// deleted as if it were an MSI product.
-/// Parse a real `msiexec.exe /x {GUID}` command. Public for the MSI
-/// consistency cross-check; the tokenizer refuses wrapper exes.
+/// Only an explicit, unique /X action is evidence for Installer record cleanup.
+/// Inventory can use weaker evidence to veto a stale match, never to delete a key.
 pub fn msiexec_uninstall_guid_public(cmd: &str) -> Option<String> {
     msiexec_uninstall_guid(cmd)
 }
 
 fn msiexec_uninstall_guid(cmd: &str) -> Option<String> {
-    let cmd = cmd.trim();
-    let (exe, rest) = split_command_token(cmd)?;
-    let exe_name = std::path::Path::new(exe)
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())?;
-    if !exe_name.eq_ignore_ascii_case("msiexec") && !exe_name.eq_ignore_ascii_case("msiexec.exe") {
+    let command = crate::msi_target::parse(cmd)?;
+    if !command.uninstall {
         return None;
     }
-    let args: Vec<&str> = rest.split_whitespace().collect();
-    let x_at = args.iter().position(|arg| {
-        let lower = arg.to_ascii_lowercase();
-        lower == "/x" || (lower.starts_with("/x{") && lower.ends_with('}'))
-    })?;
-    // Only the token carrying (or immediately following) `/x` is a product
-    // code; a GUID in a later log path must not redirect installer-key cleanup.
-    let x_arg = args[x_at];
-    if x_arg.to_ascii_lowercase().starts_with("/x{") {
-        crate::shared::first_guid(x_arg)
-    } else {
-        args.get(x_at + 1)
-            .and_then(|arg| crate::shared::first_guid(arg))
-    }
-}
-
-/// First whitespace-delimited command token, honoring a leading quoted path.
-fn split_command_token(s: &str) -> Option<(&str, &str)> {
-    if let Some(rest) = s.strip_prefix('"') {
-        let end = rest.find('"')?;
-        return Some((&rest[..end], &rest[end + 1..]));
-    }
-    let end = s.find(char::is_whitespace).unwrap_or(s.len());
-    let token = &s[..end];
-    if token.is_empty() {
-        None
-    } else {
-        Some((token, &s[end..]))
-    }
+    command.target()
 }
 
 /// Outcome of removing a broken record. The backup session is returned so the

@@ -279,6 +279,9 @@ fn preflight_states(
             }
             match index.get(&key(app)).map(Vec::as_slice) {
                 Some([live]) if same_registration(live, app) => {
+                    if crate::msi_target::verify(live, Some(&raw)).is_err() {
+                        return "changed";
+                    }
                     let Some(stamp) = bind_registration(live) else {
                         return "changed";
                     };

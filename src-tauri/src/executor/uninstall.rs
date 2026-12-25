@@ -14,13 +14,22 @@ pub fn build_uninstall_command(
     quiet_uninstall: &str,
     prefer_quiet: bool,
 ) -> Option<Vec<String>> {
-    let mut raw = String::new();
-    if prefer_quiet && !quiet_uninstall.trim().is_empty() {
-        raw = quiet_uninstall.trim().to_string();
+    let normal = uninstall_string.trim();
+    let quiet = quiet_uninstall.trim();
+    if let Some(code) = crate::msi_target::resolve(normal, quiet).ok()? {
+        return Some(vec![
+            system_uninstall_tool("msiexec.exe")?,
+            "/x".into(),
+            code,
+            "/qn".into(),
+            "/norestart".into(),
+        ]);
     }
-    if raw.is_empty() {
-        raw = uninstall_string.trim().to_string();
-    }
+    let raw = if prefer_quiet && !quiet.is_empty() {
+        quiet
+    } else {
+        normal
+    };
     if raw.is_empty() {
         return None;
     }
@@ -46,40 +55,9 @@ pub fn build_uninstall_command(
         ]);
     }
 
-    // Identify the executable, not substrings in vendor names, directories or arguments.
-    let parts = split_win_args(&raw);
-    let is_msiexec = parts.first().is_some_and(|exe| {
-        let leaf = exe.rsplit(['\\', '/']).next().unwrap_or(exe);
-        leaf.eq_ignore_ascii_case("msiexec") || leaf.eq_ignore_ascii_case("msiexec.exe")
-    });
-    if let Some(guid) = crate::shared::first_guid(&raw) {
-        let trimmed = raw.trim();
-        let bare_guid = trimmed == guid || trimmed.trim_matches('"').eq_ignore_ascii_case(&guid);
-        if is_msiexec || bare_guid {
-            return Some(vec![
-                system_uninstall_tool("msiexec.exe")?,
-                "/x".into(),
-                guid,
-                "/qn".into(),
-                "/norestart".into(),
-            ]);
-        }
-    }
-
-    if let Some(rest) = raw.strip_prefix('"') {
-        let end = rest.find('"')?;
-        let exe = rest[..end].to_string();
-        let after = rest[end + 1..].trim();
-        let args: Vec<String> = split_win_args(after);
-        let mut cmd = vec![exe];
-        cmd.extend(args);
-        return Some(cmd);
-    }
-
-    if parts.is_empty() {
-        return None;
-    }
-    Some(parts)
+    let argv = crate::msi_target::split(raw)?;
+    argv.first().filter(|s| !s.is_empty())?;
+    Some(argv)
 }
 
 /// Only absolute images may be launched. A bare `unins000.exe /S` is resolved
@@ -325,75 +303,9 @@ fn is_system_uninstall_image(exe: &str) -> bool {
         && exe.as_bytes()[system32.len()] == b'\\'
 }
 
-/// `CommandLineToArgvW`-compatible splitting: honours doubled quotes (`""` → one
-/// literal quote) and backslash-before-quote escapes (`\"`), which a naive quote toggle dropped.
+#[cfg(test)]
 fn split_win_args(s: &str) -> Vec<String> {
-    let ch: Vec<char> = s.chars().collect();
-    let mut out: Vec<String> = Vec::new();
-    let mut cur = String::new();
-    let mut in_quotes = false;
-    let mut seen = false;
-    let mut backs = 0usize;
-    let mut i = 0usize;
-    while i < ch.len() {
-        let c = ch[i];
-        if c == '\\' {
-            backs += 1;
-            i += 1;
-            continue;
-        }
-        if c == '"' {
-            if backs > 0 {
-                cur.push_str(&"\\".repeat(backs / 2));
-                if backs % 2 == 1 {
-                    cur.push('"');
-                    seen = true;
-                } else {
-                    in_quotes = !in_quotes;
-                    seen = true;
-                }
-                backs = 0;
-                i += 1;
-                continue;
-            }
-            if in_quotes && ch.get(i + 1) == Some(&'"') {
-                cur.push('"');
-                seen = true;
-                i += 2;
-                continue;
-            }
-            in_quotes = !in_quotes;
-            seen = true;
-            i += 1;
-            continue;
-        }
-        if (c == ' ' || c == '\t') && !in_quotes {
-            if backs > 0 {
-                cur.push_str(&"\\".repeat(backs));
-                backs = 0;
-            }
-            if seen {
-                out.push(std::mem::take(&mut cur));
-                seen = false;
-            }
-            i += 1;
-            continue;
-        }
-        if backs > 0 {
-            cur.push_str(&"\\".repeat(backs));
-            backs = 0;
-        }
-        cur.push(c);
-        seen = true;
-        i += 1;
-    }
-    if backs > 0 {
-        cur.push_str(&"\\".repeat(backs));
-    }
-    if seen || !cur.is_empty() {
-        out.push(cur);
-    }
-    out
+    crate::msi_target::split(s).unwrap_or_default()
 }
 
 /// Success codes describe the process. Residual cleanup still needs the
@@ -493,8 +405,11 @@ pub(super) fn check_registration(
         .filter(|exe| {
             system_uninstall_tool("msiexec.exe").is_some_and(|path| exe.eq_ignore_ascii_case(&path))
         })
-        .and_then(|_| {
-            crate::apps::msiexec_uninstall_guid_public(&format!("msiexec {}", argv[1..].join(" ")))
+        .and_then(|_| match argv {
+            [_, action, code, ..] if action.eq_ignore_ascii_case("/x") => {
+                crate::msi_target::code(code)
+            }
+            _ => None,
         });
     registration_state(
         keys.map(|key| crate::regops::key_present(key))
@@ -723,6 +638,7 @@ fn verify_handoff(
     generation: Option<u64>,
 ) -> Result<(), String> {
     super::dispatch::verify_stamp(live, stamp)?;
+    crate::msi_target::verify(live, None).map_err(|_| crate::protection::vendor::IDENTITY)?;
     if let Some(expected) = generation {
         if !crate::protection::same_registration(requested, live)
             || crate::apps::registration_stamp(live) != Some(expected)
@@ -791,20 +707,18 @@ fn run_official_uninstall_unchecked(
     // file or its directory. Windows' own uninstall paths run from System32
     // and keep working, and a non-elevated launch is unaffected.
     //
-    // The same command is resolved again below; when it cannot be resolved
-    // into a launchable image at all, this gate has nothing to judge and the
-    // existing refusal below reports it.
+    let cmd = build_uninstall_command(
+        &scanned.app.uninstall_string,
+        &scanned.app.quiet_uninstall_string,
+        true,
+    );
     #[cfg(windows)]
     if elevated {
-        if let Some(argv) = build_uninstall_command(
-            &scanned.app.uninstall_string,
-            &scanned.app.quiet_uninstall_string,
-            true,
-        )
-        .as_ref()
-        .and_then(|argv| argv.first())
-        .map(|exe| resolve_uninstall_exe(exe))
-        .filter(|exe| uninstall_exe_is_absolute(exe) && !is_system_uninstall_image(exe))
+        if let Some(argv) = cmd
+            .as_ref()
+            .and_then(|argv| argv.first())
+            .map(|exe| resolve_uninstall_exe(exe))
+            .filter(|exe| uninstall_exe_is_absolute(exe) && !is_system_uninstall_image(exe))
         {
             let trust = elevated_image_trust(&argv);
             if trust != ElevatedImageTrust::Trusted {
@@ -833,11 +747,6 @@ fn run_official_uninstall_unchecked(
             uninstall_review: None,
         };
     }
-    let cmd = build_uninstall_command(
-        &scanned.app.uninstall_string,
-        &scanned.app.quiet_uninstall_string,
-        true,
-    );
     match cmd {
         Some(argv) if !argv.is_empty() => {
             let mut parts = argv.iter();
@@ -1604,6 +1513,67 @@ mod tests {
             let cmd = build_uninstall_command(&format!("\"{exe}\" /x {guid}"), "", false).unwrap();
             assert_eq!(cmd[0], crate::regops::sys_tool("msiexec.exe"));
             assert!(cmd[2].eq_ignore_ascii_case(guid));
+        }
+    }
+
+    #[test]
+    fn product_is_bound_to_the_installer_action() {
+        let a = "{11111111-1111-4111-8111-111111111111}";
+        let b = "{22222222-2222-4222-8222-222222222222}";
+        for exe in ["msiexec", "MSIEXEC.EXE", r#""C:\System Tools\msiexec.exe""#] {
+            for action in [format!("/X{a}"), format!("/i {a}"), format!("/x\"{a}\"")] {
+                let log = format!(r#"/l*v "C:\Test Logs\{b}.log""#);
+                for args in [
+                    action.clone(),
+                    format!("{action} {log}"),
+                    format!("{log} {action}"),
+                ] {
+                    for (plain, quiet) in [
+                        (format!("{exe} {args}"), String::new()),
+                        (String::new(), format!("{exe} {args}")),
+                        (format!("{exe} {args}"), format!("msiexec /x {a}")),
+                    ] {
+                        let cmd = build_uninstall_command(&plain, &quiet, true).unwrap();
+                        assert_eq!(cmd[1], "/x");
+                        assert_eq!(cmd[2], a, "{plain} {quiet}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ambiguous_product_commands_have_no_dispatch() {
+        let a = "{11111111-1111-4111-8111-111111111111}";
+        let b = "{22222222-2222-4222-8222-222222222222}";
+        let good = format!("msiexec /x {a}");
+        for quiet in [
+            format!("msiexec /X{b}"),
+            format!("msiexec /i {b}"),
+            b.into(),
+            r"C:\Vendor\setup.exe".into(),
+        ] {
+            for prefer in [true, false] {
+                assert!(
+                    build_uninstall_command(&good, &quiet, prefer).is_none(),
+                    "{quiet}"
+                );
+            }
+        }
+        for args in [
+            format!("/log {a}"),
+            format!("/x {a} /X{b}"),
+            format!("/i {a} /x {a}"),
+            format!("/X {a}junk"),
+            format!("/x /log {b}"),
+            format!("/x \"{a}"),
+            format!("PROPERTY={a}"),
+            format!("/x \"C:\\Test\\{a}.msi\""),
+        ] {
+            assert!(
+                build_uninstall_command(&format!("msiexec {args}"), "", true).is_none(),
+                "{args}"
+            );
         }
     }
 

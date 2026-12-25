@@ -214,7 +214,7 @@ fn msi_db_products() -> Result<Vec<String>, String> {
 
 /// Only canonical 8-4-4-4-12 GUIDs, optionally enclosed in one brace pair.
 /// Never strip arbitrary characters or accept compact/packed GUIDs here.
-fn normalize_product_code(raw: &str) -> Option<String> {
+pub(crate) fn normalize_product_code(raw: &str) -> Option<String> {
     let text = raw.trim();
     let guid = if text.starts_with('{') && text.ends_with('}') {
         &text[1..text.len() - 1]
@@ -301,7 +301,7 @@ fn uninstall_records(
                 &app.quiet_uninstall_string
             };
             let code = super_msiexec_guid(cmd);
-            if code.is_none() && msiexec_product_argument(cmd).is_some() {
+            if code.is_none() && crate::msi_target::parse(cmd).is_some_and(|v| v.uninstall) {
                 failures.push("invalid_uninstall_product_code".into());
             }
             code.map(|code| {
@@ -394,36 +394,8 @@ pub fn scan_msi_consistency() -> MsiConsistencyReport {
     report
 }
 
-/// Keep the shared executable/token validation, but require the entire /x
-/// argument to be a GUID: first_guid alone also accepts embedded brace groups.
 fn super_msiexec_guid(cmd: &str) -> Option<String> {
-    let parsed = crate::apps::msiexec_uninstall_guid_public(cmd)?;
-    let code = normalize_product_code(msiexec_product_argument(cmd)?)?;
-    (normalize_product_code(&parsed)? == code).then_some(code)
-}
-
-fn msiexec_product_argument(cmd: &str) -> Option<&str> {
-    let cmd = cmd.trim();
-    let (exe, rest) = if let Some(quoted) = cmd.strip_prefix('"') {
-        let end = quoted.find('"')?;
-        (&quoted[..end], &quoted[end + 1..])
-    } else {
-        cmd.split_at(cmd.find(char::is_whitespace).unwrap_or(cmd.len()))
-    };
-    let basename = exe.rsplit(['\\', '/']).next()?;
-    if !basename.eq_ignore_ascii_case("msiexec") && !basename.eq_ignore_ascii_case("msiexec.exe") {
-        return None;
-    }
-    let mut args = rest.split_whitespace();
-    while let Some(arg) = args.next() {
-        if arg.eq_ignore_ascii_case("/x") {
-            return Some(args.next().unwrap_or(""));
-        }
-        if arg.get(..2).is_some_and(|s| s.eq_ignore_ascii_case("/x")) {
-            return Some(&arg[2..]);
-        }
-    }
-    None
+    crate::apps::msiexec_uninstall_guid_public(cmd).map(|s| s.to_ascii_uppercase())
 }
 
 #[cfg(test)]

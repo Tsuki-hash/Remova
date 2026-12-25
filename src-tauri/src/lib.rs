@@ -28,6 +28,7 @@ pub mod junction;
 pub mod locks;
 pub mod manage;
 pub mod migrate;
+mod msi_target;
 pub mod msiconsistency;
 pub mod npmglobals;
 pub mod orphans;
