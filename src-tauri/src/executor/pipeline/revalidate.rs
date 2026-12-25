@@ -127,7 +127,10 @@ pub(super) fn before_delete(
             if !gate.is_allow() {
                 return Err(gate.message());
             }
-            if protection::is_fs(it) && matches!(crate::fsutil::scan_path_metadata(std::path::Path::new(&it.path)),Err(e) if e.kind()==std::io::ErrorKind::NotFound) {
+            if protection::is_fs(it)
+                && crate::fsutil::scan_path_metadata(std::path::Path::new(&it.path))
+                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            {
                 return Err("path missing");
             }
             if let Some(fresh) = &present {
@@ -154,12 +157,13 @@ pub(super) fn before_delete(
             Ok(())
         };
         if let Err(message) = refusal() {
-            dependency_changed |= !matches!(message,"path missing"|"registry entry missing");
+            let changed = !matches!(message, "path missing" | "registry entry missing");
+            dependency_changed |= changed;
             if protection::is_fs(it) && message != "path missing" {
                 plan.protected.push(it.clone());
             }
             plan.refused.push(super::ItemDetail {
-                disposition:None,
+                disposition: changed.then_some(crate::executor::Disposition::Unverified),
                 scope: crate::scanner::path_scope(it).map(str::to_owned),
                 path: it.path.clone(),
                 kind: format!("{:?}", it.kind).to_lowercase(),
@@ -180,7 +184,7 @@ pub(super) fn before_delete(
                 return true;
             }
             plan.refused.push(super::ItemDetail {
-                disposition: None,
+                disposition: Some(crate::executor::Disposition::Unverified),
                 scope: None,
                 path: item.path.clone(),
                 kind: "registry".into(),

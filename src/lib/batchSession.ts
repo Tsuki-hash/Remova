@@ -34,6 +34,7 @@ export function targetLabel(app: InstalledApp) {
 }
 
 export function eligible(r: BatchItemResult, intent: Intent) {
+  if (r.readOnly) return false;
   if (intent === "new") return true;
   if (intent === "resume") return r.status === "not_run" && !r.dispatched && !r.operationId && !r.officialDone && r.uninstallReview === undefined;
   return r.status === "failed" && (!r.officialDone || r.uninstallReview !== undefined);

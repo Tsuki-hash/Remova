@@ -1,3 +1,4 @@
+import { projectionOf } from "./reportVisibility";
 import { withholdLocation } from "./reportPrivacy";
 import { api } from "./api";
 import type { CleanupReport, FullCleanupReport, ReportBriefRequest, InstalledApp } from "../types";
@@ -6,7 +7,7 @@ import type { CleanupReport, FullCleanupReport, ReportBriefRequest, InstalledApp
 export function buildReportAiRequest(report: FullCleanupReport | CleanupReport): ReportBriefRequest {
   const details = "item_details" in report ? report.item_details || [] : [];
   const topFailed = details
-    .filter((d) => d.status && d.status.toLowerCase().includes("fail") && !withholdLocation(d.message))
+    .filter((d) => d.status && d.status.toLowerCase().includes("fail") && !withholdLocation(d))
     .slice(0, 5)
     .map((d) => d.path);
   return {
@@ -25,5 +26,6 @@ export function buildReportAiRequest(report: FullCleanupReport | CleanupReport):
 export async function runAiReportSummary(
   report: FullCleanupReport | CleanupReport, target?: InstalledApp,
 ): Promise<string | null> {
-  return api.aiSummarizeReport(buildReportAiRequest(report), target, "report_id" in report ? report.report_id : undefined);
+  const source = projectionOf(report)?.source ?? report;
+  return api.aiSummarizeReport(buildReportAiRequest(report), target, "report_id" in source ? source.report_id : undefined);
 }

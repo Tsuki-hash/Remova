@@ -1,4 +1,4 @@
-import type { FullCleanupReport } from "../types";
+import type { FullCleanupReport, ItemDetail } from "../types";
 
 export function hasPartialRemoval(report: FullCleanupReport) {
   return report.partial_removal === true || report.item_details?.some(row =>
@@ -25,6 +25,8 @@ export function uninstallStatus(report: FullCleanupReport): NonNullable<FullClea
 export function reportReason(message: string) {
   if (!message) return "";
   if (message === "PATH entry removed") return "deleted";
+  // Previously persisted reports predate the typed disposition.
+  if (/unexpected type for Path (?:User|Machine)|uninstall registration could not be verified|backup copy could not be verified/i.test(message)) return "unverified";
   if (/PATH scope unreadable|cleanup object no longer matches the scan|backup source could not be verified|orphan ownership could not be verified/i.test(message)) return "unverified";
   if (/^(PATH scope|registry source) could not be verified against backup\b/i.test(message)) return "unverified";
   if (/partial removal; (?:ownership changed|cleanup interrupted)|personal data check incomplete|protected scope changed|personal:changed/i.test(message)) return "unverified";
@@ -44,8 +46,13 @@ export function reportReason(message: string) {
   return "unknown";
 }
 
-export function withholdLocation(message: string) {
-  return ["personal_data", "unverified", "ignored"].includes(reportReason(message));
+export function detailReason(row: ItemDetail) {
+  if (row.disposition || (row.kind === "path" && row.status === "failed")) return "unverified";
+  return reportReason(row.message);
+}
+
+export function withholdLocation(row: ItemDetail) {
+  return ["personal_data", "unverified", "ignored"].includes(detailReason(row));
 }
 
 // Project only fixed native messages. The original diagnostic may contain a

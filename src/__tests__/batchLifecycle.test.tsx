@@ -5,6 +5,7 @@ import { it, expect, vi, beforeEach, afterEach } from "vitest";
 import { useCleanupHandlers } from "../hooks/useCleanupHandlers";
 import { useAnalyzeFlow } from "../hooks/useAnalyzeFlow";
 import { BatchSummaryPanel } from "../components/BatchPanels";
+import { cancelReview, reviewStore } from "../lib/resultReview";
 import { confirmAttempt } from "../lib/batchSession";
 import { appKey } from "../lib/appKey";
 import { t } from "../i18n";
@@ -16,6 +17,7 @@ let officialMode = "vendor:timeout";
 let first = "personal:review";
 let waitForNative: Promise<void> | undefined;
 let delayedCheck: Promise<void> | undefined;
+let holdReview: Promise<void> | undefined;
 let cancelAnswer = false;
 let calls: string[] = [];
 const ledger = new Map<number, unknown>();
@@ -55,6 +57,7 @@ beforeEach(() => {
   first = "personal:review";
   waitForNative = undefined;
   delayedCheck = undefined;
+  holdReview = undefined;
   cancelAnswer = false;
   currentId = 50;
   ledger.clear();
@@ -117,6 +120,12 @@ beforeEach(() => {
             "single " + args.app.registry_key + " #" + (args.operationId ?? "none") + " " + officialMode,
           );
           return { had_command: true, ok: officialMode === "done", message: officialMode };
+        case "verify_cleanup_report": {
+          const rows=(raw as {rows:number[]}).rows;
+          calls.push("verify "+rows.length);
+          await holdReview;
+          return rows.map(row=>({row,state:"removed"}));
+        }
         case "inspect_cleanup_request":
           calls.push("check " + args.app.registry_key + " #" + args.operationId);
           if (!ledger.has(args.operationId)) throw new Error("batch:expired");
@@ -352,3 +361,35 @@ for (const intent of ["new", "resume", "retry"] as const) {
     expect(await task).toMatchObject({ backup, queue: [targets[2]!.app] });
   });
 }
+
+it.each([true,false])("coalesces pending observation before a single chunked review, cancel %s",async stop=>{
+  const {props}=await setup();
+  fireEvent.click(screen.getAllByText(t().batchSeparate)[1]!);
+  await approve();
+  const ops=props().ops;
+  const row=ops.batchResults[1]!;
+  const report={...ledger.get(51) as object,app_key:row.key,app_name:row.name,report_id:"verified",
+    deleted:80,aborted:false,uninstall_ok:true,uninstall_message:"ok",
+    item_details:Array.from({length:80},(_,i)=>({kind:"file",path:"D:\\Cache\\"+i,status:"deleted",message:""}))};
+  ledger.set(52,report);
+  let release!:()=>void;
+  if (stop) holdReview=new Promise(resolve=>{release=resolve;});
+  let finish!:()=>void;
+  delayedCheck=new Promise<void>(resolve=>{finish=resolve;});
+  await act(async()=>{
+    const a=ops.batchActions.check(row);
+    const b=ops.batchActions.check(row);
+    finish();
+    await Promise.all([a,b]);
+  });
+  await waitFor(()=>expect(calls).toContain("verify 64"));
+  const saved=props().ops.batchResults[1]!.report!;
+  if (stop) {
+    cancelReview(saved);
+    release();
+  }
+  await waitFor(()=>expect(reviewStore(saved).value.phase).toBe(stop?"cancelled":"complete"));
+  expect(calls.filter(x=>x.startsWith("check"))).toHaveLength(1);
+  expect(calls.filter(x=>x.startsWith("verify"))).toEqual(stop?["verify 64"]:["verify 64","verify 16"]);
+  expect(calls.filter(x=>x.startsWith("single"))).toHaveLength(1);
+});

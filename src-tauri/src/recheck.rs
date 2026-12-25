@@ -68,20 +68,47 @@ pub(crate) fn monitor_brief(
     let mut input = record
         .monitor_brief
         .clone()
-        .filter(|b| b.app_name == name)
+        .filter(|b| record.app.source == "Monitor" && b.app_name == name)
         .ok_or(INVALID)?;
-    input.top_failed = failed
+    input.top_failed = verified_failures(&record, failed);
+    Ok(input)
+}
+
+fn verified_failures(record: &Record, requested: &[String]) -> Vec<String> {
+    requested
         .iter()
         .take(5)
         .filter(|path| {
-            record
+            let mut failed = false;
+            for row in record
                 .rows
                 .iter()
-                .any(|row| row.status == "failed" && row.path == **path)
+                .filter(|row| row.path.eq_ignore_ascii_case(path))
+            {
+                // A shared path cannot borrow authorization from another row.
+                if row.disposition.is_some() || row.kind == "path" && row.status == "failed" {
+                    return false;
+                }
+                failed |= row.status == "failed" && row.path == **path;
+            }
+            failed
         })
         .cloned()
-        .collect();
-    Ok(input)
+        .collect()
+}
+
+pub(crate) fn report_failures(
+    id: Option<&str>,
+    app: &InstalledApp,
+    requested: &[String],
+) -> Vec<String> {
+    let Some(record) = id.and_then(|id| find(id).ok()) else {
+        return Vec::new();
+    };
+    if !crate::protection::same_registration(&record.app, app) {
+        return Vec::new();
+    }
+    verified_failures(&record, requested)
 }
 
 fn find(id: &str) -> Result<Arc<Record>, String> {

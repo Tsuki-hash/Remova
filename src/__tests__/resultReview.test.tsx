@@ -166,4 +166,7 @@ it("keeps an earlier empty read marked until a new full registry check finishes"
   expect(auditEvidence(observed).registry).toMatchObject({before_exit:true,hits:0,phase:"complete"});
   await reviewRegistry(observed);
   expect(auditEvidence(observed).registry).toMatchObject({before_exit:false,round:2});
+  const duplicate = {...observed};
+  retainObservedReview(prior,duplicate);
+  expect(auditEvidence(duplicate).registry).toMatchObject({before_exit:false,round:2});
 });

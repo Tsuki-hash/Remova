@@ -1,7 +1,7 @@
 import { hasPartialRemoval } from "./reportPrivacy";
 import { reportSizes } from "./reportSizes";
 import { backupPresent } from "./reportVisibility";
-import { reportReason, withholdLocation, uninstallStatus } from "./reportPrivacy";
+import { detailReason, reportReason, withholdLocation, uninstallStatus } from "./reportPrivacy";
 import { auditEvidence } from "./resultReview";
 import type { FullCleanupReport } from "../types";
 import { hasHistorySaveWarning } from "./cleanupFeedback";
@@ -99,9 +99,10 @@ function auditDetails(report: FullCleanupReport, options: AuditExportOptions) {
     uninstall_message: reportReason(report.uninstall_message),
     restore_point_msg: reportReason(report.restore_point_msg),
     errors: report.errors.map(reportReason),
-    item_details: report.item_details.map(({ kind, scope, status, path, message }) => ({
-      kind, scope, status, path: withholdLocation(message) ? "<withheld>" : path,
-      message: reportReason(message),
+    item_details: report.item_details.map(row => ({
+      kind: row.kind, scope: row.scope, status: row.status,
+      path: withholdLocation(row) ? "<withheld>" : row.path,
+      message: detailReason(row),
     })),
   };
   return options.includeUserPaths ? details : redactReport(details, options.profileRoot);

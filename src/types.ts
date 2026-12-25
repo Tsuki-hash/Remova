@@ -69,7 +69,7 @@ export type ScanResult = {
 };
 
 export type ItemDetail = {
-  disposition?: "partial";
+  disposition?: "partial" | "unverified";
   scope?: "User" | "Machine";
   path: string;
   kind: string;

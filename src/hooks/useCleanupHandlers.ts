@@ -141,6 +141,12 @@ export function useCleanupHandlers({
   useLayoutEffect(() => () => { preflight.current = null; }, []);
   const currentId = useRef<number>(0);
   const currentBatch = sessions[0];
+  const activeSessions = useRef(sessions);
+  const observations = useRef(new WeakSet<BatchItemResult>());
+  useLayoutEffect(() => {
+    activeSessions.current = sessions;
+    return () => { activeSessions.current = []; };
+  }, [sessions]);
   const batchResults = currentBatch?.rows ?? EMPTY_RESULTS;
   const [showBatchSummary, setShowBatchSummary] = useState(false);
   const [batchId, setBatchId] = useState<symbol | null>(null);
@@ -578,7 +584,7 @@ export function useCleanupHandlers({
     const ledger: BatchItemResult[] = original?.rows ?? selection().map((app, i) => ({
       key: appKey(app), app, number: i + 1, name: app.name, status: "not_run", detail: "",
     }));
-    const targets = candidates(ledger, intent);
+    const targets = candidates(ledger, intent).filter(target => canProcessBatchApp(target.app));
     if (!targets.length) { toast.info(intent === "new" ? L.selectRowHint : L.batchNone); return; }
     const ticket = Symbol();
     const valid = () => {
@@ -733,14 +739,29 @@ export function useCleanupHandlers({
       },
       resume: () => { void startBatch("resume"); },
       check: async row => {
-        if (!row.operationId || !row.app || row.status !== "unknown") return;
+        if (!row.operationId || !row.app || row.status !== "unknown" || observations.current.has(row)) return;
+        // The immutable row captures the attempt, operation and receipt. A
+        // response to a retired attempt must do nothing, including no reads.
+        const app = row.app;
+        const current = () => activeSessions.current.some(session =>
+          session.id === currentBatch?.id && session.rows.includes(row)) && canProcessBatchApp(app);
+        if (!current()) return;
+        observations.current.add(row);
+        let terminal = false;
         try {
-          const result = await api.inspectCleanupRequest(row.operationId, row.app);
-          if (row.operationId !== result.operation_id) return;
+          const result = await api.inspectCleanupRequest(row.operationId, app);
+          if (!current() || row.operationId !== result.operation_id) return;
           const next = observation(row, result.report, result.late);
           if (next === row) toast.info(L.batchPending);
-          else update(row, next);
-        } catch (err) { toast.error(formatError(err, "cleanup")); }
+          else {
+            terminal = true;
+            update(row, next);
+          }
+        } catch (err) {
+          if (current()) toast.error(formatError(err, "cleanup"));
+        } finally {
+          if (!terminal) observations.current.delete(row);
+        }
       },
       single: async (row, launch) => {
         if (!row.app || row.readOnly || !["not_run","review"].includes(row.status) || busyRef.current || starting.current) return;
@@ -760,7 +781,8 @@ export function useCleanupHandlers({
             previous: lastExecution(row), report: undefined,
             status: reboot ? "reboot" : unknown ? "unknown" : result.ok ? "ok" : "failed",
             detail: backendText(result.message), officialDone: result.ok, uninstallReview: reboot ? undefined : result.uninstall_review,
-            readOnly: unknown, reviewRecordFailed: result.review_record_failed });
+            readOnly: unknown, reviewRecordFailed: result.review_record_failed || row.reviewRecordFailed,
+            gateSaveFailed: result.reboot_gate_persisted === false || row.gateSaveFailed });
           setMulti(old => {const next=new Set(old); next.delete(row.key); return next;});
         } catch (err) { toast.error(formatError(err, "cleanup")); }
         finally { starting.current = false; setShowBatchSummary(true); }

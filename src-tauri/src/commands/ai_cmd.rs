@@ -238,6 +238,9 @@ pub async fn ai_summarize_report(
             )?
         } else {
             check_target(&target, &request.app_name, None)?;
+            let mut request = request;
+            request.top_failed =
+                crate::recheck::report_failures(report_id.as_deref(), &target, &request.top_failed);
             request
         };
         let rules = ignore::load_checked()?;
@@ -419,6 +422,12 @@ fn only_a_current_monitor_scan_can_supply_explanation_fields() {
         let brief =
             crate::recheck::monitor_brief(id, &app.name, &[path.clone(), "other".into()]).unwrap();
         assert_eq!(brief.deleted, 3);
-        assert_eq!(brief.top_failed, [path]);
+        assert_eq!(brief.top_failed.as_slice(), std::slice::from_ref(&path));
+        report.item_details[0].kind = "path".into();
+        report.item_details[0].message = "User: unexpected type for Path User".into();
+        crate::recheck::register(&app, &mut report);
+        let brief =
+            crate::recheck::monitor_brief(report.report_id.as_deref(), &app.name, &[path]).unwrap();
+        assert!(brief.top_failed.is_empty());
     })
 }

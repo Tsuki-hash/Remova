@@ -108,7 +108,7 @@ fn plan_cleanup_items(
                 protected.push(it.clone());
             }
             refused.push(ItemDetail {
-                disposition: None,
+                disposition: (message != "path missing").then_some(super::Disposition::Unverified),
                 scope: crate::scanner::path_scope(it).map(str::to_owned),
                 path: it.path.clone(),
                 kind: format!("{:?}", it.kind).to_lowercase(),
@@ -672,7 +672,8 @@ fn delete_planned_items_with_io<'a>(
                         }
                     };
                     details.push(ItemDetail {
-                        disposition: None,
+                        disposition: (status == "failed" || (status == "skipped" && result.kept))
+                            .then_some(super::Disposition::Unverified),
                         path: it.path.clone(),
                         kind: "path".into(),
                         scope: (!scope.is_empty()).then(|| scope.to_owned()),
@@ -690,6 +691,7 @@ fn delete_planned_items_with_io<'a>(
                 } else {
                     delete_registry(&it.path)
                 };
+                let unverified = matches!(&result, RegistryDelete::Kept(_));
                 let (status, message) = match result {
                     RegistryDelete::Deleted(note) => {
                         deleted += 1;
@@ -717,7 +719,7 @@ fn delete_planned_items_with_io<'a>(
                     }
                 };
                 details.push(ItemDetail {
-                    disposition: None,
+                    disposition: unverified.then_some(super::Disposition::Unverified),
                     scope: None,
                     path: it.path.clone(),
                     kind: "registry".into(),
@@ -799,7 +801,7 @@ fn delete_planned_items_with_io<'a>(
                     Err(FilesystemDeleteError::Unverified(reason)) => {
                         skipped += 1;
                         details.push(ItemDetail {
-                            disposition: None,
+                            disposition: Some(super::Disposition::Unverified),
                             scope: None,
                             path: it.path.clone(),
                             kind: format!("{:?}", it.kind).to_lowercase(),
@@ -810,7 +812,7 @@ fn delete_planned_items_with_io<'a>(
                     Err(FilesystemDeleteError::ScanChanged) => {
                         skipped += 1;
                         details.push(ItemDetail {
-                            disposition: None,
+                            disposition: Some(super::Disposition::Unverified),
                             scope: None,
                             path: it.path.clone(),
                             kind: format!("{:?}", it.kind).to_lowercase(),
@@ -821,7 +823,7 @@ fn delete_planned_items_with_io<'a>(
                     Err(FilesystemDeleteError::Refused(reason)) => {
                         skipped += 1;
                         details.push(ItemDetail {
-                            disposition: None,
+                            disposition: Some(super::Disposition::Unverified),
                             scope: None,
                             path: it.path.clone(),
                             kind: format!("{:?}", it.kind).to_lowercase(),
@@ -835,7 +837,7 @@ fn delete_planned_items_with_io<'a>(
                         let message = format!("backup copy could not be verified: {error}");
                         errors.push(format!("{}: {message}", it.path));
                         details.push(ItemDetail {
-                            disposition: None,
+                            disposition: Some(super::Disposition::Unverified),
                             scope: None,
                             path: it.path.clone(),
                             kind: format!("{:?}", it.kind).to_lowercase(),
@@ -1715,8 +1717,24 @@ mod tests {
                 );
                 assert_eq!(out.details[0].scope.as_deref(), Some(scope));
                 assert_eq!(out.details[0].message.contains("backup"), kept);
+                assert_eq!(out.details[0].disposition.is_some(), kept);
                 assert_eq!((out.skipped, out.deleted), (1, 0));
             }
+            let out = delete_planned_items_with_io(
+                std::slice::from_ref(&item),
+                None,
+                &mut |_| panic!(),
+                &mut |_| panic!(),
+                &mut |_| panic!(),
+                &mut |_| crate::regops::BackedPathResult {
+                    errors: vec![format!("{scope}: unexpected type for Path {scope}")],
+                    scopes: vec![(scope, "failed")],
+                    ..Default::default()
+                },
+            );
+            assert_eq!(out.failed, 1);
+            let wire = serde_json::to_value(&out.details[0]).unwrap();
+            assert_eq!(wire["disposition"], "unverified");
         }
     }
 

@@ -64,6 +64,9 @@ export function retainObservedReview(previous:FullCleanupReport,updated:FullClea
   const store=stores.get(previous);
   if (!store) return;
   stores.set(updated,store);
+  // A native operation has one terminal exit. Duplicate observations can
+  // share results but must not make a more recent full check look stale.
+  if (store.exitRevision) return;
   store.exitRevision++;
   if (store.value.deepRound) publish(store,{beforeExit:true});
 }

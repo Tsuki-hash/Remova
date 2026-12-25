@@ -64,7 +64,7 @@ export function buildHtmlReport(r: FullCleanupReport, L: Strings) {
   const rows = (r.item_details || [])
     .map(
       (d) =>
-        `<tr><td>${escapeHtml(cleanupKindLabel(d, labels))}</td><td>${escapeHtml(statuses.get(d.status) ?? labels.rvUnknown)}</td><td>${escapeHtml(withholdLocation(d.message) ? "<withheld>" : d.path)}</td><td>${escapeHtml(displayReason(d.message))}</td></tr>`,
+        `<tr><td>${escapeHtml(cleanupKindLabel(d, labels))}</td><td>${escapeHtml(statuses.get(d.status) ?? labels.rvUnknown)}</td><td>${escapeHtml(withholdLocation(d) ? "<withheld>" : d.path)}</td><td>${escapeHtml(d.disposition ? reasons.unverified : displayReason(d.message))}</td></tr>`,
     )
     .join("\n");
   const lang = currentLang() === "en" ? "en" : "zh-CN";

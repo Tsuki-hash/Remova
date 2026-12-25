@@ -189,6 +189,7 @@ pub struct ItemDetail {
 #[serde(rename_all = "snake_case")]
 pub enum Disposition {
     Partial,
+    Unverified,
 }
 
 /// Lightweight error alias until thiserror is fully adopted.

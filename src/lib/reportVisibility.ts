@@ -28,7 +28,7 @@ export function visibleReport<T extends CleanupReport | FullCleanupReport>(
   const target = reviewSessionFor(report)?.target ?? findReportApp(report, inventory, selected);
   const hidden = target
     ? isAppIgnored(target, publishers, names, paths)
-    : names.some((name) => name && name.toLowerCase() === report.app_name.toLowerCase());
+    : names.some((name) => name.trim() && name.trim().toLowerCase() === report.app_name.trim().toLowerCase());
   if (!hidden && !report.item_details?.some((row) => ignoredPath(row.path, paths))) return report;
   if (report.dry_run || !("deleted" in report)) return null;
   const indices: number[] = [];
@@ -37,7 +37,7 @@ export function visibleReport<T extends CleanupReport | FullCleanupReport>(
     indices.push(index);
     return [{
       ...row,
-      path: withholdLocation(row.message) ? "<withheld>" : row.path,
+      path: withholdLocation(row) ? "<withheld>" : row.path,
       message: safeDiagnostic(row.message),
     }];
   });

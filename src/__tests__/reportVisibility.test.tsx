@@ -1,3 +1,4 @@
+import { buildReportAiRequest } from "../lib/aiNarrative";
 // @vitest-environment jsdom
 import { afterEach, it, expect, vi } from "vitest";
 import { render, cleanup, fireEvent } from "@testing-library/react";
@@ -256,4 +257,43 @@ it.each([true,false])("exposes partial removal without disclosing the removed it
   }
   expect(buildHtmlReport(output,t())).toContain(t().partialOwnershipChange);
   expect(buildAuditJson({...source,item_details:[]},0,null).report).not.toMatchObject({partial_removal:true});
+});
+
+it.each([false,true])("withholds unverifiable rows in every output with full paths %s",includeUserPaths=>{
+  const rows=["User: unexpected type for Path User","Machine: unexpected type for Path Machine",
+    "uninstall registration could not be verified","unrelated diagnostic","ordinary error"].map((message,i)=>({
+      ...report.item_details[0]!,message,kind:i<2?"path":i===2?"registry":"dir",
+      ...(i===3?{disposition:"unverified" as const}:{}),path:i===4?"D:\\ordinary":"D:\\private-marker"+i,
+  }));
+  const source={...report,item_details:rows,errors:[],uninstall_message:"",restore_point_msg:""};
+  for(const paths of [[],["D:\\private-marker0"],[]]){
+    const shown=visibleReport(source,[app],app,[],[],paths,"hidden")!;
+    for(const text of [JSON.stringify(buildAuditJson(shown,0,null,{includeUserPaths})),
+      buildAuditMarkdown(shown,0,null,{includeUserPaths}),buildHtmlReport(shown,t()),JSON.stringify(buildReportAiRequest(shown))]){
+      expect(text).not.toContain("private-marker");
+      expect(text).toContain("ordinary");
+    }
+  }
+});
+
+it("does not walk collapsed batch details or offer hidden attempts",()=>{
+  let reads=0;
+  const rows=Array.from({length:64},(_,i)=>({
+    app,key:String(i),name:app.name,detail:"",status:i%2?"failed" as const:"not_run" as const,
+    report:{...report,item_details:Array.from({length:500},()=>({
+      ...report.item_details[0]!,get path(){reads++;return "D:\\private";},
+    }))},
+  }));
+  const renderRows=(names:string[])=> <BatchSummaryPanel results={rows} rules={{names,publishers:[],paths:["D:\\private"]}}
+    actions={{ids:[1],current:1,choose:vi.fn(),resume:vi.fn(),check:vi.fn(),single:vi.fn()}}
+    onRetryFailed={vi.fn()} onDismiss={vi.fn()} />;
+  const view=render(renderRows([]));
+  expect(reads).toBe(0);
+  expect(view.container.textContent).toContain(t().batchRetryFailed);
+  view.rerender(renderRows([app.name]));
+  expect(view.container.textContent).not.toContain(t().batchRetryFailed);
+  expect(view.container.textContent).not.toContain(t().batchResume);
+  view.rerender(renderRows([]));
+  expect(view.container.textContent).toContain(t().batchResume);
+  expect(reads).toBe(0);
 });

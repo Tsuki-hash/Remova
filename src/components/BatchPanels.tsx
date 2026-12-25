@@ -109,19 +109,14 @@ export function BatchSummaryPanel({
     if (!rules) return row;
     const {publishers, names, paths = []} = rules;
     const hidden = row.app ? isAppIgnored(row.app, publishers, names, paths)
-      : names.some(name => name.toLowerCase() === row.name.trim().toLowerCase());
+      : names.some(name => name.trim() && name.trim().toLowerCase() === row.name.trim().toLowerCase());
     if (hidden) return {
       ...row, name: label, app: undefined, report: undefined, previous: undefined, detail: "",
       operationId: undefined, readOnly: true,
     };
-    const project = (report?: FullCleanupReport) => report
-      ? visibleReport(report, [], row.app ?? null, publishers, names, paths, label) ?? undefined
-      : undefined;
-    const report = project(row.report);
-    const previous = project(row.previous);
-    return report === row.report && previous === row.previous ? row : {
-      ...row, report, previous, detail: "",
-    };
+    // No collapsed row needs to read every file. A path rule can hide
+    // details mentioned by the vendor, so show only independent facts here.
+    return paths.length && (row.report || row.previous) ? { ...row, detail: "" } : row;
   }), [results, rules, label]);
   const skipLabels = {
     cancelled: L.batchSkippedCancelled,
@@ -192,9 +187,9 @@ export function BatchSummaryPanel({
             {launch && actions && !r.readOnly && r.app && (r.status === "review" || eligible(r,"resume")) &&
               <button style={css.btnGhost} aria-label={L.batchSeparate + " · " + targetLabel(r.app)} onClick={() => void actions.single(results[i]!, launch)}>{L.batchSeparate}</button>}
             {r.detail ? <span style={css.muted}> · {r.detail}</span> : null}
-            {r.report && <AttemptReport key="current" report={r.report} previous={false} />}
+            {r.report && <AttemptReport key="current" rules={rules} app={r.app} source={r.report} previous={false} />}
             {r.previous && lastExecution(r) === r.previous &&
-              <AttemptReport key="previous" report={r.previous} previous />}
+              <AttemptReport key="previous" rules={rules} app={r.app} source={r.previous} previous />}
             <SaveWarnings row={r} />
           </div>
         ))}
@@ -213,9 +208,16 @@ function SaveWarnings({ row }: { row: BatchItemResult }) {
   </>;
 }
 
-function AttemptReport({ report, previous }: { report: FullCleanupReport; previous: boolean }) {
+function AttemptReport({ source, previous, rules, app }: {
+  source: FullCleanupReport; previous: boolean; rules?: IgnoreLists; app?: InstalledApp;
+}) {
   const L = t();
   const [open,setOpen]=useState(false);
+  const label = String(L.backendAppIgnored);
+  const report = useMemo(() => open && rules
+    ? visibleReport(source, [], app ?? null, rules.publishers, rules.names, rules.paths ?? [], label)
+    : source, [open, rules, source, app, label]);
+  if (!report) return null;
   return <details onToggle={event=>setOpen(event.currentTarget.open)}>
     <summary style={{ cursor: "pointer" }}>{previous ? L.batchPreviousReport : L.rvRecord}</summary>
     {open && <>
