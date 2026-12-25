@@ -239,11 +239,12 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
   const reportApp =
     (report && reviewSessionFor(report)?.target) ?? liveReportApp ??
     (report && !projected ? cachedReportApp(reportIdentity) : undefined);
-  const reportReceipt = report && "uninstall_review" in report ? report.uninstall_review : undefined;
+  const original = projected?.source ?? report;
+  const reportReceipt = original && "uninstall_review" in original ? original.uninstall_review : undefined;
   const reportReview = reportReceipt === undefined ? undefined : p.uninstallReviews.find(review =>
-    review.receipt === reportReceipt && report?.app_key === p.appKey(review.app) &&
+    review.receipt === reportReceipt && original?.app_key === p.appKey(review.app) &&
     (!reportApp || sameReviewApp(review.app, reportApp)));
-  const rescanTarget = report && (reportReceipt !== undefined || shouldRescanAfterUninstall(report))
+  const rescanTarget = projected?.hidden ? undefined : report && (reportReceipt !== undefined || shouldRescanAfterUninstall(report))
     ? reportReview && (canRescanReview(reportReview) || reportReview.rescan.phase === "scanning") ? reportReview.app : undefined
     : liveReportApp ?? reportApp;
   useEffect(() => {

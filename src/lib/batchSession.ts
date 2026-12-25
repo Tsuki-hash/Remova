@@ -8,6 +8,7 @@ import { backendText, uninstallNeedsRestart } from "./backendText";
 import { sourceLabel, prettyAppName } from "./format";
 import { getConfirmChecked, requestConfirmEx } from "./confirm";
 import { beginReview, retainObservedReview } from "./resultReview";
+import { saveWarnings } from "./batchOutcome";
 import { toast } from "./toast";
 
 export type Intent = "new" | "retry" | "resume";
@@ -81,7 +82,10 @@ export function mergeAttempt(original: BatchItemResult[], queue: InstalledApp[],
     const { app, row } = update;
     if (!row || row.key !== appKey(app)) return { ...old, status: "unknown" as const, attempt, detail: t().batchUnclear };
     if (old.status === "failed" && row.status === "not_run") return old;
-    return { ...row, app, attempt, number: old.number, previous: lastExecution(old) };
+    return { ...row, app, attempt, number: old.number, previous: lastExecution(old),
+      historyWarning: row.historyWarning || old.historyWarning,
+      reviewRecordFailed: row.reviewRecordFailed || old.reviewRecordFailed,
+      gateSaveFailed: row.gateSaveFailed || old.gateSaveFailed };
   });
 }
 
@@ -100,21 +104,22 @@ export function observation(row: BatchItemResult, report: FullCleanupReport | nu
   }
   if (late) {
     const result:BatchItemResult = {
-      ...row, status: late.reboot_initiated || uninstallNeedsRestart(late.message) ? "reboot" : late.ok ? "ok" : "review",
+      ...row, ...saveWarnings(observed, late), status: late.reboot_initiated || uninstallNeedsRestart(late.message) ? "reboot" : late.ok ? "ok" : "review",
       officialDone: late.ok, readOnly: true, report: observed && {
         ...observed, uninstall_message: late.message, uninstall_ok: late.ok,
+        reboot_gate_persisted: late.reboot_gate_persisted ?? observed.reboot_gate_persisted,
+        review_record_failed: late.review_record_failed || observed.review_record_failed,
         uninstall_status: late.reboot_initiated ? "reboot_initiated" : uninstallNeedsRestart(late.message)
           ? "reboot_required" : late.ok ? "ok" : "failed",
       },
-      detail: [L.batchAfterExit, backendText(late.message), late.reboot_gate_persisted === false && L.rebootGateNotPersisted,
-        late.review_record_failed && L.pendingReviewSaveFailed].filter(Boolean).join(" "),
+      detail: [L.batchAfterExit, backendText(late.message)].filter(Boolean).join(" "),
     };
     reviewRecovered(result.report);
     return result;
   }
   if (!report || report.uninstall_message.startsWith("vendor:")) return row;
   reviewRecovered(report);
-  return { ...row, report, readOnly: true, officialDone: report.uninstall_ok || row.officialDone,
+  return { ...row, ...saveWarnings(report), report, readOnly: true, officialDone: report.uninstall_ok || row.officialDone,
     status: report.reboot_pending || uninstallNeedsRestart(report.uninstall_message) ? "reboot" :
       report.aborted || report.failed ? "review" : "ok",
     detail: backendText(report.uninstall_message) || L.batchRefresh };

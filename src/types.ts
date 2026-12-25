@@ -69,6 +69,7 @@ export type ScanResult = {
 };
 
 export type ItemDetail = {
+  disposition?: "partial";
   scope?: "User" | "Machine";
   path: string;
   kind: string;
@@ -401,6 +402,7 @@ export type CleanupReport = {
 };
 
 export type FullCleanupReport = {
+  partial_removal?: boolean;
   uninstall_status?: "not_run" | "skipped" | "observing" | "reboot_required" | "reboot_initiated" | "ok" | "failed" | "unknown";
   backup_cancelled?: boolean;
   report_id?: string;

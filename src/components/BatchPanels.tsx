@@ -26,6 +26,7 @@ export type BatchItemResult = {
   detail: string;
   historyWarning?: string;
   reviewRecordFailed?: boolean;
+  gateSaveFailed?: boolean;
   /** Preserved across residual retries, including later analyze failures. */
   officialDone?: boolean;
   uninstallReview?: number;
@@ -111,7 +112,7 @@ export function BatchSummaryPanel({
       : names.some(name => name.toLowerCase() === row.name.trim().toLowerCase());
     if (hidden) return {
       ...row, name: label, app: undefined, report: undefined, previous: undefined, detail: "",
-      historyWarning: undefined, operationId: undefined, readOnly: true,
+      operationId: undefined, readOnly: true,
     };
     const project = (report?: FullCleanupReport) => report
       ? visibleReport(report, [], row.app ?? null, publishers, names, paths, label) ?? undefined
@@ -119,7 +120,7 @@ export function BatchSummaryPanel({
     const report = project(row.report);
     const previous = project(row.previous);
     return report === row.report && previous === row.previous ? row : {
-      ...row, report, previous, detail: "", historyWarning: undefined,
+      ...row, report, previous, detail: "",
     };
   }), [results, rules, label]);
   const skipLabels = {
@@ -194,13 +195,22 @@ export function BatchSummaryPanel({
             {r.report && <AttemptReport key="current" report={r.report} previous={false} />}
             {r.previous && lastExecution(r) === r.previous &&
               <AttemptReport key="previous" report={r.previous} previous />}
-            {r.historyWarning ? <span style={css.muted}> · {r.historyWarning}</span> : null}
-            {r.reviewRecordFailed && <span style={css.muted}> · {L.pendingReviewSaveFailed}</span>}
+            <SaveWarnings row={r} />
           </div>
         ))}
       </div>
     </div>
   );
+}
+
+function SaveWarnings({ row }: { row: BatchItemResult }) {
+  const L = t();
+  return <>
+    {row.historyWarning && <span style={css.muted}> · {L.cleanupHistorySaveFailed}</span>}
+    {row.gateSaveFailed && !row.detail.includes(L.rebootGateNotPersisted) &&
+      <span style={css.muted}> · {L.rebootGateNotPersisted}</span>}
+    {row.reviewRecordFailed && <span style={css.muted}> · {L.pendingReviewSaveFailed}</span>}
+  </>;
 }
 
 function AttemptReport({ report, previous }: { report: FullCleanupReport; previous: boolean }) {

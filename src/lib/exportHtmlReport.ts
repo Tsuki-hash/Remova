@@ -2,7 +2,7 @@ import { reportSizes } from "./reportSizes";
 import { escapeHtml } from "./format";
 import { cleanupKindLabel } from "./cleanupPlan";
 import { backupPresent } from "./reportVisibility";
-import { reportReason, withholdLocation, uninstallStatus } from "./reportPrivacy";
+import { hasPartialRemoval, reportReason, withholdLocation, uninstallStatus } from "./reportPrivacy";
 import { currentLang, t } from "../i18n";
 import type { FullCleanupReport } from "../types";
 
@@ -71,6 +71,7 @@ export function buildHtmlReport(r: FullCleanupReport, L: Strings) {
   const html = `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><title>Remova report — ${escapeHtml(r.app_name)}</title>
 <style>body{font:14px/1.5 system-ui,sans-serif;margin:24px;color:#111}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccc;padding:6px 8px;text-align:left;vertical-align:top}th{background:#eef}</style>
 </head><body><h1>Remova — ${escapeHtml(r.app_name)}</h1>
+${hasPartialRemoval(r) ? `<p>${escapeHtml(labels.partialOwnershipChange)}</p>` : ""}
 <p>${r.dry_run ? L.dryRunSummary : L.batchSummary} · ${L.batchOk}: ${r.deleted} · ${L.batchFailed}: ${r.failed} · ${L.batchSkipped}: ${r.skipped}${r.aborted ? ` · ${L.reportAborted}` : ""}</p>
 <p>${escapeHtml(outcome)}</p>
 <p>${escapeHtml(reportSizes(r))}</p>

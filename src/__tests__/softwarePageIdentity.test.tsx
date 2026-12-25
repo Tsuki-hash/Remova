@@ -25,6 +25,7 @@ vi.mock("../components/DeepRegistryCheck", () => ({
 import { cacheReportApp, clearReportAppCache } from "../lib/reportAppCache";
 import { SoftwarePage } from "../components/SoftwarePage";
 import { appKey } from "../lib/appKey";
+import { visibleReport } from "../lib/reportVisibility";
 
 const demo: InstalledApp = {
   name: "Demo",
@@ -324,6 +325,19 @@ describe("SoftwarePage report identity", () => {
     expect(screen.getByText(t().uninstallRescanCancelled)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: t().reportRescanApp }));
     expect(listAnalyze).toHaveBeenCalledWith(demo, expect.objectContaining({ afterCleanup: true, keepReport: true, uninstallReview: 42 }));
+  });
+
+  it("ties a filtered report to the original receipt and keeps its rescan",()=>{
+    const current={...report,failed:0,uninstall_ok:true,uninstall_review:42,
+      item_details:[{...report.item_details[0]!,path:"D:\\Hidden\\cache"}]};
+    const shown=visibleReport(current,[demo],demo,[],[],["D:\\Hidden"],"ignored")!;
+    expect(shown.app_key).toBeUndefined();
+    const listAnalyze=vi.fn();
+    render(<SoftwarePage {...props({apps:[],selected:null,listAnalyze,report:shown,
+      uninstallReviews:[{app:demo,receipt:42,rescan:{phase:"complete",count:3}}]})}/>);
+    expect(screen.queryByText(t().cleanupRescanUnknown)).toBeNull();
+    fireEvent.click(screen.getByRole("button",{name:t().reportRescanApp}));
+    expect(listAnalyze).toHaveBeenCalledWith(demo,expect.objectContaining({uninstallReview:42,afterCleanup:true}));
   });
 
   it("does not reuse an uninstall report for a replacement with the same registration key", () => {

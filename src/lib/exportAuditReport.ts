@@ -1,3 +1,4 @@
+import { hasPartialRemoval } from "./reportPrivacy";
 import { reportSizes } from "./reportSizes";
 import { backupPresent } from "./reportVisibility";
 import { reportReason, withholdLocation, uninstallStatus } from "./reportPrivacy";
@@ -65,6 +66,7 @@ function redactReport<T>(report: T, profileRoot?: string): T {
 function summarizeReport(report: FullCleanupReport) {
   return {
     dry_run: report.dry_run,
+    partial_removal: hasPartialRemoval(report),
     backup_present: backupPresent(report),
     backup_verified: report.backup_verified,
     uninstall_ok: report.uninstall_ok,
@@ -188,6 +190,7 @@ export function buildAuditMarkdown(
     `- Deleted: ${r.deleted} · Failed: ${r.failed} · Skipped: ${r.skipped}${r.delayed ? ` · Reboot-delayed: ${r.delayed}` : ""}`,
     ...(sizes ? ["- " + sizes] : []),
     `- Backup: ${backupStatus}${backupLocation}`,
+    ...(hasPartialRemoval(report) ? ["- Partial removal. Some files may already be gone. Rescan and check the backup before retrying."] : []),
     ...(hasHistorySaveWarning(report) ? ["- Cleanup history could not be saved."] : []),
     reviewLine(reviewRounds, reviewConverged, reviewReason),
     "- Verification round " + review.round + " · " + review.phase + " · Removed " + review.removed +

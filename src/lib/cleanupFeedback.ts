@@ -47,7 +47,7 @@ export function isLegacyHistoryWarning(error: string): boolean {
 }
 
 export function hasHistorySaveWarning(report: { history_save_failed?: boolean; errors: string[] }): boolean {
-  return report.history_save_failed === true || report.errors.some(isLegacyHistoryWarning);
+  return report.history_save_failed === true || report.errors?.some(isLegacyHistoryWarning) === true;
 }
 
 /**

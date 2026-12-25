@@ -27,7 +27,7 @@ export function backendText(raw: string, context: "cleanup" | "scan" = "cleanup"
   if (raw === "vendor:wait") return L.batchUnclear;
   if (raw === "personal:identity") return L.reviewIdentity;
   if (raw === "personal:review") return L.reviewNeeded;
-  if (raw.includes("partial removal; ownership changed")) return L.partialOwnershipChange;
+  if (raw.includes("partial removal; ownership changed") || raw.includes("partial removal; cleanup interrupted")) return L.partialOwnershipChange;
   if (raw === "personal:changed" || raw === "protected scope changed") return L.reviewChanged;
   if (raw === "personal data check incomplete") return L.reviewUnknown;
   if (raw === "protected personal data") return L.reviewProtected;

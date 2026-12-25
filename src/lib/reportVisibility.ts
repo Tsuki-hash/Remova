@@ -3,7 +3,7 @@ import { findReportApp } from "./appKey";
 import { isAppIgnored, ignoredPath } from "./ignoreApps";
 import { reviewSessionFor } from "./rescanRounds";
 
-import { safeDiagnostic, uninstallStatus, withholdLocation } from "./reportPrivacy";
+import { hasPartialRemoval, safeDiagnostic, uninstallStatus, withholdLocation } from "./reportPrivacy";
 
 // Keep identity and evidence out of the serializable display model.
 type Projection = { source: FullCleanupReport; indices: number[]; hidden: boolean };
@@ -43,6 +43,7 @@ export function visibleReport<T extends CleanupReport | FullCleanupReport>(
   });
   const summary = {
     ...report,
+    partial_removal: hasPartialRemoval(report),
     app_name: hidden ? label : report.app_name,
     app_key: undefined,
     errors: (report.errors ?? []).map(safeDiagnostic),

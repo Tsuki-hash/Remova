@@ -1,3 +1,4 @@
+import { hasPartialRemoval } from "../lib/reportPrivacy";
 import { auditEvidence, reviewStore } from "../lib/resultReview";
 import { ResultReview, evidenceSummary, phaseLabel, registryStateLabel } from "./ResultReview";
 import { useEffect, useId, useRef, useState } from "react";
@@ -97,6 +98,7 @@ export function ReportPanel({
       const summary = [
         L.rvSnapshot + " " + capturedAt,
         evidenceSummary(report, state),
+        hasPartialRemoval(report) && L.partialOwnershipChange,
         [L.reportFailed + " " + report.failed, L.reportSkipped + " " + report.skipped,
           report.delayed && L.reportDelayedNote(report.delayed)].filter(Boolean).join(" · "),
         evidence.agreement === "stable" ? L.rvStable : evidence.agreement === "changed" ? L.rvChanged :
@@ -185,6 +187,7 @@ export function ReportPanel({
         </strong>
         <BackButton style={{ marginLeft: "auto" }} onClick={onDismiss} />
       </div>
+      {result && hasPartialRemoval(result) && <p role="alert">{L.partialOwnershipChange}</p>}
       {planned !== null && (
         <p role="status" style={{ display: "flex", flexWrap: "wrap", gap: "4px 16px", margin: "8px 0" }}>
           <strong>{L.dryRunPlanned} {planned}</strong>

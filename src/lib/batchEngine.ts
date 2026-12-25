@@ -10,9 +10,9 @@ import {
   cleanupAccomplishedSomething,
   cleanupNothingText,
   cleanupOutcomeText,
-  hasHistorySaveWarning,
   isLegacyHistoryWarning,
 } from "../lib/cleanupFeedback";
+import { saveWarnings } from "./batchOutcome";
 import { toast } from "../lib/toast";
 import type { InstalledApp, ScanResult } from "../types";
 import type { BatchItemResult } from "../components/BatchPanels";
@@ -137,11 +137,9 @@ export async function runBatchCleanup(
           cleanup_source: !useOfficial && receipt === undefined ? "force" : "uninstall",
         });
         receipt = report.uninstall_review ?? receipt;
-        const historyWarning = hasHistorySaveWarning(report) ? L.cleanupHistorySaveFailed : undefined;
         if (report.review_record_failed) toast.error(L.pendingReviewSaveFailed);
         const record = (result: BatchItemResult) => results.push({ ...result, report, dispatched,
-          ...(historyWarning && { historyWarning }),
-          ...(report.review_record_failed && { reviewRecordFailed: true }),
+          ...saveWarnings(report),
           ...(receipt !== undefined && { uninstallReview: receipt }),
         });
         officialDone ||= runOfficial && report.uninstall_ok;

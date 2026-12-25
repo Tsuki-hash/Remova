@@ -3,7 +3,7 @@ import { afterEach, it, expect, vi } from "vitest";
 import { render, cleanup, fireEvent } from "@testing-library/react";
 import { visibleReport, recoveryFor } from "../lib/reportVisibility";
 import { appCoreReducer, initialAppCoreState } from "../hooks/reducers/appCore";
-import { t } from "../i18n";
+import { setLang, t } from "../i18n";
 import { appKey } from "../lib/appKey";
 import { visibleHistory, historyRecordDetail, historyIndex } from "../lib/historyRecord";
 import { observation } from "../lib/batchSession";
@@ -211,4 +211,49 @@ it("withdraws history names and session suffixes without changing identity or sa
   expect(visible.map(row=>row.id)).toEqual(["one","two"]);
   expect(new Set(visible.map(row=>historyRecordDetail(row,visible,t()))).size).toBe(2);
   expect(visibleHistory(rows[0]!,[],"hidden")).toBe(rows[0]);
+});
+
+it.each(["zh","en"] as const)("retains independent warnings for a recovered and masked batch in %s",lang=>{
+  setLang(lang);
+  try {
+    const L=t();
+    for (const mode of ["1641","3010","history","all"]) {
+      const reboot=mode==="1641" || mode==="all";
+      const review=mode==="3010" || mode==="all";
+      const history=mode==="history" || mode==="all";
+      const current={...report,errors:[],failed:0,uninstall_ok:true,
+        uninstall_message:reboot?"official uninstaller initiated reboot; residual cleanup skipped":
+          review?"uninstaller finished (reboot required): msiexec.exe":"ok",
+        reboot_pending:reboot,reboot_gate_persisted:!reboot, review_record_failed:review,history_save_failed:history};
+      const row:BatchItemResult={app,key:appKey(app),name:app.name,detail:"",status:"unknown",operationId:21};
+      const found=observation(row,current,null);
+      expect(found.readOnly).toBe(true);
+      expect(found.status).toBe(reboot||review?"reboot":"ok");
+      expect(observation(row,{...current,app_key:"different"},null)).toBe(row);
+      for(const hidden of [false,true]){
+        const view=render(<BatchSummaryPanel results={[found]} rules={{names:[],paths:[],publishers:hidden?[app.publisher]:[]}}
+          onRetryFailed={vi.fn()} onDismiss={vi.fn()} />);
+        const text=view.container.textContent;
+        expect(text.includes(L.rebootGateNotPersisted)).toBe(reboot);
+        expect(text.includes(L.pendingReviewSaveFailed)).toBe(review);
+        expect(text.includes(L.cleanupHistorySaveFailed)).toBe(history);
+        if(hidden){expect(text).not.toContain(app.name);expect(text).not.toContain(app.install_location);}
+        view.unmount();
+      }
+    }
+  } finally {setLang("zh");}
+});
+
+it.each([true,false])("exposes partial removal without disclosing the removed item's location, masked %s", hidden=>{
+  const source={...report,errors:[],uninstall_message:"",restore_point_msg:"",
+    item_details:[{...report.item_details[0]!,message:"partial removal; ownership changed"}]};
+  const output=visibleReport(source,[app],app,[],hidden?[app.name]:[],[],"ignored")!;
+  for(const summaryOnly of [true,false]){
+    const json=buildAuditJson(output,0,null,{summaryOnly,includeUserPaths:true});
+    expect(json.report).toMatchObject({partial_removal:true});
+    expect(buildAuditMarkdown(output,0,null,{summaryOnly})).toMatch(/partial removal/i);
+    expect(JSON.stringify(json)).not.toContain("C:\\\\One");
+  }
+  expect(buildHtmlReport(output,t())).toContain(t().partialOwnershipChange);
+  expect(buildAuditJson({...source,item_details:[]},0,null).report).not.toMatchObject({partial_removal:true});
 });

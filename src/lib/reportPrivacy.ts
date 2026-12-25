@@ -1,5 +1,10 @@
 import type { FullCleanupReport } from "../types";
 
+export function hasPartialRemoval(report: FullCleanupReport) {
+  return report.partial_removal === true || report.item_details?.some(row =>
+    row.disposition === "partial" || row.message === "partial removal; ownership changed" || row.message === "partial removal; cleanup interrupted") === true;
+}
+
 export function uninstallStatus(report: FullCleanupReport): NonNullable<FullCleanupReport["uninstall_status"]> {
   if (report.dry_run) return "not_run";
   if (report.uninstall_status) return report.uninstall_status;
@@ -22,7 +27,7 @@ export function reportReason(message: string) {
   if (message === "PATH entry removed") return "deleted";
   if (/PATH scope unreadable|cleanup object no longer matches the scan|backup source could not be verified|orphan ownership could not be verified/i.test(message)) return "unverified";
   if (/^(PATH scope|registry source) could not be verified against backup\b/i.test(message)) return "unverified";
-  if (/partial removal; ownership changed|personal data check incomplete|protected scope changed|personal:changed/i.test(message)) return "unverified";
+  if (/partial removal; (?:ownership changed|cleanup interrupted)|personal data check incomplete|protected scope changed|personal:changed/i.test(message)) return "unverified";
   if (/personal data|user[ _]data|user[ _]library|sync[ _]conflict|personal:review|用户资料|用户数据/i.test(message)) return "personal_data";
   if (/another installation|shared|service data directory/i.test(message)) return "shared";
   if (/ignored|已忽略|忽略列表/i.test(message)) return "ignored";
@@ -47,7 +52,7 @@ export function withholdLocation(message: string) {
 // different row's location. Keep the distinction between both PATH outcomes.
 export function safeDiagnostic(message: string) {
   if (message === "PATH entry removed" || message === "not found in PATH" ||
-      message === "partial removal; ownership changed") return message;
+      message === "partial removal; ownership changed" || message === "partial removal; cleanup interrupted") return message;
   const reason = reportReason(message);
   return {
     "": "", unknown: "", personal_data: "protected personal data", unverified: "personal data check incomplete",

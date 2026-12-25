@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { setLang } from "../i18n";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import {
@@ -32,6 +33,15 @@ describe("onboarding persistence", () => {
 });
 
 describe("OnboardingCard", () => {
+  it.each(["zh","en"] as const)("distinguishes skipping backup from a requested backup failing in %s",lang=>{
+    setLang(lang);
+    try {
+      render(<OnboardingCard onClose={vi.fn()} />);
+      expect(screen.getByText(lang==="zh" ? /未勾选.*继续清理.*备份失败时清理会中止/ :
+        /continue without a backup.*requested backup fails, cleanup stops/)).toBeTruthy();
+    } finally {setLang("zh");}
+  });
+
   it("shows the three principles and dismisses via the button", () => {
     const onClose = vi.fn();
     render(<OnboardingCard onClose={onClose} />);
