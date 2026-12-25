@@ -23,13 +23,13 @@
 
 ## Software changes in the 1.6.0 development preview
 
-What else appeared when you installed a converter? Open **Software changes** and preview the desktop registrations before saving a single local list. On your next visit, compare new registrations, version or folder changes and entries that no longer appear. Two programs appearing together does not establish who installed them.
+What else appeared when you installed a converter? Open **Software changes** and select **Save current list**. Expand **View current list** to review names and versions first. Select an entry to see its location. On your next visit, compare new registrations, version or folder changes and entries that no longer appear. Two programs appearing together does not establish who installed them.
 
 ![A fictional example with one new registration, one update and one missing entry](website/assets/install-changes-en.png)
 
 **Already uninstalled the app in Windows?** Use its previous folder to filter a new orphan scan. Small configuration folders, nested folders and custom locations can fall outside the scan. You can also check for orphans without saving a list.
 
-**Want to stop a pop-up at sign-in?** Use **Identify window** with the crosshair or select a window with the arrow keys and Enter. Check the version, account and folder. Confirm one verified current-user Run entry at a time. You can enable it again with a separate confirmation. The running app stays open.
+**Want to stop a pop-up at sign-in?** In **Identify window**, drag the crosshair to temporarily hide Remova. Release over the target window or press Esc to cancel. You can also choose from the list with the arrow keys and Enter. Check the version, account and folder. Confirm one verified current-user Run entry at a time. You can enable it again with a separate confirmation. The running app stays open.
 
 [Watch the 28-second silent example in Chinese](website/assets/sign-in-example.mp4) · [See why a shared updater can be ambiguous](website/assets/shared-program-en.png)
 
@@ -72,7 +72,7 @@ Deep uninstall runs the app’s uninstaller first and scans for leftovers after 
 - Sources: HKLM64 / HKLM32 / HKCU / Microsoft Store (MSIX). Conflicting registrations remain available for review.
 - Icons come from Windows app packages, uninstall records, MSI products, or matching local shortcuts and executables.
 - In Software, preview and save one local list of desktop registrations. Compare changes and filter a new orphan scan by a previous installation folder. Sparse, nested and custom folders may be missed. Review any cleanup independently on the Orphans page.
-- Smart filters preserve selections. Both online samples and local matches exclude apps ignored by name, publisher or location. Review or deselect apps in the batch bar. Only selected matches are included unless you explicitly choose all selected apps.
+- Smart filters check your model settings when opened. Set up a model or choose **Use local filters** to search by name, publisher, size or recent installation. Filters preserve selections. Both online samples and local matches exclude apps ignored by name, publisher or location. Review or deselect apps in the batch bar. Only selected matches are included unless you explicitly choose all selected apps.
 - Compact rows can flag a missing uninstaller or a large app. The recent installation filter covers the last 30 local calendar days, including today.
 - Search, sort, virtualized list; drop exe or install folder to analyze
 - Review the app names before confirming a batch uninstall. Ignoring an app name or publisher removes the matching apps from the selection.
@@ -112,7 +112,7 @@ Deep uninstall runs the app’s uninstaller first and scans for leftovers after 
 
 Restore Backup and Cleanup History are at the top. Browse the remaining tools by purpose or use search.
 - Orphans page, startup / services / scheduled tasks; broken MSI records and orphan firewall rules  
-- Installer, updater and specialty caches note “N more not shown” on their main lists (cache cleanup also lists the locations it could not read)
+- Specialty cache cleanup keeps folders it could not verify. Close the relevant app and scan again. Check the target, estimated size and backup choice before confirming. Scan limits are shown alongside the results.
 - **Disk radar**: a read-only view of what takes the space; the overview pins each root's total ahead of size-ranked children (24 rows on the system drive, 12 elsewhere and when drilling down), unfinished directories show a `>=` floor with the entries checked, drill-down lists note “N more not shown”, and the system-drive overview states it covers the five known roots only  
 - **Space tracking**: when free space drops, save a Disk Radar baseline and rescan the same volume and scope. Compare the scan times, drive letters, and scopes to see which folders grew, then inspect their references. For a verified regenerable cache, open a fresh cleanup preview of just that folder. Nothing is selected by default. Growth is not an estimate of how much space you can free.
 - **C: drive space checkup**: overview (volume shape and junction ledger with dead links), cleanup & migration (action list with cleanable rows pinned and selectable, migration candidates handed off), and component store (read-only WinSxS DISM analysis)

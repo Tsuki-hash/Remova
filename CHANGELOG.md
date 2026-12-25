@@ -40,6 +40,8 @@ Get-FileHash -LiteralPath '.\Remova_1.6.0_x64-setup.exe' -Algorithm SHA256
 
 #### 改进
 
+- 拖动定位准星时自动隐藏 Remova，松手或取消后恢复。首次使用「软件变化」时按需展开清单。智能筛选会先检查模型配置，也可选择本地筛选。
+- 缓存清理在选择前标出无法核实的项目，各目录独立检查。确认框集中显示目标、大小、风险和备份选项。
 - 首页集中展示常用任务、软件数量、磁盘可用空间和最近一次清理。窄窗口下导航自动收起，鼠标悬停或键盘聚焦时显示名称。
 - 软件列表分开排列搜索、筛选和排序，显示版本和安装来源。详情页把占用、操作和同名安装对照集中在一起。
 - 系统管理、工具箱、设置和清理报告统一了图标、状态标记与深浅色样式。系统盘概览增加用量条，文件夹反查可并排核对多份安装。
@@ -148,6 +150,8 @@ Updates require a manual download. Before upgrading, let any uninstaller finish,
 
 #### Changed
 
+- Remova hides while you drag the crosshair and returns on release or cancellation. Software changes starts with a collapsed list. Smart filters check the model settings and offer local filtering.
+- Specialty cache cleanup checks each folder independently, flags unverified locations before selection and simplifies the confirmation.
 - Home brings common tasks, the installed app count, free disk space, and the latest cleanup together. In narrow windows, hover over or focus a navigation icon to see its label.
 - The software list separates search from filters and sorting, and shows versions and installation sources. App details bring storage, actions, and installation comparisons together.
 - System management, tools, settings, and cleanup reports share icons, status indicators, and light and dark themes. The system drive overview shows a usage bar, and folder lookup can show multiple installations side by side.
