@@ -151,6 +151,10 @@ export type LeftoverSummary = {
 };
 
 /** Only low-risk items with confirmed ownership are eligible for default selection. */
+export function scopeBlock(it: CleanupItem) {
+  return it.evidence?.find(e => e.code === "scope_blocked")?.label;
+}
+
 export function bucketItem(it: CleanupItem): "safe" | "suggest" | "keep" {
   if (defaultSelectable(it)) return "safe";
   if (isKeepItem(it)) return "keep";
@@ -159,7 +163,7 @@ export function bucketItem(it: CleanupItem): "safe" | "suggest" | "keep" {
 
 /** Keep bucket predicate (high risk / shared / user data) — single source for UI filters. */
 export function isKeepItem(it: CleanupItem): boolean {
-  return it.risk === "high" || Boolean(it.shared) || Boolean(it.service_bound) || Boolean(it.user_data);
+  return it.risk === "high" || Boolean(it.shared) || Boolean(it.service_bound) || Boolean(it.user_data) || Boolean(scopeBlock(it));
 }
 
 export type RiskTier = "low" | "medium" | "high";
@@ -226,6 +230,7 @@ export function defaultSelectable(it: CleanupItem): boolean {
     !it.shared &&
     !it.service_bound &&
     !it.user_data &&
+    !scopeBlock(it) &&
     !it.user_library
   );
 }

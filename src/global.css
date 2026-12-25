@@ -495,3 +495,7 @@
     .home-stack { display: none; }
     button:focus-visible, [tabindex]:focus-visible { outline: 2px dashed Highlight; outline-offset: -2px; }
   }
+
+.confirm-actions:not(:has(button[aria-keyshortcuts]:focus-visible)) .confirm-key-help {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}

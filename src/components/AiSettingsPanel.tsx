@@ -151,7 +151,7 @@ export function AiSettingsPanel({ onClose, onEnabledChange }: {
       });
       setCfg(next);
       setStoredKeySource(next.has_api_key ? credentialSource(next.provider, next.base_url) : null);
-      onEnabledChange?.(next.enabled);
+      onEnabledChange?.(next.ready ?? next.enabled);
       setApiKey("");
       setClearKey(false);
       toast.success(L.aiSaved);

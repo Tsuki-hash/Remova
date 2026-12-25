@@ -18,6 +18,7 @@ import { useRequestSeq } from "../hooks/useRequestSeq";
 import {
   buildCleanupRiskBits,
   bucketItem,
+  scopeBlock,
   defaultSelectable,
   formatRiskNote,
   leftoverReasonLine,
@@ -161,7 +162,7 @@ export function ScopedScanPanel({
       setSelected(new Set(found.items.filter(defaultSelectable).map(cleanupItemKey)));
       // a degraded or capped scan must not read as a complete one —
       // the toast was the only part a screen reader actually announced.
-      const partial = found.degraded.length > 0;
+      const partial = found.degraded.some(root => !root.startsWith("empty_shells_skipped:"));
       const text = partial ? L.scanCompleteIncomplete(found.items.length) : L.scanComplete(found.items.length);
       const full = found.omitted > 0 ? `${text} · ${L.scanOmitted(found.omitted)}` : text;
       if (!quiet && (found.items.length === 0 || partial || found.omitted > 0)) toast.info(full, { channel });
@@ -271,11 +272,14 @@ export function ScopedScanPanel({
     const round = nextScanRound();
     const picked = items.filter((it) => selected.has(cleanupItemKey(it)));
     const riskNote = formatRiskNote(buildCleanupRiskBits(picked, L), L.riskNoteTitle);
-    // only one sentence carries the item count — `riskTierPrefix` states
-    // the risk level, `cleanupConfirmOptionalBackup` states how many items.
+    const target = picked.length === 1 ? picked[0]!.path.split(/[\\/]/).filter(Boolean).slice(-2).join("\\") : "";
+    const size = plan.knownKb > 0
+      ? (plan.unknown || picked.some(it=>it.size_capped) ? "≥ " : "") + formatSize(plan.knownKb) : "";
+    const summary = [L.cleanupConfirmOptionalBackup(picked.length, false), size,
+      riskTierLabel(maxRiskOf(picked), L)].filter(Boolean).join(" · ");
     const { ok, checked } = await requestConfirmEx({
       title: L.cleanup,
-      message: `${L.riskTierPrefix(riskTierLabel(maxRiskOf(picked), L))}\n${L.cleanupConfirmOptionalBackup(picked.length, false)}${riskNote}`,
+      message: [target, summary].filter(Boolean).join("\n") + riskNote,
       confirmLabel: L.cleanup,
       danger: true,
       checkbox: { label: L.confirmBackupBeforeCleanup, defaultChecked: false, status: L.cleanupBackupStatus },
@@ -420,12 +424,13 @@ export function ScopedScanPanel({
       )}
       {/* "could not read these roots" is a different fact from "found nothing". */}
       {degraded.length > 0 && (
-        <div style={{ ...css.muted, marginTop: 4, fontSize: 12 }}>
-          <div>{L.scanDegradedHint}</div>
+        <details style={{ ...css.muted, marginTop: 4, fontSize: 12 }}>
+          <summary style={{cursor:"pointer"}}>{degraded.every(root => root.startsWith("empty_shells_skipped:"))
+            ? L.skippedEmptyFolders : L.scanDegradedHint}</summary>
           <ul style={{ margin: "2px 0 0", paddingLeft: 18 }}>
             {degraded.map((root) => <li key={root}>{degradedText(root)}</li>)}
           </ul>
-        </div>
+        </details>
       )}
       <LeftoverSummaryBar summary={summary} scanning={busy} />
       <ScanProgressBar progress={progress} onCancel={cancel} stages={cleanupSource === "installer"
@@ -465,6 +470,7 @@ export function ScopedScanPanel({
           >
             <input
               type="checkbox"
+              disabled={busy || Boolean(scopeBlock(row.item) || row.item.user_data || row.item.service_bound)}
               checked={selected.has(cleanupItemKey(row.item))}
               onChange={(e) => {
                 setSelected((prev) => {
@@ -481,13 +487,13 @@ export function ScopedScanPanel({
                 {row.item.path}
               </div>
               <div style={{ ...css.muted, fontSize: 11 }}>
-                {reasonLine(row.item)}
-                {row.item.reason ? ` · ${backendText(row.item.reason, "scan")}` : ""}
+                {!scopeBlock(row.item) && reasonLine(row.item)}
+                {scopeBlock(row.item) ? backendText(scopeBlock(row.item)!, "scan") : row.item.reason ? ` · ${backendText(row.item.reason, "scan")}` : ""}
                 {row.item.size_kb != null
                   ? ` · ${row.item.size_capped ? "≥ " : ""}${formatSize(row.item.size_kb)}`
                   : " · —"}
               </div>
-              <div style={{ fontSize: 10.5, marginTop: 1 }}>
+              {!scopeBlock(row.item) && <div style={{ fontSize: 10.5, marginTop: 1 }}>
                 <span
                   style={{
                     color: row.item.risk === "high" ? "var(--danger-text)" : row.item.risk === "medium" ? "var(--warn-text)" : "var(--ok-text)",
@@ -499,7 +505,7 @@ export function ScopedScanPanel({
                 <span style={css.muted}>
                   {row.item.confidence === "confirmed" ? L.confirmed : L.suspected}
                 </span>
-              </div>
+              </div>}
             </span>
           </label>
           <button

@@ -451,6 +451,8 @@ export type OfficialUninstallResult = {
 };
 
 export type AiConfigView = {
+  /** Native validation of the saved endpoint, model and any required credential. */
+  ready?: boolean;
   enabled: boolean;
   provider: string;
   base_url: string;

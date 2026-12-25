@@ -119,6 +119,7 @@ export function CopilotPanel({
   const L = t();
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState(false);
+  const [unsupported, setUnsupported] = useState(false);
   const [intent, setIntent] = useState<NlIntent | null>(null);
   const [matches, setMatches] = useState<InstalledApp[]>([]);
   const { next: nextRequest, isCurrent: isCurrentRequest, invalidate: invalidateRequest } = useRequestSeq();
@@ -129,6 +130,7 @@ export function CopilotPanel({
     setBusy(false);
     setIntent(null);
     setMatches([]);
+    setUnsupported(false);
     setQ(value);
   };
   useEffect(() => {
@@ -177,7 +179,10 @@ export function CopilotPanel({
       setMatches(hit);
       if (hit.length === 0) toast.info(L.copilotNoMatch);
     } catch (e) {
-      if (isCurrentRequest(seq)) toast.error(formatError(e));
+      if (!isCurrentRequest(seq)) return;
+      if (!aiEnabled && e instanceof Error && e.message === L.copilotOfflineUnsupported) {
+        setUnsupported(true);
+      } else toast.error(formatError(e));
     } finally {
       if (isCurrentRequest(seq)) { busyRef.current = false; setBusy(false); }
     }
@@ -200,11 +205,11 @@ export function CopilotPanel({
             flexShrink: 0,
           }}
         >
-          <Deco ch="✦" /> {L.smartFilter}
+          {aiEnabled ? <><Deco ch="✦" /> {L.smartFilter}</> : L.localFilterTitle}
         </span>
         <input
           style={{ ...css.input, flex: "1 1 220px", height: 32, minWidth: 180 }}
-          placeholder={L.copilotInlinePlaceholder}
+          placeholder={aiEnabled ? L.copilotInlinePlaceholder : L.localFilterHint}
           value={q}
           onChange={(e) => changeQuery(e.target.value)}
           onKeyDown={(e) => {
@@ -217,7 +222,7 @@ export function CopilotPanel({
           disabled={busy || !q.trim()}
           onClick={() => void parse()}
         >
-          {busy ? L.copilotParsing : L.copilotParse}
+          {busy ? L.copilotParsing : aiEnabled ? L.copilotParse : L.localFilterRun}
         </button>
         {intent && (
           <button
@@ -254,6 +259,7 @@ export function CopilotPanel({
           </button>
         ))}
       </div>
+      {unsupported && <p style={css.muted} role="status">{L.copilotOfflineUnsupported}</p>}
       {intent && (
         <div
           style={{

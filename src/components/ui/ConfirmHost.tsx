@@ -114,7 +114,7 @@ function HoldButton({
   return (
     <>
       {holdMs > 0 && (
-        <span role="status" style={{ fontSize: 12, color: "var(--muted)", lineHeight: 1.5, flexBasis: "100%", textAlign: "right" }}>
+        <span role="status" className={keyAborted ? undefined : "confirm-key-help"} style={{ fontSize: 12, color: "var(--muted)", lineHeight: 1.5, flexBasis: "100%", textAlign: "right" }}>
           {keyAborted ? t().confirmHoldKeyboardAborted : t().confirmHoldKeyboard}
         </span>
       )}
@@ -300,7 +300,7 @@ function ConfirmBody({ opts }: { opts: NonNullable<ReturnType<typeof getConfirm>
         {opts.checkbox.status(checked)}
       </div>}
       </div>
-      <div
+      <div className="confirm-actions"
         style={{
           flexShrink: 0,
           display: "flex",

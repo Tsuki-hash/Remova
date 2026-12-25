@@ -35,6 +35,7 @@ import { ReportPanel } from "./ReportPanel";
 import { CheckupPanel } from "./CheckupPanel";
 import { BatchProgress, BatchSummaryPanel } from "./BatchPanels";
 import { ScanLeftoversView } from "./ScanLeftoversView";
+import { api } from "../lib/api";
 import { CopilotPanel } from "./CopilotPanel";
 import { SoftwareListTable } from "./SoftwareListTable";
 import { BatchActionBar } from "./BatchActionBar";
@@ -161,13 +162,26 @@ export type SoftwarePageProps = {
 /** Software nav page: toolbar + scan/cleanup + list (extracted from App). */
 export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
   const L = t();
-  const [smartFilterOpen, setSmartFilterOpen] = useState(false);
+  const [filterMode, setFilterMode] = useState<"closed" | "checking" | "setup" | "error" | "model" | "local">("closed");
+  const smartFilterOpen = filterMode !== "closed";
+  useEffect(() => {
+    if (filterMode !== "checking") return;
+    let active = true;
+    void api.getAiConfig().then(config => {
+      if (active) setFilterMode(config.enabled && config.ready ? "model" : "setup");
+    }).catch(() => { if (active) setFilterMode("error"); });
+    return () => { active = false; };
+  }, [filterMode]);
   const filterId=useId();
   const filterButton=useRef<HTMLButtonElement>(null);
   const filterPanel=useRef<HTMLDivElement>(null);
   useLayoutEffect(()=>{
-    if (smartFilterOpen) filterPanel.current?.querySelector("input")?.focus();
-  },[smartFilterOpen]);
+    if (filterMode === "closed" || filterMode === "checking") return;
+    const current = document.activeElement;
+    if (current === document.body || current === filterButton.current || filterPanel.current?.contains(current)) {
+      filterPanel.current?.querySelector<HTMLElement>("input,button")?.focus();
+    }
+  },[filterMode]);
   const [inventoryRefreshing, setInventoryRefreshing] = useState(false);
   const inventoryRef = useRef<HTMLDivElement>(null);
   const softwareSearch = useRef<HTMLInputElement>(null);
@@ -293,23 +307,36 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
         onCategory={p.onCategory}
         onStopEstimate={p.onStopEstimate}
         onOpenAi={p.onOpenAi}
-        onToggleSmartFilter={() => setSmartFilterOpen((v) => !v)}
+        onToggleSmartFilter={() => setFilterMode(smartFilterOpen ? "closed" : "checking")}
       />
       {smartFilterOpen && (
         <div className="software-filter-panel" id={filterId} ref={filterPanel}
           onKeyDown={event=>{
             if (event.key!=="Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
             event.stopPropagation();
-            setSmartFilterOpen(false);
+            setFilterMode("closed");
             filterButton.current?.focus();
           }}>
-          <CopilotPanel
-            apps={p.apps}
-            inventory={p.inventory}
-            aiEnabled={p.aiEnabled}
-            onApplyFilter={p.onCopilotApplyFilter}
-            onAnalyze={(app) => p.listAnalyze(app)}
-          />
+          {filterMode === "checking" ? <span role="status">{L.filterChecking}</span> :
+            filterMode === "setup" || filterMode === "error" ? (
+              <div className="filter-setup">
+                <div role="status">
+                  <strong>{filterMode === "error" ? L.filterConfigError : L.filterSetup}</strong>
+                  <div>{L.filterSetupHint}</div>
+                </div>
+                <button style={css.btn} onClick={() => {
+                  setFilterMode("closed");
+                  p.onOpenAi();
+                }}>{L.aiSettings}</button>
+                <button style={css.btnGhost} onClick={() => setFilterMode("local")}>{L.filterLocal}</button>
+              </div>
+            ) : <CopilotPanel
+              apps={p.apps}
+              inventory={p.inventory}
+              aiEnabled={filterMode === "model"}
+              onApplyFilter={p.onCopilotApplyFilter}
+              onAnalyze={(app) => p.listAnalyze(app)}
+            />}
         </div>
       )}
       {p.uninstallStage !== "idle" && <UninstallStageBar stage={p.uninstallStage} />}

@@ -1014,3 +1014,28 @@ fn ai_endpoint_query_and_fragment_are_rejected_and_scrubbed() {
         assert_eq!(saved.api_key, config.api_key);
     }
 }
+
+#[test]
+fn filter_readiness_checks_endpoint_credentials_and_model_without_sending() {
+    let mut cfg = AiConfig {
+        enabled: true,
+        provider: "openai".into(),
+        base_url: "https://example.org/v1".into(),
+        model: "demo".into(),
+        api_key: String::new(),
+        ..Default::default()
+    };
+    assert!(!AiConfigView::from(&cfg).ready);
+    cfg.api_key = "fixture".into();
+    assert!(AiConfigView::from(&cfg).ready);
+    cfg.base_url = "invalid".into();
+    assert!(!AiConfigView::from(&cfg).ready);
+    cfg.base_url.clear();
+    assert!(!AiConfigView::from(&cfg).ready);
+    cfg.provider = "ollama".into();
+    cfg.base_url = "http://127.0.0.1:11434/v1".into();
+    cfg.api_key.clear();
+    assert!(AiConfigView::from(&cfg).ready);
+    cfg.model.clear();
+    assert!(!AiConfigView::from(&cfg).ready);
+}

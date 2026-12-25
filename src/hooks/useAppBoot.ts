@@ -85,7 +85,7 @@ export function useAppBoot({
     void api
       .getAiConfig()
       .then((c) => {
-        if (!cancelled) setAiEnabled(c.enabled);
+        if (!cancelled) setAiEnabled(c.ready ?? c.enabled);
       })
       .catch((e) => console.warn("[boot] getAiConfig", e));
     void api

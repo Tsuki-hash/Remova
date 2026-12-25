@@ -50,11 +50,17 @@ function currentInstallations(apps: InstalledApp[], view?: InventoryComparison) 
 
 function Entry({ item }: { item: InventoryEntry }) {
   const L = t();
+  const [expanded, setExpanded] = useState(false);
+  const version = item.version && !item.name.includes(item.version) ? item.version : "";
   return <div className="inspect-record">
-    <strong>{item.name} · {item.version || L.unknownField}</strong>
-    <span>{item.source === "HKCU" ? L.scopeUser : L.scopeMachine} · {item.publisher || L.unknownField}</span>
-    <code>{item.location || L.unknownField}</code>
-    <small>{sourceLabel(item.source,L)} · {item.registry_key.split("\\").pop()}</small>
+    <button className="inventory-entry" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+      <strong>{item.name}{version && " · " + version}</strong>
+      <span>{item.publisher || (item.source === "HKCU" ? L.scopeUser : L.scopeMachine)}</span>
+    </button>
+    {expanded && <div className="inventory-meta">
+      <code>{item.location || L.unknownField}</code>
+      <small>{item.source === "HKCU" ? L.scopeUser : L.scopeMachine} · {sourceLabel(item.source,L)} · {item.registry_key.split("\\").pop()}</small>
+    </div>}
   </div>;
 }
 
@@ -69,6 +75,7 @@ export function InventoryWorkspace({ onBack, onOrphans, onSelect, apps }: {
   const [limit, setLimit] = useState(50);
   const [snapshotLimit, setSnapshotLimit] = useState(50);
   const [showSnapshot, setShowSnapshot] = useState(false);
+  const [showStorage, setShowStorage] = useState(false);
   const installations = useMemo(() => currentInstallations(apps, view), [apps, view]);
   const [match, setMatch] = useState<{ row: number; result: PreviousMatch }>();
   const [busy, setBusy] = useState<"read" | "match" | "write" | null>("read");
@@ -87,6 +94,7 @@ export function InventoryWorkspace({ onBack, onOrphans, onSelect, apps }: {
     setError("");
     setLimit(50);
     setSnapshotLimit(50);
+    setShowStorage(false);
     setMatch(undefined);
     setBusy("read");
     try {
@@ -96,7 +104,7 @@ export function InventoryWorkspace({ onBack, onOrphans, onSelect, apps }: {
         else void api.closeInventory(result.id).catch(() => {});
         return result;
       }, result => result.items.length);
-      if (isCurrent(seq)) { setShowSnapshot(data.state !== "ready"); setView(data); }
+      if (isCurrent(seq)) { setShowSnapshot(false); setView(data); }
     } catch (e) {
       if (isCurrent(seq)) setError(message(e));
     } finally {
@@ -144,45 +152,48 @@ export function InventoryWorkspace({ onBack, onOrphans, onSelect, apps }: {
   const labels = { new: L.inventoryNew, changed: L.inventoryChanged, missing: L.inventoryMissing,
     information: L.inventoryInformation, review: L.inventoryReview };
   return createPortal(<div className="inspection-layer" style={{ zIndex: dialogLayer.overview }}>
-    <div ref={dialog} className="inspection" role="dialog" aria-modal="true" aria-label={L.inventoryTitle}>
+    <div ref={dialog} className="inspection inventory-workspace" data-first={view?.state === "first" || undefined} role="dialog" aria-modal="true" aria-label={L.inventoryTitle}>
       <header><button disabled={busy === "write"} onClick={onBack}>← {L.backSoftware}</button>
         <strong><ToolGlyph name="compare" size={21} />{L.inventoryTitle}</strong>
         <button disabled={!!busy} onClick={() => void refresh()}>{L.refreshEvidence}</button>
       </header>
-      <div className="inspection-grid">
-        <aside>
-          <h2>{L.inventorySnapshot} {view && "· " + view.items.length}</h2>
-          {view && <p>{date(view.captured_at)}</p>}
-          <p>{L.inventoryScope}</p>
-          {view && <>
-            <p>{L.inventoryPrivacy}</p><code>{view.path}</code>
-            <div className="inspect-actions">
-              <button className="main" disabled={!!busy} onClick={() => void update(false)}>{saveLabel}</button>
-              {view.state !== "first" && <button disabled={!!busy} onClick={() => void update(true)}>{L.inventoryClear}</button>}
-            </div>
-          </>}
-          <button disabled={busy === "write"} onClick={onOrphans}>{L.inventoryOrphans} →</button>
-        </aside>
+      <div className="inventory-body">
         <article>
           <div role="status">{busy === "write" ? L.inventoryWriting : busy === "read" ? L.inventoryBusy :
             busy === "match" ? L.inventoryScanning : ""}</div>
           {error && <p role="alert" className="inspect-note">{error}</p>}
           {view && <>
-            <h1>{view.state === "first" ? L.inventoryFirst : L.inventoryCompare}</h1>
+            {view.state === "first" ? <div className="inventory-intro">
+              <h1>{L.inventoryPurpose}</h1>
+              <p>{L.inventoryFirstHint}</p>
+            </div> : <h1>{L.inventoryCompare}</h1>}
             {view.previous && <p>{L.inventoryPrior} · {date(view.previous)} → {date(view.captured_at)}</p>}
             {view.coverage.status !== "complete" && <p className="inspect-note">{L.inventoryStorePartial}</p>}
-            {view.state !== "ready" && <p>{view.state === "first" ? L.inventoryFirstHint :
-              view.state === "different" ? L.inventoryDifferent : L.inventoryDamaged}</p>}
+            {view.state !== "ready" && view.state !== "first" &&
+              <p className="inspect-note">{view.state === "different" ? L.inventoryDifferent : L.inventoryDamaged}</p>}
+            <div className="inventory-actions">
+              <button className="main" disabled={!!busy} onClick={() => void update(false)}>{saveLabel}</button>
+              {view.state !== "first" && <button disabled={!!busy} onClick={() => void update(true)}>{L.inventoryClear}</button>}
+              <button disabled={busy === "write"} onClick={onOrphans}>{L.inventoryOrphans} →</button>
+            </div>
             {view.state === "ready" && <>
-              <div className="inspect-counts">{Object.entries(labels).map(([kind, label]) =>
-                <span key={kind}>{label} · {view.changes.filter(c => c.kind === kind).length}</span>)}</div>
+              {!!view.changes.length && <div className="inspect-counts">{Object.entries(labels).map(([kind, label]) => {
+                const count = view.changes.filter(c => c.kind === kind).length;
+                return count ? <span key={kind}>{label} · {count}</span> : null;
+              })}</div>}
               {!view.changes.length && <p>{L.inventorySame}</p>}
               {view.changes.slice(0, limit).map((change, row) => {
                 const app = installations?.[row];
                 return <section className="inspect-block" key={row}>
                   <h2>{change.kind === "changed" ? [change.version_changed && L.inventoryVersion, change.moved && L.inventoryMoved].filter(Boolean).join(" · ") : labels[change.kind]}</h2>
-                  {change.before && <Entry item={change.before} />}
-                  {change.after && <Entry item={change.after} />}
+                  {change.before && change.after && change.kind === "changed" ? <>
+                    <Entry item={change.after} />
+                    {change.version_changed && <p>{change.before.version || L.unknownField} → {change.after.version || L.unknownField}</p>}
+                    {change.moved && <code>{change.before.location || L.unknownField} → {change.after.location || L.unknownField}</code>}
+                  </> : <>
+                    {change.before && <Entry item={change.before} />}
+                    {change.after && <Entry item={change.after} />}
+                  </>}
                   {app && <button disabled={!!busy} onClick={() => onSelect(app)}>{L.inventoryCurrentDetails}</button>}
                   {change.kind === "missing" && change.before?.location && view.coverage.status === "complete" &&
                     <button disabled={!!busy} onClick={() => void check(row)}>{L.inventoryMatch}</button>}
@@ -194,12 +205,19 @@ export function InventoryWorkspace({ onBack, onOrphans, onSelect, apps }: {
             </>}
             <details open={showSnapshot} onToggle={event => setShowSnapshot(event.currentTarget.open)}>
               <summary>{L.inventorySnapshot} · {view.items.length}</summary>
+              <p>{date(view.captured_at)}</p>
               {showSnapshot && view.items.slice(0, snapshotLimit).map((item, i) => <Entry item={item} key={i} />)}
               {showSnapshot && view.items.length > snapshotLimit &&
                 <button onClick={() => setSnapshotLimit(n => n + 100)}>{L.inventoryNext}</button>}
             </details>
             {view.changes.length > limit &&
               <button onClick={() => setLimit(n => n + 100)}>{L.inventoryNext}</button>}
+            <details className="inventory-explainer" onToggle={e => setShowStorage(e.currentTarget.open)}>
+              <summary>{L.inventoryStorage}</summary>
+              <p>{L.inventoryScope}</p>
+              <p>{L.inventoryPrivacy}</p>
+              {showStorage && <code>{view.path}</code>}
+            </details>
           </>}
         </article>
       </div>

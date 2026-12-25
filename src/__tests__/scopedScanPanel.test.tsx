@@ -73,6 +73,28 @@ const panel = (scan: () => Promise<ScopedScanResult>) =>
   render(<ScopedScanPanel title={t().toolcacheTitle} hint="" appName={t().toolcacheTitle}
     scan={scan} cleanupSource="toolcache" onClose={vi.fn()} onError={vi.fn()} onLastReport={vi.fn()} />);
 
+it("keeps an unverified folder out of cleanup and names the selected cache in one concise confirmation", async () => {
+  const {requestConfirmEx} = await import("../lib/confirm");
+  const blocked = {...toolCache("C:\\Apps\\Blocked\\Cache", "browser"),evidence:[
+    {code:"scope_blocked",label:"personal data check incomplete",detail:"",weight:0}]};
+  const safe = toolCache("C:\\Apps\\Editor\\CachedData", "browser", 512*1024);
+  vi.mocked(requestConfirmEx).mockResolvedValueOnce({ok:false,checked:false});
+  panel(async()=>result([blocked,safe]));
+  await screen.findByText(blocked.path);
+  const input = screen.getByText(blocked.path).closest("label")!.querySelector("input")!;
+  expect(input.disabled).toBe(true);
+  expect(input.checked).toBe(false);
+  expect(screen.getByText(t().reviewUnknown,{exact:false})).toBeTruthy();
+  fireEvent.click(screen.getByRole("button",{name:new RegExp(t().cleanup)}));
+  await waitFor(()=>expect(requestConfirmEx).toHaveBeenCalledOnce());
+  const opts=vi.mocked(requestConfirmEx).mock.calls[0]![0];
+  expect(opts.message).toContain("Editor\\CachedData");
+  expect(opts.message).toContain(formatSize(512*1024));
+  expect(opts.message).not.toContain("默认不创建备份");
+  expect(opts.checkbox?.defaultChecked).toBe(false);
+  expect(api.fullCleanup).not.toHaveBeenCalled();
+});
+
 const installerPanel = (scan: () => Promise<ScopedScanResult>) =>
   render(<ScopedScanPanel title={t().installerTitle} hint={t().installerHint} appName={t().installerTitle}
     scan={scan} cleanupSource="installer" onClose={vi.fn()} onError={vi.fn()} onLastReport={vi.fn()} />);

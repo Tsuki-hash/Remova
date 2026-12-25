@@ -32,6 +32,16 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); settleConfirm(false); });
 
+it("starts with a short explanation and only renders software records on request", async () => {
+  const view = open();
+  await screen.findByText(t().inventoryFirstHint);
+  expect(view.baseElement.querySelectorAll(".inspect-record")).toHaveLength(0);
+  expect(screen.queryByText(data.path)).toBeNull();
+  fireEvent.click(screen.getByText(new RegExp(t().inventorySnapshot + " · 1")));
+  await waitFor(() => expect(view.baseElement.querySelectorAll(".inspect-record")).toHaveLength(1));
+  expect(api.updateBaseline).not.toHaveBeenCalled();
+});
+
 it("allows declining the first save and independently opening orphans", async () => {
   open();
   await screen.findByText(t().inventoryFirstHint);

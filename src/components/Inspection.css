@@ -84,3 +84,19 @@
   .inspection-grid { display: block; overflow-y: auto; }
   .inspection article, .inspection aside { overflow: visible; padding: 16px; }
 }
+
+.inspection.inventory-workspace { border-radius: 14px; width: min(840px, calc(100vw - 40px)); height: min(690px, calc(100dvh - 32px)); }
+.inspection.inventory-workspace[data-first] { width: min(660px, calc(100vw - 40px)); height: auto; max-height: calc(100dvh - 32px); }
+.inventory-body { min-height: 0; overflow: auto; }
+.inspection .inventory-body article { padding: 24px clamp(20px, 3vw, 36px); overflow: visible; }
+.inventory-intro p { margin: 8px 0; text-wrap: pretty; }
+.inventory-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 20px 0 24px; }
+.inventory-body details { margin: 0; padding: 13px 0; border-top: 1px solid var(--border); }
+.inventory-body .inventory-explainer summary { color: var(--muted); font-weight: 500; }
+.inventory-body .inspect-record { padding: 2px 0; }
+.inventory-body button.inventory-entry { display: grid; grid-template-columns: 1fr auto; gap: 12px; width: 100%; text-align: left; align-items: center; border: 0; background: transparent; padding: 9px 6px; }
+.inventory-entry strong { min-width: 0; overflow-wrap: anywhere; }
+.inventory-entry span { max-width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.inventory-entry::after { content: "⌄"; grid-row: 1; grid-column: 3; color: var(--muted); }
+.inventory-entry[aria-expanded="true"]::after { transform: rotate(180deg); }
+.inventory-meta { padding: 6px 10px 12px; background: var(--surface-2); }

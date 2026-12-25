@@ -41,6 +41,19 @@ it("offers only supported examples while offline", () => {
   expect(screen.getByRole("button", { name: t().smartFilterExample2 })).toBeTruthy();
 });
 
+it("explains unsupported local input inline without contacting a model", async () => {
+  const { toast } = await import("../lib/toast");
+  render(<CopilotPanel apps={[]} aiEnabled={false} onApplyFilter={vi.fn()} onAnalyze={vi.fn()} />);
+  const field = screen.getByRole("textbox");
+  fireEvent.change(field, {target:{value:"你是谁"}});
+  fireEvent.keyDown(field, {key:"Enter"});
+  expect(await screen.findByText(t().copilotOfflineUnsupported)).toBeTruthy();
+  expect(toast.error).not.toHaveBeenCalled();
+  expect(api.aiParseIntent).not.toHaveBeenCalled();
+  fireEvent.change(field, {target:{value:"Adobe"}});
+  expect(screen.queryByText(t().copilotOfflineUnsupported)).toBeNull();
+});
+
 // `applyFilter` used to compare `install_date` as a raw string, so every
 // registry date that was not already `YYYY-MM-DD` silently matched nothing.
 it("applies the AI date filter across every install-date shape", async () => {

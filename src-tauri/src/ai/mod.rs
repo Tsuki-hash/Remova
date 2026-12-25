@@ -147,6 +147,7 @@ pub fn replace_credential(
 #[derive(Debug, Clone, Serialize)]
 pub struct AiConfigView {
     pub enabled: bool,
+    pub ready: bool,
     pub provider: String,
     pub base_url: String,
     pub model: String,
@@ -158,6 +159,17 @@ impl From<&AiConfig> for AiConfigView {
     fn from(c: &AiConfig) -> Self {
         Self {
             enabled: c.enabled,
+            ready: c.enabled
+                && !c.model.trim().is_empty()
+                && !c.base_url.trim().is_empty()
+                && secure_base_url(&c.base_url, &c.provider)
+                    .and_then(|url| {
+                        parse_endpoint(&url).map(|endpoint| {
+                            !requires_key(&c.provider, &endpoint.host)
+                                || !c.api_key.trim().is_empty()
+                        })
+                    })
+                    .unwrap_or(false),
             provider: c.provider.clone(),
             base_url: visible_endpoint(&c.base_url).into(),
             model: c.model.clone(),
@@ -653,6 +665,10 @@ fn is_loopback_host(host: &str) -> bool {
     matches!(host, "localhost" | "127.0.0.1" | "[::1]")
 }
 
+fn requires_key(provider: &str, host: &str) -> bool {
+    provider == "anthropic" || (provider != "ollama" && !is_loopback_host(host))
+}
+
 /// A base URL is only usable when it cannot leak the API key in clear text.
 ///
 /// Remote endpoints must be HTTPS. Plain HTTP is accepted only for an exact
@@ -749,7 +765,7 @@ fn chat_anthropic(cfg: &AiConfig, system: &str, user: &str) -> Result<String, St
 fn chat_openai_compat(cfg: &AiConfig, system: &str, user: &str) -> Result<String, String> {
     let base = secure_base_url(&cfg.base_url, &cfg.provider)?;
     let endpoint = parse_endpoint(&base)?;
-    let needs_key = cfg.provider != "ollama" && !is_loopback_host(&endpoint.host);
+    let needs_key = requires_key(&cfg.provider, &endpoint.host);
     if needs_key && cfg.api_key.trim().is_empty() {
         return Err("ai api key empty".into());
     }

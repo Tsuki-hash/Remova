@@ -39,7 +39,7 @@ function repairGate() {
   return repairingGate;
 }
 
-export type ToolboxRequest = { tool: "diskoverview" | "history" | "restore" | "monitor" | "migrate"; migration?: { source: string; target: string } };
+export type ToolboxRequest = { tool: "ai" | "diskoverview" | "history" | "restore" | "monitor" | "migrate"; migration?: { source: string; target: string } };
 
 export function MorePage({
   ref,
@@ -172,7 +172,7 @@ export function MorePage({
   const { loadHistory, closeHistory, historyMutating } = hist;
   const closeRestore = rest.closeRestore;
   useEffect(() => {
-    if (settingsOnly || !toolRequest || handledTool.current === toolRequest ||
+    if (!toolRequest || settingsOnly !== (toolRequest.tool === "ai") || handledTool.current === toolRequest ||
         restoreBusy || historyMutating || getConfirm()) return;
     handledTool.current = toolRequest;
     const { tool, migration } = toolRequest;

@@ -117,6 +117,7 @@ export type SoftwareControllerInput = {
   setCategory: (id: CategoryId) => void;
   stopSizeEstimate: () => Promise<void>;
   goNav: (n: "more" | "orphans") => void;
+  openAiSettings: () => void;
   closePreview: () => void;
   dryRun: () => Promise<void>;
   handleCleanupConfirm: () => Promise<void> | void;
@@ -181,7 +182,7 @@ export function useSoftwareController(input: SoftwareControllerInput): SoftwareP
         },
         onCategory: input.setCategory,
         onStopEstimate: () => void input.stopSizeEstimate(),
-        onOpenAi: () => input.goNav("more"),
+        onOpenAi: input.openAiSettings,
         scan: input.scan,
         selectedPaths: input.selectedPaths,
         evidence: input.evidence,
@@ -354,6 +355,7 @@ export function useSoftwareController(input: SoftwareControllerInput): SoftwareP
       input.setCategory,
       input.stopSizeEstimate,
       input.goNav,
+      input.openAiSettings,
       input.closePreview,
       input.dryRun,
       input.handleCleanupConfirm,

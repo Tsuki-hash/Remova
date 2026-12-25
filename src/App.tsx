@@ -817,7 +817,14 @@ export default function App() {
 
   const visibleReviews = useMemo(() => uninstallReviews.filter(review =>
     !isAppIgnored(review.app,ignorePub,ignoreName,ignorePaths)), [uninstallReviews,ignorePub,ignoreName,ignorePaths]);
+  const openAiSettings = useCallback(() => {
+    if (workspaceBusy || batchStarting.current || busyRef.current || getConfirm()) return;
+    setToolRequest({ tool: "ai" });
+    goNav("settings");
+  }, [workspaceBusy, batchStarting, busyRef, goNav]);
+
   const softwareProps = useSoftwareController({
+    openAiSettings,
     apps: visibleApps,
     inventory: apps,
     filtered,

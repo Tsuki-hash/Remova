@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { cleanupItemKey } from "../lib/cleanupPlan";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { api } from "../lib/api";
 import type { ComponentProps } from "react";
 import type { FullCleanupReport, InstalledApp } from "../types";
 import { t } from "../i18n";
@@ -15,6 +16,7 @@ vi.mock("../lib/api", () => ({
     verifyCleanup: vi.fn(async () => []),
     listCleanupHistory: vi.fn(async () => []),
     aiExplain: vi.fn(),
+    getAiConfig: vi.fn(),
     backupSessions: vi.fn(async () => []),
   },
 }));
@@ -409,6 +411,32 @@ describe("SoftwarePage report identity", () => {
 });
 
 afterEach(cleanup);
+
+it("checks the saved model before offering a query and opens its settings", async () => {
+  const settings = vi.fn();
+  const cfg = {enabled:true, provider:"openai", base_url:"https://example.org/v1",model:"demo",
+    allow_cloud_paths:false,has_api_key:false,ready:false};
+  vi.mocked(api.getAiConfig).mockResolvedValueOnce(cfg).mockResolvedValueOnce({...cfg,has_api_key:true,ready:true});
+  render(<SoftwarePage {...props({report:null,aiEnabled:true,onOpenAi:settings})}/>);
+  fireEvent.click(screen.getByRole("button",{name:t().smartFilter}));
+  await waitFor(()=>expect(api.getAiConfig).toHaveBeenCalledOnce());
+  expect(screen.queryByRole("textbox",{name:t().smartFilter})).toBeNull();
+  fireEvent.click(await screen.findByRole("button",{name:t().aiSettings}));
+  expect(settings).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button",{name:t().smartFilter}));
+  expect(await screen.findByRole("textbox",{name:t().smartFilter})).toBe(document.activeElement);
+  expect(api.getAiConfig).toHaveBeenCalledTimes(2);
+});
+
+it("keeps offline filters opt-in and never sends a query on a config error",async()=>{
+  vi.mocked(api.getAiConfig).mockRejectedValueOnce(new Error("private marker"));
+  render(<SoftwarePage {...props({report:null,onOpenAi:vi.fn()})}/>);
+  fireEvent.click(screen.getByRole("button",{name:t().smartFilter}));
+  fireEvent.click(await screen.findByRole("button",{name:/仅用本地筛选|Use local filters/}));
+  expect(screen.getByRole("textbox",{name:t().smartFilter})).toBeTruthy();
+  expect(screen.queryByText("private marker")).toBeNull();
+  expect(api.aiExplain).not.toHaveBeenCalled();
+});
 
 it.each(["retry","resume"] as const)("returns focus to the current %s action after preflight closes",intent=>{
   const action=intent==="retry"?t().batchRetryFailed:t().batchResume;

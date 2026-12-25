@@ -121,3 +121,7 @@
 .software-leftover-types > span { margin-left: 0 !important; }
 .software-leftover-status { display: flex; align-items: center; gap: 6px; line-height: 1.6; }
 .software-leftover-dot { width: 5px; height: 5px; border-radius: 50%; flex-shrink: 0; }
+
+.filter-setup { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; padding: 4px 0; }
+.filter-setup [role="status"] { flex: 1 1 300px; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.filter-setup strong { font-size: 14px; color: var(--fg); }
