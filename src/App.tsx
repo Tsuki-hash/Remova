@@ -148,6 +148,8 @@ export default function App() {
   const ignoreRules = useMemo(() => ({publishers: ignorePub, names: ignoreName, paths: ignorePaths}),
     [ignorePub, ignoreName, ignorePaths]);
   const [historyRulesReady, setHistoryRulesReady] = useState(false);
+  // A delayed initial read cannot overwrite a saved rule change.
+  const savedRules = useRef(false);
   const historyNames = historyRulesReady ? ignoreName : null;
   const [inventoryError, setInventoryError] = useState<string | null>(null);
   const setPageError = useCallback((message:string|null) => {
@@ -614,10 +616,12 @@ export default function App() {
     setError: setInventoryError,
     setAdmin: core.setAdmin,
     setAiEnabled,
-    setIgnorePub: core.setIgnorePub,
-    setIgnoreName: names => { coreSetIgnoreName(names); setHistoryRulesReady(true); },
+    setIgnorePub: publishers => { if (!savedRules.current) coreSetIgnorePub(publishers); },
+    setIgnoreName: names => {
+      if (!savedRules.current) { coreSetIgnoreName(names); setHistoryRulesReady(true); }
+    },
     setDisk: core.setDisk,
-    setIgnorePaths: coreSetIgnorePaths,
+    setIgnorePaths: paths => { if (!savedRules.current) coreSetIgnorePaths(paths); },
     home: nav==="home",
     onInventoryFailure: ()=>setInventoryIncomplete(true),
     setUpdateInfo,
@@ -906,6 +910,7 @@ export default function App() {
       <CloseChoiceHost />
       <ToastHost />
       {pendingOpen && <PendingTasks
+        rules={ignoreRules}
         busy={workspaceBusy}
         monitoring={monitoring}
         monitorRecovery={monitorRecovery}
@@ -1097,6 +1102,12 @@ export default function App() {
                 setAiConfigVersion(version => version + 1);
               }}
               onIgnoreListsChange={(lists) => {
+                savedRules.current = true;
+                // A failed initial read is distinct from a known empty list.
+                if (!historyRulesReady) {
+                  setInventoryIncomplete(true);
+                  void refreshApps();
+                }
                 setHistoryRulesReady(true);
                 coreSetIgnorePub(lists.publishers);
                 coreSetIgnoreName(lists.names);

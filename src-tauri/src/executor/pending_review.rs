@@ -58,6 +58,7 @@ struct Reminders {
 
 #[derive(Serialize)]
 pub(crate) struct PendingReview {
+    hidden: bool,
     id: u32,
     name: String,
     version: String,
@@ -207,15 +208,31 @@ pub(super) fn remember(scanned: &ScannedApp) -> Result<(), String> {
 
 pub(crate) fn list() -> Result<Vec<PendingReview>, String> {
     let _lock = FILE.lock().map_err(|_| UNAVAILABLE)?;
-    Ok(load(&profile_file()?)?
+    Ok(public_rows(
+        load(&profile_file()?)?,
+        &crate::ignore::load_checked()?,
+    ))
+}
+
+fn public_rows(reminders: Reminders, rules: &crate::ignore::IgnoreList) -> Vec<PendingReview> {
+    reminders
         .rows
         .into_iter()
-        .map(|row| PendingReview {
-            id: row.id,
-            name: row.name,
-            version: row.version,
+        .map(|row| {
+            let hidden = crate::ignore::is_app_ignored(
+                rules,
+                &row.name,
+                &row.publisher,
+                &row.install_location,
+            );
+            PendingReview {
+                id: row.id,
+                hidden,
+                name: if hidden { String::new() } else { row.name },
+                version: if hidden { String::new() } else { row.version },
+            }
         })
-        .collect())
+        .collect()
 }
 
 pub(crate) fn dismiss(id: u32) -> Result<(), String> {
@@ -398,5 +415,38 @@ mod tests {
         save(&path, &scanned, Some("new".into())).unwrap();
         assert_eq!(load(&path).unwrap().rows[0].id, 2);
         assert_eq!(load(&path).unwrap().rows.len(), 1);
+        let mut sibling = scanned.clone();
+        sibling.app.source = "HKLM32".into();
+        sibling.app.registry_key = r"HKLM32\Software\Other".into();
+        sibling.app.install_location = r"C:\Other".into();
+        sibling.app.publisher = "Independent".into();
+        sibling.app.version = "9".into();
+        save(&path, &sibling, Some("new".into())).unwrap();
+        for (index, rules) in [
+            crate::ignore::IgnoreList {
+                names: vec!["demo".into()],
+                ..Default::default()
+            },
+            crate::ignore::IgnoreList {
+                publishers: vec!["Vendor".into()],
+                ..Default::default()
+            },
+            crate::ignore::IgnoreList {
+                paths: vec![r"C:\Apps".into()],
+                ..Default::default()
+            },
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let rows = public_rows(load(&path).unwrap(), &rules);
+            assert_eq!(rows.len(), 2);
+            let masked = rows.iter().find(|row| row.id == 2).unwrap();
+            assert!(masked.name.is_empty() && masked.version.is_empty());
+            assert_eq!(rows.iter().any(|row| row.version == "9"), index != 0);
+        }
+        assert!(public_rows(load(&path).unwrap(), &Default::default())
+            .iter()
+            .any(|r| r.name == "Demo" && r.version == "2"));
     }
 }

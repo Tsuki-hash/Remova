@@ -147,7 +147,7 @@ pub fn add_publisher(name: &str) -> Result<IgnoreList, String> {
     let n = name.trim().to_string();
     validate_rule_text(&n)?;
     update_with(|l| {
-        if !l.publishers.iter().any(|x| x.eq_ignore_ascii_case(&n)) {
+        if !l.publishers.iter().any(|x| same_label(x, &n)) {
             l.publishers.push(n);
         }
     })
@@ -160,7 +160,7 @@ pub fn add_name(name: &str) -> Result<IgnoreList, String> {
         return Err("empty name".into());
     }
     update_with(|l| {
-        if !l.names.iter().any(|x| x.eq_ignore_ascii_case(&n)) {
+        if !l.names.iter().any(|x| same_label(x, &n)) {
             l.names.push(n);
         }
     })
@@ -173,7 +173,7 @@ pub fn remove_publisher(name: &str) -> Result<IgnoreList, String> {
         return Err("empty publisher".into());
     }
     update_with(|l| {
-        l.publishers.retain(|x| !x.eq_ignore_ascii_case(&n));
+        l.publishers.retain(|x| !same_label(x, &n));
     })
 }
 
@@ -184,8 +184,14 @@ pub fn remove_name(name: &str) -> Result<IgnoreList, String> {
         return Err("empty name".into());
     }
     update_with(|l| {
-        l.names.retain(|x| !x.eq_ignore_ascii_case(&n));
+        l.names.retain(|x| !same_label(x, &n));
     })
+}
+
+// Match the UI's Unicode lowercase comparison for every consumer,
+// including rule creation, removal, persisted reminders and CSV export.
+fn same_label(left: &str, right: &str) -> bool {
+    left.trim().to_lowercase() == right.trim().to_lowercase()
 }
 
 pub fn is_publisher_ignored(list: &IgnoreList, publisher: &str) -> bool {
@@ -194,12 +200,12 @@ pub fn is_publisher_ignored(list: &IgnoreList, publisher: &str) -> bool {
     if p.is_empty() {
         return false;
     }
-    list.publishers.iter().any(|x| x.eq_ignore_ascii_case(p))
+    list.publishers.iter().any(|x| same_label(x, p))
 }
 
 pub fn is_name_ignored(list: &IgnoreList, name: &str) -> bool {
     let n = name.trim();
-    list.names.iter().any(|x| x.eq_ignore_ascii_case(n))
+    list.names.iter().any(|x| same_label(x, n))
 }
 
 pub fn remove_path(path: &str) -> Result<IgnoreList, String> {
@@ -346,13 +352,13 @@ pub fn apply_suggestions(items: &[IgnoreSuggestion]) -> Result<IgnoreList, Strin
                 }
                 "publisher" => {
                     let p = it.value.trim();
-                    if !p.is_empty() && !l.publishers.iter().any(|x| x.eq_ignore_ascii_case(p)) {
+                    if !p.is_empty() && !l.publishers.iter().any(|x| same_label(x, p)) {
                         l.publishers.push(p.to_string());
                     }
                 }
                 "name" => {
                     let n = it.value.trim();
-                    if !n.is_empty() && !l.names.iter().any(|x| x.eq_ignore_ascii_case(n)) {
+                    if !n.is_empty() && !l.names.iter().any(|x| same_label(x, n)) {
                         l.names.push(n.to_string());
                     }
                 }

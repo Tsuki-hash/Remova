@@ -5,11 +5,20 @@ import { cssStyles as css } from "../styles";
 import { requestConfirmEx } from "../lib/confirm";
 import { toast } from "../lib/toast";
 
-export function PendingUninstallReviews({ busy, onGoOrphans, showEmpty = false }: {
+type Props = {
   busy: boolean;
   onGoOrphans: () => void;
   showEmpty?: boolean;
-}) {
+  rules?: import("../lib/api").IgnoreLists;
+};
+
+export function PendingUninstallReviews(props: Props) {
+  // Clear the preceding projection synchronously, including when a reload
+  // has to wait for an operation to finish. Never send rule text to the DOM.
+  return <ReminderList key={JSON.stringify(props.rules)} {...props} />;
+}
+
+function ReminderList({ busy, onGoOrphans, showEmpty = false, rules }: Props) {
   const L = t();
   const [rows, setRows] = useState<PendingUninstallReview[]>([]);
   const [statuses, setStatuses] = useState<Record<number, PendingUninstallReviewStatus>>({});
@@ -107,9 +116,10 @@ export function PendingUninstallReviews({ busy, onGoOrphans, showEmpty = false }
       </p>}
       {rows.map(row => {
         const status = statuses[row.id];
+        const hidden = row.hidden || rules?.names.some(name => name.trim().toLowerCase() === row.name.trim().toLowerCase());
         return <div key={row.id} style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", marginTop: 8 }}>
           <div role="status" style={{ flex: "1 1 240px", overflowWrap: "anywhere" }}>
-            <strong>{row.name}{row.version && ` · ${row.version}`}</strong>
+            <strong>{hidden ? L.backendAppIgnored : [row.name, row.version].filter(Boolean).join(" · ")}</strong>
             <div style={css.muted}>{active === row.id ? L.loadingGeneric : status ? labels[status] : L.pendingReviewHint}</div>
           </div>
           <button type="button" style={css.btnGhost} disabled={busy || active !== null}

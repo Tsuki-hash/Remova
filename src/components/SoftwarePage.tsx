@@ -296,7 +296,7 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
         </div>
       )}
       {p.uninstallStage !== "idle" && <UninstallStageBar stage={p.uninstallStage} />}
-      <PendingUninstallReviews busy={p.busy || Boolean(p.uninstallingKey)} onGoOrphans={p.onGoOrphans} />
+      <PendingUninstallReviews rules={p.ignoreRules} busy={p.busy || Boolean(p.uninstallingKey)} onGoOrphans={p.onGoOrphans} />
       {visibleReviews.length > 0 && (
         <section aria-label={L.uninstallReviewList} style={{ ...css.card, maxHeight: 224, overflowY: "auto", padding: 12, marginBottom: 10, lineHeight: 1.6 }}>
           {visibleReviews.map(review => {

@@ -112,4 +112,34 @@ fn csv_omits_ignored_names_and_their_sessions_without_losing_counts() {
         &Default::default(),
     );
     assert!(restored.contains("Example-session"));
+    for (name, rule) in [
+        ("Éditeur", "éditeur"),
+        ("ПРИМЕР", "пример"),
+        ("工具", "工具"),
+    ] {
+        let original = history::HistoryEntry {
+            app_name: name.into(),
+            backup_dir: r"D:\private-marker".into(),
+            id: "one".into(),
+            deleted: 3,
+            failed: 1,
+            skipped: 0,
+            delayed: 0,
+            dry_run: false,
+            aborted: false,
+            created_at: "today".into(),
+        };
+        let csv = history_csv(
+            history::HistoryRead {
+                entries: vec![original],
+                corrupt_rows: 1,
+            },
+            &crate::ignore::IgnoreList {
+                names: vec![rule.into()],
+                ..Default::default()
+            },
+        );
+        assert!(!csv.contains(name) && !csv.contains("private-marker"));
+        assert!(csv.contains("skipped_unreadable_rows,1"));
+    }
 }

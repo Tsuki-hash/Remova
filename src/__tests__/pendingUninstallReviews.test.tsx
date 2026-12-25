@@ -63,3 +63,18 @@ it("rechecks a saved reminder and removes it only when the user dismisses it", a
   await waitFor(() => expect(screen.queryByText("Sample Editor · 1.0")).toBeNull());
   expect(api.dismissPendingUninstallReview).toHaveBeenCalledWith(row.id);
 });
+
+it("drops previous identities immediately while rules change and restores them after undo",async()=>{
+  const item={id:80,name:"Private Editor",version:"8"};
+  const hidden={id:item.id,name:"",version:"",hidden:true};
+  vi.mocked(api.pendingUninstallReviews).mockResolvedValueOnce([item]).mockResolvedValueOnce([hidden]).mockResolvedValueOnce([item]);
+  const show=(names:string[])=> <PendingUninstallReviews onGoOrphans={vi.fn()} busy={false} rules={{names,publishers:[]}} />;
+  const view=render(show([]));
+  expect(await screen.findByText(/Private Editor/)).toBeTruthy();
+  view.rerender(show([item.name]));
+  expect(view.container.textContent).not.toContain(item.name);
+  expect(await screen.findByText(t().backendAppIgnored)).toBeTruthy();
+  expect(view.container.textContent).not.toContain(item.version);
+  view.rerender(show([]));
+  expect(await screen.findByText(/Private Editor/)).toBeTruthy();
+});

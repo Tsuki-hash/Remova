@@ -147,7 +147,7 @@ function invoke<T>(command: string, args?: Record<string, unknown>, readOnly = f
   return trackNativeCall(() => tauriInvoke<T>(command, args), command, readOnly);
 }
 
-export type PendingUninstallReview = { id: number; name: string; version: string };
+export type PendingUninstallReview = { id: number; name: string; version: string; hidden?: boolean };
 export type PendingUninstallReviewStatus = "awaiting_restart" | "installed" | "removed" | "unverified";
 type BrokenInstallInventory = InventoryScan<BrokenInstall> | BrokenInstall[];
 type ProductFamilyInventory = InventoryScan<ProductFamily> | ProductFamily[];

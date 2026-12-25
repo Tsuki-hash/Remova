@@ -312,6 +312,18 @@ it("does not reveal the latest history name before the ignore rules arrive", asy
   expect(screen.getByText(i18n.t().backendAppIgnored)).toBeTruthy();
 });
 
+it("refreshes an initially filtered inventory after the first rule read fails and removal succeeds",async()=>{
+  vi.mocked((await import("../lib/api")).api.loadIgnore).mockRejectedValueOnce(new Error("read unavailable"));
+  native.listApps.mockResolvedValueOnce(inventory(other));
+  await mount();
+  expect(software().apps).toHaveLength(1);
+  await nav("more");
+  await act(async()=>more().onIgnoreListsChange?.({names:[],publishers:[],paths:[]}));
+  await nav("software");
+  await waitFor(()=>expect(software().apps).toHaveLength(2));
+  expect(native.listApps).toHaveBeenCalledTimes(2);
+});
+
 it("restores omitted rows after removing a rule and ignores stale reads without clearing another error", async()=>{
   vi.mocked((await import("../lib/api")).api.loadIgnore).mockResolvedValueOnce({names:[demo.name],publishers:[]});
   native.listApps.mockResolvedValueOnce(inventory(other));

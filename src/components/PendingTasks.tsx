@@ -18,7 +18,8 @@ type TaskSnapshot = {
   incomplete: boolean;
 };
 
-export function PendingTasks({ busy, monitoring, monitorRecovery, onClose, onOpenTool, onGoOrphans }: {
+export function PendingTasks({ busy, monitoring, monitorRecovery, onClose, onOpenTool, onGoOrphans, rules }: {
+  rules?: import("../lib/api").IgnoreLists;
   busy: boolean;
   monitoring: boolean;
   monitorRecovery: "recovered" | "unavailable" | null;
@@ -68,7 +69,7 @@ export function PendingTasks({ busy, monitoring, monitorRecovery, onClose, onOpe
           <h2 id={titleId}><ToolGlyph name="inbox" size={24} />{L.homePending}</h2>
           <button type="button" style={css.btnGhost} onClick={onClose}>{L.pendingClose}</button>
         </header>
-        <PendingUninstallReviews key={generation} busy={busy} onGoOrphans={onGoOrphans} showEmpty />
+        <PendingUninstallReviews key={generation} rules={rules} busy={busy} onGoOrphans={onGoOrphans} showEmpty />
         {trackPending && (
           <div className="remova-inbox-item">
             <div><strong>{L.monitorInstall}</strong><p>{monitoring ? L.pendingTrackingActive
