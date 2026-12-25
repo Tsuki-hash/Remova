@@ -386,9 +386,17 @@ fn file_identity(item: &CleanupItem) -> std::io::Result<(u32, u64)> {
 }
 
 fn scope_items(items: &[CleanupItem]) -> ScopedItems {
+    capture_scope(items, false)
+}
+
+fn capture_scope(items: &[CleanupItem], independent_roots: bool) -> ScopedItems {
+    // Independent cleanup roots must not consume another root's member
+    // allowance. Keep the scan bounded even on very slow volumes.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(12);
     let mut budget = Budget::new();
     items
         .iter()
+        .take_while(|_| !crate::scan_task::cancelled())
         .filter_map(|item| {
             normalize(&item.path)?;
             let file_id = match item.kind {
@@ -396,6 +404,12 @@ fn scope_items(items: &[CleanupItem]) -> ScopedItems {
                 ItemKind::Registry => None,
                 ItemKind::Path => return None, // These scanners never authorize a PATH edit.
             };
+            let observed = file_id.map(|_| {
+                if independent_roots {
+                    budget.next_root(deadline);
+                }
+                Observation::read(&item.path, &mut budget)
+            });
             Some((
                 item_key(&item.path, item),
                 ScopedItem {
@@ -412,7 +426,7 @@ fn scope_items(items: &[CleanupItem]) -> ScopedItems {
                     } else {
                         None
                     },
-                    observed: file_id.map(|_| Observation::read(&item.path, &mut budget)),
+                    observed,
                     file_id,
                 },
             ))
@@ -421,8 +435,32 @@ fn scope_items(items: &[CleanupItem]) -> ScopedItems {
 }
 
 pub fn remember(scope: AllowScope, items: &mut Vec<CleanupItem>) -> Option<u64> {
-    let originals = scope_items(items);
-    items.retain(|item| originals.contains_key(&item_key(&item.path, item)));
+    const BLOCK: &str = "scope_blocked";
+    let scoped = scope != AllowScope::Monitor;
+    if scoped {
+        for item in &mut *items {
+            item.evidence.retain(|e| e.code != BLOCK);
+        }
+    }
+    let originals = capture_scope(items, scoped);
+    items.retain_mut(|item| {
+        let Some(original) = originals.get(&item_key(&item.path, item)) else {
+            return false;
+        };
+        // This observation belongs only to this scan. It must never overwrite
+        // the scanner's classification or serve as authorization for a write.
+        if scoped {
+            if let Some(reason) = original.observed.as_ref().and_then(Observation::refusal) {
+                item.evidence.push(crate::scanner::Evidence {
+                    code: BLOCK.into(),
+                    label: reason.into(),
+                    detail: String::new(),
+                    weight: 0,
+                });
+            }
+        }
+        true
+    });
     let mut generation = None;
     crate::scan_task::publish(|| {
         if let Ok(mut g) = maps().lock() {
@@ -610,6 +648,89 @@ pub(crate) fn was_recent(scope: AllowScope, path: &str) -> bool {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "read-only diagnostic for a locally selected tool cache"]
+    fn inspect_reported_cache_without_cleaning() {
+        let _guard = test_lock();
+        let selected = std::env::var("REMOVA_INSPECT_CACHE").unwrap();
+        let report = crate::toolcache::scan_tool_caches().unwrap();
+        let item = report
+            .items
+            .iter()
+            .find(|item| item.path.eq_ignore_ascii_case(&selected))
+            .unwrap();
+        let original =
+            maps().lock().unwrap()[&AllowScope::ToolCache].1[&item_key(&item.path, item)].clone();
+        let start = std::time::Instant::now();
+        let fresh = Tree::inspect(Path::new(&item.path), &mut Budget::new());
+        eprintln!("found={} previously_blocked={:?} selected_members={} selected_reasons={:?} elapsed={:?}",
+            report.items.len(), original.observed.as_ref().unwrap().refusal(),
+            fresh.members.len(), fresh.reasons, start.elapsed());
+        let check = resolve_scoped_snapshot(
+            AllowScope::ToolCache,
+            report.scope_revision,
+            std::slice::from_ref(item),
+        );
+        eprintln!("preflight={:?}", check.as_ref().err());
+        let (items, snapshot) = check.expect("the selected test cache must be verifiable");
+        let target = crate::apps::InstalledApp {
+            name: "Tool cache".into(),
+            version: String::new(),
+            publisher: String::new(),
+            install_location: String::new(),
+            uninstall_string: String::new(),
+            quiet_uninstall_string: String::new(),
+            source: "ToolCache".into(),
+            registry_key: String::new(),
+            estimated_size_kb: 0,
+            install_date: String::new(),
+            display_icon: String::new(),
+        };
+        let preview = crate::executor::run_cleanup_dry_for_app_snapshot(
+            &target,
+            &items,
+            crate::policy::CleanupSource::ToolCache,
+            Some(&snapshot),
+        );
+        eprintln!(
+            "preview planned={} skipped={} reason={:?}",
+            preview.deleted_planned,
+            preview.skipped,
+            preview.item_details.first().map(|d| d.message.as_str())
+        );
+        assert_eq!((preview.deleted_planned, preview.skipped), (1, 0));
+    }
+
+    #[test]
+    fn a_protected_cache_never_appears_as_a_safe_selection() {
+        let _guard = test_lock();
+        let dir = crate::test_support::TempDir::new("scoped-selection");
+        let blocked = dir.subdir("Cache");
+        let safe = dir.subdir("Separate");
+        std::fs::write(blocked.join("private.key"), b"keep").unwrap();
+        std::fs::write(safe.join("ordinary.bin"), b"cache").unwrap();
+        let mut rows = vec![
+            crate::scan_allow::test_item(blocked.to_str().unwrap()),
+            crate::scan_allow::test_item(safe.to_str().unwrap()),
+        ];
+        let revision = remember(AllowScope::ToolCache, &mut rows);
+        let blocked_in_scan =
+            |item: &CleanupItem| item.evidence.iter().any(|e| e.code == "scope_blocked");
+        assert!(blocked_in_scan(&rows[0]) && !blocked_in_scan(&rows[1]));
+        assert!(!rows[0].user_data);
+        let mut forged = rows[0].clone();
+        forged.evidence.clear();
+        assert!(resolve_scoped_items(AllowScope::ToolCache, revision, &[forged]).is_err());
+        assert!(resolve_scoped_items(AllowScope::ToolCache, revision, &rows[..1]).is_err());
+        assert!(resolve_scoped_items(AllowScope::ToolCache, revision, &rows[1..]).is_ok());
+        assert_eq!(std::fs::read(blocked.join("private.key")).unwrap(), b"keep");
+        std::fs::rename(blocked.join("private.key"), dir.join("saved.key")).unwrap();
+        let next = remember(AllowScope::ToolCache, &mut rows);
+        assert!(!blocked_in_scan(&rows[0]));
+        assert!(resolve_scoped_items(AllowScope::ToolCache, next, &rows).is_ok());
+        assert_eq!(std::fs::read(dir.join("saved.key")).unwrap(), b"keep");
+    }
 
     #[test]
     fn failed_snapshot_consumption_cannot_publish_monitor_authorization() {

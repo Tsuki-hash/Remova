@@ -490,6 +490,16 @@ pub(crate) fn open_local_child(parent: &DirPin, name: &std::ffi::OsStr) -> std::
     open_relative(parent, name, 0x81, false)
 }
 
+/// Inventory needs attributes and identity only for a leaf. Opening file
+/// contents here can hydrate a placeholder or trigger a full content scan.
+pub(crate) fn inspect_child(
+    parent: &DirPin,
+    name: &std::ffi::OsStr,
+    directory: bool,
+) -> std::io::Result<DirPin> {
+    open_relative(parent, name, if directory { 0x81 } else { 0x80 }, false)
+}
+
 pub(crate) fn create_local_child_directory(
     parent: &DirPin,
     name: &std::ffi::OsStr,

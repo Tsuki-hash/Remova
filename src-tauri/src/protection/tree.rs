@@ -213,17 +213,27 @@ pub(crate) struct Budget<'a> {
 }
 impl Budget<'_> {
     pub(crate) fn new() -> Self {
-        let start = Instant::now();
         Self {
             rules: crate::ignore::load_checked().ok(),
             left: MAX_ENTRIES,
             depth: MAX_DEPTH,
-            stopped: Box::new(move || {
-                start.elapsed() >= MAX_TIME
-                    || crate::scan_task::cancelled()
-                    || crate::executor::scoped_cleanup_cancelled() == Some(true)
-            }),
+            stopped: Self::stop_at(Instant::now() + MAX_TIME),
         }
+    }
+
+    fn stop_at(deadline: Instant) -> Box<dyn Fn() -> bool> {
+        Box::new(move || {
+            Instant::now() >= deadline
+                || crate::scan_task::cancelled()
+                || crate::executor::scoped_cleanup_cancelled() == Some(true)
+        })
+    }
+
+    // Independent roots get the same limits on scan and revalidation.
+    // The whole scan still shares a deadline and an immutable ignore list.
+    pub(crate) fn next_root(&mut self, deadline: Instant) {
+        self.left = MAX_ENTRIES;
+        self.stopped = Self::stop_at(deadline.min(Instant::now() + MAX_TIME));
     }
 }
 
@@ -325,9 +335,10 @@ impl Tree {
                 self.reasons.insert(Reason::Unverified);
                 continue;
             }
-            let result = fsutil::open_local_child(pin, &name).and_then(|child| {
-                self.visit(&child, &path.join(&name), depth + 1, budget, totals_only)
-            });
+            let result =
+                fsutil::inspect_child(pin, &name, attributes & 0x10 != 0).and_then(|child| {
+                    self.visit(&child, &path.join(&name), depth + 1, budget, totals_only)
+                });
             if result.is_err() {
                 self.reasons.insert(Reason::Unverified);
             }
@@ -476,6 +487,24 @@ mod tests {
             Some(PROTECTED)
         );
     }
+    #[test]
+    fn scoped_roots_share_a_deadline_but_not_the_previous_entry_count() {
+        let dir = TempDir::new("independent-bounds");
+        let root = dir.subdir("Cache");
+        std::fs::write(root.join("one.bin"), b"content").unwrap();
+        let mut budget = Budget {
+            rules: Some(Default::default()),
+            left: 0,
+            depth: MAX_DEPTH,
+            stopped: Box::new(|| false),
+        };
+        assert_eq!(Tree::inspect(&root, &mut budget).blocked(), Some(UNKNOWN));
+        budget.next_root(Instant::now() + MAX_TIME);
+        assert_eq!(Tree::inspect(&root, &mut budget).blocked(), None);
+        budget.next_root(Instant::now());
+        assert_eq!(Tree::inspect(&root, &mut budget).blocked(), Some(UNKNOWN));
+    }
+
     #[test]
     fn a_complete_last_entry_is_not_truncation() {
         let tmp = TempDir::new("personal_limits");
