@@ -68,6 +68,13 @@ pub(crate) const APP_OBJECT_CHANGED: &str = "cleanup object no longer matches th
 pub(crate) struct AppFileSnapshot(HashMap<String, Object>, Option<Registration>, Registry);
 
 impl AppFileSnapshot {
+    pub(crate) fn retained_stamp(&self, item: &CleanupItem) -> Option<&str> {
+        self.0
+            .get(&authorized_item_key(item)?)?
+            .observed
+            .retained_stamp()
+    }
+
     pub(crate) fn verify_registration(&self) -> Result<(), String> {
         if let Some(original) = &self.1 {
             if original.stamp.is_none()

@@ -26,6 +26,7 @@ export function reportReason(message: string) {
   if (!message) return "";
   if (message === "PATH entry removed") return "deleted";
   // Previously persisted reports predate the typed disposition.
+  if (/^(?:cannot stat path:|reparse point$)/i.test(message)) return "unverified";
   if (/unexpected type for Path (?:User|Machine)|uninstall registration could not be verified|backup copy could not be verified/i.test(message)) return "unverified";
   if (/PATH scope unreadable|cleanup object no longer matches the scan|backup source could not be verified|orphan ownership could not be verified/i.test(message)) return "unverified";
   if (/^(PATH scope|registry source) could not be verified against backup\b/i.test(message)) return "unverified";

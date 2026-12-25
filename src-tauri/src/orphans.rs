@@ -212,6 +212,14 @@ pub(crate) const OWNER_UNVERIFIED: &str = "orphan ownership could not be verifie
 pub(crate) struct CleanupOwnership(Result<InstalledMatch, &'static str>);
 
 impl CleanupOwnership {
+    pub(crate) fn verify_links(&self) -> Result<(), &'static str> {
+        self.0
+            .as_ref()
+            .map_err(|_| OWNER_UNVERIFIED)?
+            .roots
+            .verify_links()
+    }
+
     pub(crate) fn read() -> Self {
         let inventory = crate::apps::scan_install_owners();
         if inventory.completeness.status != crate::scan_contract::ScanStatus::Complete

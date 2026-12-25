@@ -203,6 +203,45 @@ fn relative_child(
     allow_reparse: bool,
     create_directory: bool,
 ) -> std::io::Result<DirPin> {
+    nt_relative(
+        parent,
+        name,
+        RelativeMode::Child {
+            access,
+            share,
+            allow_reparse,
+            create_directory,
+        },
+    )
+}
+
+enum RelativeMode {
+    Child {
+        access: u32,
+        share: u32,
+        allow_reparse: bool,
+        create_directory: bool,
+    },
+    // An unreadable parent can still grant traverse access to a descendant.
+    // NT must reject any intermediate reparse, and return only the link itself
+    // at the leaf. No write, create or delete access is available in this mode.
+    Ownership,
+}
+
+fn nt_relative(
+    parent: &DirPin,
+    name: &std::ffi::OsStr,
+    mode: RelativeMode,
+) -> std::io::Result<DirPin> {
+    let (access, share, allow_reparse, create_directory, suffix) = match mode {
+        RelativeMode::Child {
+            access,
+            share,
+            allow_reparse,
+            create_directory,
+        } => (access, share, allow_reparse, create_directory, false),
+        RelativeMode::Ownership => (0x80, 7, true, false, true),
+    };
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStrExt;
@@ -216,11 +255,19 @@ fn relative_child(
             FILE_ACCESS_RIGHTS, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_MODE,
         };
         let mut wide: Vec<u16> = name.encode_wide().collect();
-        if wide.is_empty()
-            || wide.len() > 255
-            || wide.iter().any(|c| matches!(*c, 0 | 47 | 92 | 58))
-            || name == "."
-            || name == ".."
+        let invalid = |part: &[u16]| {
+            part.is_empty()
+                || part.len() > 255
+                || part.iter().any(|c| matches!(*c, 0 | 47 | 92 | 58))
+                || part == [46]
+                || part == [46, 46]
+        };
+        if wide.len() > (u16::MAX as usize) / 2
+            || if suffix {
+                wide.split(|c| *c == 92).any(invalid)
+            } else {
+                invalid(&wide)
+            }
         {
             return Err(std::io::Error::other("invalid relative name"));
         }
@@ -271,6 +318,7 @@ fn relative_child(
             }
             let kind = match result.0 as u32 {
                 0xc0000034 | 0xc000003a | 0xc000000f => std::io::ErrorKind::NotFound,
+                0xc0000022 => std::io::ErrorKind::PermissionDenied,
                 _ => std::io::ErrorKind::Other,
             };
             return Err(std::io::Error::new(
@@ -300,6 +348,99 @@ fn relative_child(
 /// an exclusive rename pin. Never use these handles to authorize a write.
 pub(crate) fn path_id_chain(path: &Path) -> std::io::Result<Vec<(u32, u64)>> {
     IdentityWalk::default().read(path)
+}
+
+#[derive(PartialEq)]
+pub(crate) struct OwnershipReference {
+    pub(crate) ids: Vec<(u32, u64)>,
+    pub(crate) denied: Vec<PathBuf>,
+    pub(crate) leaf_known: bool,
+}
+
+/// A reference is evidence against deletion. Never give a caller an alternative
+/// path to delete or a write handle. Each substituted path must be local.
+pub(crate) fn linked_reference(path: &Path) -> std::io::Result<Option<OwnershipReference>> {
+    read_ownership_reference(path, |_| false)
+}
+
+pub(super) fn read_ownership_reference(
+    path: &Path,
+    restricted: impl Fn(&Path) -> bool,
+) -> std::io::Result<Option<OwnershipReference>> {
+    let mut denied = Vec::new();
+    let invalid = || std::io::Error::other("unverified ownership reference");
+    let mut current = path.to_path_buf();
+    let mut visited = std::collections::HashSet::new();
+    'restart: for _ in 0..16 {
+        validate_local_scan_path(&current)?;
+        let mut opened = Vec::new();
+        let mut identities = Vec::new();
+        let starting = current.clone();
+        let mut parent_path: Option<&Path> = None;
+        let mut leaf_known = false;
+        for part in starting.ancestors().collect::<Vec<_>>().into_iter().rev() {
+            let pin = match (opened.last(), parent_path) {
+                (None, None) => pin_scan_component(part)?,
+                (Some(parent), Some(base)) => {
+                    let suffix = part.strip_prefix(base).map_err(|_| invalid())?;
+                    let result = if restricted(part) {
+                        Err(std::io::ErrorKind::PermissionDenied.into())
+                    } else {
+                        nt_relative(parent, suffix.as_os_str(), RelativeMode::Ownership)
+                    };
+                    match result {
+                        Ok(pin) => pin,
+                        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                            // Keep this whole subtree. Continue from the last pinned
+                            // parent with OBJ_DONT_REPARSE, inspecting each suffix.
+                            // An intervening link cannot be silently traversed.
+                            denied.push(part.to_path_buf());
+                            leaf_known = false;
+                            continue;
+                        }
+                        Err(e)
+                            if visited.is_empty() && e.kind() == std::io::ErrorKind::NotFound =>
+                        {
+                            if denied.is_empty() {
+                                return Ok(None);
+                            }
+                            leaf_known = false;
+                            break;
+                        }
+                        Err(e) => return Err(e),
+                    }
+                }
+                _ => return Err(invalid()),
+            };
+            let id = pin.file_identity()?;
+            if is_reparse_metadata(&pin_metadata(&pin)?) {
+                if !visited.insert(id) {
+                    return Err(invalid());
+                }
+                let (_, target) = read_reparse_target(pin.handle)?;
+                if !target.is_absolute() {
+                    return Err(invalid());
+                }
+                let rest = current.strip_prefix(part).map_err(|_| invalid())?;
+                current = if rest.as_os_str().is_empty() {
+                    target
+                } else {
+                    target.join(rest)
+                };
+                continue 'restart;
+            }
+            identities.push(id);
+            opened.push(pin);
+            parent_path = Some(part);
+            leaf_known = true;
+        }
+        return Ok(Some(OwnershipReference {
+            ids: identities,
+            denied,
+            leaf_known,
+        }));
+    }
+    Err(invalid())
 }
 
 /// Reuse the common ancestors of adjacent registrations during one read.

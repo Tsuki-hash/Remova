@@ -35,6 +35,9 @@ impl Observation {
         }
         Ok(())
     }
+    pub(crate) fn retained_stamp(&self) -> Option<&str> {
+        (!self.digest.is_empty() && self.blocked != Some(UNKNOWN)).then_some(&self.digest)
+    }
     pub(crate) fn refusal(&self) -> Option<&'static str> {
         self.blocked
     }
@@ -59,16 +62,30 @@ pub(crate) fn same_registration(a: &InstalledApp, b: &InstalledApp) -> bool {
 pub(crate) struct ProtectedRoots {
     paths: Vec<String>,
     incomplete: bool,
+    // The registration can stay unchanged while its link target changes.
+    // Only these exceptional paths need to be re-read at each boundary.
+    links: Vec<(std::path::PathBuf, crate::fsutil::OwnershipReference)>,
     roots: std::collections::HashSet<(u32, u64)>,
     ancestors: std::collections::HashSet<(u32, u64)>,
 }
 
 impl ProtectedRoots {
     pub(crate) fn collect<'a>(paths: impl Iterator<Item = &'a str>) -> Self {
+        Self::collect_until(paths, || false)
+    }
+
+    pub(crate) fn collect_until<'a>(
+        paths: impl Iterator<Item = &'a str>,
+        stopped: impl Fn() -> bool,
+    ) -> Self {
         let mut index = Self::default();
         let mut seen = std::collections::HashSet::new();
         let mut walk = crate::fsutil::IdentityWalk::default();
         for path in paths {
+            if stopped() {
+                index.incomplete = true;
+                break;
+            }
             let raw = path.trim().trim_matches('"');
             if raw.is_empty() {
                 continue;
@@ -117,20 +134,63 @@ impl ProtectedRoots {
             return;
         }
         self.paths.push(key.clone());
-        if let Ok(ids) = walk.read(&path) {
-            if let Some(id) = ids.last() {
-                self.roots.insert(*id);
+        let ids = match walk.read(&path) {
+            Ok(ids) => ids,
+            // The literal form of an expanded value is also compared as
+            // text. Only a local absolute reference can be opened.
+            Err(_) if !path.is_absolute() && key.contains('%') => return,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                // Preserve parent identity evidence for missing short names.
+                if key.contains('~') {
+                    for parent in path.ancestors().skip(1) {
+                        if let Ok(ids) = crate::fsutil::path_id_chain(parent) {
+                            self.ancestors.extend(ids);
+                            return;
+                        }
+                    }
+                    self.incomplete = true;
+                }
+                return;
             }
-            self.ancestors.extend(ids);
-        } else if key.contains('~') {
-            for parent in path.ancestors().skip(1) {
-                if let Ok(ids) = crate::fsutil::path_id_chain(parent) {
-                    self.ancestors.extend(ids);
+            Err(_) => match crate::fsutil::linked_reference(&path) {
+                Ok(Some(reference)) => {
+                    for blocked in &reference.denied {
+                        if let Some(prefix) = crate::fsutil::path_key(blocked) {
+                            self.paths.push(prefix);
+                        } else {
+                            self.incomplete = true;
+                        }
+                    }
+                    self.ancestors.extend(reference.ids.iter().copied());
+                    if reference.leaf_known {
+                        self.roots.extend(reference.ids.last().copied());
+                    }
+                    self.links.push((path, reference));
                     return;
                 }
-            }
-            self.incomplete = true;
+                Ok(None) => return,
+                Err(_) => {
+                    self.incomplete = true;
+                    return;
+                }
+            },
+        };
+        if let Some(id) = ids.last() {
+            self.roots.insert(*id);
         }
+        self.ancestors.extend(ids);
+    }
+
+    /// Link target changes do not signal registry watchers. Reconfirm only
+    /// the external references, including when the per-tree check was cached.
+    pub(crate) fn verify_links(&self) -> Result<(), &'static str> {
+        for (reference, expected) in &self.links {
+            let current = crate::fsutil::linked_reference(reference).map_err(|_| UNKNOWN)?;
+            if current.as_ref() != Some(expected) {
+                return Err(UNKNOWN);
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn verify(&self, path: &str) -> Result<(), &'static str> {
@@ -144,7 +204,7 @@ impl ProtectedRoots {
     }
 
     pub(crate) fn overlaps(&self, path: &str) -> bool {
-        if self.incomplete {
+        if self.incomplete || self.verify_links().is_err() {
             return true;
         }
         if self.paths.is_empty() {

@@ -90,6 +90,7 @@ fn plan_cleanup_items(
     let mut allowed = Vec::new();
     let mut refused = Vec::new();
     let mut checks = crate::protection::Checks::default();
+    let mut retention_budget = crate::protection::tree::Budget::new();
     let mut protected = vec![];
     let ownership = (source == crate::policy::CleanupSource::Orphan)
         .then(crate::orphans::CleanupOwnership::read);
@@ -105,7 +106,22 @@ fn plan_cleanup_items(
         };
         if let Some(message) = refused_reason {
             if crate::protection::is_fs(it) && message != "path missing" {
-                protected.push(it.clone());
+                let mut kept = it.clone();
+                if let Some(s) = scan {
+                    if kept.size_kb.is_some()
+                        && !s.retained_stamp(it).is_some_and(|original| {
+                            crate::protection::tree::Tree::retained_stamp(
+                                Path::new(&it.path),
+                                &mut retention_budget,
+                            )
+                            .as_deref()
+                                == Some(original)
+                        })
+                    {
+                        kept.size_kb = None;
+                    }
+                }
+                protected.push(kept);
             }
             refused.push(ItemDetail {
                 disposition: (message != "path missing").then_some(super::Disposition::Unverified),
@@ -357,10 +373,6 @@ struct DeleteOutcome {
     details: Vec<ItemDetail>,
 }
 
-/// Windows reparse point (junction/symlink) — refuse delete-through (TOCTOU).
-/// Shared with backup/restore copy paths via `fsutil`.
-use crate::fsutil::is_reparse_point;
-
 use crate::protection::{LiveOwnership, RemovalOwner};
 
 fn owner_for(
@@ -444,7 +456,7 @@ fn delete_planned_items_with_native(
                         if error.kind() == std::io::ErrorKind::InvalidData {
                             FilesystemDeleteError::ScanChanged
                         } else {
-                            FilesystemDeleteError::Io(error)
+                            FilesystemDeleteError::Inspection(error)
                         }
                     })?;
                 // Re-read ownership with the exact tree held, before any
@@ -464,13 +476,15 @@ fn delete_planned_items_with_native(
                 let tree = crate::fsutil::PinnedLocalDeleteTree::with_entry_limit(
                     path,
                     expected.members.len(),
-                )?;
+                )
+                .map_err(FilesystemDeleteError::Inspection)?;
                 tree.check_reviewed(expected).map_err(|_| {
                     FilesystemDeleteError::Refused(crate::protection::tree::CHANGED)
                 })?;
                 return tree.remove_scanned_checked(verify_ownership);
             }
-            crate::fsutil::PinnedLocalDeleteTree::new(path)?
+            crate::fsutil::PinnedLocalDeleteTree::new(path)
+                .map_err(FilesystemDeleteError::Inspection)?
                 .remove_scanned_checked(verify_ownership)
         },
         // The Windows reboot queue stores paths and cannot revalidate identity.
@@ -729,48 +743,43 @@ fn delete_planned_items_with_io<'a>(
             }
             _ => {
                 let p = Path::new(&it.path);
-                // `exists()` maps every metadata error to false, so an
-                // ACL-denied or offline path was reported as "already gone".
-                match p.try_exists() {
-                    Ok(false) => {
-                        skipped += 1;
-                        details.push(ItemDetail {
-                            disposition: None,
-                            scope: None,
-                            path: it.path.clone(),
-                            kind: format!("{:?}", it.kind).to_lowercase(),
-                            status: "skipped".into(),
-                            message: "path missing".into(),
-                        });
-                        continue;
+                // Inspect the leaf without traversing links. Never serialize an
+                // unverifiable location as an ordinary failure or a missing file.
+                let observation = crate::fsutil::open_local_scan_leaf(p, 0x80, 7)
+                    .and_then(|(_, pin)| crate::fsutil::pin_metadata(&pin));
+                let refusal = match observation {
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        Some(("skipped", "path missing".into(), None))
                     }
-                    Ok(true) => {}
-                    Err(e) => {
+                    Ok(meta) if crate::fsutil::is_reparse_metadata(&meta) => Some((
+                        "skipped",
+                        "reparse point".into(),
+                        Some(super::Disposition::Unverified),
+                    )),
+                    Err(e) => Some((
+                        "failed",
+                        format!("cannot stat path: {e}"),
+                        Some(super::Disposition::Unverified),
+                    )),
+                    Ok(_) => None,
+                };
+                if let Some((status, message, disposition)) = refusal {
+                    if disposition.is_some() {
+                        protected.push(it.clone());
+                    }
+                    if status == "failed" {
                         failed += 1;
-                        let msg = format!("cannot stat path: {e}");
-                        errors.push(format!("{}: {msg}", it.path));
-                        details.push(ItemDetail {
-                            disposition: None,
-                            scope: None,
-                            path: it.path.clone(),
-                            kind: format!("{:?}", it.kind).to_lowercase(),
-                            status: "failed".into(),
-                            message: msg,
-                        });
-                        continue;
+                        errors.push(message.clone());
+                    } else {
+                        skipped += 1;
                     }
-                }
-                // S-TOCTOU: refuse junction/symlink swaps — never follow reparse points on delete.
-                if is_reparse_point(p) {
-                    protected.push(it.clone());
-                    skipped += 1;
                     details.push(ItemDetail {
-                        disposition: None,
+                        disposition,
                         scope: None,
                         path: it.path.clone(),
                         kind: format!("{:?}", it.kind).to_lowercase(),
-                        status: "skipped".into(),
-                        message: "reparse point".into(),
+                        status: status.into(),
+                        message,
                     });
                     continue;
                 }
@@ -780,6 +789,7 @@ fn delete_planned_items_with_io<'a>(
                 if matches!(
                     &res,
                     Err(FilesystemDeleteError::Refused(_)
+                        | FilesystemDeleteError::Inspection(_)
                         | FilesystemDeleteError::ScanChanged
                         | FilesystemDeleteError::BackupUnavailable(_)
                         | FilesystemDeleteError::Unverified(_))
@@ -796,6 +806,21 @@ fn delete_planned_items_with_io<'a>(
                             kind: format!("{:?}", it.kind).to_lowercase(),
                             status: "deleted".into(),
                             message: String::new(),
+                        });
+                    }
+                    // A metadata read is weaker than the identity-bound pin.
+                    // Keep the diagnostic but withhold the unverified location.
+                    Err(FilesystemDeleteError::Inspection(error)) => {
+                        failed += 1;
+                        let message = file_failure_message(p, &error);
+                        errors.push(message.clone());
+                        details.push(ItemDetail {
+                            disposition: Some(super::Disposition::Unverified),
+                            scope: None,
+                            path: it.path.clone(),
+                            kind: format!("{:?}", it.kind).to_lowercase(),
+                            status: "failed".into(),
+                            message,
                         });
                     }
                     Err(FilesystemDeleteError::Unverified(reason)) => {
@@ -1317,7 +1342,15 @@ fn run_full_cleanup_with_preflight(
     }
 
     let mut status = UninstallStatus::Skipped;
-    let mut retained = retained_identities(&plan.protected);
+    // Do not pair the scan's estimate with a more recent baseline.
+    let mut retained = match scan {
+        Some(s) => plan
+            .protected
+            .iter()
+            .filter_map(|it| Some((it.path.clone(), s.retained_stamp(it)?.to_owned())))
+            .collect(),
+        None => retained_identities(&plan.protected),
+    };
     retained.extend(
         plan.trees
             .iter()
@@ -1695,6 +1728,128 @@ mod tests {
             |_, _| panic!("registry fallback reached"),
         );
         assert!(matches!(result, RegistryDelete::Kept(_)));
+    }
+
+    #[test]
+    fn a_retained_estimate_belongs_to_the_original_observation() {
+        let _lock = crate::scan_allow::test_lock();
+        let fixture = crate::test_support::TempDir::new("estimate-before-review");
+        let root = fixture.subdir("Shared");
+        let file = root.join("data.bin");
+        std::fs::write(&file, [7; 1024]).unwrap();
+        let mut items = [crate::scan_allow::test_item(root.to_str().unwrap())];
+        items[0].shared = true;
+        items[0].size_kb = Some(1);
+        let subject = crate::apps::InstalledApp {
+            name: "Fixture".into(),
+            publisher: "Publisher".into(),
+            version: "1".into(),
+            install_location: root.to_string_lossy().into_owned(),
+            source: "HKLM64".into(),
+            uninstall_string: String::new(),
+            quiet_uninstall_string: String::new(),
+            registry_key: "fixture".into(),
+            estimated_size_kb: 0,
+            install_date: String::new(),
+            display_icon: String::new(),
+        };
+        crate::ignore::with_test_ignore_path(fixture.join("ignore.json"), || {
+            let rev = crate::scan_allow::remember_for_display("estimate", &mut items);
+            let scan = crate::scan_allow::resolve_app_files("estimate", rev, &items).unwrap();
+            let plan = || {
+                plan_cleanup_items(
+                    &subject,
+                    &items,
+                    crate::policy::CleanupSource::Uninstall,
+                    &Default::default(),
+                    Some(&scan),
+                )
+            };
+            assert_eq!(plan().protected[0].size_kb, Some(1));
+            std::fs::rename(&file, fixture.join("kept.bin")).unwrap();
+            let protected = plan().protected;
+            assert_eq!(protected[0].size_kb, None);
+            assert!(storage_totals(&[], &[], &protected).1.kept);
+            assert_eq!(std::fs::read(fixture.join("kept.bin")).unwrap(), [7; 1024]);
+        });
+    }
+
+    #[test]
+    fn a_lock_before_identity_verification_preserves_diagnostics_without_authorizing_export() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let _allow = crate::scan_allow::test_lock();
+        let dir = crate::test_support::TempDir::new("before-pin");
+        let path = dir.join("source.bin");
+        std::fs::write(&path, b"unchanged").unwrap();
+        let mut items = [crate::scan_allow::test_item(path.to_str().unwrap())];
+        items[0].kind = ItemKind::File;
+        let rev = crate::scan_allow::remember_for_display("locked", &mut items);
+        let scan = crate::scan_allow::resolve_app_files("locked", rev, &items).unwrap();
+        let handle = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        let out = delete_planned_items_with_native(
+            &items,
+            &mut |_, _| panic!(),
+            None,
+            None,
+            Some(&scan),
+            RemovalOwner::Registered(None),
+            &Default::default(),
+        );
+        drop(handle);
+        assert_eq!((out.deleted, out.failed, out.delayed), (0, 1, 0));
+        assert!(matches!(
+            out.details[0].disposition,
+            Some(super::super::Disposition::Unverified)
+        ));
+        assert!(!out.details[0].message.is_empty());
+        assert!(out.errors.iter().all(|e| !e.contains("source.bin")));
+        assert_eq!(std::fs::read(path).unwrap(), b"unchanged");
+    }
+
+    #[test]
+    fn a_late_unreadable_or_linked_target_is_always_withheld() {
+        let dir = crate::test_support::TempDir::new("last-check");
+        let file = dir.join("ordinary");
+        std::fs::write(&file, b"unchanged").unwrap();
+        let link = dir.join("linked");
+        let target = dir.subdir("outside");
+        let status = std::process::Command::new(crate::regops::sys_tool("cmd.exe"))
+            .args(["/D", "/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(&target)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let items = [dir.join("invalid?name"), link.clone(), dir.join("absent")]
+            .map(|p| crate::scan_allow::test_item(p.to_str().unwrap()));
+        let result = delete_planned_items_with_io(
+            &items,
+            None,
+            &mut |_| panic!("delete"),
+            &mut |_| panic!(),
+            &mut |_| panic!(),
+            &mut |_| panic!(),
+        );
+        std::fs::remove_dir(link).unwrap();
+        assert!(target.exists());
+        assert_eq!(std::fs::read(file).unwrap(), b"unchanged");
+        assert_eq!(result.deleted, 0);
+        assert_eq!(result.details.len(), 3);
+        for detail in &result.details[..2] {
+            assert!(
+                matches!(
+                    detail.disposition,
+                    Some(super::super::Disposition::Unverified)
+                ),
+                "{}",
+                detail.message
+            );
+        }
+        assert_eq!(result.details[2].message, "path missing");
     }
 
     #[test]
@@ -3481,6 +3636,14 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn cleanup_with_backup_keeps_new_or_modified_objects() {
+        // Only file contents and backup payloads change here. Installation
+        // changes have separate live watcher and write-boundary tests.
+        let _owners = crate::apps::inventory_test_support::use_source(|| {
+            (
+                Vec::new(),
+                crate::scan_contract::ScanCompleteness::complete(),
+            )
+        });
         let _backup_lock = crate::backup::lock_backup_env();
         let fixture = crate::test_support::TempDir::new("backup-delete-fixture");
         let _env = crate::test_support::EnvVar::set("REMOVA_BACKUP_DIR", fixture.join("Backup"));

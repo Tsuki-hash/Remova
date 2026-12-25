@@ -335,11 +335,13 @@ fn service_keys_for(snapshot: &[ServiceSnapshot]) -> Arc<ProtectedRoots> {
     }
     let mut paths: Vec<_> = snapshot
         .iter()
+        .take_while(|_| !crate::scan_task::cancelled())
         .filter_map(|s| service_image_exe(&s.image))
         .collect();
     paths.sort_unstable();
-    let keys = Arc::new(ProtectedRoots::collect(
+    let keys = Arc::new(ProtectedRoots::collect_until(
         paths.iter().filter_map(|p| p.to_str()),
+        crate::scan_task::cancelled,
     ));
     if !crate::scan_task::cancelled() {
         if let Ok(mut guard) = service_key_cache().lock() {
@@ -385,9 +387,11 @@ pub(crate) fn live_service_roots() -> Result<ProtectedRoots, &'static str> {
         paths.push(path);
     }
     paths.sort_unstable();
-    Ok(ProtectedRoots::collect(
-        paths.iter().filter_map(|p| p.to_str()),
-    ))
+    let roots = ProtectedRoots::collect_until(paths.iter().filter_map(|p| p.to_str()), stopped);
+    if stopped() {
+        return Err(UNKNOWN);
+    }
+    Ok(roots)
 }
 
 /// Kernel/file-system drivers under Services (Type=1) (per uninstall SOP).
@@ -637,7 +641,11 @@ fn exe_token_end(s: &str) -> Option<usize> {
 /// not a leftover — deleting it breaks a still-installed service. The match is
 /// component-wise on the resolved key, so `C:\App` does not claim `C:\AppData`.
 pub(crate) fn service_uses_directory(path: &std::path::Path, snapshot: &[ServiceSnapshot]) -> bool {
-    service_keys_for(snapshot).overlaps(&path.to_string_lossy())
+    if crate::scan_task::cancelled() {
+        return true;
+    }
+    let roots = service_keys_for(snapshot);
+    crate::scan_task::cancelled() || roots.overlaps(&path.to_string_lossy())
 }
 
 pub(crate) fn mark_service_bound(items: &mut [CleanupItem]) {
@@ -652,6 +660,9 @@ pub(crate) fn mark_service_bound_snapshot(items: &mut [CleanupItem], snapshot: &
 
 fn mark_service_bound_with(items: &mut [CleanupItem], service_keys: &ProtectedRoots) {
     for item in items.iter_mut() {
+        if crate::scan_task::cancelled() {
+            return;
+        }
         if !matches!(item.kind, ItemKind::Dir | ItemKind::File) {
             continue;
         }
@@ -886,6 +897,22 @@ fn service_image_string(svc_path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cancelled_service_marking_never_touches_the_remaining_candidates() {
+        let mut items = vec![crate::scan_allow::test_item(r"C:\Fixture"); 120];
+        let services = super::ProtectedRoots::collect([r"C:\Fixture\svc.exe"].into_iter());
+        let id = crate::scan_task::begin().unwrap();
+        let _ = crate::scan_task::run(id, || {
+            assert!(crate::scan_task::cancel(id).unwrap());
+            super::mark_service_bound_with(&mut items, &services);
+        });
+        assert!(items
+            .iter()
+            .all(|i| !i.service_bound && i.evidence.is_empty()));
+        super::mark_service_bound_with(&mut items, &services);
+        assert!(items.iter().all(|i| i.service_bound));
+    }
+
     #[test]
     fn service_snapshot_is_not_published_after_cancellation() {
         super::invalidate_service_snapshot();

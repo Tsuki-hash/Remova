@@ -261,7 +261,8 @@ it.each([true,false])("exposes partial removal without disclosing the removed it
 
 it.each([false,true])("withholds unverifiable rows in every output with full paths %s",includeUserPaths=>{
   const rows=["User: unexpected type for Path User","Machine: unexpected type for Path Machine",
-    "uninstall registration could not be verified","unrelated diagnostic","ordinary error"].map((message,i)=>({
+    "uninstall registration could not be verified","unrelated diagnostic","ordinary error",
+    "cannot stat path: access is denied","reparse point","cannot stat path: unexpected diagnostic"].map((message,i)=>({
       ...report.item_details[0]!,message,kind:i<2?"path":i===2?"registry":"dir",
       ...(i===3?{disposition:"unverified" as const}:{}),path:i===4?"D:\\ordinary":"D:\\private-marker"+i,
   }));

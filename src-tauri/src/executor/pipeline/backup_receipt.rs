@@ -7,6 +7,7 @@ use std::path::Path;
 use crate::scanner::ItemKind;
 
 pub(super) enum FilesystemDeleteError {
+    Inspection(io::Error),
     Unverified(String),
     ScanChanged,
     PartialRemoval,

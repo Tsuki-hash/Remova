@@ -136,6 +136,12 @@ impl<'a> LiveOwnership<'a> {
                 }
                 services.index.verify(path)?;
                 checked = true;
+            } else {
+                match &generation.index {
+                    Index::Orphan(index) => index.verify_links()?,
+                    Index::Registered(index) => index.roots.verify_links()?,
+                }
+                services.index.verify_links()?;
             }
             if generation.invalidated() || services.invalidated() {
                 return Err(UNKNOWN);
@@ -165,6 +171,21 @@ mod tests {
     };
 
     #[test]
+    fn cancelled_index_is_never_used_for_an_approval() {
+        use std::cell::Cell;
+        for stop in [0, 4, 9] {
+            let count = Cell::new(0);
+            let paths = std::iter::repeat_n(r"C:\Example-absent\service.exe", 10);
+            let index = crate::protection::ProtectedRoots::collect_until(paths, || {
+                count.set(count.get() + 1);
+                count.get() > stop
+            });
+            assert_eq!(count.get(), stop + 1);
+            assert!(index.verify(r"C:\Unrelated").is_err());
+        }
+    }
+
+    #[test]
     fn exhausted_observation_never_reuses_approval() {
         let mut reads = 0;
         let results: Vec<_> = (0..35).map(|_| charge(&mut reads, false)).collect();
@@ -187,6 +208,210 @@ mod tests {
             install_date: String::new(),
             display_icon: String::new(),
         }
+    }
+
+    #[test]
+    fn external_links_protect_real_members_at_every_write_boundary() {
+        // The link is an external *reference*. There is no link in the delete tree.
+        for service in [false, true] {
+            for backed in [false, true] {
+                for timing in ["before", "after-first", "after-mark", "unrelated"] {
+                    let dir = TempDir::new("owner-alias");
+                    let root = dir.subdir("Product");
+                    let child = dir.subdir("Product/Shared");
+                    let elsewhere = dir.subdir("ProductExtra");
+                    let link = dir.join("Reference");
+                    let files = [child.join("a.exe"), child.join("b.exe")];
+                    for file in &files {
+                        std::fs::write(file, b"original").unwrap();
+                    }
+                    std::fs::write(elsewhere.join("a.exe"), b"neighbor").unwrap();
+                    let outside = timing == "unrelated";
+                    let target = if outside { &elsewhere } else { &child };
+                    junction(&link, target);
+                    let rows = Arc::new(Mutex::new(Vec::new()));
+                    let source = rows.clone();
+                    let _source = fixture::use_source(move || {
+                        (source.lock().unwrap().clone(), ScanCompleteness::complete())
+                    });
+                    let alias = link.clone();
+                    let register = move |leaf: &str| {
+                        if service {
+                            SERVICE_SAMPLE.with_borrow_mut(|p| {
+                                *p = Some(alias.join(leaf).display().to_string())
+                            });
+                        } else {
+                            *rows.lock().unwrap() = vec![app(&alias)];
+                        }
+                    };
+                    if outside || timing == "before" {
+                        register("a.exe");
+                    }
+                    let after_mark = register.clone();
+                    let text = root.display().to_string();
+                    let mut live = LiveOwnership::new(RemovalOwner::Registered(None), None);
+                    let mut guard = live.for_tree(&text);
+                    let tree = fsutil::PinnedLocalDeleteTree::new(&root).unwrap();
+                    let closed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+                    let count = closed.clone();
+                    let result: io::Result<()> = fsutil::with_delete_observer(
+                        move |path, done| {
+                            if done
+                                && count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0
+                                && timing == "after-first"
+                            {
+                                register(if path.ends_with("a.exe") {
+                                    "b.exe"
+                                } else {
+                                    "a.exe"
+                                });
+                            }
+                        },
+                        || {
+                            let mut calls = 0;
+                            let check = || {
+                                calls += 1;
+                                if timing == "after-mark" && calls == 3 {
+                                    after_mark("a.exe");
+                                }
+                                guard().map_err(io::Error::other)
+                            };
+                            if backed {
+                                tree.remove_backed_up_checked(check)
+                            } else {
+                                tree.remove_scanned_checked(check)
+                            }
+                        },
+                    );
+                    SERVICE_SAMPLE.with_borrow_mut(|p| *p = None);
+                    std::fs::remove_dir(&link).unwrap();
+                    let writes = closed.load(std::sync::atomic::Ordering::SeqCst);
+                    assert_eq!(
+                        result.is_ok(),
+                        outside,
+                        "{service} {backed} {timing} {result:?} closed={writes}"
+                    );
+                    assert_eq!(
+                        writes,
+                        if outside {
+                            4
+                        } else {
+                            usize::from(timing == "after-first")
+                        }
+                    );
+                    assert_eq!(
+                        files
+                            .iter()
+                            .filter(|p| std::fs::read(p).is_ok_and(|v| v == b"original"))
+                            .count(),
+                        if outside { 0 } else { 2 - writes }
+                    );
+                    assert_eq!(std::fs::read(elsewhere.join("a.exe")).unwrap(), b"neighbor");
+                }
+            }
+        }
+    }
+
+    fn junction(link: &Path, target: &Path) {
+        let status = std::process::Command::new(crate::regops::sys_tool("cmd.exe"))
+            .args(["/D", "/C", "mklink", "/J"])
+            .arg(link)
+            .arg(target.components().collect::<std::path::PathBuf>())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert!(fsutil::is_reparse_point(link));
+        assert_eq!(link.canonicalize().unwrap(), target.canonicalize().unwrap());
+    }
+
+    #[test]
+    fn protection_resolves_links_below_a_restricted_parent_without_following_them() {
+        let dir = TempDir::new("restricted-owner");
+        let opaque = dir.subdir("Restricted");
+        let link = opaque.join("Mapped");
+        let child = dir.subdir("Real/Shared");
+        let file = child.join("test.exe");
+        std::fs::write(&file, b"only inspect").unwrap();
+        junction(&link, &child);
+        let protection = fsutil::read_ownership_reference(&link.join("test.exe"), |p| p == opaque)
+            .unwrap()
+            .unwrap();
+        assert_eq!(protection.ids, fsutil::path_id_chain(&file).unwrap());
+        assert!(protection.denied.contains(&opaque));
+        std::fs::remove_dir(&link).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"only inspect");
+    }
+
+    #[test]
+    fn unresolved_references_never_authorize_a_write() {
+        let dir = TempDir::new("missing-owner");
+        let alias = dir.join("Ref");
+        let target = dir.subdir("Old");
+        junction(&alias, &target);
+        std::fs::remove_dir(&target).unwrap();
+        let index =
+            crate::protection::ProtectedRoots::collect([alias.to_str().unwrap()].into_iter());
+        assert!(index.verify(dir.join("Other").to_str().unwrap()).is_err());
+        std::fs::remove_dir(&alias).unwrap();
+    }
+    #[test]
+    fn an_unchanged_registration_cannot_hide_a_retargeted_reference() {
+        use crate::protection::ProtectedRoots;
+        let dir = TempDir::new("retarget");
+        let link = dir.join("Link");
+        let second = dir.join("Second");
+        let neighbor = dir.subdir("Other");
+        let candidate = dir.subdir("Candidate");
+        let inside = dir.subdir("Candidate/Child");
+        let candidate = candidate.to_str().unwrap();
+        junction(&link, &neighbor);
+        junction(&second, &link);
+        let text = second.to_str().unwrap();
+        let index = ProtectedRoots::collect([text].into_iter());
+        assert!(index.verify(candidate).is_ok());
+        std::fs::remove_dir(&link).unwrap();
+        junction(&link, &inside);
+        assert!(index.verify(candidate).is_err());
+        assert!(index.overlaps(candidate));
+        std::fs::remove_dir(&link).unwrap();
+        assert!(index.verify(candidate).is_err());
+        std::fs::remove_dir(&second).unwrap();
+    }
+
+    #[test]
+    fn a_link_redirect_during_copy_cannot_publish_a_new_backup() {
+        let dir = TempDir::new("copy-alias");
+        let tree = dir.subdir("Cache");
+        let child = dir.subdir("Cache/Sub");
+        let link = dir.join("Alias");
+        junction(&link, &dir.subdir("Other"));
+        let source = child.join("data");
+        std::fs::write(&source, b"original").unwrap();
+        let out = dir.join("Archive");
+        let index =
+            crate::protection::ProtectedRoots::collect([link.to_str().unwrap()].into_iter());
+        crate::ignore::with_test_ignore_path(dir.join("ignore.json"), || {
+            let expected = crate::protection::tree::Tree::inspect(
+                &tree,
+                &mut crate::protection::tree::Budget::new(),
+            );
+            let mut calls = 0;
+            let result =
+                fsutil::PinnedLocalDeleteTree::copy_reviewed(&tree, &out, &expected, || {
+                    calls += 1;
+                    if calls == 2 {
+                        std::fs::remove_dir(&link).unwrap();
+                        junction(&link, &child);
+                    }
+                    index
+                        .verify(tree.to_str().unwrap())
+                        .map_err(io::Error::other)
+                });
+            assert!(calls >= 2 && result.is_err());
+            assert!(!out.join("Sub/data").exists());
+            assert_eq!(std::fs::read(&source).unwrap(), b"original");
+        });
+        std::fs::remove_dir(link).unwrap();
     }
 
     #[test]
