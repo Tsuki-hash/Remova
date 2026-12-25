@@ -40,10 +40,12 @@ export function ShellStatus({
   disk,
   admin,
   onElevate,
+  busy = false,
 }: {
   disk: string;
   admin: boolean | null;
   onElevate: () => void;
+  busy?: boolean;
 }) {
   const L = t();
   return (
@@ -55,11 +57,12 @@ export function ShellStatus({
             border: "none",
             background: "transparent",
             color: "var(--warn-ink)",
-            cursor: "pointer",
+            cursor: busy ? "default" : "pointer",
             fontSize: 12,
             padding: 0,
             fontWeight: 600,
           }}
+          disabled={busy}
           title={L.adminChipHint}
           onClick={onElevate}
         >

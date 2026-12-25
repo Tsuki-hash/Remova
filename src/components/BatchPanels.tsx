@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
 import { CleanupResultDetails } from "./CleanupResultDetails";
 import { ResultReview } from "./ResultReview";
 import { targetLabel, eligible, lastExecution } from "../lib/batchSession";
@@ -54,14 +54,21 @@ export function BatchProgress({
   current: string;
 }) {
   const L = t();
+  const cancel = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    // The opener unmounts during preflight. Do not take focus back from a
+    // dialog or from someone already using another control.
+    if (document.activeElement === document.body) cancel.current?.focus();
+  }, [current]);
   return (
-    <div style={{ ...css.card, marginBottom: 12, padding: "10px 14px", fontSize: 13 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
-        <span>
+    <div style={{ ...css.card, minWidth: 0, marginBottom: 12, padding: "10px 14px", fontSize: 13 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+        <span className="ell" title={current} style={{ flex: "1 1 0", minWidth: 0 }}>
           {index}/{total} · {current}
         </span>
-        <span style={css.muted}>{L.batchCancelHint}</span>
-        {onCancel && <button type="button" style={css.btnGhost} onClick={onCancel}>{L.batchCancel}</button>}
+        <span style={{ ...css.muted, maxWidth: "45%", overflowWrap: "anywhere" }}>{L.batchCancelHint}</span>
+        {onCancel && <button type="button" ref={cancel} style={{ ...css.btnGhost, flexShrink: 0 }}
+          onClick={onCancel}>{L.batchCancel}</button>}
       </div>
       <div
         role="progressbar"
@@ -92,11 +99,13 @@ export function BatchProgress({
 }
 
 export function BatchSummaryPanel({
-  results, actions, launch, rules,
+  results, actions, launch, rules, summaryRef, onAttempt,
   onRetryFailed,
   onDismiss,
 }: {
   results: BatchItemResult[];
+  summaryRef?: Ref<HTMLDivElement>;
+  onAttempt?: (kind: "retry" | "resume") => void;
   rules?: IgnoreLists;
   actions?: BatchActions;
   launch?: Launcher;
@@ -124,7 +133,7 @@ export function BatchSummaryPanel({
     "no-leftovers": L.batchSkippedNone,
   };
   return (
-    <div style={{ ...css.card, marginBottom: 12, padding: 12, fontSize: 13 }}>
+    <div ref={summaryRef} style={{ ...css.card, marginBottom: 12, padding: 12, fontSize: 13 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", marginBottom: 8 }}>
         <strong>{L.batchSummary}</strong>
         {actions && actions.ids.length > 1 && (
@@ -143,14 +152,14 @@ export function BatchSummaryPanel({
         </span>
         <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
           {actions && display.some(r => eligible(r, "resume")) && (
-            <button style={{ ...css.btnGhost, height: 32 }} onClick={actions.resume}>{L.batchResume}</button>
+            <button style={{ ...css.btnGhost, height: 32 }} data-attempt="resume" onClick={() => { onAttempt?.("resume"); actions.resume(); }}>{L.batchResume}</button>
           )}
           {display.some((r) => eligible(r, "retry")) && (
-            <button style={{ ...css.btnGhost, height: 32 }} onClick={onRetryFailed}>
+            <button style={{ ...css.btnGhost, height: 32 }} data-attempt="retry" onClick={() => { onAttempt?.("retry"); onRetryFailed(); }}>
               {L.batchRetryFailed}
             </button>
           )}
-          <button style={{ ...css.btnGhost, height: 32 }} onClick={onDismiss}>
+          <button style={{ ...css.btnGhost, height: 32 }} data-attempt="dismiss" onClick={onDismiss}>
             {L.batchDismiss}
           </button>
         </div>

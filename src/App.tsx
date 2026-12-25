@@ -925,7 +925,8 @@ export default function App() {
         subtitle={inventoryCount===undefined ? undefined : navSubtitle(nav, L, inventoryCount)}
         status={
           nav === "software" ? (
-            <ShellStatus disk={disk} admin={admin} onElevate={() => void elevate()} />
+            <ShellStatus disk={disk} admin={admin} busy={workspaceBusy}
+              onElevate={() => { if (!taskNavigationBlocked()) void elevate(); }} />
           ) : null
         }
         footer={

@@ -76,3 +76,15 @@ describe("BatchSummaryPanel", () => {
     expect(bar).toBeTruthy();
   });
 });
+
+it("makes cancellation immediately reachable next to a long active title",()=>{
+  const title="Example ".repeat(40);
+  const cancel=vi.fn();
+  render(<BatchProgress index={1} total={3} current={title} onCancel={cancel}/>);
+  const button=screen.getByRole("button",{name:t().batchCancel});
+  expect(document.activeElement).toBe(button);
+  expect(screen.getByTitle(title, { normalizer: text => text }).textContent).toContain(title);
+  button.click();
+  expect(cancel).toHaveBeenCalledOnce();
+  cleanup();
+});

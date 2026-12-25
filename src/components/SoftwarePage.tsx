@@ -173,7 +173,8 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
   const softwareSearch = useRef<HTMLInputElement>(null);
   const lastListFocus = useRef<HTMLElement | null>(null);
   const hasInventoryDetail = !p.scan && Boolean(p.selected && p.detailPanel);
-  const restoreBatch = useRef(false);
+  const restoreBatch = useRef<"start" | "resume" | "retry" | null>(null);
+  const summaryRef = useRef<HTMLDivElement>(null);
   const returnRow = useRef<string | null>(null);
   const wasOpen = useRef(false);
   useLayoutEffect(() => {
@@ -205,13 +206,25 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
     return ()=>compact?.removeEventListener?.("change",resize);
   }, [hasInventoryDetail,p.scan]);
   useLayoutEffect(()=>{
-    if (p.batching || !restoreBatch.current) return;
-    restoreBatch.current=false;
-    if (p.scan || !p.multi.size) return;
-    const button=inventoryRef.current?.querySelector<HTMLButtonElement>("[data-batch-start]");
-    if (button && !button.disabled) button.focus();
-    else softwareSearch.current?.focus();
-  },[p.batching,p.multi,p.scan]);
+    if (p.batching || !restoreBatch.current || p.scan) return;
+    const intent = restoreBatch.current;
+    restoreBatch.current = null;
+    const summary = summaryRef.current;
+    const inventory = inventoryRef.current;
+    const trigger = intent === "start"
+      ? inventory?.querySelector<HTMLButtonElement>("[data-batch-start]")
+      : summary?.querySelector<HTMLButtonElement>('button[data-attempt="' + intent + '"]');
+    const candidates = [
+      trigger, summary?.querySelector<HTMLButtonElement>('[data-attempt="dismiss"]'),
+      inventory?.querySelector<HTMLButtonElement>(".software-detail-back"),
+      inventory?.querySelector<HTMLElement>('tr[aria-selected="true"]'), softwareSearch.current,
+    ];
+    for (const node of candidates) {
+      if (!node || node.matches(":disabled") || getComputedStyle(node).visibility === "hidden") continue;
+      node.focus();
+      if (document.activeElement === node) break;
+    }
+  }, [p.batching, p.scan]);
   function returnToList() {
     lastListFocus.current=null;
     const target=p.scanTarget ?? p.selected;
@@ -446,6 +459,8 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
       {!p.batching && p.showBatchSummary && p.batchResults.length > 0 && (
         <BatchSummaryPanel
           results={p.batchResults}
+          summaryRef={summaryRef}
+          onAttempt={kind => { restoreBatch.current = kind; }}
           rules={p.ignoreRules}
           actions={p.batchActions}
           launch={p.batchLaunch}
@@ -572,7 +587,7 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
                 batching={p.batching}
                 onCancelOrClear={() => p.setMulti(new Set<string>())}
                 onStart={includeOutside=>{
-                  restoreBatch.current=true;
+                  restoreBatch.current="start";
                   p.batchCleanup(includeOutside);
                 }}
               />

@@ -384,3 +384,17 @@ describe("SoftwarePage report identity", () => {
     expect(screen.queryByText("重新扫描该应用")).toBeNull();
   });
 });
+
+it.each(["retry","resume"] as const)("returns focus to the current %s action after preflight closes",intent=>{
+  const action=intent==="retry"?t().batchRetryFailed:t().batchResume;
+  const base=props({report:null,showBatchSummary:true,batching:false,batchTotal:1,
+    batchResults:[{app:demo,key:appKey(demo),name:demo.name,status:intent==="retry"?"failed":"not_run",detail:""}],
+    retryFailedBatch:vi.fn(),batchActions:{ids:[1],current:1,choose:vi.fn(),resume:vi.fn(),single:vi.fn(),check:vi.fn()}});
+  const view=render(<SoftwarePage {...base}/>);
+  const trigger=screen.getByRole("button",{name:action});
+  trigger.focus();
+  fireEvent.click(trigger);
+  view.rerender(<SoftwarePage {...base} batching batchCurrent={t().batchChecking}/>);
+  view.rerender(<SoftwarePage {...base}/>);
+  expect(document.activeElement).toBe(screen.getByRole("button",{name:action}));
+});

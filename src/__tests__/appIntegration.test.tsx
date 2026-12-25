@@ -1270,6 +1270,10 @@ describe("App orchestration", () => {
     act(()=>software().batchCleanup());
     await waitFor(()=>expect(native.prepareBatch).toHaveBeenCalledTimes(2));
     expect(software().batchCurrent).toBe(i18n.t().batchChecking);
+    const elevate=screen.getByRole<HTMLButtonElement>("button",{name:i18n.t().nonAdmin});
+    expect(elevate.disabled).toBe(true);
+    fireEvent.click(elevate);
+    expect(native.elevateRestart).not.toHaveBeenCalled();
     const pending = screen.getByRole<HTMLButtonElement>("button",{name:i18n.t().homePending});
     expect(pending.disabled).toBe(true);
     fireEvent.click(pending);
