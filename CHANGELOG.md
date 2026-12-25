@@ -68,6 +68,7 @@ Get-FileHash -LiteralPath '.\Remova_1.6.0_x64-setup.exe' -Algorithm SHA256
 - 损坏的启动标识不会解除重启保护。工具箱会重新读取记录，区分仍需重启、保护已解除、已归档和无法确认，并防止重复提交。
 - 忽略部分路径后，JSON、Markdown 和 HTML 明细仍会遮挡个人资料和未核实的位置，并保留其他行的操作范围、结果与原因。
 - 忽略软件或路径后，报告仍保留备份状态、复核结果和复扫次数。隐藏提示不会再被当作软件名发起注册表核查。
+- 批次预检期间禁用提权入口。取消确认后焦点回到当前可用的操作。长软件名不会挤走取消按钮。返回清单后，刷新和排序会按安装记录保持键盘位置。
 - 同一批次结果的重复复查会合并。折叠的报告只在展开后读取明细，已隐藏的项目不能参与重试或续办。
 - 批次汇总、上次尝试、重启后提醒和卸载复查会同步隐藏已忽略的安装。按名称忽略时，首页、清理历史、删除确认和 CSV 也会遮挡名称和相关备份路径。
 - 移除忽略规则后，软件清单和首页数量会重新读取。重试成功会清除已恢复的清单错误，其他操作的错误仍可查看。
@@ -172,6 +173,7 @@ Updates require a manual download. Before upgrading, let any uninstaller finish,
 - Malformed boot identifiers keep restart protection active. Toolbox rechecks the record, distinguishes a pending restart, a cleared block, an archived file and an unknown state, and prevents duplicate requests.
 - After a path is ignored, JSON, Markdown and HTML details still withhold personal and unverified locations and retain the scope, outcome and reason for other entries.
 - Reports retain backup status, verification results and rescan counts after exclusions change. Registry checks no longer use a hidden app’s placeholder as a search term.
+- The elevation button stays disabled during batch checks. Dismissing confirmation returns focus to an available action. Long names leave room for Cancel. List refreshes keep keyboard focus on the same installation.
 - Repeated checks of the same batch result share one request. Details load when expanded. Hidden items are excluded from retry and resume actions.
 - Batch results, previous attempts, restart reminders and uninstall reviews respect ignored installations. Name rules also mask the app name and related backup path on Home, in history, in deletion prompts and in CSV exports.
 - Removing an ignore rule refreshes the app list and Home count. A successful retry clears the inventory error while keeping unrelated errors visible.

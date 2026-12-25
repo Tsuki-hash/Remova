@@ -153,7 +153,7 @@ Requires Windows 10 / 11 (x64) and the Microsoft Edge WebView2 Runtime. The NSIS
 
 NSIS installs Remova for the current user. Run setup or the uninstaller normally when installing, upgrading, or removing Remova; administrator elevation is not needed.
 
-Run Remova as administrator to clean machine-wide apps, the machine PATH, services and firewall rules, or to restore into protected directories. Without elevation, these items fail individually and report the reason.
+Run Remova as administrator to clean machine-wide apps, the machine PATH, services and firewall rules, or to restore into protected directories. Remova checks permissions for the whole firewall selection. If it detects a standard token, it offers to restart as administrator before sending any deletion request. After restarting, scan again, select the rules and confirm. The elevation button appears only on the Software page when Remova has confirmed that it is running without elevation.
 
 Automatic restore verifies the whole RSEAL2 backup session before writing. Run Remova elevated under the account that created the backup, on the same Windows installation. Automatic file restore requires Windows 10 version 1709 or later. On earlier versions, use the paths shown in the preview to locate and copy files from the backup folder.
 
