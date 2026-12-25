@@ -31,21 +31,29 @@ pub async fn clear_cleanup_history() -> Result<(), String> {
 #[tauri::command]
 pub fn export_history_csv() -> Result<String, String> {
     let result = history::load_with_status(history::HISTORY_MAX_ROWS)?;
+    let rules = crate::ignore::load_checked()?;
+    Ok(history_csv(result, &rules))
+}
+
+fn history_csv(result: history::HistoryRead, rules: &crate::ignore::IgnoreList) -> String {
     // Excel (the default Windows .csv handler) needs a UTF-8 BOM
     // or it decodes Chinese app names as ANSI.
     let mut out = String::from(
         "\u{FEFF}app_name,deleted,failed,skipped,delayed,aborted,backup_dir,created_at\n",
     );
     for e in result.entries {
+        // No publisher or install path was recorded in legacy history.
+        let hidden = crate::ignore::is_name_ignored(rules, &e.app_name);
+        let hide_dir = hidden || crate::ignore::is_path_ignored(rules, &e.backup_dir);
         out.push_str(&format!(
             "{},{},{},{},{},{},{},{}\n",
-            fsutil::csv_escape(&e.app_name),
+            fsutil::csv_escape(if hidden { "<ignored>" } else { &e.app_name }),
             e.deleted,
             e.failed,
             e.skipped,
             e.delayed,
             e.aborted,
-            fsutil::csv_escape(&e.backup_dir),
+            fsutil::csv_escape(if hide_dir { "" } else { &e.backup_dir }),
             fsutil::csv_escape(&e.created_at)
         ));
     }
@@ -55,5 +63,53 @@ pub fn export_history_csv() -> Result<String, String> {
             result.corrupt_rows
         ));
     }
-    Ok(out)
+    out
+}
+
+#[test]
+fn csv_omits_ignored_names_and_their_sessions_without_losing_counts() {
+    let row = history::HistoryEntry {
+        app_name: "Example".into(),
+        id: "record".into(),
+        deleted: 2,
+        failed: 3,
+        skipped: 4,
+        delayed: 1,
+        aborted: false,
+        dry_run: false,
+        backup_dir: r"D:\Example-session".into(),
+        created_at: "today".into(),
+    };
+    let entries = vec![
+        row.clone(),
+        history::HistoryEntry {
+            app_name: "Other".into(),
+            backup_dir: r"D:\other".into(),
+            ..row
+        },
+    ];
+    let rules = crate::ignore::IgnoreList {
+        names: vec!["example".into()],
+        ..Default::default()
+    };
+    let csv = history_csv(
+        history::HistoryRead {
+            entries: entries.clone(),
+            corrupt_rows: 1,
+        },
+        &rules,
+    );
+    assert!(!csv.contains("Example"));
+    assert!(
+        csv.contains("Other") && csv.contains("other") && csv.contains("skipped_unreadable_rows,1")
+    );
+    assert_eq!(csv.lines().count(), 4);
+    let restored = history_csv(
+        history::HistoryRead {
+            entries,
+            corrupt_rows: 0,
+        },
+        &Default::default(),
+    );
+    assert!(restored.contains("Example-session"));
 }

@@ -190,6 +190,7 @@ export const api = {
   resetCorruptUninstallReviews: (approved: boolean) =>
     invoke<boolean>("reset_corrupt_uninstall_reviews", { approved }),
   dismissPendingUninstallReview: (id: number) => invoke<void>("dismiss_pending_uninstall_review", { id }),
+  // True only when the damaged file was archived. False means no archive was needed.
   clearCorruptRebootGate: () => invoke<boolean>("clear_corrupt_reboot_gate"),
   listApps: () => invoke<InstalledAppsSnapshot>("list_installed_apps"),
   analyze: (app: InstalledApp, scanId?: number, uninstallReview?: number) => invoke<ScanResult>("analyze_associations", { app, scanId,

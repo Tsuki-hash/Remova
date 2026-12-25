@@ -64,3 +64,10 @@ export function historyRecordDetail(
   }
   return parts.join(" · ");
 }
+
+/** Old records identify only a name. Never guess a publisher from a current install. */
+export function visibleHistory<T extends RecordLike>(row:T, names:readonly string[] | null | undefined, label:string):T {
+  const title=row.app_name.trim().toLowerCase();
+  if (names !== null && !names?.some(name=>name && name.trim().toLowerCase()===title)) return row;
+  return {...row, app_name:label, backup_dir:""};
+}

@@ -183,13 +183,20 @@ fn state_disposition(
     current_boot_id: Option<&str>,
     current_uptime_ms: Option<u64>,
 ) -> StateDisposition {
-    if state_is_stale_with(stored, current_boot_id, current_uptime_ms) {
-        StateDisposition::Stale
-    } else if stored.app_keys.is_empty() {
+    if stored.app_keys.is_empty()
+        || stored.app_keys.iter().any(|key| key.trim().is_empty())
+        || (!stored.boot_id.is_empty() && !valid_boot_id(&stored.boot_id))
+    {
         StateDisposition::Corrupt
+    } else if state_is_stale_with(stored, current_boot_id, current_uptime_ms) {
+        StateDisposition::Stale
     } else {
         StateDisposition::Pending
     }
+}
+
+fn valid_boot_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// True when `stored` was written during an earlier boot.
@@ -204,7 +211,9 @@ fn state_is_stale_with(
 ) -> bool {
     if !stored.boot_id.is_empty() {
         if let Some(current) = current_boot_id {
-            return !stored.boot_id.eq_ignore_ascii_case(current);
+            return valid_boot_id(&stored.boot_id)
+                && valid_boot_id(current)
+                && !stored.boot_id.eq_ignore_ascii_case(current);
         }
         // The stored record carries an identity we cannot re-read: keep the
         // gate closed rather than guessing.
@@ -415,10 +424,16 @@ fn clear_corrupt_allowed(corrupt: bool, has_pending_keys: bool) -> bool {
 
 // Re-read through the same non-replaceable handle that would be renamed.
 // An earlier sharing violation says nothing about the file's current contents.
-fn recover_record(path: &Path, boot: Option<&str>, uptime: u64) -> std::io::Result<HydrateAction> {
+#[derive(Debug, PartialEq, Eq)]
+enum Recovery {
+    Archived,
+    Unchanged(HydrateAction),
+}
+
+fn recover_record(path: &Path, boot: Option<&str>, uptime: u64) -> std::io::Result<Recovery> {
     use std::io::{Error, Read};
     if !path.try_exists()? {
-        return Ok(HydrateAction::NoGate);
+        return Ok(Recovery::Unchanged(HydrateAction::NoGate));
     }
     let parent = path
         .parent()
@@ -436,7 +451,7 @@ fn recover_record(path: &Path, boot: Option<&str>, uptime: u64) -> std::io::Resu
     if let Ok(state) = serde_json::from_slice(&bytes) {
         let action = hydrate_action(StateLoad::Loaded(state), boot, Some(uptime));
         if !matches!(action, HydrateAction::BlockGate) {
-            return Ok(action);
+            return Ok(Recovery::Unchanged(action));
         }
     }
     let mut index = 0usize;
@@ -447,7 +462,7 @@ fn recover_record(path: &Path, boot: Option<&str>, uptime: u64) -> std::io::Resu
             path.with_extension(format!("json.corrupt.{index}"))
         };
         match crate::migrate::finishing::rename_to_sibling(&file, path, &dest) {
-            Ok(()) => return Ok(HydrateAction::NoGate),
+            Ok(()) => return Ok(Recovery::Archived),
             Err(_) if std::fs::symlink_metadata(&dest).is_ok_and(|m| m.is_file()) => {
                 index += 1;
             }
@@ -463,6 +478,7 @@ fn recover_record(path: &Path, boot: Option<&str>, uptime: u64) -> std::io::Resu
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ClearCorruptGate {
     Cleared,
+    Archived,
     NotCorrupt,
     RenameFailed,
 }
@@ -481,17 +497,20 @@ pub(crate) fn clear_corrupt_gate() -> ClearCorruptGate {
         let Some(path) = state_path() else {
             return ClearCorruptGate::RenameFailed;
         };
-        match recover_record(&path, system_boot_id().as_deref(), uptime_ms()) {
-            Ok(HydrateAction::Pending(keys)) => {
+        let result = match recover_record(&path, system_boot_id().as_deref(), uptime_ms()) {
+            Ok(Recovery::Unchanged(HydrateAction::Pending(keys))) => {
                 pending.extend(keys);
                 corrupt_gate().store(false, Ordering::SeqCst);
                 return ClearCorruptGate::NotCorrupt;
             }
-            Ok(HydrateAction::NoGate | HydrateAction::ClearAndUnblock) => {}
+            Ok(Recovery::Archived) => ClearCorruptGate::Archived,
+            Ok(Recovery::Unchanged(HydrateAction::NoGate | HydrateAction::ClearAndUnblock)) => {
+                ClearCorruptGate::Cleared
+            }
             _ => return ClearCorruptGate::RenameFailed,
-        }
+        };
         corrupt_gate().store(false, Ordering::SeqCst);
-        ClearCorruptGate::Cleared
+        result
     }
     #[cfg(test)]
     {
@@ -522,6 +541,7 @@ mod tests {
 
     #[test]
     fn clear_corrupt_gate_outcomes_stay_distinct() {
+        assert_ne!(ClearCorruptGate::Cleared, ClearCorruptGate::Archived);
         assert_ne!(ClearCorruptGate::Cleared, ClearCorruptGate::NotCorrupt);
         assert_ne!(ClearCorruptGate::NotCorrupt, ClearCorruptGate::RenameFailed);
         assert_ne!(ClearCorruptGate::Cleared, ClearCorruptGate::RenameFailed);
@@ -542,16 +562,28 @@ mod tests {
     #[test]
     fn boot_identity_change_discards_the_pending_record() {
         let stored = PendingState {
-            boot_id: "aabb".into(),
+            boot_id: "aabbaabbaabbaabbaabbaabbaabbaabb".into(),
             uptime_ms: 500_000,
             app_keys: vec!["app".into()],
         };
         // Same boot: keep blocking, regardless of wall-clock time.
-        assert!(!state_is_stale_with(&stored, Some("AABB"), Some(500_000)));
+        assert!(!state_is_stale_with(
+            &stored,
+            Some("AABBAABBAABBAABBAABBAABBAABBAABB"),
+            Some(500_000)
+        ));
         // A real restart changes the GUID even when the new uptime is large.
-        assert!(state_is_stale_with(&stored, Some("ccdd"), Some(500_100)));
+        assert!(state_is_stale_with(
+            &stored,
+            Some("ccddccddccddccddccddccddccddccdd"),
+            Some(500_100)
+        ));
         // Short restart: uptime is back near zero and the GUID differs.
-        assert!(state_is_stale_with(&stored, Some("ccdd"), Some(30_000)));
+        assert!(state_is_stale_with(
+            &stored,
+            Some("ccddccddccddccddccddccddccddccdd"),
+            Some(30_000)
+        ));
         // The GUID cannot be re-read: keep the gate closed rather than guess.
         assert!(!state_is_stale_with(&stored, None, Some(10_000)));
     }
@@ -564,9 +596,17 @@ mod tests {
             app_keys: vec!["app".into()],
         };
         // Uptime went backwards => a restart happened.
-        assert!(state_is_stale_with(&legacy, Some("ccdd"), Some(10_000)));
+        assert!(state_is_stale_with(
+            &legacy,
+            Some("ccddccddccddccddccddccddccddccdd"),
+            Some(10_000)
+        ));
         // Same session (uptime only grew) must not clear on a clock jump.
-        assert!(!state_is_stale_with(&legacy, Some("aabb"), Some(700_000)));
+        assert!(!state_is_stale_with(
+            &legacy,
+            Some("aabbaabbaabbaabbaabbaabbaabbaabb"),
+            Some(700_000)
+        ));
     }
 
     #[test]
@@ -591,12 +631,16 @@ mod tests {
         // infer "no pending" from an unreadable file.
         assert_eq!(load_state_from(&path), StateLoad::Corrupt);
         let empty_keys = PendingState {
-            boot_id: "aabb".into(),
+            boot_id: "aabbaabbaabbaabbaabbaabbaabbaabb".into(),
             uptime_ms: 100,
             app_keys: vec![],
         };
         assert_eq!(
-            state_disposition(&empty_keys, Some("aabb"), Some(100)),
+            state_disposition(
+                &empty_keys,
+                Some("aabbaabbaabbaabbaabbaabbaabbaabb"),
+                Some(100)
+            ),
             StateDisposition::Corrupt,
             "a writer-produced record always has at least one app key"
         );
@@ -612,12 +656,12 @@ mod tests {
         std::fs::write(&path, b"{not json").unwrap();
         assert!(matches!(
             recover_record(&path, None, 0),
-            Ok(HydrateAction::NoGate)
+            Ok(Recovery::Archived)
         ));
         std::fs::write(&path, b"second invalid record").unwrap();
         assert!(matches!(
             recover_record(&path, None, 0),
-            Ok(HydrateAction::NoGate)
+            Ok(Recovery::Archived)
         ));
         assert_eq!(
             std::fs::read(path.with_extension("json.corrupt")).unwrap(),
@@ -629,6 +673,10 @@ mod tests {
         );
         assert!(path.with_extension("json.corrupt").exists());
         assert!(!path.exists());
+        assert_eq!(
+            recover_record(&path, None, 0).unwrap(),
+            Recovery::Unchanged(HydrateAction::NoGate)
+        );
         // If the backup path is blocked (here: a directory), the rename must
         // fail and the caller must not report a successful repair.
         let backup = path.with_extension("json.corrupt");
@@ -646,7 +694,7 @@ mod tests {
         let path = tmp.path().join("reboot-pending.json");
         let state = PendingState {
             app_keys: vec!["sample".into()],
-            boot_id: "same".into(),
+            boot_id: "fa12fa12fa12fa12fa12fa12fa12fa12".into(),
             ..Default::default()
         };
         save_state_to(&path, &state).unwrap();
@@ -656,11 +704,15 @@ mod tests {
             .open(&path)
             .unwrap();
         assert_eq!(load_state_from(&path), StateLoad::Corrupt);
-        assert!(recover_record(&path, Some("same"), 10).is_err());
+        assert!(recover_record(&path, Some("fa12fa12fa12fa12fa12fa12fa12fa12"), 10).is_err());
         drop(lock);
         assert_eq!(
-            recover_record(&path, Some("same"), 10).unwrap(),
-            HydrateAction::Pending(state.app_keys.clone())
+            recover_record(&path, Some("fa12fa12fa12fa12fa12fa12fa12fa12"), 10).unwrap(),
+            Recovery::Unchanged(HydrateAction::Pending(state.app_keys.clone()))
+        );
+        assert_eq!(
+            recover_record(&path, Some("00000000000000000000000000000001"), 10).unwrap(),
+            Recovery::Unchanged(HydrateAction::ClearAndUnblock)
         );
         assert_eq!(load_state_from(&path), StateLoad::Loaded(state));
         assert!(!path.with_extension("json.corrupt").exists());
@@ -690,25 +742,37 @@ mod tests {
             HydrateAction::BlockGate
         );
         let live = PendingState {
-            boot_id: "abc".into(),
+            boot_id: "abcdabcdabcdabcdabcdabcdabcdabcd".into(),
             uptime_ms: 10,
             app_keys: vec!["k".into()],
         };
         assert_eq!(
-            hydrate_action(StateLoad::Loaded(live.clone()), Some("abc"), Some(20)),
+            hydrate_action(
+                StateLoad::Loaded(live.clone()),
+                Some("abcdabcdabcdabcdabcdabcdabcdabcd"),
+                Some(20)
+            ),
             HydrateAction::Pending(vec!["k".into()])
         );
         assert_eq!(
-            hydrate_action(StateLoad::Loaded(live), Some("other"), Some(20)),
+            hydrate_action(
+                StateLoad::Loaded(live),
+                Some("fe01fe01fe01fe01fe01fe01fe01fe01"),
+                Some(20)
+            ),
             HydrateAction::ClearAndUnblock
         );
         let empty = PendingState {
-            boot_id: "abc".into(),
+            boot_id: "abcdabcdabcdabcdabcdabcdabcdabcd".into(),
             uptime_ms: 10,
             app_keys: vec![],
         };
         assert_eq!(
-            hydrate_action(StateLoad::Loaded(empty), Some("abc"), Some(20)),
+            hydrate_action(
+                StateLoad::Loaded(empty),
+                Some("abcdabcdabcdabcdabcdabcdabcdabcd"),
+                Some(20)
+            ),
             HydrateAction::BlockGate
         );
     }
@@ -731,7 +795,11 @@ mod tests {
             StateDisposition::Pending
         );
         assert_eq!(
-            state_disposition(&loaded, Some("different-boot"), Some(1_000_000)),
+            state_disposition(
+                &loaded,
+                Some("ee10ee10ee10ee10ee10ee10ee10ee10"),
+                Some(1_000_000)
+            ),
             StateDisposition::Stale,
             "a real restart releases the gate"
         );
@@ -762,5 +830,49 @@ mod tests {
         std::fs::create_dir_all(&path).unwrap();
         let state = PendingState::default();
         assert!(save_state_to(&path, &state).is_err());
+    }
+}
+
+#[test]
+fn malformed_boot_identity_never_unlocks_a_record() {
+    let good = "00112233445566778899aabbccddeeff";
+    for id in [
+        "1234",
+        " ",
+        "abcdabcdabcdabcdabcdabcdabcdabcg",
+        "00112233445566778899aabbccddeeff1",
+    ] {
+        let state = PendingState {
+            boot_id: id.into(),
+            app_keys: vec!["key".into()],
+            uptime_ms: 900000,
+        };
+        assert_eq!(
+            hydrate_action(StateLoad::Loaded(state), Some(good), Some(10)),
+            HydrateAction::BlockGate
+        );
+    }
+    let state = PendingState {
+        boot_id: good.into(),
+        app_keys: vec!["key".into()],
+        uptime_ms: 900000,
+    };
+    assert_eq!(
+        state_disposition(&state, Some("bad"), Some(10)),
+        StateDisposition::Pending
+    );
+    assert_eq!(
+        state_disposition(&state, Some(&good.to_ascii_uppercase()), Some(10)),
+        StateDisposition::Pending
+    );
+    for keys in [vec![], vec![" ".into()]] {
+        let invalid = PendingState {
+            app_keys: keys,
+            ..state.clone()
+        };
+        assert_eq!(
+            state_disposition(&invalid, Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), Some(10)),
+            StateDisposition::Corrupt
+        );
     }
 }

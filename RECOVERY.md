@@ -164,7 +164,12 @@ Get-ItemProperty "HKCU:\$uninstall\*", "HKLM:\$uninstall\*" -ErrorAction Silentl
 
 ### 5.8 重启后仍被损坏的重启保护记录阻断
 
-打开「工具箱」，清空工具搜索，再找到「修复安装」。英文界面对应 **Toolbox → Repair installs**。如果显示「重启保护记录已损坏」（**The restart-protection record is damaged**），先确认 Windows 已完成待处理的重启，再点「修复并解除阻断」（**Repair and unblock**）。解除后提示会消失，应用会以 `.corrupt` 后缀保留原记录。
+打开「工具箱 → 修复安装」（**Toolbox → Repair installs**）并清空工具搜索。若看到「重启保护记录已损坏」（**The restart-protection record is damaged**），先确认 Windows 已完成待处理的重启，再点「修复并解除阻断」（**Repair and unblock**）。Remova 会先独占重读 `%LOCALAPPDATA%\Remova\reboot-pending.json`，按当前状态处理。
+
+- 记录有效且仍待重启时，清理继续受保护。请完成 Windows 重启，勿手动删除记录。
+- 文件已不存在或记录已过期时，解除阻断，不会新增归档。
+- 确认损坏后，将原记录改名为 `reboot-pending.json.corrupt`。发生文件重名时依次追加 `.1`、`.2`，已有文件会保留。归档成功后才解除这项阻断。
+- 无法独占读取或改名时，保留原文件和保护状态。检查文件占用和当前账户的目录权限后重试。状态读取失败时，先点「重试」确认结果。
 
 ## 6. 必须停止并转人工的情况
 
@@ -195,7 +200,7 @@ Get-ItemProperty "HKCU:\$uninstall\*", "HKLM:\$uninstall\*" -ErrorAction Silentl
 如需移除个人账户的数据，按用途处理：
 
 - **软件变化清单。** 在原账户中打开「软件变化」，选择保留，或点「清除记录」并核对提示。需要以后继续比较时，请保留 `%LOCALAPPDATA%\Remova\inventory-baseline.v1.json`。程序已移除时，只将这份文件移到个人保留目录。它含软件名称和安装路径。
-- **重启复查。** 先完成 Windows 重启，再核对软件页的提醒并点「移除提醒」。未处理时保留 `%LOCALAPPDATA%\Remova\pending-uninstall-reviews.v1.json`。重置损坏提醒会在该目录留下 `pending-uninstall-reviews.corrupt-<时间>.json`，核对后可单独移走。重启保护另存于 `reboot-pending.json`。若保护记录损坏，请按第 5.8 节处理，再核对同目录的 `reboot-pending.json.corrupt`。请勿通过删除保护记录跳过重启。
+- **重启复查。** 先完成 Windows 重启，再核对软件页的提醒并点「移除提醒」。未处理时保留 `%LOCALAPPDATA%\Remova\pending-uninstall-reviews.v1.json`。重置损坏提醒会在该目录留下 `pending-uninstall-reviews.corrupt-<时间>.json`，核对后可单独移走。重启保护另存于 `reboot-pending.json`。若保护记录损坏，请按第 5.8 节处理，若有归档再核对同目录的 `reboot-pending.json.corrupt` 或带编号的副本。请勿通过删除保护记录跳过重启。
 - 以上文件按实际操作账户分别保存。程序关闭后再逐个处理，保留其他文件及迁移收据。详见[本地配置与数据位置](./CONFIGURATION.md)。
 - **AI 凭据和设置。** 仍能打开 Remova 时，在 AI 设置中清除密钥并保存。卸载后可以移除实际操作账户的 `%LOCALAPPDATA%\Remova\ai-config.json`。这个文件包含经 DPAPI 保护的密钥。
 - **安装追踪。** 在开始追踪的账户及权限模式下查看或放弃快照。三个独立文件同在实际操作账户的 `%LOCALAPPDATA%\Remova` 目录：`install-monitor.v1` 是待比较快照，`install-trials.v1` 是普通权限的试用历史，`install-trials-admin.v1` 是管理员权限的试用历史。关闭 Remova 后，仅将要清除或损坏的那一个文件移到保留目录；另两个文件无需移动。若用另一管理员账户提权，须检查那个账户的 LocalAppData。旧历史保留在移出的文件中；下一次成功保存会在原目录建立新历史。

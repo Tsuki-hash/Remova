@@ -107,3 +107,35 @@ it("offers a recovery action for a corrupt reboot gate", async () => {
     expect(screen.queryByRole("button", { name: t().rebootGateCorruptReset })).toBeNull(),
   );
 });
+
+for(const lang of ["zh","en"] as const) {
+  it.each(["pending","clear","corrupt","unknown"])("re-reads restart protection on repair in "+lang+" (%s)", async state=>{
+    setLang(lang);
+    const error=vi.fn();
+    const status=vi.mocked(api.rebootGateStatus);
+    const repair=vi.mocked(api.clearCorruptRebootGate);
+    repair.mockClear();
+    status.mockResolvedValueOnce("corrupt");
+    if (state==="unknown") status.mockRejectedValueOnce("unavailable");
+    else status.mockResolvedValueOnce(state);
+    if (state==="clear") repair.mockResolvedValueOnce(false);
+    else repair.mockRejectedValueOnce(state==="corrupt" ? "reboot:gate_rename_failed" : "reboot:gate_not_corrupt");
+    render(<Toolbox selected={null} monitoring={false} monitorDiff={null} lastReport={null} closeMode={null}
+      onCloseModeChange={vi.fn()} onIgnorePublisher={vi.fn()} onToggleMonitor={vi.fn()}
+      onMonitorToCleanup={vi.fn()} onDismissMonitor={vi.fn()} onExportReport={vi.fn()} onError={error}
+      onCheckUpdate={vi.fn()} onGoSoftware={vi.fn()}/>);
+    const button=await screen.findByRole("button",{name:t().rebootGateCorruptReset});
+    fireEvent.click(button);
+    fireEvent.click(button);
+    if (state==="corrupt") {
+      await waitFor(()=>expect(error).toHaveBeenCalledOnce());
+      expect(button.hasAttribute("disabled")).toBe(false);
+    } else {
+      await waitFor(()=>expect(screen.queryByText(t().rebootGateCorruptTitle)).toBeNull());
+      if (state==="pending") expect(screen.getByText(t().rebootGatePending)).toBeTruthy();
+      if (state==="unknown") expect(screen.getByText(t().rebootGateUnknown)).toBeTruthy();
+      expect(error).not.toHaveBeenCalled();
+    }
+    expect(repair).toHaveBeenCalledOnce();
+  });
+}

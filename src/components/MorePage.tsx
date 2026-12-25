@@ -32,6 +32,13 @@ import { useMoreTools } from "../hooks/useMoreTools";
 import { loadNav, saveLaunchPage, type LaunchPage } from "../lib/theme";
 
 export type MorePageHandle = { returnToRoot: () => void };
+// A native repair can outlive the current toolbox mount.
+let repairingGate: Promise<boolean> | undefined;
+function repairGate() {
+  repairingGate ??= api.clearCorruptRebootGate().finally(() => { repairingGate = undefined; });
+  return repairingGate;
+}
+
 export type ToolboxRequest = { tool: "diskoverview" | "history" | "restore" | "monitor" | "migrate"; migration?: { source: string; target: string } };
 
 export function MorePage({
@@ -62,6 +69,7 @@ export function MorePage({
   onLastReport,
   onAiEnabledChange,
   onIgnoreListsChange,
+  ignoredNames,
 }: {
   ref?: Ref<MorePageHandle>;
   settingsOnly?: boolean;
@@ -89,12 +97,16 @@ export function MorePage({
   onInspectFolder?: RadarInspectHandler;
   onLastReport?: (r: FullCleanupReport) => void;
   onAiEnabledChange?: (enabled: boolean) => void;
+  ignoredNames?: readonly string[] | null;
   onIgnoreListsChange?: (lists: IgnoreLists) => void;
 }) {
   const L = t();
   const tools = useMoreTools({ selected, onGoSoftware, initialTool: !settingsOnly && rest.openRestore ? "restore" : null });
-  const hist = useMoreHistory(onError);
-  const [rebootGate, setRebootGate] = useState<string>("clear");
+  const hist = useMoreHistory(onError, ignoredNames);
+  const [rebootGate, setRebootGate] = useState("clear");
+  const [checkingGate,setCheckingGate] = useState(false);
+  const gateRead = useRef(0);
+  const repairing = useRef(false);
   const [filter, setFilter] = useState("");
   const [launchPage, setLaunchPage] = useState(loadNav);
   // A triage row can hand its path straight to the migration tool; opening
@@ -105,28 +117,42 @@ export function MorePage({
   // True when the user picked one specific pair (pending row or triage row).
   // A migration running on another pair must then not take the panel over.
   const [migrateExplicit, setMigrateExplicit] = useState(false);
+  async function readGate(request: number) {
+    try {
+      const state = await api.rebootGateStatus();
+      if (request === gateRead.current) setRebootGate(["clear","pending","corrupt"].includes(state) ? state : "unknown");
+      return state;
+    } catch {
+      if (request === gateRead.current) setRebootGate("unknown");
+      return "unknown";
+    }
+  }
   useEffect(() => {
     if (settingsOnly) return;
-    let alive = true;
-    void api
-      .rebootGateStatus()
-      .then((state) => {
-        if (alive) setRebootGate(state);
-      })
-      .catch(() => {
-        // Older backends do not expose the status command.
-      });
-    return () => {
-      alive = false;
-    };
+    const request = ++gateRead.current;
+    if (repairingGate) void repairingGate.then(() => readGate(request), () => readGate(request));
+    else void readGate(request);
+    return () => { gateRead.current++; };
   }, [settingsOnly]);
   const resetRebootGate = async () => {
+    if (repairing.current) return;
+    repairing.current = true;
+    setCheckingGate(true);
+    const request = ++gateRead.current;
     try {
-      await api.clearCorruptRebootGate();
-      setRebootGate("clear");
-      toast.success(L.rebootGateCorruptResetDone);
+      const archived = await repairGate();
+      const state = await readGate(request);
+      if (request === gateRead.current && state === "clear")
+        toast.success(archived ? L.rebootGateCorruptResetDone : L.rebootGateClear);
     } catch (e) {
-      onError(formatError(e));
+      const state = await readGate(request);
+      if (request !== gateRead.current) return;
+      const code = e instanceof Error ? e.message : String(e);
+      if (code !== "reboot:gate_not_corrupt") onError(formatError(e));
+      else if (state === "clear") toast.info(L.rebootGateClear);
+    } finally {
+      repairing.current = false;
+      if (request === gateRead.current) setCheckingGate(false);
     }
   };
   const requestedBackup = useBackupSessionRequest();
@@ -618,9 +644,13 @@ export function MorePage({
       {trackedSpace.length > 0 && (
         <Section title={L.moreSectionSpace}>{trackedSpace.map(renderTool)}</Section>
       )}
-      {(trackedInstallHealth.length > 0 || (!q && rebootGate === "corrupt")) && (
+      {(trackedInstallHealth.length > 0 || (!q && rebootGate !== "clear")) && (
         <Section title={L.moreSectionInstallHealth}>
           {trackedInstallHealth.map(renderTool)}
+          {rebootGate === "pending" && <p role="status">{L.rebootGatePending}</p>}
+          {rebootGate === "unknown" && <div role="alert">{L.rebootGateUnknown}{" "}
+            <button type="button" style={css.btnGhost} onClick={()=>void readGate(++gateRead.current)}>{L.retry}</button>
+          </div>}
           {rebootGate === "corrupt" && (
             <div
               style={{ ...css.card, borderColor: "var(--warn-ink)", marginTop: 10 }}
@@ -632,6 +662,7 @@ export function MorePage({
               <button
                 type="button"
                 style={{ ...css.btnGhost, height: 30 }}
+                disabled={checkingGate}
                 onClick={() => void resetRebootGate()}
               >
                 {L.rebootGateCorruptReset}

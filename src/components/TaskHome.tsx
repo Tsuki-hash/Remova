@@ -1,3 +1,4 @@
+import { visibleHistory } from "../lib/historyRecord";
 import { historyDate } from "../lib/format";
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
@@ -8,7 +9,8 @@ import { ToolGlyph, type ToolIconName } from "./ToolIcons";
 import { AppStack } from "./AppStack";
 import "./TaskHome.css";
 
-export function TaskHome({ installed, disk, onSoftware, onSpace, onRadar, onOrphans, onHistory, onPending, pendingBlocked }: {
+export function TaskHome({ ignoredNames, installed, disk, onSoftware, onSpace, onRadar, onOrphans, onHistory, onPending, pendingBlocked }: {
+  ignoredNames?: readonly string[] | null;
   installed?: number;
   disk?: string;
   onSoftware: () => void;
@@ -72,7 +74,7 @@ export function TaskHome({ installed, disk, onSoftware, onSpace, onRadar, onOrph
           <h2 id="task-home-record"><ToolGlyph name="history" />{L.homeRecentCleanup}</h2>
           {history && (
             <>
-              <p><strong>{history.app_name}</strong>{" "}{time && (
+              <p><strong>{visibleHistory(history,ignoredNames,ignoredNames===null ? L.rvUnknown : L.backendAppIgnored).app_name}</strong>{" "}{time && (
                 <time dateTime={time.toISOString()}>{time.toLocaleString(currentLang() === "zh" ? "zh-CN" : "en")}</time>
               )}</p>
               <p>{L.homeCleanupCounts(history.deleted, history.failed, history.skipped)}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { api } from "../lib/api";
 import { formatError } from "../lib/format";
 import { requestConfirm } from "../lib/confirm";
@@ -9,7 +9,7 @@ import {
   notifyHistoryChanged,
   subscribeHistoryRevision,
 } from "../lib/historyRevision";
-import { historyRecordDetail } from "../lib/historyRecord";
+import { historyRecordDetail, visibleHistory } from "../lib/historyRecord";
 import type { HistoryEntry, HistoryRead } from "../types";
 
 function historyResult(result: HistoryEntry[] | HistoryRead): HistoryRead {
@@ -40,8 +40,11 @@ function beginWrite() {
   };
 }
 
-export function useMoreHistory(onError: (msg: string) => void) {
-  const [history, setHistory] = useState<HistoryEntry[]>([]);
+export function useMoreHistory(onError: (msg: string) => void, ignoredNames?: readonly string[] | null) {
+  const [records, setHistory] = useState<HistoryEntry[]>([]);
+  const hiddenLabel=ignoredNames===null ? t().rvUnknown : t().backendAppIgnored;
+  const history=useMemo(()=>records.map(row=>visibleHistory(row,ignoredNames,hiddenLabel)),
+    [records,ignoredNames,hiddenLabel]);
   const [historyCorruptRows, setHistoryCorruptRows] = useState(0);
   const [histQ, setHistQ] = useState("");
   const [openHistory, setOpenHistory] = useState(false);

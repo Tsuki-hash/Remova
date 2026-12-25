@@ -2201,7 +2201,8 @@ async fn reset_corrupt_uninstall_reviews(approved: bool) -> Result<bool, String>
 #[tauri::command]
 fn clear_corrupt_reboot_gate() -> Result<bool, String> {
     match executor::reboot::clear_corrupt_gate() {
-        executor::reboot::ClearCorruptGate::Cleared => Ok(true),
+        executor::reboot::ClearCorruptGate::Archived => Ok(true),
+        executor::reboot::ClearCorruptGate::Cleared => Ok(false),
         executor::reboot::ClearCorruptGate::NotCorrupt => Err("reboot:gate_not_corrupt".into()),
         executor::reboot::ClearCorruptGate::RenameFailed => Err("reboot:gate_rename_failed".into()),
     }
