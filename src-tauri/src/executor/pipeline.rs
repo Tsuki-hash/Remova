@@ -2475,6 +2475,18 @@ mod tests {
             .any(|d| d.status == "skipped" && d.message.contains("path missing")));
     }
 
+    // Only the temporary application owns these paths. Host registrations
+    // and services are unrelated, mutable inputs. Tests can still override
+    // this thread-local snapshot to simulate an ownership change.
+    fn isolated_file_owners() -> crate::apps::inventory_test_support::Guard {
+        crate::apps::inventory_test_support::use_source(|| {
+            (
+                Vec::new(),
+                crate::scan_contract::ScanCompleteness::complete(),
+            )
+        })
+    }
+
     /// The gate decision is taken once and shared by the backup and delete
     /// phases. The delete phase used to decide again, after up to 300s of vendor
     /// uninstaller and with mutable global state on both sides, so an item
@@ -2483,6 +2495,7 @@ mod tests {
     /// still be reported as skipped with the gate's reason.
     #[test]
     fn one_gate_decision_is_shared_by_backup_and_delete() {
+        let _owners = isolated_file_owners();
         let app = crate::apps::InstalledApp {
             name: "DemoApp".into(),
             publisher: "Vendor".into(),
@@ -2558,21 +2571,49 @@ mod tests {
         assert_eq!(plan.refused[0].status, "skipped");
         assert_eq!(plan.refused[0].message, "user_data red line");
 
-        let report = crate::executor::run_full_cleanup(
-            &app_with_loc,
-            &[refused, allowed],
-            &crate::executor::FullCleanupOptions {
-                batch_stamp: None,
-                vendor_review: None,
-                dry_run: false,
-                skip_official_uninstall: true,
-                backup_enabled: false,
-                restore_point: false,
-                cleanup_source: None,
-                scope_revision: None,
-                uninstall_review: None,
-            },
+        let selection = [refused, allowed];
+        let options = crate::executor::FullCleanupOptions {
+            batch_stamp: None,
+            vendor_review: None,
+            dry_run: false,
+            skip_official_uninstall: true,
+            backup_enabled: false,
+            restore_point: false,
+            cleanup_source: None,
+            scope_revision: None,
+            uninstall_review: None,
+        };
+
+        // Keep the original approval but lose the inventory immediately
+        // before disposition. No approved path may be disposed in this state.
+        let mut missing = None;
+        let stopped = run_full_cleanup_before_delete(&app_with_loc, &selection, &options, || {
+            missing = Some(crate::apps::inventory_test_support::use_source(|| {
+                (
+                    Vec::new(),
+                    crate::scan_contract::ScanCompleteness::partial(3, vec!["Store".into()]),
+                )
+            }));
+        });
+        assert!(missing.is_some());
+        assert_eq!((stopped.deleted, stopped.delayed), (0, 0));
+        assert!(
+            stopped.item_details.iter().any(|d| {
+                d.path == selection[1].path
+                    && d.status == "skipped"
+                    && d.message == crate::protection::tree::UNKNOWN
+                    && matches!(d.disposition, Some(super::super::Disposition::Unverified))
+            }),
+            "{:?}",
+            stopped.item_details
         );
+        assert_eq!(
+            std::fs::read(leftover.join("keep.bin")).unwrap(),
+            b"payload"
+        );
+        drop(missing);
+
+        let report = crate::executor::run_full_cleanup(&app_with_loc, &selection, &options);
         assert_eq!(report.deleted, 1, "{:?}", report.item_details);
         assert_eq!(report.failed, 0);
         assert_eq!(report.skipped, 1, "the refused item is still reported");
@@ -3636,14 +3677,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn cleanup_with_backup_keeps_new_or_modified_objects() {
-        // Only file contents and backup payloads change here. Installation
-        // changes have separate live watcher and write-boundary tests.
-        let _owners = crate::apps::inventory_test_support::use_source(|| {
-            (
-                Vec::new(),
-                crate::scan_contract::ScanCompleteness::complete(),
-            )
-        });
+        let _owners = isolated_file_owners();
         let _backup_lock = crate::backup::lock_backup_env();
         let fixture = crate::test_support::TempDir::new("backup-delete-fixture");
         let _env = crate::test_support::EnvVar::set("REMOVA_BACKUP_DIR", fixture.join("Backup"));
