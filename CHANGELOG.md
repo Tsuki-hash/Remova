@@ -55,7 +55,8 @@ Get-FileHash -LiteralPath '.\Remova_1.6.0_x64-setup.exe' -Algorithm SHA256
 
 #### 修复
 
-- 清理同一目录时，复制和删除都会持续核对文件归属。若其他软件中途接管，剩余内容会保留。已有文件被删除时，报告会提示部分失败和容量未核实。
+- 卸载 MSI 软件前核对实际操作的产品码、安装范围和两条卸载命令。软件清单也会识别改名或迁址后重新登记的产品。
+- 清理同一目录时，复制和删除都会持续核对文件归属。若其他软件或服务中途接管，剩余内容会保留。已有文件被删除时，报告会提示部分失败和容量未核实。
 - 连续处理多个目录时，安装登记未变就复用已核对的安装清单。发现变化会重新读取，减少大批量任务的等待。
 - 单项和联合卸载会在启动厂商程序前再次核对安装记录。桌面软件或商店应用即使在同一天重装了相同版本，也需要重新确认。
 - 软件改名或迁址后，如果当前 MSI 卸载命令仍指向原产品码，旧位置复查会保留关联，不再把它当作已消失的安装。
@@ -155,7 +156,8 @@ Updates require a manual download. Before upgrading, let any uninstaller finish,
 
 #### Fixed
 
-- Backup and deletion keep checking ownership within a folder. If another app takes it over, cleanup stops and preserves the remaining files. The report flags any partial removal and marks the size as uncertain.
+- MSI uninstalls check the action’s product code, installation scope and both uninstall commands. Inventory comparisons also recognize a product registered under a new name or location.
+- Backup and deletion keep checking ownership within a folder. If another app or service takes it over, cleanup stops and preserves the remaining files. The report flags any partial removal and marks the size as uncertain.
 - Cleanup reuses the installation list across folders while registrations remain unchanged and refreshes it on changes, reducing delays in large batches.
 - Individual and combined uninstalls recheck the installation immediately before launch. Reinstalling the same desktop or Store version on the same day requires fresh confirmation.
 - Old-location checks recognize a renamed or moved MSI installation when its current uninstall command still refers to the original product code.
