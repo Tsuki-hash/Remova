@@ -55,6 +55,9 @@ Get-FileHash -LiteralPath '.\Remova_1.6.0_x64-setup.exe' -Algorithm SHA256
 
 #### 修复
 
+- 通过目录联接引用的安装和服务文件会受到保护。卸载前区分整产品、补丁、部分功能和修复操作，并核对不同卸载程序的归属。
+- 隐藏部分内容后，报告仍使用最新复扫结果。批量预检期间可以取消，取消请求发送失败后可以重试。退出前再次检查进行中的任务。
+- 还原确认列明 PATH 影响范围。注册表冲突提示指向现有键或值，备份文件保留在原位。
 - 从批次找回操作结果或隐藏应用后，重启保护、复查提醒和历史记录的保存告警仍会显示。清理中断会在报告和导出中提示，目录内容变化时重新核对保留容量。
 - 新备份仅恢复已核实移除的 PATH 段，已占用的注册表目标会保留。
 - 卸载 MSI 软件前核对实际操作的产品码、安装范围和两条卸载命令。软件清单也会识别改名或迁址后重新登记的产品。
@@ -160,6 +163,9 @@ Updates require a manual download. Before upgrading, let any uninstaller finish,
 
 #### Fixed
 
+- Cleanup respects installation and service references through directory junctions. Uninstall checks distinguish whole products from patches, features and repairs and verify ownership of different uninstall programs.
+- Reports retain the latest rescan after details are hidden. Batch preflight stays cancellable, failed cancellation requests can be retried, and closing the window checks again for active work.
+- Restore confirmation shows the affected PATH scopes. Registry conflicts refer to existing keys or values. Leave the backup files in place.
 - Batch results keep warnings about saving reboot protection, reminders and history after recovery or filtering. Reports and exports flag partial removal and recheck retained sizes when folder contents change.
 - New backups restore only confirmed PATH removals and keep occupied registry destinations intact.
 - MSI uninstalls check the action’s product code, installation scope and both uninstall commands. Inventory comparisons also recognize a product registered under a new name or location.

@@ -80,8 +80,8 @@ Deep uninstall runs the app’s uninstaller first and scans for leftovers after 
 
 ### Batch tasks and personal data in the 1.6.0 preview
 
-- Remova checks the product code and installation scope before an MSI uninstall. If the regular and silent commands disagree or the target cannot be verified, Remova stops. Refresh the list and check the installation source.
-- Another app or Windows service may start using a folder during cleanup. Remova keeps the remaining contents if it detects a reference or cannot verify ownership. Check the report before scanning again.
+- Remova checks the MSI product code, installation scope and action. Removing a patch or feature and repairing a product cannot trigger a full uninstall. If the regular and silent commands use different programs, Remova must verify that both belong to the same installation. If verification fails, refresh the list and check the installation source.
+- Another app or Windows service may use a folder through a directory junction. Remova keeps the remaining contents if it detects a reference or cannot verify ownership. Check the report before scanning again.
 - Reopen a batch summary during the same session to continue only items that never started. Retry confirmed failures separately. Check any pending result before trying the app again.
 - If a folder may contain conversations or keys, or cannot be fully checked, the batch leaves that app for individual review. Remova keeps protected folders and their parents. The vendor uninstaller may still delete personal data. If you have only one copy, cancel and export your data first.
 - A requested backup must succeed before cleanup proceeds. You can continue without a backup, which leaves no recovery copy. If a report flags partial removal, rescan and check your backup. If the original folder still exists, copy missing files to a new empty folder.
@@ -101,6 +101,7 @@ Deep uninstall runs the app’s uninstaller first and scans for leftovers after 
 - **Combined uninstall and cleanup.** If selected, Remova backs up eligible selected leftovers before launching the vendor. A failed backup stops the operation before launch. After verified removal, cleanup runs automatically on the remaining eligible selection without another prompt.
 - **Batch uninstall.** Each app follows the combined sequence. With no eligible leftovers, there is no empty backup session and the vendor may still run. Some items pause for individual review. Check unknown outcomes in the summary before considering another attempt.
 - Toolbox → Restore backup recovers successfully backed up files and settings. A cleanup backup cannot reverse vendor changes. Save important data separately. Regenerable cache tools explain their cleanup process before confirmation.
+- Before restoring, review the files, registry entries and PATH scopes in the confirmation. If a registry destination is occupied, leave the backup files in place.
 - **Per-user installations (HKCU).** Save important data separately before running the vendor uninstaller in the original account without elevation. Review leftovers in the same session. Closing Remova or restarting it as administrator ends that review. An elevated process cannot resume the HKCU task, even if its registration remains.
 - **If you need a verified cleanup backup**, open **Orphans** as administrator in the same account. Run a fresh scan and check ownership before enabling backup for eligible folders found by that scan. Registered or uncertain folders may be absent. This scan cannot recover individual registry values or PATH entries from the original selection. Keep anything you cannot verify.
 - The system restore point setting is independent of backup. It defaults to on and can be changed under Settings & help.
