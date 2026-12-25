@@ -85,11 +85,26 @@ export function SoftwareListTable({
   const virtualRows = rowVirtualizer.getVirtualItems();
   const totalSize = rowVirtualizer.getTotalSize();
   const pendingFocus = useRef<{ index: number; key: string; returning?:boolean } | null>(null);
+  const returned = useRef<{ key: string; row: HTMLTableRowElement; list: InstalledApp[] } | null>(null);
+  useLayoutEffect(() => {
+    const release = (event: FocusEvent) => {
+      if (returned.current && event.target !== returned.current.row) {
+        returned.current = null;
+        if (pendingFocus.current?.returning) pendingFocus.current = null;
+      }
+    };
+    document.addEventListener("focusin", release);
+    return () => document.removeEventListener("focusin", release);
+  }, []);
   const focusRow = (index: number, app: InstalledApp) => {
     const row = listScrollRef.current?.querySelector<HTMLTableRowElement>(`tbody tr[data-index="${index}"]`);
     if (!row) return false;
     const returning=pendingFocus.current?.returning;
     pendingFocus.current = null;
+    if (returning) {
+      returned.current = { key: appKey(app), row, list: filtered };
+      row.scrollIntoView?.({ block: "nearest" });
+    }
     row.focus();
     if (returning) return true;
     if (!window.matchMedia?.("(max-width: 1020px)").matches && (!selected || appKey(selected) !== appKey(app))) {
@@ -103,12 +118,20 @@ export function SoftwareListTable({
       returnRow.current=null;
       pendingFocus.current={key,index:-1,returning:true};
     }
+    // A refresh can land after the first focus restoration. Track the
+    // installation through reordering, until focus moves elsewhere.
+    const prior = returned.current;
+    if (prior && prior.list !== filtered && !pendingFocus.current &&
+        (document.activeElement === prior.row || !prior.row.isConnected && document.activeElement === document.body)) {
+      pendingFocus.current = { key: prior.key, index: -1, returning: true };
+    }
     const pending = pendingFocus.current;
     if (!pending) return;
     if (pending.returning) {
       const index=filtered.findIndex(row=>appKey(row)===pending.key);
       if (index<0) {
         pendingFocus.current=null;
+        returned.current = null;
         focusSearch?.();
         return;
       }

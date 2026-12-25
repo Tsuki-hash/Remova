@@ -186,3 +186,21 @@ it("highlights only the selected installation when the name and registry path co
   expect(selected).toHaveLength(1);
   expect(selected[0]?.getAttribute("data-index")).toBe("1");
 });
+
+it.each([false,true])("keeps return focus attached to a refreshed row unless the user moved, manual %s", manual=>{
+  const returnRow={current:appKey(app(2))};
+  const focusSearch=vi.fn();
+  const renderList=(filtered:InstalledApp[])=> <SoftwareListTable {...props({filtered,appKey})} returnRow={returnRow} focusSearch={focusSearch} />;
+  const view=render(renderList([app(1),app(2),app(3)]));
+  const row=screen.getByRole("checkbox",{name:"Demo App 2"}).closest("tr");
+  expect(document.activeElement).toBe(row);
+  const other=screen.getByRole("checkbox",{name:"Demo App 1"});
+  if(manual)other.focus();
+  view.rerender(renderList([app(3),app(1),app(2)]));
+  expect(document.activeElement).toBe(manual?other:screen.getByRole("checkbox",{name:"Demo App 2"}).closest("tr"));
+  view.rerender(renderList([app(3),app(1)]));
+  if(manual){
+    expect(document.activeElement).toBe(other);
+    expect(focusSearch).not.toHaveBeenCalled();
+  } else expect(focusSearch).toHaveBeenCalledOnce();
+});
