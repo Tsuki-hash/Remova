@@ -711,7 +711,8 @@ fn run_official_uninstall_unchecked(
         &scanned.app.uninstall_string,
         &scanned.app.quiet_uninstall_string,
         true,
-    );
+    )
+    .or_else(|| crate::msi_target::companion(&scanned.app, None).ok());
     #[cfg(windows)]
     if elevated {
         if let Some(argv) = cmd
@@ -1514,6 +1515,86 @@ mod tests {
             assert_eq!(cmd[0], crate::regops::sys_tool("msiexec.exe"));
             assert!(cmd[2].eq_ignore_ascii_case(guid));
         }
+    }
+
+    #[test]
+    fn only_whole_product_actions_can_generate_product_removals() {
+        let a = "{11111111-1111-4111-8111-111111111111}";
+        let b = "{22222222-2222-4222-8222-222222222222}";
+        let good = format!("msiexec /X{a}");
+        for other in [
+            format!("/I {a} MSIPATCHREMOVE={b} /qb"),
+            format!("/i{a} \"MSIPATCHREMOVE={b}\""),
+            format!("/I {a} REMOVE=Extension"),
+            format!("/I {a} REMOVE=all"),
+            format!("/I {a} remove=ALL"),
+            format!("/uninstall {a} /uninstall {b}"),
+            format!("/uninstall {b} /uninstall {a}"),
+            format!("REMOVE=One,Two /X{a}"),
+            format!("/X{a} REMOVE=ALL ADDLOCAL=Utility"),
+            format!("/I{a} PATCH=fix.msp"),
+            format!("/fa {a}"),
+            format!("/package {a} /uninstall {b}"),
+        ] {
+            let cmd = format!("msiexec {other}");
+            for (normal, quiet) in [(&cmd[..], ""), ("", &cmd[..]), (&cmd, &good), (&good, &cmd)] {
+                for prefer in [true, false] {
+                    assert_eq!(
+                        build_uninstall_command(normal, quiet, prefer),
+                        None,
+                        "{normal} {quiet}"
+                    );
+                }
+            }
+            assert!(crate::msi_target::parse(&cmd)
+                .unwrap()
+                .codes
+                .contains(&a.to_string()));
+        }
+    }
+
+    #[test]
+    fn equivalent_product_switches_do_not_block_an_unambiguous_product() {
+        let a = "{11111111-1111-4111-8111-111111111111}";
+        let good = format!("msiexec /X{a}");
+        let expected = build_uninstall_command(&good, "", true).unwrap();
+        for flags in ["/uninstall", "/X", "/i"] {
+            for ui in [
+                "/quiet /norestart",
+                "/qb-",
+                "/qb-!",
+                "/qb!-",
+                "/qb+!",
+                "/qb!+",
+                "REMOVE=ALL REBOOT=ReallySuppress",
+                "/qn",
+                "/qb",
+            ] {
+                let cmd = format!("msiexec {flags} {a} {ui}");
+                for pair in [("", &cmd[..]), (&cmd[..], ""), (&good, &cmd)] {
+                    assert_eq!(
+                        build_uninstall_command(pair.0, pair.1, true).as_ref(),
+                        Some(&expected),
+                        "{cmd}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_quiet_image_cannot_replace_the_selected_program() {
+        let a = r"C:\Tools\One\remove.exe";
+        let b = r"C:\Tools\Two\remove.exe /S";
+        for (left, right) in [(a, b), (b, a), (a, "remova-store:Store.Package_123")] {
+            for prefer in [true, false] {
+                assert!(build_uninstall_command(left, right, prefer).is_none());
+                assert!(crate::msi_target::resolve(left, right).is_err());
+            }
+        }
+        let quiet = r#""C:\Tools\ONE\remove.exe" /S"#;
+        assert_eq!(build_uninstall_command(a, quiet, true).unwrap()[1], "/S");
+        assert_eq!(build_uninstall_command(a, quiet, false).unwrap(), vec![a]);
     }
 
     #[test]

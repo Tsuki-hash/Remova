@@ -50,13 +50,19 @@ pub(crate) fn parse(raw: &str) -> Option<Product> {
     let mut args = args.iter();
     let mut valid = true;
     let mut actions = 0;
+    let mut package = false;
+    let mut uninstall_operands = Vec::new();
     while let Some(arg) = args.next() {
         let lower = arg.to_ascii_lowercase();
         let Some(body) = lower.strip_prefix(['/', '-']) else {
-            // Installer properties cannot supply an action or an executable.
-            valid &= lower.split_once('=').is_some_and(|(k, _)| {
-                !k.is_empty() && k.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
-            });
+            // A product code does not describe the extent of the operation.
+            // In particular a maintenance action can be scoped to a patch or
+            // feature. Never silently drop arbitrary Installer properties.
+            // Feature identifiers can differ only by case.
+            valid &= arg == "REMOVE=ALL"
+                || arg.strip_prefix("REBOOT=").is_some_and(|v| {
+                    v.eq_ignore_ascii_case("ReallySuppress") || v.eq_ignore_ascii_case("Suppress")
+                });
             continue;
         };
         if body == "log"
@@ -67,9 +73,24 @@ pub(crate) fn parse(raw: &str) -> Option<Product> {
             valid &= args
                 .next()
                 .is_some_and(|file| !file.is_empty() && !file.starts_with(['/', '-']));
+        } else if body.starts_with('f') && body != "forcerestart" {
+            // Repairs supply evidence against an old-location match only.
+            valid = false;
+            let (flags, attached) =
+                body[1..].split_at(body[1..].find('{').unwrap_or(body.len() - 1));
+            if flags.chars().all(|c| "poumscaev".contains(c)) {
+                if let Some(id) = if attached.is_empty() {
+                    args.next().and_then(|v| code(v))
+                } else {
+                    code(attached)
+                } {
+                    product.codes.push(id);
+                }
+            }
         } else if body.starts_with(['x', 'i']) || matches!(body, "uninstall" | "package") {
-            let is_x = body.starts_with('x');
-            product.uninstall |= is_x && lower.starts_with('/');
+            package |= body == "package";
+            product.uninstall |=
+                (body.starts_with('x') || body == "uninstall") && lower.starts_with('/');
             actions += 1;
             let attached = if matches!(body, "uninstall" | "package") {
                 ""
@@ -81,12 +102,14 @@ pub(crate) fn parse(raw: &str) -> Option<Product> {
             } else {
                 code(attached)
             };
-            if let Some(id) = id {
+            if body == "uninstall" {
+                uninstall_operands.extend(id);
+            } else if let Some(id) = id {
                 product.codes.push(id);
             } else {
                 valid = false;
             }
-            valid &= lower.starts_with('/') && !matches!(body, "uninstall" | "package");
+            valid &= lower.starts_with('/') && !package;
         } else if !matches!(
             body,
             "quiet"
@@ -97,6 +120,11 @@ pub(crate) fn parse(raw: &str) -> Option<Product> {
                 | "qb"
                 | "qb!"
                 | "qb+"
+                | "qb-"
+                | "qb-!"
+                | "qb!-"
+                | "qb+!"
+                | "qb!+"
                 | "qr"
                 | "qf"
                 | "norestart"
@@ -106,13 +134,17 @@ pub(crate) fn parse(raw: &str) -> Option<Product> {
             valid = false;
         }
     }
-    product.valid = valid && actions == 1;
+    // With /package the /uninstall operand is a patch, in either order.
+    if !package {
+        product.codes.extend(uninstall_operands);
+    }
+    product.valid = valid && actions == 1 && product.codes.len() == 1;
     Some(product)
 }
 
 pub(crate) fn resolve(normal: &str, quiet: &str) -> Result<Option<String>, ()> {
     let mut target = None;
-    let mut other = false;
+    let mut image: Option<String> = None;
     for raw in [normal, quiet]
         .into_iter()
         .map(str::trim)
@@ -125,10 +157,22 @@ pub(crate) fn resolve(normal: &str, quiet: &str) -> Result<Option<String>, ()> {
             }
             target = Some(id);
         } else {
-            other = true;
+            let exe = split(raw)
+                .and_then(|v| v.into_iter().next())
+                .filter(|s| !s.is_empty())
+                .ok_or(())?;
+            if let Some(prior) = &image {
+                if !prior
+                    .replace('/', "\\")
+                    .eq_ignore_ascii_case(&exe.replace('/', "\\"))
+                {
+                    return Err(());
+                }
+            }
+            image = Some(exe);
         }
     }
-    if other && target.is_some() {
+    if image.is_some() && target.is_some() {
         return Err(());
     }
     Ok(target)
@@ -232,11 +276,145 @@ fn unique_context(id: &str, app: &InstalledApp) -> bool {
             || property(INSTALLPROPERTY_VERSIONSTRING).as_ref() == Some(&app.version))
 }
 
+/// Distinct vendor programs are only interchangeable with independent proof
+/// that both are local files of this installation and neither belongs to
+/// another registration. A mixed Installer / vendor pair never qualifies.
+pub(crate) fn companion(
+    app: &InstalledApp,
+    rows: Option<&[InstalledApp]>,
+) -> Result<Vec<String>, ()> {
+    use std::path::Path;
+    let mut images = Vec::new();
+    let mut quiet = Vec::new();
+    for raw in [&app.uninstall_string, &app.quiet_uninstall_string] {
+        if parse(raw).is_some() {
+            return Err(());
+        }
+        let argv = split(raw).ok_or(())?;
+        let path = Path::new(argv.first().ok_or(())?);
+        if !path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+        {
+            return Err(());
+        }
+        let pins = crate::fsutil::pin_local_scan_path(path).map_err(|_| ())?;
+        let leaf = pins.last().ok_or(())?;
+        if !crate::fsutil::pin_metadata(leaf).is_ok_and(|m| m.is_file()) {
+            return Err(());
+        }
+        images.push((argv[0].clone(), leaf.file_identity().map_err(|_| ())?));
+        quiet = argv;
+    }
+    let fresh;
+    let rows = if let Some(rows) = rows {
+        rows
+    } else {
+        let (raw, status) = crate::apps::scan_install_registrations();
+        if status.status != crate::scan_contract::ScanStatus::Complete
+            || !status.failed_roots.is_empty()
+        {
+            return Err(());
+        }
+        fresh = raw;
+        &fresh
+    };
+    if !rows
+        .iter()
+        .any(|r| crate::protection::same_registration(app, r))
+    {
+        return Err(());
+    }
+    let owner = Path::new(&app.install_location);
+    let id = crate::fsutil::local_directory_id(owner).map_err(|_| ())?;
+    if !crate::safety::is_safe_fs(owner) {
+        return Err(());
+    }
+    let others = crate::protection::Owners::from_rows(rows, Some(app), true);
+    for (image, file) in images {
+        let chain = crate::fsutil::path_id_chain(Path::new(&image)).map_err(|_| ())?;
+        if !chain.contains(&id) || chain.last() != Some(&file) || others.verify(&image).is_err() {
+            return Err(());
+        }
+        for row in rows {
+            if crate::protection::same_registration(app, row)
+                || crate::inventory::duplicate_views(app, row)
+            {
+                continue;
+            }
+            for command in [&row.uninstall_string, &row.quiet_uninstall_string] {
+                let Some(exe) = split(command).and_then(|v| v.into_iter().next()) else {
+                    continue;
+                };
+                if exe.eq_ignore_ascii_case(&image)
+                    || (Path::new(&exe).is_absolute()
+                        && crate::fsutil::path_id_chain(Path::new(&exe))
+                            .is_ok_and(|ids| ids.last() == Some(&file)))
+                {
+                    return Err(());
+                }
+            }
+        }
+    }
+    Ok(quiet)
+}
+
+#[test]
+fn distinct_programs_need_a_single_independent_owner() {
+    let temp = crate::test_support::TempDir::new("vendor-owner");
+    let install = temp.subdir("Product");
+    let peer = temp.subdir("Other");
+    let normal = install.join("remove.exe");
+    let helper = install.join("quiet.exe");
+    let alien = peer.join("remove.exe");
+    for file in [&normal, &helper, &alien] {
+        std::fs::write(file, b"fixture").unwrap();
+    }
+    let cmd = |p: &std::path::Path| format!("\"{}\"", p.display());
+    let mut a = InstalledApp {
+        name: "One".into(),
+        source: "HKCU".into(),
+        registry_key: "HKCU\\One".into(),
+        publisher: "Example".into(),
+        version: "1".into(),
+        install_date: String::new(),
+        display_icon: String::new(),
+        install_location: install.display().to_string(),
+        estimated_size_kb: 0,
+        uninstall_string: cmd(&normal),
+        quiet_uninstall_string: format!("{} /S", cmd(&helper)),
+    };
+    let mut b = a.clone();
+    b.name = "Two".into();
+    b.registry_key = "HKCU\\Two".into();
+    b.install_location = peer.display().to_string();
+    b.uninstall_string = cmd(&alien);
+    b.quiet_uninstall_string = String::new();
+    let rows = [a.clone(), b.clone()];
+    assert_eq!(
+        companion(&a, Some(&rows)).unwrap(),
+        vec![helper.display().to_string(), "/S".to_string()]
+    );
+    assert!(verify(&a, Some(&rows)).is_ok());
+    b.uninstall_string = cmd(&helper);
+    assert!(verify(&a, Some(&[a.clone(), b.clone()])).is_err());
+    b.uninstall_string = cmd(&alien);
+    for (first, second) in [(&normal, &alien), (&alien, &normal)] {
+        a.uninstall_string = cmd(first);
+        a.quiet_uninstall_string = cmd(second);
+        let rows = [a.clone(), b.clone()];
+        assert!(verify(&a, Some(&rows)).is_err());
+        assert!(companion(&a, Some(&rows)).is_err());
+    }
+}
+
 /// The confirmed registration binds both original fields. Re-resolve the same
 /// pair under the launch lock, including the actual Installer scope.
 pub(crate) fn verify(app: &InstalledApp, rows: Option<&[InstalledApp]>) -> Result<(), ()> {
-    let Some(id) = registered(app)? else {
-        return Ok(());
+    let id = match registered(app) {
+        Ok(Some(id)) => id,
+        Ok(None) => return Ok(()),
+        Err(()) => return companion(app, rows).map(|_| ()),
     };
     let fresh;
     let rows = if let Some(rows) = rows {

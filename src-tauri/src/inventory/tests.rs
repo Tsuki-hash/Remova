@@ -364,6 +364,13 @@ fn active_product_evidence_vetoes_stale_association() {
                 for (command, occupied) in [
                     (format!("msiexec /X {a}"), true),
                     (format!("msiexec /I{a}"), true),
+                    (format!("msiexec /fa {a}"), true),
+                    (format!("msiexec /fvomus{a} /quiet"), true),
+                    (format!("msiexec /f {a} /log {b}.log"), true),
+                    (format!("msiexec /f {b} /log {a}.log"), false),
+                    (format!("msiexec /uninstall {a} /qb-"), true),
+                    (format!("msiexec /i {a} MSIPATCHREMOVE={b}"), true),
+                    (format!("msiexec /package {b} /uninstall {a}"), false),
                     (a.to_owned(), true),
                     (format!("msiexec /x\"{a}\""), true),
                     (format!(r#"msiexec /l*v "{b}.log" /x {a}"#), true),
