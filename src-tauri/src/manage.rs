@@ -243,9 +243,7 @@ pub fn list_startup_items() -> Result<Vec<ManageItem>, String> {
                     enabled,
                 );
                 it.kind = Some("startup".into());
-                if fname.ends_with(".remova-disabled") {
-                    it.source_id = listed_file_id(&path);
-                }
+                it.source_id = listed_file_id(&path);
                 let (target, icon) = presentation::startup_file(&path);
                 it.path = target.or_else(|| Some(path.display().to_string()));
                 it.display_icon = icon;
@@ -870,6 +868,13 @@ fn update_folder_entry(
     approve: impl FnOnce(&str, bool) -> Result<(), String>,
 ) -> Result<(), String> {
     let Some(base) = name.strip_suffix(".remova-disabled").filter(|_| enabled) else {
+        // Keep the entry and its parents pinned until Explorer's approval
+        // has been written. A filename alone may now refer to another file.
+        let changed = || crate::error::manage_err("startup_changed", name).to_ipc();
+        let pins = crate::fsutil::pin_local_scan_path(&dir.join(name)).map_err(|_| changed())?;
+        if source_id.is_none() || pins.last().and_then(pinned_file_id).as_deref() != source_id {
+            return Err(changed());
+        }
         return approve(name, enabled);
     };
     if base.trim().is_empty() || base.ends_with(['.', ' ']) || base.contains(['/', '\\', ':', '\0'])
@@ -1359,6 +1364,47 @@ mod tests {
             spy.calls().is_empty(),
             "system tasks reached native commands"
         );
+    }
+
+    #[test]
+    fn approval_requires_the_listed_file_through_the_write() {
+        for name in ["Example.cmd", "Example.lnk"] {
+            for enabled in [true, false] {
+                let tmp = crate::test_support::TempDir::new("startup-approval");
+                let source = tmp.join(name);
+                std::fs::write(&source, b"first").unwrap();
+                let id = listed_file_id(&source).unwrap();
+                let mut calls = 0;
+                super::update_folder_entry(tmp.path(), name, enabled, Some(&id), |actual, on| {
+                    assert_eq!((actual, on), (name, enabled));
+                    assert!(std::fs::rename(&source, tmp.join("moved")).is_err());
+                    calls += 1;
+                    Ok(())
+                })
+                .unwrap();
+                assert_eq!(calls, 1);
+                std::fs::rename(&source, tmp.join("moved")).unwrap();
+                for token in [Some(id.as_str()), None] {
+                    assert!(super::update_folder_entry(
+                        tmp.path(),
+                        name,
+                        enabled,
+                        token,
+                        |_, _| panic!()
+                    )
+                    .is_err());
+                    std::fs::write(&source, b"replacement").unwrap();
+                    assert!(super::update_folder_entry(
+                        tmp.path(),
+                        name,
+                        enabled,
+                        token,
+                        |_, _| panic!()
+                    )
+                    .is_err());
+                }
+            }
+        }
     }
 
     #[test]
