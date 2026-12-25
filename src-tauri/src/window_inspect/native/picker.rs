@@ -6,6 +6,7 @@ use windows::{
     core::w,
     Win32::{
         Foundation::{COLORREF, POINT},
+        Graphics::Gdi::{CreateRectRgn, DeleteObject, GetWindowRgn, SetWindowRgn, HRGN},
         UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE, VK_LBUTTON},
     },
 };
@@ -86,12 +87,60 @@ impl Outline {
         Ok(())
     }
 }
-struct Restore(HWND);
-impl Drop for Restore {
+// Hide the entire native frame from painting and hit testing, without hiding
+// the WebView itself. Minimizing or deactivating it breaks pointer capture.
+// SetWindowRgn takes ownership of a region only on success.
+struct PickerMask {
+    owner: HWND,
+    previous: HRGN,
+}
+impl PickerMask {
+    fn owns_window(owner: HWND) -> bool {
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(owner, Some(&mut pid)) != 0 && pid == std::process::id() }
+    }
+    fn apply(owner: HWND) -> Result<Self, String> {
+        unsafe {
+            if !Self::owns_window(owner) {
+                return Err(FALLBACK.into());
+            }
+            let mut previous = CreateRectRgn(0, 0, 0, 0);
+            if previous.is_invalid() {
+                return Err(FALLBACK.into());
+            }
+            if GetWindowRgn(owner, previous).0 == 0 {
+                let _ = DeleteObject(previous);
+                previous = HRGN::default();
+            }
+            let empty = CreateRectRgn(0, 0, 0, 0);
+            if empty.is_invalid() || SetWindowRgn(owner, empty, true) == 0 {
+                if !empty.is_invalid() {
+                    let _ = DeleteObject(empty);
+                }
+                if !previous.is_invalid() {
+                    let _ = DeleteObject(previous);
+                }
+                return Err(FALLBACK.into());
+            }
+            Ok(Self { owner, previous })
+        }
+    }
+}
+impl Drop for PickerMask {
     fn drop(&mut self) {
         unsafe {
-            if IsIconic(self.0).as_bool() {
-                let _ = ShowWindowAsync(self.0, SW_RESTORE);
+            let valid = Self::owns_window(self.owner);
+            if !valid || SetWindowRgn(self.owner, self.previous, true) == 0 {
+                if !self.previous.is_invalid() {
+                    let _ = DeleteObject(self.previous);
+                }
+                if !valid {
+                    return;
+                }
+                let _ = SetWindowRgn(self.owner, HRGN::default(), true);
+            }
+            if IsIconic(self.owner).as_bool() {
+                let _ = ShowWindowAsync(self.owner, SW_RESTORE);
             }
         }
     }
@@ -126,7 +175,15 @@ pub(in crate::window_inspect) fn pick(
     owner: isize,
     alive: impl Fn() -> bool,
 ) -> Result<Candidate, String> {
-    let _restore = Restore(HWND(owner as _));
+    if !alive() || scan_task::cancelled() {
+        return Err("scan:cancelled".into());
+    }
+    static MASK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _access = MASK.try_lock().map_err(|_| FALLBACK)?;
+    if owner == 0 {
+        return Err(FALLBACK.into());
+    }
+    let _restore = PickerMask::apply(HWND(owner as _))?;
     let border = Outline::new()?;
     let mut prior: Option<Candidate> = None;
     let start = Instant::now();
@@ -169,6 +226,55 @@ pub(in crate::window_inspect) fn pick(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn picking_hides_only_the_owner_and_restores_its_region_on_cancel() {
+        use windows::Win32::Graphics::Gdi::{
+            CreateRectRgn, GetWindowRgnBox, SetWindowRgn, NULLREGION,
+        };
+        unsafe {
+            let owner = CreateWindowExW(
+                WS_EX_TOOLWINDOW,
+                w!("STATIC"),
+                w!(""),
+                WS_POPUP,
+                -20000,
+                -20000,
+                120,
+                80,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            let cleanup = Outline(vec![owner]);
+            let mut bounds = RECT::default();
+            let original = GetWindowRgnBox(owner, &mut bounds);
+            {
+                let _mask = PickerMask::apply(owner).unwrap();
+                assert_eq!(GetWindowRgnBox(owner, &mut bounds), NULLREGION);
+            }
+            assert_eq!(GetWindowRgnBox(owner, &mut bounds), original);
+            let shape = CreateRectRgn(1, 2, 100, 71);
+            assert_ne!(SetWindowRgn(owner, shape, false), 0);
+            let mut rect = RECT::default();
+            let before = GetWindowRgnBox(owner, &mut rect);
+            let mut during = RECT::default();
+            let checked = std::cell::Cell::new(false);
+            let r = pick(owner.0 as isize, || {
+                if !checked.replace(true) {
+                    return true;
+                }
+                let mut bounds = RECT::default();
+                assert_eq!(GetWindowRgnBox(owner, &mut bounds), NULLREGION);
+                false
+            });
+            assert_eq!(r.err().as_deref(), Some("scan:cancelled"));
+            assert_eq!(GetWindowRgnBox(owner, &mut during), before);
+            assert_eq!(during, rect);
+            drop(cleanup);
+        }
+    }
     use windows::Win32::System::Threading::{
         GetCurrentProcess, GetGuiResources, GetProcessHandleCount, GR_USEROBJECTS,
     };
