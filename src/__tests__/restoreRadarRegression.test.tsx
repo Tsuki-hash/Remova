@@ -126,7 +126,7 @@ it("names the selected backup and reports skipped or failed rows without a succe
   const { result } = renderVisibleRestore();
   await act(async () => { await result.current.loadRestore(); });
   await act(async () => { await result.current.runRestore(); });
-  expect(requestConfirm).toHaveBeenCalledWith(expect.objectContaining({ message: t().restoreConfirm("older-backup") }));
+  expect(requestConfirm).toHaveBeenCalledWith(expect.objectContaining({ message: t().restorePlan("older-backup",1,0,0,false,false) }));
   expect(native.restoreSessionByName).toHaveBeenCalledWith("older-backup", expect.any(String));
   expect(toast.success).not.toHaveBeenCalled();
   expect(toast.info).toHaveBeenCalledWith(t().restoreIncomplete);
@@ -630,6 +630,34 @@ it.each(["zh", "en"] as const)("shows older-Windows recovery guidance and the ba
   expect(screen.getByRole("button", { name: L.restoreRun })).toHaveProperty("disabled", true);
   fireEvent.click(screen.getByRole("button", { name: new RegExp(L.restoreOpenFolder) }));
   expect(onOpenFolder).toHaveBeenCalledWith(folder);
+});
+
+it.each(["zh","en"] as const)("identifies PATH scope before confirmation and keeps registry snapshots intact (%s)",async lang=>{
+  setLang(lang);
+  const preview={name:"older-backup",files:0,registry:0,path_entries:1,path_scopes:["Machine"],existing:0,unavailable:0,entries:[]};
+  native.previewRestore.mockResolvedValue(preview);
+  vi.mocked(requestConfirm).mockResolvedValueOnce(false);
+  const {result}=renderVisibleRestore();
+  await act(async()=>{await result.current.loadRestore();});
+  await act(async()=>{await result.current.runRestore();});
+  const first=vi.mocked(requestConfirm).mock.calls.at(-1)![0].message!;
+  expect(first).toContain("PATH");
+  expect(first).toMatch(lang==="zh"?/系统|全机/:/machine/i);
+  expect(first).not.toMatch(/注册表|registry/i);
+  expect(native.restoreSessionByName).not.toHaveBeenCalled();
+  for (const scopes of [["User"],["User","Machine"],undefined]){
+    native.previewRestore.mockResolvedValue({...preview,registry:2,files:1,path_scopes:scopes});
+    native.restoreSessionByName.mockResolvedValue(["skipped occupied registry target","skipped existing restore target: C:\\Vault\\session\\value.reg"]);
+    await act(async()=>{await result.current.runRestore();});
+    const prompt=vi.mocked(requestConfirm).mock.calls.at(-1)![0].message!;
+    expect(prompt).toContain("PATH");
+    expect(prompt).toMatch(lang==="zh"?/用户/:/user/i);
+    if(!scopes || scopes.includes("Machine"))expect(prompt).toMatch(lang==="zh"?/系统|全机/:/machine/i);
+    expect(prompt).toMatch(lang==="zh"?/注册表/:/registry/i);
+    expect(result.current.restoreMsgs[0]).toMatch(lang==="zh"?/注册表/:/registry/i);
+    expect(result.current.restoreMsgs.join(" ")).not.toMatch(/move it|移走/i);
+    expect(toast.success).not.toHaveBeenCalled();
+  }
 });
 
 it("keeps manual recovery guidance in the result after restoring other settings", async () => {

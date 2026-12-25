@@ -396,6 +396,24 @@ impl BackedPathPlan {
         results
     }
 
+    fn confirmed_removals(&self, scope_idx: usize) -> BTreeMap<usize, &str> {
+        let mut allowed = self.removals(scope_idx);
+        if let Some(applied) = &self.applied {
+            let positions = &applied.positions[scope_idx];
+            allowed.retain(|p, _| positions.binary_search(p).is_ok());
+        }
+        allowed
+    }
+
+    pub(crate) fn restore_scopes(&self) -> Vec<String> {
+        SCOPES
+            .into_iter()
+            .enumerate()
+            .filter(|(i, _)| !self.values[*i].missing && !self.confirmed_removals(*i).is_empty())
+            .map(|(_, s)| s.to_owned())
+            .collect()
+    }
+
     pub(crate) fn restore(&self) -> Vec<BackedPathRestore> {
         use BackedPathRestore::*;
         let _lock = super::PATH_LOCK
@@ -407,15 +425,11 @@ impl BackedPathPlan {
                 results.push(Cancelled);
                 break;
             }
-            let mut remove = self.removals(scope_idx);
             let original = &self.values[scope_idx];
-            if original.missing || remove.is_empty() {
+            if original.missing || self.removals(scope_idx).is_empty() {
                 continue;
             }
-            if let Some(applied) = &self.applied {
-                let positions = &applied.positions[scope_idx];
-                remove.retain(|p, _| positions.binary_search(p).is_ok());
-            }
+            let remove = self.confirmed_removals(scope_idx);
             let result = match PathValue::read(scope) {
                 Ok(current) if current == *original => AlreadyOriginal(scope),
                 Ok(current)
@@ -471,7 +485,17 @@ mod tests {
         old.as_object_mut().unwrap().remove("planned_v1");
         let downgraded: BackedPathPlan = serde_json::from_value(old).unwrap();
         assert!(downgraded.restore().is_empty());
+        assert!(v1
+            .clone()
+            .bind(&seal, false)
+            .unwrap()
+            .restore_scopes()
+            .is_empty());
         assert!(v1.clone().bind(&seal, true).unwrap().scrub()[entry].removed);
+        assert_eq!(
+            v1.clone().bind(&seal, false).unwrap().restore_scopes(),
+            ["User"]
+        );
         let name = BackedPathPlan::receipt_name(&seal);
         let store = crate::path_seal::RestoreReceiptStore::open().unwrap();
         for data in [

@@ -136,6 +136,7 @@ export type AssociationScanProgress = {
 };
 export type RestorePreview = {
   name: string; files: number; registry: number; path_entries: number;
+  path_scopes?: string[];
   existing: number; resumable?: number; unavailable: number;
   manual_file_restore?: boolean;
   files_need_newer_windows?: boolean;

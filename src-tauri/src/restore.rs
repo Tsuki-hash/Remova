@@ -520,15 +520,21 @@ fn restore_with_before_copy(
         drop(pin);
         let _ = fs::remove_file(&pinned);
         match import_res {
-            Ok(()) => messages.push(format!("imported {}", target.display())),
-            Err(e) if e == "registry restore destination already exists; kept" => messages.push(
-                format!("skipped existing restore target: {}", target.display()),
-            ),
+            Ok(RegistryImport::Imported) => messages.push(format!("imported {}", target.display())),
+            Ok(RegistryImport::Occupied) => {
+                messages.push("skipped occupied registry target".into())
+            }
             Err(e) => messages.push(format!("registry import failed {}: {e}", target.display())),
         }
     }
 
     Ok(messages)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum RegistryImport {
+    Imported,
+    Occupied,
 }
 
 /// A seal authenticates the backup, not the current destination. A previous
@@ -540,7 +546,7 @@ fn import_if_vacant(
     view: &str,
     mut present: impl FnMut(&str, Option<&str>) -> Result<bool, String>,
     import: impl FnOnce() -> Result<(), String>,
-) -> Result<(), String> {
+) -> Result<RegistryImport, String> {
     let invalid = "registry restore destination could not be verified";
     let value_only = match target.file_name().and_then(|s| s.to_str()) {
         Some("value.reg") => true,
@@ -591,9 +597,9 @@ fn import_if_vacant(
         None
     };
     if present(&root, value.as_deref())? {
-        return Err("registry restore destination already exists; kept".into());
+        return Ok(RegistryImport::Occupied);
     }
-    import()
+    import().map(|()| RegistryImport::Imported)
 }
 
 #[test]
@@ -626,7 +632,11 @@ fn registry_restore_never_overwrites_an_occupied_or_unverified_destination() {
                     },
                 );
                 assert_eq!(calls, usize::from(occupied == Some(false)));
-                assert_eq!(result.is_ok(), occupied == Some(false));
+                match occupied {
+                    Some(false) => assert_eq!(result, Ok(RegistryImport::Imported)),
+                    Some(true) => assert_eq!(result, Ok(RegistryImport::Occupied)),
+                    None => assert!(result.is_err()),
+                }
             }
         }
     }
@@ -922,6 +932,20 @@ fn reg_hive_to_remova(key: &str) -> Result<String, String> {
     Err(format!("reg import refused (unsupported hive): {k}"))
 }
 
+fn snapshot_scopes(snapshot: &crate::backup::PathSnapshot) -> Vec<String> {
+    if let Some(plan) = &snapshot.cleanup_plan {
+        return plan.restore_scopes();
+    }
+    let mut scopes = snapshot
+        .items
+        .iter()
+        .flat_map(path_restore_scopes)
+        .collect::<Vec<_>>();
+    scopes.sort();
+    scopes.dedup();
+    scopes
+}
+
 fn restore_path_snapshot(snapshot: crate::backup::PathSnapshot, messages: &mut Vec<String>) {
     if let Some(plan) = snapshot.cleanup_plan {
         use crate::regops::BackedPathRestore;
@@ -1069,6 +1093,7 @@ pub struct RestorePreview {
     pub files: usize,
     pub registry: usize,
     pub path_entries: usize,
+    pub path_scopes: Vec<String>,
     pub existing: usize,
     pub resumable: usize,
     pub unavailable: usize,
@@ -1132,6 +1157,11 @@ fn preview_session_with_cancel(
         size_kb: crate::dirsize::walk_size_kb_unbudgeted_with_cancel(session, &cancelled),
         files: inputs.map.len(),
         registry: inputs.imports.len(),
+        path_scopes: inputs
+            .path_snapshot
+            .as_ref()
+            .map(snapshot_scopes)
+            .unwrap_or_default(),
         path_entries: inputs
             .path_snapshot
             .as_ref()

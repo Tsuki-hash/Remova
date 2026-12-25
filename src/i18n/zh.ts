@@ -345,7 +345,7 @@ export const dict = {
     onboardingIntro: "Remova 的每次清理都遵循以下原则，之后可随时在「设置与帮助 → 安全说明」重新查看。",
     onboardingPoint1: "先检查再执行：「检查清理计划」只做试运行，不卸载、不删除。",
     onboardingPoint2: "备份可选、非默认。未勾选「创建备份」也可以继续清理，但不会生成副本。勾选后会先备份，备份失败时清理会中止。已核实的备份可在「工具箱 → 还原备份」中查看。",
-    onboardingPoint3: "高风险不预选：共享组件、服务绑定目录与用户数据默认不勾选，删除前逐项确认。",
+    onboardingPoint3: "高风险不预选：共享组件、服务绑定目录与用户数据默认不勾选。确认前请核对所选内容，受保护的项目会保留。",
     onboardingDismiss: "知道了",
     onboardingReopen: "安全说明",
     onboardingReopenHint: "重新查看三条安全原则",
@@ -1489,7 +1489,15 @@ export const dict = {
     restoreCancelled: "已取消还原：剩余注册表导入未执行",
     restoreImportFailed: "注册表导入失败",
     restoreFileFailed: "文件或目录还原失败",
-    restoreTargetOccupied: "已保留现有目标。若要还原到此处，请先移走现有目标，再重新预览",
+    restoreTargetOccupied: "目标已存在，已保留。请核对还原预览，勿移动备份文件",
+    restoreRegistryOccupied: "注册表目标已存在，已保留当前值。请勿移动备份文件",
+    restorePlan: (name: string, files: number, registry: number, paths: number, user: boolean, machine: boolean) =>
+      ['确认从备份「' + name + '」还原以下内容吗？',
+       files && '文件和目录 ' + files + ' 项，现有文件和目录会保留',
+       registry && '注册表 ' + registry + ' 项，保留已占用的目标',
+       paths && 'PATH 环境变量 ' + paths + ' 项。' + (user || machine
+         ? '可能写入的范围为' + [user && '当前用户', machine && '全机'].filter(Boolean).join('、') + '，仅还原通过核对的条目。'
+         : '没有可确认的写入范围，将保留当前值。')].filter(Boolean).join("\n"),
     restoreDirectoryIncomplete: "目录可能只还原了一部分。请核对内容，再将该目录移至其他位置后重试",
     restoreDirectoryInterrupted: "目录还原中断。可从同一份备份重试，补齐缺失项",
     restoreDirectoryConflicts: "已保留冲突项。若要在原位还原备份中的副本，请核对并移走冲突项，再重新预览",

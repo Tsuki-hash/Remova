@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { setLang } from "../i18n";
+import { setLang, t } from "../i18n";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import {
@@ -37,6 +37,8 @@ describe("OnboardingCard", () => {
     setLang(lang);
     try {
       render(<OnboardingCard onClose={vi.fn()} />);
+      expect(t().onboardingIntro).toContain(t().onboardingReopen);
+      expect(t().onboardingPoint3).not.toMatch(/item by item|逐项确认/);
       expect(screen.getByText(lang==="zh" ? /未勾选.*继续清理.*备份失败时清理会中止/ :
         /continue without a backup.*requested backup fails, cleanup stops/)).toBeTruthy();
     } finally {setLang("zh");}

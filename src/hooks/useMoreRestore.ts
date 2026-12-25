@@ -57,6 +57,8 @@ function describeRestoreResult(message: string, L: Strings) {
     return { text: `${summary}: ${message.slice(prefix.length)}`, complete };
   }
   switch (message) {
+    case "skipped occupied registry target":
+      return { text: L.restoreRegistryOccupied, complete: false };
     case "automatic file restore requires newer Windows":
       return { text: L.restoreManualFilesOnWindows, complete: false };
     case "restore cancelled":
@@ -236,9 +238,14 @@ export function useMoreRestore(onError: (msg: string) => void) {
       setPreviewError(null);
       if (preview.manual_file_restore && !preview.registry && !preview.path_entries) return;
       const manualHelp = preview.files_need_newer_windows ? L.restoreManualFilesOnWindows : L.restoreManualFiles;
+      const scopes = preview.path_scopes?.map(scope => scope.toLowerCase());
+      const plan = preview.files || preview.registry || preview.path_entries
+        ? L.restorePlan(restorePick, preview.files, preview.registry, preview.path_entries,
+          scopes?.includes("user") ?? true, scopes?.includes("machine") ?? true)
+        : L.restoreConfirm(restorePick);
       const ok = await requestConfirm({
         title: L.restore,
-        message: [L.restoreConfirm(restorePick),
+        message: [plan,
           preview.existing ? L.restoreConflict(preview.existing) : "",
           preview.resumable ? L.restoreResumable(preview.resumable) : "",
           preview.manual_file_restore ? manualHelp : preview.unavailable ? L.restoreUnavailable(preview.unavailable) : ""].filter(Boolean).join("\n"),
