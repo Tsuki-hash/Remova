@@ -11,6 +11,12 @@
 
 ## Commands
 
+To run the full test job without building installers on a push to main, put
+`[test-only]` on a separate line in the body of the last commit in that push.
+Manual CI runs and ordinary main pushes still include packaging. A skipped
+package job cannot satisfy the release gate. Use an unmarked main push for
+the release candidate.
+
 ```powershell
 # Frontend
 npm ci
