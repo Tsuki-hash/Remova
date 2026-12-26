@@ -46,45 +46,53 @@ fn slug_tokens(name: &str) -> Vec<String> {
     crate::scanner::slugify(name)
 }
 
-/// Heuristic stats for orphan candidate dirs (feeds judgment evidence).
-fn dir_shape(p: &std::path::Path) -> (usize, bool, bool) {
-    if crate::scan_task::cancelled() {
-        return (0, false, false);
+/// Only the first forty entries contribute classification evidence. If the
+/// limit prevents a negative decision the directory is still unexamined.
+struct DirectoryShape {
+    files: usize,
+    has_exe: bool,
+    has_config: bool,
+    incomplete: bool,
+}
+impl DirectoryShape {
+    fn app_like(&self) -> bool {
+        self.has_exe || self.files >= 3
     }
-    let Ok(rd) = std::fs::read_dir(p) else {
-        return (0, false, false);
-    };
-    let mut files = 0;
-    let mut has_exe = false;
-    let mut has_config = false;
-    for e in rd.flatten().take(40) {
-        if crate::scan_task::cancelled() {
-            break;
-        }
-        let n = e.file_name().to_string_lossy().to_lowercase();
-        if n.ends_with(".exe") || n.ends_with(".msi") {
-            has_exe = true;
-        }
-        if n.ends_with(".dll")
-            || n.ends_with(".dat")
-            || n.ends_with(".db")
-            || n.ends_with(".json")
-            || n.ends_with(".ini")
-            || n.ends_with(".xml")
-        {
-            has_config = true;
-        }
-        if e.file_type().is_ok_and(|t| t.is_file()) {
-            files += 1;
-        }
-    }
-    (files, has_exe, has_config)
 }
 
-/// Heuristic: directory looks like an app leftover if it has an exe or many files.
-fn looks_like_app_dir(p: &std::path::Path) -> bool {
-    let (files, has_exe, _) = dir_shape(p);
-    has_exe || files >= 3
+fn dir_shape(p: &std::path::Path) -> std::io::Result<DirectoryShape> {
+    let mut rd = std::fs::read_dir(p)?;
+    let mut shape = DirectoryShape {
+        files: 0,
+        has_exe: false,
+        has_config: false,
+        incomplete: false,
+    };
+    for e in rd.by_ref().take(40) {
+        if crate::scan_task::cancelled() {
+            return Err(std::io::ErrorKind::Interrupted.into());
+        }
+        let e = e?;
+        if !e.file_type()?.is_file() {
+            continue;
+        }
+        let n = e.file_name().to_string_lossy().to_lowercase();
+        shape.has_exe |= n.ends_with(".exe") || n.ends_with(".msi");
+        shape.has_config |= [".dll", ".dat", ".db", ".json", ".ini", ".xml"]
+            .iter()
+            .any(|suffix| n.ends_with(suffix));
+        shape.files += 1;
+    }
+    if !shape.app_like() {
+        shape.incomplete = rd.next().transpose()?.is_some();
+    }
+    Ok(shape)
+}
+
+fn note_gap(gaps: &mut Vec<String>, code: &str) {
+    if !gaps.iter().any(|s| s == code) {
+        gaps.push(code.into());
+    }
 }
 
 fn scan_root_label(path: &str) -> Option<&'static str> {
@@ -341,41 +349,71 @@ fn is_under_user_library(path: &str) -> bool {
         .any(|root| path_same_or_under(path, root.to_string_lossy().as_ref()))
 }
 
-/// Top-level directories of every local fixed drive that the standard roots do
-/// not already cover. The extended audit is opt-in: the shape probe keeps the
-/// cost bounded, but a drive root can still hold hundreds of candidates.
-fn extended_roots() -> Vec<std::path::PathBuf> {
-    #[cfg(windows)]
-    {
-        let mut roots = Vec::new();
-        let covered: std::collections::HashSet<String> = orphan_roots()
-            .iter()
-            .map(|p| p.to_string_lossy().to_lowercase())
-            .collect();
-        for letter in b'A'..=b'Z' {
-            let c = letter as char;
-            if !crate::diskradar::is_local_fixed_drive(c) {
-                continue;
+/// Keep the same protections and error accounting for expanded scopes as
+/// for ordinary roots. Never put unverified directory names in the notice.
+#[cfg(windows)]
+fn extend_directories(
+    root: &std::path::Path,
+    rules: &crate::ignore::IgnoreList,
+    roots: &mut Vec<PathBuf>,
+    include: impl Fn(&str, &std::path::Path) -> bool,
+) -> bool {
+    if crate::ignore::is_path_ignored(rules, &root.to_string_lossy()) {
+        return true;
+    }
+    let Ok(_pins) = crate::fsutil::pin_local_scan_path(root) else {
+        return false;
+    };
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return false;
+    };
+    let mut complete = true;
+    for entry in entries {
+        if crate::scan_task::cancelled() {
+            return false;
+        }
+        let Ok(entry) = entry else {
+            complete = false;
+            continue;
+        };
+        let path = entry.path();
+        if !include(&entry.file_name().to_string_lossy().to_lowercase(), &path)
+            || crate::ignore::is_path_ignored(rules, &path.to_string_lossy())
+        {
+            continue;
+        }
+        match entry.metadata() {
+            Ok(meta) if meta.is_dir() && !crate::fsutil::is_reparse_metadata(&meta) => {
+                roots.push(path)
             }
-            let Ok(rd) = std::fs::read_dir(format!("{c}:\\")) else {
-                continue;
-            };
-            for entry in rd.flatten() {
-                if !entry.file_type().is_ok_and(|t| t.is_dir()) {
-                    continue;
-                }
-                let p = entry.path();
-                if covered.contains(&p.to_string_lossy().to_lowercase()) {
-                    continue;
-                }
-                let name = entry.file_name().to_string_lossy().to_lowercase();
-                // System-owned roots: the standard roots or a future profile
-                // scan own these, not the extended sweep. Per-user profiles
-                // are excluded here, but the user's HOME top-level dot-dirs
-                // and library folders are added below — that is where
-                // shared-vendor residue hides (`.gemini/<product>` etc.).
-                if matches!(
-                    name.as_str(),
+            Ok(_) => (),
+            Err(_) => complete = false,
+        }
+    }
+    complete
+}
+
+#[cfg(windows)]
+fn extended_roots(rules: &crate::ignore::IgnoreList) -> (Vec<PathBuf>, bool) {
+    let mut roots = Vec::new();
+    let mut complete = true;
+    let covered: std::collections::HashSet<String> = orphan_roots()
+        .iter()
+        .map(|p| p.to_string_lossy().to_lowercase())
+        .collect();
+    for letter in 'A'..='Z' {
+        if crate::scan_task::cancelled() {
+            break;
+        }
+        if !crate::diskradar::is_local_fixed_drive(letter) {
+            continue;
+        }
+        let drive = PathBuf::from(format!("{letter}:\\"));
+        complete &= extend_directories(&drive, rules, &mut roots, |name, path| {
+            !covered.contains(&path.to_string_lossy().to_lowercase())
+                && !name.starts_with('.')
+                && !matches!(
+                    name,
                     "remova"
                         | "windows"
                         | "program files"
@@ -389,46 +427,27 @@ fn extended_roots() -> Vec<std::path::PathBuf> {
                         | "intel"
                         | "drivers"
                         | "dumpstacklogs.tmp"
-                ) || name.starts_with('.')
-                {
-                    continue;
-                }
-                roots.push(p);
-            }
-        }
-        roots.extend(user_library_roots());
-        // Shared-vendor product subdirs hide in HOME dot-dirs (`.gemini/<app>`
-        // style): the drive-root sweep above skips dot-dirs, so the extended
-        // audit adds the user profile's own top-level dot-dirs explicitly.
-        // Their candidates are marked `shared` — a dot-dir also carries the
-        // tool's own config/history, which must never read as residue.
-        if let Some(home) = std::env::var_os("USERPROFILE").map(std::path::PathBuf::from) {
-            if let Ok(rd) = std::fs::read_dir(&home) {
-                for entry in rd.flatten() {
-                    let name = entry.file_name().to_string_lossy().into_owned();
-                    if !name.starts_with('.') {
-                        continue;
-                    }
-                    if !entry.file_type().is_ok_and(|t| t.is_dir()) {
-                        continue;
-                    }
-                    // Tooling internals that always look like leftovers.
-                    if matches!(
-                        name.to_lowercase().as_str(),
-                        ".cargo" | ".rustup" | ".npm" | ".pnpm-store" | ".yarn" | ".cache"
-                    ) {
-                        continue;
-                    }
-                    roots.push(entry.path());
-                }
-            }
-        }
-        roots
+                )
+        });
     }
-    #[cfg(not(windows))]
-    {
-        Vec::new()
+    roots.extend(user_library_roots());
+    if let Some(home) = std::env::var_os("USERPROFILE").map(PathBuf::from) {
+        complete &= extend_directories(&home, rules, &mut roots, |name, _| {
+            name.starts_with('.')
+                && !matches!(
+                    name,
+                    ".cargo" | ".rustup" | ".npm" | ".pnpm-store" | ".yarn" | ".cache"
+                )
+        });
+    } else {
+        complete = false;
     }
+    (roots, complete)
+}
+
+#[cfg(not(windows))]
+fn extended_roots(_: &crate::ignore::IgnoreList) -> (Vec<PathBuf>, bool) {
+    (Vec::new(), true)
 }
 
 pub fn scan_orphans(
@@ -482,8 +501,11 @@ fn scan_orphans_with_install_roots<'a>(
     };
     let mut roots = orphan_roots();
     let mut home_dotdirs = Vec::new();
+    let mut expanded = true;
     if extended {
-        roots.extend(extended_roots());
+        let (extra, complete) = extended_roots(&ignore);
+        expanded = complete;
+        roots.extend(extra);
         home_dotdirs.extend(
             roots
                 .iter()
@@ -495,7 +517,17 @@ fn scan_orphans_with_install_roots<'a>(
         );
     }
     let index = build_match_index(installed, install_roots);
-    scan_candidates(&index, &ignore, roots, &home_dotdirs, inventory, true)
+    let mut result = scan_candidates(&index, &ignore, roots, &home_dotdirs, inventory, true);
+    if !expanded
+        && matches!(
+            result.completeness.status,
+            crate::scan_contract::ScanStatus::Complete | crate::scan_contract::ScanStatus::Partial
+        )
+    {
+        result.completeness.status = crate::scan_contract::ScanStatus::Partial;
+        note_gap(&mut result.completeness.failed_roots, "orphan:unreadable");
+    }
+    result
 }
 
 #[cfg(test)]
@@ -572,6 +604,9 @@ fn scan_candidates(
                 scope_revision: None,
             };
         }
+        if crate::ignore::is_path_ignored(ignore, &root.to_string_lossy()) {
+            continue;
+        }
         let Ok(_pins) = crate::fsutil::pin_local_scan_path(&root) else {
             failed_roots.push(root.to_string_lossy().into_owned());
             continue;
@@ -603,10 +638,17 @@ fn scan_candidates(
                     continue;
                 }
             };
-            if !e.file_type().is_ok_and(|t| t.is_dir()) {
-                continue;
-            }
             let p = e.path();
+            match e.metadata() {
+                Ok(meta) if meta.is_dir() && !crate::fsutil::is_reparse_metadata(&meta) => (),
+                Ok(_) => continue,
+                Err(_) => {
+                    if !crate::ignore::is_path_ignored(ignore, &p.to_string_lossy()) {
+                        note_gap(&mut failed_roots, "orphan:unreadable");
+                    }
+                    continue;
+                }
+            }
             let name = e.file_name().to_string_lossy().to_string();
             // skip obvious system / installer cache folders
             if matches!(
@@ -662,10 +704,17 @@ fn scan_candidates(
             };
         }
         let Ok(_pins) = crate::fsutil::pin_local_scan_path(&p) else {
+            note_gap(&mut failed_roots, "orphan:unreadable");
             continue;
         };
-        // The expensive shape probe runs only for what the cap keeps.
-        if !looks_like_app_dir(&p) {
+        let Ok(shape) = dir_shape(&p) else {
+            note_gap(&mut failed_roots, "orphan:unreadable");
+            continue;
+        };
+        if shape.incomplete {
+            note_gap(&mut failed_roots, "orphan:probe_limit");
+        }
+        if !shape.app_like() {
             continue;
         }
         let name = p
@@ -673,7 +722,12 @@ fn scan_candidates(
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_default();
         let score = SCORE_SUSPECTED_MIN + 10;
-        let (files, has_exe, has_config) = dir_shape(&p);
+        let DirectoryShape {
+            files,
+            has_exe,
+            has_config,
+            ..
+        } = shape;
         let mut evidence = vec![Evidence {
             code: "orphan_no_owner".into(),
             label: "No matching uninstall entry".into(),
@@ -799,7 +853,7 @@ fn scan_candidates(
     } else {
         None
     };
-    let completeness = if failed_roots.is_empty() {
+    let completeness = if failed_roots.is_empty() && omitted == 0 {
         crate::scan_contract::ScanCompleteness {
             status: crate::scan_contract::ScanStatus::Complete,
             roots_scanned,
@@ -929,8 +983,14 @@ mod tests {
         std::fs::create_dir_all(&tmp).unwrap();
         std::fs::write(tmp.join("app.exe"), b"mz").unwrap();
         std::fs::write(tmp.join("config.json"), b"{}").unwrap();
-        assert!(looks_like_app_dir(&tmp));
-        let (files, has_exe, has_config) = dir_shape(&tmp);
+        let shape = dir_shape(&tmp).unwrap();
+        assert!(shape.app_like());
+        let DirectoryShape {
+            files,
+            has_exe,
+            has_config,
+            ..
+        } = shape;
         assert!(has_exe);
         assert!(has_config);
         assert!(files >= 2);
@@ -1260,6 +1320,131 @@ mod tests {
         let omitted = expected.len() - cap;
         expected.truncate(cap);
         assert_eq!(candidates.finish(), (expected, omitted as u32));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn unreadable_orphan_candidate_is_incomplete_and_never_grants_scope() {
+        use crate::scan_contract::{ScanCompleteness, ScanStatus};
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
+        let _guard = crate::scan_allow::test_lock();
+        let tmp = crate::test_support::TempDir::new("orphan-read-error");
+        let app = tmp.subdir("UnavailableCandidate");
+        let sibling = tmp.subdir("ReadableCandidate");
+        let _empty = tmp.subdir("EmptyCandidate");
+        let _roots = use_test_roots(vec![tmp.path().to_path_buf()]);
+        for dir in [&app, &sibling] {
+            std::fs::write(dir.join("app.exe"), b"unchanged").unwrap();
+        }
+        let rules = crate::ignore::IgnoreList::default();
+        let scope = ScanCompleteness::complete();
+        let path = app.to_string_lossy().into_owned();
+        let scan = || scan_orphans(&[], &scope, false);
+        crate::ignore::with_test_ignore_path(tmp.join("rules.json"), || {
+            let before = scan();
+            assert_eq!(before.items.len(), 2);
+            assert_eq!(before.completeness.status, ScanStatus::Complete);
+            assert!(was_recent_orphan_path(&path));
+            let locked = std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0)
+                .open(&app)
+                .unwrap();
+            let blocked = scan();
+            assert_eq!(blocked.items.len(), 1);
+            assert_eq!(blocked.items[0].path, sibling.to_string_lossy());
+            assert!(was_recent_orphan_item(&blocked.items[0]));
+            assert!(!was_recent_orphan_path(&path));
+            assert_eq!(blocked.omitted, 0);
+            assert_eq!(blocked.completeness.status, ScanStatus::Partial);
+            let prior = review_candidates(&[], &rules, &scope);
+            assert_eq!(prior.completeness.status, ScanStatus::Partial);
+            assert!(was_recent_orphan_item(&blocked.items[0]));
+            let hidden = crate::ignore::IgnoreList {
+                paths: vec![path.clone()],
+                ..Default::default()
+            };
+            crate::ignore::save(&hidden).unwrap();
+            let filtered = scan();
+            assert_eq!(filtered.completeness.status, ScanStatus::Complete);
+            assert_eq!(filtered.items.len(), 1);
+            assert!(!serde_json::to_string(&filtered)
+                .unwrap()
+                .contains("UnavailableCandidate"));
+            drop(locked);
+            crate::ignore::save(&rules).unwrap();
+            let restored = scan();
+            assert_eq!(restored.completeness.status, ScanStatus::Complete);
+            assert_eq!(restored.items.len(), 2);
+            assert!(was_recent_orphan_path(&path));
+            assert_eq!(review_candidates(&[], &rules, &scope).items.len(), 2);
+            assert_ne!(before.scope_revision, restored.scope_revision);
+            for dir in [&app, &sibling] {
+                assert_eq!(std::fs::read(dir.join("app.exe")).unwrap(), b"unchanged");
+            }
+        });
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn expanded_root_gaps_and_inconclusive_shape_are_distinct_from_empty() {
+        let tmp = crate::test_support::TempDir::new("orphan-extended");
+        let rules = crate::ignore::IgnoreList::default();
+        let mut dirs = vec![];
+        let root = tmp.join("Home");
+        assert!(!extend_directories(&root, &rules, &mut dirs, |_, _| true));
+        std::fs::create_dir(&root).unwrap();
+        assert!(extend_directories(&root, &rules, &mut dirs, |_, _| true));
+        assert!(dirs.is_empty());
+        let dot = root.join(".vendor");
+        std::fs::create_dir(&dot).unwrap();
+        assert!(!dir_shape(&dot).unwrap().incomplete);
+        for index in 0..41 {
+            std::fs::create_dir(dot.join(index.to_string())).unwrap();
+        }
+        assert!(extend_directories(&root, &rules, &mut dirs, |name, _| name.starts_with('.')));
+        assert_eq!(dirs.as_slice(), std::slice::from_ref(&dot));
+        assert!(dir_shape(&dot).unwrap().incomplete);
+        let _roots = use_test_roots(vec![root]);
+        let scan = review_candidates(
+            &[],
+            &rules,
+            &crate::scan_contract::ScanCompleteness::complete(),
+        );
+        assert_eq!(scan.completeness.failed_roots, ["orphan:probe_limit"]);
+        assert_eq!(
+            scan.completeness.status,
+            crate::scan_contract::ScanStatus::Partial
+        );
+    }
+
+    #[test]
+    fn orphan_cap_before_shape_cannot_prove_an_empty_result() {
+        let _guard = crate::scan_allow::test_lock();
+        let tmp = crate::test_support::TempDir::new("orphan-empty-cap");
+        for i in 0..crate::constants::ORPHAN_RESULT_CAP {
+            tmp.subdir(&format!("App{i:03}"));
+        }
+        let omitted = tmp.subdir("ZuluExcluded");
+        std::fs::write(omitted.join("app.exe"), b"excluded").unwrap();
+        let roots = vec![tmp.path().to_path_buf()];
+        for count in [0, 1] {
+            if count > 0 {
+                std::fs::write(tmp.join("App000").join("app.exe"), b"kept").unwrap();
+            }
+            let result = scan_orphans_in_roots(&[], &Default::default(), roots.clone());
+            assert_eq!(result.omitted, 1);
+            assert_eq!(result.items.len(), count);
+            assert_eq!(
+                result.completeness.status,
+                crate::scan_contract::ScanStatus::Partial
+            );
+            assert!(!was_recent_orphan_path(&omitted.to_string_lossy()));
+            assert!(result.items.iter().all(was_recent_orphan_item));
+            assert_eq!(std::fs::read(omitted.join("app.exe")).unwrap(), b"excluded");
+        }
     }
 
     #[test]
