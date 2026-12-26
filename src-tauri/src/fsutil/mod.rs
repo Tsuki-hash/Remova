@@ -1784,10 +1784,9 @@ pub fn pin_dir_resolved(p: &Path) -> std::io::Result<DirResolvedPin> {
     {
         use windows::core::PCWSTR;
         use windows::Win32::Storage::FileSystem::{
-            CreateFileW, GetFileInformationByHandle, GetFinalPathNameByHandleW,
-            FILE_ATTRIBUTE_DIRECTORY, FILE_FLAGS_AND_ATTRIBUTES, FILE_FLAG_BACKUP_SEMANTICS,
-            FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE, GETFINALPATHNAMEBYHANDLE_FLAGS,
-            OPEN_EXISTING,
+            CreateFileW, GetFileInformationByHandle, FILE_ATTRIBUTE_DIRECTORY,
+            FILE_FLAGS_AND_ATTRIBUTES, FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_MODE,
+            FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
         };
         const FILE_READ_ATTR: u32 = 0x0000_0081; // attributes + directory listing (sharing is enforced)
         let Some(path_str) = p.to_str() else {
@@ -1817,32 +1816,13 @@ pub fn pin_dir_resolved(p: &Path) -> std::io::Result<DirResolvedPin> {
                 let _ = windows::Win32::Foundation::CloseHandle(handle);
                 return Err(std::io::Error::other("restore parent is not a directory"));
             }
-            // windows 0.58 binding: (HANDLE, &mut [u16], flags) — an empty
-            // slice makes the API return the required length (incl. NUL).
-            let need =
-                GetFinalPathNameByHandleW(handle, &mut [], GETFINALPATHNAMEBYHANDLE_FLAGS(0));
-            if need == 0 {
-                let _ = windows::Win32::Foundation::CloseHandle(handle);
-                return Err(std::io::Error::other("final path query failed"));
-            }
-            let mut buf = vec![0u16; need as usize];
-            let written =
-                GetFinalPathNameByHandleW(handle, &mut buf, GETFINALPATHNAMEBYHANDLE_FLAGS(0));
-            if written == 0 || written as usize > buf.len() {
-                let _ = windows::Win32::Foundation::CloseHandle(handle);
-                return Err(std::io::Error::other("final path query failed"));
-            }
-            buf.truncate(written as usize);
-            while buf.last().copied() == Some(0) {
-                buf.pop();
-            }
-            let raw = String::from_utf16_lossy(&buf);
-            // `\\?\C:\...` → `C:\...`, `\\?\UNC\srv\share` → `\\srv\share`.
-            let final_path = raw
-                .strip_prefix(r"\\?\UNC\")
-                .map(|rest| format!(r"\\{rest}"))
-                .or_else(|| raw.strip_prefix(r"\\?\").map(str::to_string))
-                .unwrap_or(raw);
+            let final_path = match normalized_handle_path(handle) {
+                Ok(path) => path,
+                Err(error) => {
+                    let _ = windows::Win32::Foundation::CloseHandle(handle);
+                    return Err(error);
+                }
+            };
             Ok(DirResolvedPin { handle, final_path })
         }
     }
@@ -1855,6 +1835,78 @@ pub fn pin_dir_resolved(p: &Path) -> std::io::Result<DirResolvedPin> {
             final_path: p.to_string_lossy().into_owned(),
         })
     }
+}
+
+#[cfg(windows)]
+fn normalized_handle_path(handle: windows::Win32::Foundation::HANDLE) -> std::io::Result<String> {
+    use windows::Win32::Storage::FileSystem::{
+        GetFinalPathNameByHandleW, GETFINALPATHNAMEBYHANDLE_FLAGS,
+    };
+    unsafe {
+        // windows 0.58 binding: (HANDLE, &mut [u16], flags) — an empty
+        // slice makes the API return the required length (incl. NUL).
+        let need = GetFinalPathNameByHandleW(handle, &mut [], GETFINALPATHNAMEBYHANDLE_FLAGS(0));
+        if need == 0 {
+            return Err(std::io::Error::other("final path query failed"));
+        }
+        let mut buf = vec![0u16; need as usize];
+        let written =
+            GetFinalPathNameByHandleW(handle, &mut buf, GETFINALPATHNAMEBYHANDLE_FLAGS(0));
+        if written == 0 || written as usize >= buf.len() {
+            return Err(std::io::Error::other("final path query failed"));
+        }
+        buf.truncate(written as usize);
+        while buf.last().copied() == Some(0) {
+            buf.pop();
+        }
+        let raw = String::from_utf16_lossy(&buf);
+        // `\\?\C:\...` → `C:\...`, `\\?\UNC\srv\share` → `\\srv\share`.
+        let final_path = raw
+            .strip_prefix(r"\\?\UNC\")
+            .map(|rest| format!(r"\\{rest}"))
+            .or_else(|| raw.strip_prefix(r"\\?\").map(str::to_string))
+            .unwrap_or(raw);
+
+        Ok(final_path)
+    }
+}
+
+/// Resolve the existing part of a short path by local handles. The leaf of
+/// a broken registration need not exist. This is comparison evidence only.
+#[cfg(windows)]
+pub(crate) fn expand_short_prefix(path: &Path) -> Option<String> {
+    validate_local_scan_path(path).ok()?;
+    let last_short = path.ancestors().find(|part| {
+        part.file_name()
+            .is_some_and(|name| name.to_string_lossy().contains('~'))
+    })?;
+    let mut pins = Vec::new();
+    let mut spelling = None;
+    for part in last_short.ancestors().collect::<Vec<_>>().into_iter().rev() {
+        let pin = if let Some(parent) = pins.last() {
+            let Ok(child) = open_relative(parent, part.file_name()?, 0x81, false) else {
+                break;
+            };
+            child
+        } else {
+            pin_scan_component(part).ok()?
+        };
+        if part
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().contains('~'))
+        {
+            if let Ok(full) = normalized_handle_path(pin.handle) {
+                spelling = Some(
+                    Path::new(&full)
+                        .join(path.strip_prefix(part).ok()?)
+                        .to_string_lossy()
+                        .into_owned(),
+                );
+            }
+        }
+        pins.push(pin);
+    }
+    spelling
 }
 
 /// long (expanded) form of an existing path — `GetLongPathNameW`

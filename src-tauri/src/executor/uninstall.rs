@@ -1857,6 +1857,76 @@ mod tests {
     }
 }
 
+#[cfg(windows)]
+#[test]
+fn handoff_rechecks_rules_after_short_name_registration() {
+    use crate::apps::inventory_test_support;
+    let root = crate::test_support::TempDir::new("equivalent-registration");
+    let long = root.join("Fixture Shared Components");
+    std::fs::create_dir(&long).unwrap();
+    let short = crate::fsutil::short_path_form(&long).unwrap_or_default();
+    if short.is_empty() || std::path::Path::new(&short).file_name() == long.file_name() {
+        eprintln!("No distinct short-name fixture available on this volume");
+        return;
+    }
+    let id = crate::fsutil::local_directory_id(&long).unwrap();
+    assert_eq!(
+        crate::fsutil::local_directory_id(std::path::Path::new(&short)).unwrap(),
+        id
+    );
+    eprintln!("Confirmed distinct short and long directory names with matching identity");
+    let full = long.display().to_string();
+    let nested = format!(
+        r"{}\{}",
+        root.display(),
+        std::path::Path::new(&short)
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+    );
+    let mut counts = vec![];
+    for (path, rule) in [
+        (short.clone(), full.clone()),
+        (full.clone(), short.clone()),
+        (format!(r"{nested}\not-created"), full.clone()),
+        (format!(r"{full}\child"), short.clone()),
+        (format!("{full}Other"), short.clone()),
+        (full.clone(), format!(r"{short}\child")),
+    ] {
+        let file = root.join("rules.json");
+        crate::ignore::with_test_ignore_path(file, || {
+            crate::ignore::save(&Default::default()).unwrap();
+            let app = crate::apps::InstalledApp {
+                name: "Fixture".into(),
+                version: "1".into(),
+                source: "HKCU".into(),
+                registry_key: r"HKCU\Fixture".into(),
+                install_location: path,
+                uninstall_string: "fixture.exe".into(),
+                quiet_uninstall_string: String::new(),
+                publisher: String::new(),
+                display_icon: String::new(),
+                estimated_size_kb: 0,
+                install_date: String::new(),
+            };
+            let row = app.clone();
+            let _source = inventory_test_support::use_source(move || {
+                crate::ignore::save(&crate::ignore::IgnoreList {
+                    paths: vec![rule.clone()],
+                    ..Default::default()
+                })
+                .unwrap();
+                (
+                    vec![row.clone()],
+                    crate::scan_contract::ScanCompleteness::complete(),
+                )
+            });
+            counts.push(usize::from(verify_handoff(&app, &app, None, None).is_ok()));
+        })
+    }
+    assert_eq!(counts, [0, 0, 0, 0, 1, 1]);
+}
+
 #[test]
 fn handoff_rechecks_rules_after_registration_read_before_dispatch() {
     use crate::apps::inventory_test_support;

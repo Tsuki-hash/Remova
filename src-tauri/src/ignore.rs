@@ -427,6 +427,24 @@ fn comparison_key(raw: &str) -> String {
     key
 }
 
+fn long_key(key: &str) -> Option<String> {
+    #[cfg(windows)]
+    if key.contains('~') && key.as_bytes().get(1) == Some(&b':') {
+        return crate::fsutil::expand_short_prefix(std::path::Path::new(key))
+            .map(|full| comparison_key(&full))
+            .filter(|full| full != key);
+    }
+    None
+}
+
+/// Keep the original spelling for presentation and execution. Only use this
+/// value for registration comparisons and local read-only location probes.
+pub(crate) fn location_key(raw: &str) -> String {
+    let expanded = crate::regops::expand_env_string(raw);
+    let key = comparison_key(&expanded);
+    long_key(&key).unwrap_or(key)
+}
+
 fn match_keys(path: &str) -> impl Iterator<Item = String> {
     let expanded = path
         .matches('%')
@@ -437,6 +455,10 @@ fn match_keys(path: &str) -> impl Iterator<Item = String> {
     std::iter::once(comparison_key(path))
         .chain(expanded.map(|value| comparison_key(&value)))
         .filter(|key| !key.is_empty())
+        .flat_map(|key| {
+            let alias = long_key(&key);
+            std::iter::once(key).chain(alias)
+        })
 }
 
 pub fn is_path_ignored(list: &IgnoreList, path: &str) -> bool {
