@@ -923,15 +923,7 @@ unsafe fn read_uninstall_entry(
         return Err(st);
     }
 
-    let mut display = String::new();
-    let mut version = String::new();
-    let mut publisher = String::new();
-    let mut install_location = String::new();
-    let mut uninstall_string = String::new();
-    let mut quiet = String::new();
-    let mut size_kb = 0i64;
-    let mut install_date = String::new();
-    let mut display_icon = String::new();
+    let mut app = uninstall_entry(alias, key_name);
 
     let mut n = 0u32;
     loop {
@@ -983,46 +975,149 @@ unsafe fn read_uninstall_entry(
         }
         n += 1;
         let name = String::from_utf16_lossy(&vname[..vname_len as usize]);
-        if vtype == REG_SZ.0 || vtype == REG_EXPAND_SZ.0 {
-            let s = wstring_from_reg_data(&data[..data_len as usize]);
-            match name.as_str() {
-                "DisplayName" => display = s,
-                "DisplayVersion" => version = s,
-                "Publisher" => publisher = s,
-                name if name.eq_ignore_ascii_case("InstallLocation") => {
-                    install_location = s.trim_end_matches(['\\', '/']).to_string();
-                }
-                "UninstallString" => uninstall_string = s,
-                "QuietUninstallString" => quiet = s,
-                "DisplayIcon" => display_icon = s,
-                "InstallDate" => install_date = format_install_date(&s),
-                _ => {}
-            }
-        }
-        // EstimatedSize is REG_DWORD — must be read outside the REG_SZ arm.
-        if name == "EstimatedSize" && (vtype == 4/* REG_DWORD */) && data_len >= 4 {
-            size_kb = i32::from_le_bytes([data[0], data[1], data[2], data[3]]) as i64;
-        }
+        read_uninstall_value(&mut app, &name, vtype, &data[..data_len as usize]);
     }
     let _ = RegCloseKey(hk);
 
+    Ok(app)
+}
+
+#[cfg(windows)]
+fn uninstall_entry(alias: &str, key_name: &str) -> InstalledApp {
     let registry_key = format!(
         r"{}\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{}",
         alias, key_name
     );
-    Ok(InstalledApp {
-        name: display,
-        version,
-        publisher,
-        install_location,
-        uninstall_string,
-        quiet_uninstall_string: quiet,
+    InstalledApp {
+        name: String::new(),
+        version: String::new(),
+        publisher: String::new(),
+        install_location: String::new(),
+        uninstall_string: String::new(),
+        quiet_uninstall_string: String::new(),
         source: alias.to_string(),
         registry_key,
-        estimated_size_kb: size_kb,
-        install_date,
-        display_icon,
-    })
+        estimated_size_kb: 0,
+        install_date: String::new(),
+        display_icon: String::new(),
+    }
+}
+
+#[cfg(windows)]
+fn read_uninstall_value(app: &mut InstalledApp, name: &str, vtype: u32, data: &[u8]) {
+    // Registry value names are case insensitive. Preserve all payload bytes,
+    // especially the case-sensitive product arguments in the two commands.
+    let field = name.to_ascii_lowercase();
+    if vtype == REG_SZ.0 || vtype == REG_EXPAND_SZ.0 {
+        let s = wstring_from_reg_data(data);
+        match field.as_str() {
+            "displayname" => app.name = s,
+            "displayversion" => app.version = s,
+            "publisher" => app.publisher = s,
+            "installlocation" => {
+                app.install_location = s.trim_end_matches(['\\', '/']).to_string();
+            }
+            "uninstallstring" => app.uninstall_string = s,
+            "quietuninstallstring" => app.quiet_uninstall_string = s,
+            "displayicon" => app.display_icon = s,
+            "installdate" => app.install_date = format_install_date(&s),
+            _ => {}
+        }
+    }
+    // EstimatedSize is REG_DWORD — must be read outside the REG_SZ arm.
+    if field == "estimatedsize" && (vtype == 4/* REG_DWORD */) && data.len() >= 4 {
+        app.estimated_size_kb = i32::from_le_bytes([data[0], data[1], data[2], data[3]]) as i64;
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn uninstall_fields_keep_both_commands_regardless_of_value_name_casing() {
+    let command = r#""C:\Tools\Vendor.exe" --product=ChoiceA"#;
+    let conflict = r#""C:\Tools\Vendor.exe" --product=ChoiceB /S"#;
+    for variant in ["normal", "lower", "mixed"] {
+        for (ordinary, quiet, allowed) in [
+            (command, "", true),
+            ("", command, true),
+            (command, command, true),
+            (command, conflict, false),
+        ] {
+            let mut row = uninstall_entry("HKCU", "Selection");
+            let field = |key: &str| match variant {
+                "lower" => key.to_ascii_lowercase(),
+                "mixed" => key
+                    .chars()
+                    .enumerate()
+                    .map(|(i, c)| {
+                        if i % 2 == 0 {
+                            c.to_ascii_lowercase()
+                        } else {
+                            c.to_ascii_uppercase()
+                        }
+                    })
+                    .collect(),
+                _ => key.into(),
+            };
+            for (name, text) in [
+                ("DisplayName", "MyTool"),
+                ("DisplayVersion", "A1"),
+                ("Publisher", "Company"),
+                ("InstallLocation", r"C:\Tools\"),
+                ("DisplayIcon", "Tool.EXE"),
+                ("InstallDate", "20261005"),
+                ("UninstallString", ordinary),
+                ("QuietUninstallString", quiet),
+            ] {
+                let name = if !allowed && variant == "lower" && name == "QuietUninstallString" {
+                    name.to_string()
+                } else {
+                    field(name)
+                };
+                let bytes: Vec<_> = text
+                    .encode_utf16()
+                    .chain([0])
+                    .flat_map(u16::to_le_bytes)
+                    .collect();
+                let ty = if name.eq_ignore_ascii_case("UninstallString") {
+                    REG_EXPAND_SZ
+                } else {
+                    REG_SZ
+                };
+                read_uninstall_value(&mut row, &name, ty.0, &bytes);
+            }
+            read_uninstall_value(&mut row, &field("EstimatedSize"), 4, &1024u32.to_le_bytes());
+            assert_eq!(row.uninstall_string, ordinary);
+            assert_eq!(row.quiet_uninstall_string, quiet);
+            assert_eq!(
+                (&row.name[..], &row.version[..], &row.publisher[..]),
+                ("MyTool", "A1", "Company")
+            );
+            assert_eq!(
+                (
+                    &row.display_icon[..],
+                    &row.install_location[..],
+                    &row.install_date[..],
+                    row.estimated_size_kb
+                ),
+                ("Tool.EXE", r"C:\Tools", "2026-10-05", 1024)
+            );
+            let rows = [row.clone()];
+            let mut scheduled = vec![];
+            if crate::msi_target::verify(&row, Some(&rows)).is_ok() {
+                if let Some(argv) = crate::executor::build_uninstall_command(
+                    &row.uninstall_string,
+                    &row.quiet_uninstall_string,
+                    true,
+                ) {
+                    scheduled.push(argv[1].clone());
+                }
+            }
+            assert_eq!(scheduled.len(), usize::from(allowed));
+            if allowed {
+                assert_eq!(scheduled, ["--product=ChoiceA"]);
+            }
+        }
+    }
 }
 
 /// Normalize common InstallDate registry formats to `YYYY-MM-DD`.
@@ -2554,7 +2649,7 @@ mod tests {
     }
 
     /// .7 regression: EstimatedSize is REG_DWORD and must leave size_kb > 0.
-    /// Parse arm is inline in collect_uninstall; assert the merge path honors a positive size
+    /// Parsing is tested in read_uninstall_value; assert the merge path honors a positive size
     /// and that a DWORD-shaped value is not dropped by the REG_SZ-only reader contract.
     #[test]
     fn estimated_size_dword_not_lost_in_merge() {
