@@ -72,6 +72,42 @@ it.each(["delete", "clear", "failed-clear", "late-read"] as const)("refreshes th
   vi.mocked(api.clearHistory).mockReset();
 });
 
+it("refreshes normally and submits only reviewed IDs across days, names and filters",async()=>{
+  const L=t();
+  const entry={...demoEntry,id:"second",created_at:"1701000000"};
+  const extra={...demoEntry,id:"third",app_name:"Outside filter"};
+  const all=[demoEntry,entry,extra];
+  vi.mocked(api.history).mockResolvedValue(all);
+  vi.mocked(api.deleteHistory).mockClear().mockResolvedValue(2);
+  vi.mocked(requestConfirm).mockClear().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  function Page() {
+    const h=useMoreHistory(vi.fn());
+    return <HistoryPanel history={h.history} histQ={h.histQ} setHistQ={h.setHistQ}
+      onReload={()=>void h.loadHistory()} onDelete={ids=>void h.deleteHistory(ids)}
+      onClearAll={vi.fn()} onClose={vi.fn()}/>;
+  }
+  render(<Page/>);
+  fireEvent.click(screen.getByRole("button",{name:L.manageReload}));
+  const picks=await screen.findAllByRole("checkbox");
+  fireEvent.click(picks[2]!);
+  fireEvent.change(screen.getByLabelText(L.historySearch),{target:{value:"First"}});
+  expect(screen.queryByRole("checkbox",{checked:true})).toBeNull();
+  for (const box of screen.getAllByRole("checkbox")) fireEvent.click(box);
+  const remove=screen.getByRole("button",{name:L.historyRemoveSelected(2)});
+  fireEvent.click(remove);
+  await waitFor(()=>expect(requestConfirm).toHaveBeenCalledOnce());
+  const shown=vi.mocked(requestConfirm).mock.calls[0]![0].targets!;
+  expect(shown).toHaveLength(2);
+  expect(shown[0]).not.toBe(shown[1]);
+  expect(shown.every(line=>line.includes(demoEntry.app_name))).toBe(true);
+  expect(api.deleteHistory).not.toHaveBeenCalled();
+  vi.mocked(api.history).mockResolvedValue([extra]);
+  fireEvent.click(remove);
+  await waitFor(()=>expect(api.deleteHistory).toHaveBeenCalledWith(["first","second"]));
+  expect(api.deleteHistory).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("checkbox")).toBeNull();
+});
+
 it.each([
   ["zh", 2, 0], ["zh", 2, 1], ["zh", 1, 0], ["en", 2, 0], ["en", 2, 1], ["en", 1, 0],
 ] as const)("keeps keyboard focus after deleting a history row (%s/%s/%s)", (lang, count, index) => {

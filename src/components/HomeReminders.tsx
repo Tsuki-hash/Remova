@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
 import { t } from "../i18n";
-import { api } from "../lib/api";
+import { readReviews } from "./PendingUninstallReviews";
+import { usePendingScope } from "../lib/pendingSources";
 import { readPendingTasks } from "./PendingTasks";
 import { ToolGlyph, type ToolIconName } from "./ToolIcons";
 
-export function HomeReminders({ ignoredNames, disabled, monitoring, recovery, open, revision }: {
+export function HomeReminders({ rules, ignoredNames, disabled, monitoring, recovery, open, revision }: {
+  rules?: import("../lib/api").IgnoreLists;
   ignoredNames?: readonly string[] | null;
   disabled?: boolean;
   monitoring?: boolean;
@@ -13,15 +15,21 @@ export function HomeReminders({ ignoredNames, disabled, monitoring, recovery, op
   revision: number;
 }) {
   const L = t();
-  const [snapshot, setSnapshot] = useState<Awaited<ReturnType<typeof reminders>> & { rules?: readonly string[] }>();
+  const scope = usePendingScope(rules);
+  const [result, setSnapshot] = useState<Awaited<ReturnType<typeof reminders>> & { scope:string; rules?: readonly string[] }>();
+  const snapshot = result?.scope === scope ? result : undefined;
   useEffect(() => {
     if (disabled || ignoredNames === null) return;
     let live = true;
-    void reminders().then(data => { if (live) setSnapshot({ ...data, rules: ignoredNames }); });
+    void reminders(scope).then(data => { if (live) setSnapshot({ ...data, scope, rules: ignoredNames }); });
     return () => { live = false; };
-  }, [revision, disabled, ignoredNames]);
+  }, [revision, disabled, ignoredNames, scope]);
 
   const rows: [ToolIconName, string, string][] = [];
+  const gate = snapshot?.gate;
+  if (gate && gate !== "clear") rows.push(["shield",
+    gate === "pending" ? L.rebootGatePending : gate === "corrupt" ? L.rebootGateCorruptTitle : L.rebootGateUnknown,
+    L.homeOpenPending]);
   if (monitoring || recovery) rows.push(["monitor", L.monitorInstall, monitoring ? L.badgeRunning : L.monitorRecoveryBadge]);
   for (const item of snapshot?.rules === ignoredNames ? snapshot?.reviews ?? [] : []) {
     const hidden = item.hidden || ignoredNames === null || ignoredNames?.some(value =>
@@ -41,9 +49,10 @@ export function HomeReminders({ ignoredNames, disabled, monitoring, recovery, op
   </>;
 }
 
-async function reminders() {
-  const [reviews, tasks] = await Promise.allSettled([api.pendingUninstallReviews(), readPendingTasks()]);
+async function reminders(scope: string) {
+  const [reviews, tasks] = await Promise.allSettled([readReviews(scope), readPendingTasks(scope)]);
   return {
+    gate: tasks.status === "fulfilled" ? tasks.value.gate : "unknown",
     reviews: reviews.status === "fulfilled" ? reviews.value : [],
     moves: tasks.status === "fulfilled" && tasks.value.migrations.length,
     expiring: tasks.status === "fulfilled" ? tasks.value.backupCount : 0,

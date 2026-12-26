@@ -96,6 +96,26 @@ it("groups the toolbox into the new sections and offers a search", async () => {
   expect(screen.getByRole("button", { name: L.versionCheck })).toBeTruthy();
 });
 
+it.each(["records", "more"] as const)("keeps an idle restore panel in its original area (%s)", async first => {
+  function Area({area}:{area:"records"|"more"}) {
+    const restore = useMoreRestore(props.onError);
+    return <MorePage {...props} area={area} key={area} restore={restore}/>;
+  }
+  const L=t();
+  const view=render(<Area area={first}/>);
+  if (first==="more") fireEvent.click(screen.getByRole("button",{name:L.toolGroupRecords}));
+  fireEvent.click(screen.getByRole("button",{name:L.restore}));
+  await waitFor(()=>expect(api.backupSessions).toHaveBeenCalledOnce());
+  view.rerender(<Area area={first==="records"?"more":"records"}/>);
+  if (first==="records") expect(screen.getByLabelText(L.moreSearchTools).closest("details")?.open).toBe(true);
+  else {
+    expect(screen.getByRole("button", {name:L.history}).getAttribute("aria-pressed")).toBe("true");
+    expect(await screen.findByRole("heading",{name:L.historyTotal(0)})).toBeTruthy();
+  }
+  expect(api.backupSessions).toHaveBeenCalledOnce();
+  expect(api.restoreSessionByName).not.toHaveBeenCalled();
+});
+
 it("returns to the tool catalog when the selected toolbox entry is clicked", async () => {
   const L = t();
   render(<Toolbox sidebar />);

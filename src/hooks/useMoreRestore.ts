@@ -84,7 +84,8 @@ export function useMoreRestore(onError: (msg: string) => void) {
   const [runningRestore, setRunningRestore] = useState<string | null>(null);
   const [cancelRequested, setCancelRequested] = useState(false);
   const [restoreLoading, setRestoreLoading] = useState(false);
-  const [openRestore, setOpenRestore] = useState(false);
+  const [restoreArea, setRestoreArea] = useState<"records" | "more" | null>(null);
+  const openRestore = restoreArea !== null;
   const [previewVisible, setPreviewVisibility] = useState(false);
   const [restoreLoadError, setRestoreLoadError] = useState<string | null>(null);
   const [restorePreview, setRestorePreview] = useState<RestorePreview | null>(null);
@@ -135,13 +136,13 @@ export function useMoreRestore(onError: (msg: string) => void) {
     return () => { current = false; };
   }, [restorePick, openRestore, previewVisible, previewTick]);
 
-  const loadRestore = useCallback(async (requestedName?: string) => {
+  const loadRestore = useCallback(async (requestedName?: string, area: "records" | "more" = "more") => {
     if (operation.current) return;
     operation.current = true;
     ++previewSequence.current;
     setRestorePick("");
     setSessions([]);
-    setOpenRestore(true);
+    setRestoreArea(area);
     setRestoreLoading(true);
     setRestoreLoadError(null);
     try {
@@ -312,7 +313,7 @@ export function useMoreRestore(onError: (msg: string) => void) {
     if (!operation.current) setPreviewTick((v) => v + 1);
   }, []);
   const closeRestore = useCallback(() => {
-    if (!operation.current) setOpenRestore(false);
+    if (!operation.current) setRestoreArea(null);
   }, []);
 
   const L = t();
@@ -339,6 +340,7 @@ export function useMoreRestore(onError: (msg: string) => void) {
     cancelRequested,
     cancelRestore,
     openRestore,
+    restoreArea,
     loadRestore,
     deleteSession,
     runRestore,

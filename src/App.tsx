@@ -678,6 +678,11 @@ export default function App() {
 
   const workspaceBusy = scanning || batching || cleaning || dryRunning || uninstallingKey !== null;
   const taskNavigationBlocked = () => workspaceBusy || batchStarting.current || busyRef.current || Boolean(getConfirm());
+  const activeReport = historyRulesReady && report && "report_id" in report && report.report_id &&
+    report === lastReport && report.app_key && !report.dry_run ? {
+      id:report.report_id,
+      open:() => { if (!taskNavigationBlocked()) goNav("software"); },
+    } : undefined;
   const dropBlocked = () => showInspector || showInventory || directoryCacheBusy.current || taskNavigationBlocked();
 
   usePendingAnalyze({
@@ -1102,7 +1107,7 @@ export default function App() {
             </div>
           }
         >
-          {nav === "home" && <TaskHome
+          {nav === "home" && <TaskHome rules={ignoreRules} activeReport={activeReport}
             ignoredNames={historyNames}
             installed={inventoryCount}
             disk={disk}
@@ -1187,7 +1192,7 @@ export default function App() {
               onDiscardMonitorRecovery={() => void discardMonitorRecovery()}
               monitorSnapshotBusy={monitorSnapshotBusy}
               monitorDiff={monitorDiff}
-              lastReport={lastReport}
+              lastReport={lastReport} activeReport={activeReport}
               closeMode={closeMode}
               onCloseModeChange={setCloseMode}
               onIgnorePublisher={() => doIgnorePublisher()}

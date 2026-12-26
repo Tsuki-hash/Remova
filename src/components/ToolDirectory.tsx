@@ -63,7 +63,7 @@ export function ToolDirectory({ space, drive, items, onShortcut, active, searchR
     { title: L.toolGroupSpace, icon: "drive", tools: ["toolcache", "orphan", "installers", "regen", "diskradar", "diskoverview", "migrate"] },
     { title: L.toolGroupSystem, icon: "settings", tools: ["startup", "services", "tasks", "broken", "firewall", "traces", "vectors", "msi"] },
     { title: L.toolGroupDev, icon: "task-command", tools: ["cliglobals", "toolaudit"] },
-    { title: L.toolGroupRecords, icon: "history", tools: ["history", "restore", "pending", "report", "ignore", "ai", "settings", "releases", "open-releases", "onboarding", "feedback"] },
+    { title: L.toolGroupRecords, icon: "history", tools: ["history", "restore", "pending", "report", "ignore", "ai", "settings", "releases", "open-releases", "onboarding", "feedback", "discussions"] },
   ];
   const matches = (item: ToolItem) => [item.title, item.desc, aliases[item.id], hints[item.id]]
     .some(value => value?.toLowerCase().includes(q));

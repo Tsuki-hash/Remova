@@ -15,7 +15,9 @@ import { DiskRadarPanel, type RadarInspectHandler } from "./DiskRadarPanel";
 import { api, type IgnoreLists, type MonitorDiff } from "../lib/api";
 import { formatError } from "../lib/format";
 import { toast } from "../lib/toast";
-import { getConfirm } from "../lib/confirm";
+import { ReportLink, type ActiveReport } from "./ReportLink";
+import { gateStatus } from "../lib/pendingSources";
+import { getConfirm, requestConfirm } from "../lib/confirm";
 import { cssStyles as css } from "../styles";
 import type { CloseMode } from "../lib/closeMode";
 import type { FullCleanupReport, InstalledApp } from "../types";
@@ -55,7 +57,7 @@ export function MorePage({
   settingsOnly = false,
   area = settingsOnly ? "settings" : "more",
   handleBackupRequests = true,
-  pendingContent, batchContent,
+  activeReport, pendingContent, batchContent,
   drive, onHistory, onShortcut, focusSearch, onSearchFocused,
   theme, onTheme, onLanguage, admin, onElevate, onPreviewLaunch, batchCount,
   restore: rest,
@@ -124,6 +126,7 @@ export function MorePage({
   onCheckUpdate: () => void;
   onReopenOnboarding?: () => void;
   onStartGuide?: () => void;
+  activeReport?: ActiveReport;
   onOpenRecord?: (tool: RecordTool) => void;
   onGoSoftware: () => void;
   onInspectFolder?: RadarInspectHandler;
@@ -135,7 +138,9 @@ export function MorePage({
   const L = t();
   const records = area === "records";
   const spaceOnly = area === "space";
-  const tools = useMoreTools({ selected, onGoSoftware, initialTool: !settingsOnly && !spaceOnly && rest.openRestore ? "restore" : null });
+  const restoreArea = records ? "records" : "more";
+  const resumeRestore = rest.openRestore && (rest.restoreBusy || rest.restoreArea === restoreArea);
+  const tools = useMoreTools({ selected, onGoSoftware, initialTool: !settingsOnly && !spaceOnly && resumeRestore ? "restore" : null });
   const hist = useMoreHistory(onError, ignoredNames);
   const [rebootGate, setRebootGate] = useState("clear");
   const [checkingGate,setCheckingGate] = useState(false);
@@ -154,7 +159,7 @@ export function MorePage({
   async function readGate(request: number) {
     try {
       const state = await api.rebootGateStatus();
-      if (request === gateRead.current) setRebootGate(["clear","pending","corrupt"].includes(state) ? state : "unknown");
+      if (request === gateRead.current) setRebootGate(gateStatus(state));
       return state;
     } catch {
       if (request === gateRead.current) setRebootGate("unknown");
@@ -162,13 +167,13 @@ export function MorePage({
     }
   }
   useEffect(() => {
-    if (settingsOnly) return;
+    if (settingsOnly || records) return;
     const generation = gateRead;
     const request = ++generation.current;
     if (repairingGate) void repairingGate.then(() => readGate(request), () => readGate(request));
     else void readGate(request);
     return () => { generation.current++; };
-  }, [settingsOnly]);
+  }, [settingsOnly, records]);
   const resetRebootGate = async () => {
     if (repairing.current) return;
     repairing.current = true;
@@ -200,8 +205,8 @@ export function MorePage({
     handledBackup.current = requestedBackup.id;
     // A backup opened from another page has no card opener in this toolbox.
     openFromTrigger("restore", { opener: searchRef.current });
-    void loadRestore(requestedBackup.name).finally(() => clearBackupSessionRequest(requestedBackup.id));
-  }, [settingsOnly, spaceOnly, handleBackupRequests, requestedBackup, loadRestore, openFromTrigger, restoreBusy, restoreLoading]);
+    void loadRestore(requestedBackup.name, restoreArea).finally(() => clearBackupSessionRequest(requestedBackup.id));
+  }, [settingsOnly, spaceOnly, handleBackupRequests, requestedBackup, restoreArea, loadRestore, openFromTrigger, restoreBusy, restoreLoading]);
   const openTool = tools.openTool;
   // Migration retains the previous view for Back. A fresh tool selection
   // always owns its own scope, including when opened from the expanded catalog.
@@ -224,10 +229,10 @@ export function MorePage({
     }
     openFromTrigger(tool, { opener: null });
     if (tool === "history") void loadHistory();
-    if (tool === "restore") void loadRestore();
+    if (tool === "restore") void loadRestore(undefined, restoreArea);
     onToolRequestHandled?.(toolRequest);
   }, [settingsOnly, toolRequest, openTool, restoreBusy, historyMutating, closeRestore,
-    closeHistory, openFromTrigger, loadHistory, loadRestore, onToolRequestHandled]);
+    closeHistory, openFromTrigger, loadHistory, loadRestore, restoreArea, onToolRequestHandled]);
   useEffect(() => {
     if (records && (!openTool || (openTool === "report" && !lastReport)) && !requestedBackup && !toolRequest && !historyMutating) {
       openFromTrigger("history", { opener: null });
@@ -460,12 +465,24 @@ export function MorePage({
       action: () => onReopenOnboarding?.(),
     },
     {
+      id: "discussions",
+      directAction: true,
+      title: L.openDiscussions,
+      desc: L.openDiscussionsHint,
+      action: () => {
+        void api.openPath("https://github.com/Tsuki-hash/Remova/discussions")
+          .catch(error => toast.error(formatError(error)));
+      },
+    },
+    {
       id: "feedback",
       directAction: true,
       title: L.openFeedback,
       desc: L.openFeedbackHint,
       action: () => {
-        void api.openPath("https://github.com/Tsuki-hash/Remova/issues/new/choose")
+        if (getConfirm()) return;
+        void requestConfirm({ title: L.openFeedback, message: L.feedbackPrivacy, confirmLabel: L.openFeedback })
+          .then(ok => ok ? api.openPath("https://github.com/Tsuki-hash/Remova/issues/new/choose") : undefined)
           .catch(error => toast.error(formatError(error)));
       },
     },
@@ -487,7 +504,7 @@ export function MorePage({
     if (openTool === "history") hist.closeHistory();
     openFromTrigger(next);
     if (next === "history") void hist.loadHistory();
-    if (next === "restore") void rest.loadRestore();
+    if (next === "restore") void rest.loadRestore(undefined, restoreArea);
   };
 
   return (
@@ -516,6 +533,7 @@ export function MorePage({
           <button type="button" style={css.btnGhost} onClick={() => onShortcut?.("batch")}>{L.batchSelectApps}</button>}
       </>}
       {openTool === "report" && lastReport && <>
+        <ReportLink active={activeReport} disabled={busy} />
         <ReportPanel report={lastReport} aiEnabled={false} aiReportBusy={false} aiReportNote={null}
           allowElevatedRestart={false} onDismiss={() => showRecords("history")} onRegenerate={() => {}} />
         <button type="button" disabled={busy} style={css.btnGhost} onClick={onExportReport}>{L.exportReport}</button>
@@ -548,7 +566,7 @@ export function MorePage({
           onRetryPreview={rest.retryPreview}
           loading={rest.restoreLoading}
           loadError={rest.restoreLoadError}
-          onReload={() => void rest.loadRestore()}
+          onReload={() => void rest.loadRestore(undefined, restoreArea)}
           pick={rest.restorePick}
           setPick={rest.setRestorePick}
           busy={rest.restoreBusy}

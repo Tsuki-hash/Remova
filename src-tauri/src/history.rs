@@ -8,7 +8,7 @@ use std::io::{self, BufRead, BufReader, BufWriter, Cursor, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HistoryEntry {
     /// New records persist their ID; legacy records use a snapshot-bound ID.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -293,9 +293,9 @@ pub fn append(
     aborted: bool,
     dry_run: bool,
     backup_dir: &str,
-) -> Result<(), String> {
+) -> Result<Option<HistoryEntry>, String> {
     if dry_run {
-        return Ok(());
+        return Ok(None);
     }
     let entry = HistoryEntry {
         id: new_history_id()?,
@@ -333,6 +333,7 @@ pub fn append(
                 .map_err(|e| format!("could not inspect history: {e}"))?
             {
                 return compact_with_append(&p, reader, &line)
+                    .map(|()| Some(entry))
                     .map_err(|e| format!("history compaction failed: {e}"));
             }
         }
@@ -359,7 +360,7 @@ pub fn append(
     if let Err(e) = crate::backup::secure_private_path(&p) {
         eprintln!("cleanup history written but not made private: {e}");
     }
-    Ok(())
+    Ok(Some(entry))
 }
 
 /// Read the newest `limit` rows. A missing file is an empty history; an
@@ -528,6 +529,30 @@ fn unix_now_secs() -> String {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn locked_history_reads_yield_then_finish_with_the_original_rows() {
+        use crate::commands::history_cmd::{export_history_csv, list_cleanup_history};
+        use std::task::{Context, Waker};
+        let tmp = crate::test_support::TempDir::new("history-worker");
+        tmp.subdir("Remova");
+        let _guard = super::use_history_dir(tmp.path());
+        std::fs::write(super::history_path(), row("Worker")).unwrap();
+        let mut list = Box::pin(list_cleanup_history(None));
+        let mut csv = Box::pin(export_history_csv());
+        let mut cx = Context::from_waker(Waker::noop());
+        {
+            let _lock = super::lock_file();
+            assert!(std::future::Future::poll(list.as_mut(), &mut cx).is_pending());
+            assert!(std::future::Future::poll(csv.as_mut(), &mut cx).is_pending());
+        }
+        let entries = tauri::async_runtime::block_on(list).unwrap().entries;
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].app_name, "Worker");
+        assert!(tauri::async_runtime::block_on(csv)
+            .unwrap()
+            .contains("Worker"));
+    }
+
+    #[test]
     fn full_history_search_and_csv_include_every_retained_row() {
         use crate::commands::history_cmd::{export_history_csv, list_cleanup_history};
         let tmp = crate::test_support::TempDir::new("history-retained");
@@ -540,15 +565,18 @@ mod tests {
                 contents.push('\n');
             }
             std::fs::write(super::history_path(), contents).unwrap();
-            let all = list_cleanup_history(Some(true)).unwrap();
+            let all = tauri::async_runtime::block_on(list_cleanup_history(Some(true))).unwrap();
             assert_eq!(all.entries.len(), count);
             assert_eq!(all.entries.last().unwrap().app_name, "App-0000");
             assert_eq!(all.corrupt_rows, 1);
             assert_eq!(
-                list_cleanup_history(None).unwrap().entries.len(),
+                tauri::async_runtime::block_on(list_cleanup_history(None))
+                    .unwrap()
+                    .entries
+                    .len(),
                 crate::constants::HISTORY_LIST_CAP
             );
-            let csv = export_history_csv().unwrap();
+            let csv = tauri::async_runtime::block_on(export_history_csv()).unwrap();
             assert_eq!(csv.lines().count(), count + 2);
             assert!(csv.contains("App-0000") && csv.contains("# skipped_unreadable_rows,1"));
         }
@@ -563,12 +591,17 @@ mod tests {
         for bad in ["", "broken\n", "{\"app_name\":", "broken\nsecond bad\n"] {
             let contents = format!("{}\n{bad}", row("Readable"));
             std::fs::write(&path, &contents).unwrap();
-            let result = crate::commands::history_cmd::list_cleanup_history(None).unwrap();
+            let result = tauri::async_runtime::block_on(
+                crate::commands::history_cmd::list_cleanup_history(None),
+            )
+            .unwrap();
             assert_eq!(result.entries.len(), 1);
             assert_eq!(result.entries[0].app_name, "Readable");
             assert_eq!(result.corrupt_rows, bad.lines().count());
             assert_eq!(super::load_with_status(1).unwrap().entries.len(), 1);
-            let csv = crate::commands::history_cmd::export_history_csv().unwrap();
+            let csv =
+                tauri::async_runtime::block_on(crate::commands::history_cmd::export_history_csv())
+                    .unwrap();
             assert!(csv.starts_with("\u{FEFF}app_name,deleted,"));
             assert!(csv.contains("Readable,"));
             assert_eq!(csv.contains("# skipped_unreadable_rows"), !bad.is_empty());
@@ -577,21 +610,39 @@ mod tests {
                 super::delete_by_ids(&[result.entries[0].id.clone()]).unwrap(),
                 1
             );
-            let remaining = crate::commands::history_cmd::list_cleanup_history(None).unwrap();
+            let remaining = tauri::async_runtime::block_on(
+                crate::commands::history_cmd::list_cleanup_history(None),
+            )
+            .unwrap();
             assert!(remaining.entries.is_empty());
             assert_eq!(remaining.corrupt_rows, bad.lines().count());
         }
         std::fs::write(&path, "bad\n").unwrap();
-        let all_bad = crate::commands::history_cmd::list_cleanup_history(None).unwrap();
+        let all_bad = tauri::async_runtime::block_on(
+            crate::commands::history_cmd::list_cleanup_history(None),
+        )
+        .unwrap();
         assert!(all_bad.entries.is_empty());
         assert_eq!(all_bad.corrupt_rows, 1);
         std::fs::write(&path, "x".repeat(super::HISTORY_MAX_BYTES + 1)).unwrap();
-        assert!(crate::commands::history_cmd::list_cleanup_history(None).is_err());
-        assert!(crate::commands::history_cmd::export_history_csv().is_err());
+        assert!(tauri::async_runtime::block_on(
+            crate::commands::history_cmd::list_cleanup_history(None)
+        )
+        .is_err());
+        assert!(
+            tauri::async_runtime::block_on(crate::commands::history_cmd::export_history_csv())
+                .is_err()
+        );
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();
-        assert!(crate::commands::history_cmd::list_cleanup_history(None).is_err());
-        assert!(crate::commands::history_cmd::export_history_csv().is_err());
+        assert!(tauri::async_runtime::block_on(
+            crate::commands::history_cmd::list_cleanup_history(None)
+        )
+        .is_err());
+        assert!(
+            tauri::async_runtime::block_on(crate::commands::history_cmd::export_history_csv())
+                .is_err()
+        );
     }
 
     #[test]

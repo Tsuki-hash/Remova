@@ -13,6 +13,7 @@ export type ToolId =
   | "shell"
   | "releases"
   | "open-releases"
+  | "discussions"
   | "feedback"
   | "csv"
   | "report"
@@ -47,7 +48,7 @@ const icons = {
   settings: "settings", regen: "refresh",
   history: "history", restore: "restore", force: "force", orphan: "orphan", monitor: "target",
   ignore: "whitelist", shell: "task-command", releases: "update", "open-releases": "installers",
-  feedback: "feedback", csv: "file", report: "report", ai: "ai", installers: "installers",
+  discussions: "feedback", feedback: "feedback", csv: "file", report: "report", ai: "ai", installers: "installers",
   diskradar: "disk", toolcache: "cleanup", broken: "broken-link", firewall: "shield",
   onboarding: "report", diskoverview: "drive", cliglobals: "task-command", migrate: "migrate",
   traces: "trail", vectors: "layers", msi: "package", toolaudit: "services",

@@ -40,6 +40,7 @@ const READ_ONLY_COMMANDS = new Set([
   "list_startup_items",
   "list_services",
   "list_scheduled_tasks",
+  "active_report_history_id",
   "verify_cleanup_report",
   "review_registry_sources",
   "prepare_batch",

@@ -2,6 +2,7 @@ import { TaskIntro } from "./ToolPage";
 import { ToolGlyph } from "./ToolIcons";
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { gateStatus, refreshPending, sharePendingRead, usePendingScope } from "../lib/pendingSources";
 import { api } from "../lib/api";
 import { backupRetentionExpiry } from "../lib/backupSession";
 import { useDialogFocus, dialogLayer } from "../lib/useDialogFocus";
@@ -14,24 +15,28 @@ import "./TaskHome.css";
 
 const ONE_DAY = 24 * 60 * 60;
 type TaskSnapshot = {
+  gate: ReturnType<typeof gateStatus>;
   backupCount: number;
   migrations: Awaited<ReturnType<typeof api.pendingMigrations>>["entries"];
   incomplete: boolean;
 };
 
 /** Use one expiry window and the same incomplete-source rules on Home and in the inbox. */
-export async function readPendingTasks(): Promise<TaskSnapshot> {
-  const [backups, moves] = await Promise.allSettled([api.backupSessions(), api.pendingMigrations()]);
+export const readPendingTasks = sharePendingRead(async (): Promise<TaskSnapshot> => {
+  const [backups, moves, gate] = await Promise.allSettled([
+    api.backupSessions(), api.pendingMigrations(), (async () => api.rebootGateStatus())()
+  ]);
   const latest = Date.now() / 1000 + ONE_DAY;
   const backupCount = backups.status === "fulfilled" ? (backups.value ?? [])
     .filter(session => (backupRetentionExpiry(session) ?? Infinity) <= latest).length : 0;
   const migrationResult = moves.status === "fulfilled" ? moves.value : null;
   return {
+    gate: gateStatus(gate.status === "fulfilled" ? gate.value : undefined),
     backupCount,
     migrations: migrationResult?.entries ?? [],
     incomplete: backups.status === "rejected" || moves.status === "rejected" || Boolean(migrationResult?.incomplete),
   };
-}
+});
 
 export function PendingTasks({ inline = false, busy, monitoring, monitorRecovery, onClose, onOpenTool, onGoOrphans, rules }: {
   inline?: boolean;
@@ -47,18 +52,18 @@ export function PendingTasks({ inline = false, busy, monitoring, monitorRecovery
   const dialogRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const [snapshot, setSnapshot] = useState<TaskSnapshot | null>(null);
-  const [generation, setGeneration] = useState(0);
+  const scope = usePendingScope(rules);
   const [loading, setLoading] = useState(true);
   useDialogFocus(!inline, dialogRef, dialogLayer.overview, onClose);
   useEffect(() => {
     let current = true;
-    void readPendingTasks().then(data => {
+    void readPendingTasks(scope).then(data => {
       if (!current) return;
       setSnapshot(data);
       setLoading(false);
     });
     return () => { current = false; };
-  }, [generation]);
+  }, [scope]);
 
   const moveState: Partial<Record<MigrationState, string>> = {
     copy_pending: L.pendingMoveCopyPending,
@@ -71,7 +76,11 @@ export function PendingTasks({ inline = false, busy, monitoring, monitorRecovery
   const backupCount = snapshot?.backupCount ?? 0;
   const trackPending = monitoring || monitorRecovery !== null;
   const content = <>
-        <PendingUninstallReviews key={generation} rules={rules} busy={busy} onGoOrphans={onGoOrphans} showEmpty />
+        {snapshot?.gate === "pending" && <p role="status">{L.rebootGatePending}</p>}
+        {snapshot?.gate === "unknown" && <p role="alert">{L.rebootGateUnknown}</p>}
+        {snapshot?.gate === "corrupt" && <div role="alert"><strong>{L.rebootGateCorruptTitle}</strong>
+          <p>{L.pendingGateRepair}</p></div>}
+        <PendingUninstallReviews rules={rules} busy={busy} onGoOrphans={onGoOrphans} showEmpty />
         {trackPending && (
           <div className="remova-inbox-item">
             <div><strong>{L.monitorInstall}</strong><p>{monitoring ? L.pendingTrackingActive
@@ -95,10 +104,10 @@ export function PendingTasks({ inline = false, busy, monitoring, monitorRecovery
           </div>
         ))}
         {loading ? <p role="status">{L.loadingGeneric}</p> : snapshot?.incomplete ? <p role="status">{L.pendingSourcesIncomplete}</p>
-          : !trackPending && !snapshot?.backupCount && !snapshot?.migrations.length && <p>{L.pendingNoneOther}</p>}
+          : snapshot?.gate === "clear" && !trackPending && !snapshot?.backupCount && !snapshot?.migrations.length && <p>{L.pendingNoneOther}</p>}
         <button type="button" style={css.btnGhost} disabled={loading || busy} onClick={() => {
           setLoading(true);
-          setGeneration(value => value + 1);
+          refreshPending();
         }}>{L.pendingRefresh}</button>
   </>;
   if (inline) return <>

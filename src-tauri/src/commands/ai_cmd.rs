@@ -462,7 +462,7 @@ fn only_a_current_monitor_scan_can_supply_explanation_fields() {
             "deleted":3,"failed":1,"skipped":0,"aborted":false,"restore_point_ok":false,
             "restore_point_msg":"","errors":[],"item_details":[{"status":"failed","kind":"dir","path":path,"message":"failed"}]
         })).unwrap();
-        crate::recheck::register(&app, &mut report);
+        crate::recheck::register(&app, &mut report, None);
         let id = report.report_id.as_deref();
         assert!(crate::recheck::monitor_brief(id, "other", &[]).is_err());
         let brief =
@@ -471,7 +471,7 @@ fn only_a_current_monitor_scan_can_supply_explanation_fields() {
         assert_eq!(brief.top_failed.as_slice(), std::slice::from_ref(&path));
         report.item_details[0].kind = "path".into();
         report.item_details[0].message = "User: unexpected type for Path User".into();
-        crate::recheck::register(&app, &mut report);
+        crate::recheck::register(&app, &mut report, None);
         let brief =
             crate::recheck::monitor_brief(report.report_id.as_deref(), &app.name, &[path]).unwrap();
         assert!(brief.top_failed.is_empty());

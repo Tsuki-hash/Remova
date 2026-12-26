@@ -30,7 +30,7 @@ const native = vi.hoisted(() => ({
   checkLatestRelease: vi.fn(), requestConfirmEx: vi.fn(), requestConfirm: vi.fn(),
   listLocalDrives: vi.fn(), listTopDirSizes: vi.fn(), diskRadarVolumeId: vi.fn(),
   regenerableLayouts: vi.fn(), deleteRegenerableLayouts: vi.fn(),
-  history: vi.fn(), backupSessions: vi.fn(), pendingMigrations: vi.fn(),
+  activeReportHistoryId: vi.fn(), rebootGateStatus: vi.fn(async () => "clear"), history: vi.fn(), backupSessions: vi.fn(), pendingMigrations: vi.fn(),
   showRealSoftwarePage: false,
   showRealOrphanPage: false,
   returnToToolRoot: vi.fn(),
@@ -433,6 +433,66 @@ it("restores omitted rows after removing a rule and ignores stale reads without 
   expect(software().inventoryIncomplete).toBe(false);
   expect(software().apps).toHaveLength(2);
   expect(software().error).toBe("unrelated");
+});
+
+it("returns only to a live report matching the persisted operation, never a namesake",async()=>{
+  const L=i18n.t();
+  const latest={...report, id:"saved", created_at:"1700000000"};
+  native.history.mockResolvedValue([latest]);
+  native.activeReportHistoryId.mockResolvedValue("saved");
+  await mount();
+  act(()=>software().setReport({...report, report_id:"ephemeral"}));
+  const home=()=>fireEvent.click(screen.getByRole("button",{name:L.navHome}));
+  home();
+  fireEvent.click(await screen.findByText(L.homeSeeDetails));
+  const link=await screen.findByRole("button",{name:L.resumeReport});
+  native.activeReportHistoryId.mockResolvedValueOnce(null);
+  fireEvent.click(link);
+  await waitFor(()=>expect(screen.queryByText(L.resumeReport)).toBeNull());
+  expect(screen.queryByTestId("software")).toBeNull();
+  await nav("software");
+  native.activeReportHistoryId.mockResolvedValueOnce("different");
+  home();
+  await screen.findByText(L.savedReportOnly);
+  expect(screen.queryByText(L.resumeReport)).toBeNull();
+  await nav("software");
+  home();
+  fireEvent.click(await screen.findByText(L.homeSeeDetails));
+  fireEvent.click(await screen.findByRole("button",{name:L.resumeReport}));
+  await screen.findByTestId("software");
+  expect(software().report).toMatchObject({ report_id:"ephemeral" });
+  act(()=>software().setReport(null));
+  home();
+  await screen.findByText(L.savedReportOnly);
+  expect(screen.queryByText(L.resumeReport)).toBeNull();
+  expect(native.fullCleanup).not.toHaveBeenCalled();
+  expect(native.officialUninstall).not.toHaveBeenCalled();
+});
+
+it("returns to each shortcut owner and follows the inventory link without launching a cleanup",async()=>{
+  const L=i18n.t();
+  await mount();
+  const visit = async (name:string, open:()=>void) => {
+    act(open);
+    const dialog = await screen.findByRole("dialog",{name});
+    fireEvent.keyDown(dialog,{key:"Escape"});
+    await waitFor(()=>expect(screen.queryByRole("dialog",{name})).toBeNull());
+  };
+  await visit(L.folderInspectTitle,()=>software().onInspectFolder!());
+  await visit(L.inventoryTitle,()=>software().onShowInventory!());
+  act(()=>software().onOpenMonitor!());
+  await screen.findByTestId("more");
+  expect(more().toolRequest?.tool).toBe("monitor");
+  act(()=>more().onToolRequestHandled!(more().toolRequest!));
+  await visit(L.windowIdentify,()=>more().onShortcut!("inspector"));
+  await visit(L.folderInspectTitle,()=>more().onShortcut!("inspect"));
+  await visit(L.homePending,()=>more().onShortcut!("pending"));
+  act(()=>more().onShortcut!("inventory"));
+  const inventory=await screen.findByRole("dialog",{name:L.inventoryTitle});
+  fireEvent.click(await within(inventory).findByRole("button",{name:new RegExp(L.inventoryOrphans)}));
+  await screen.findByTestId("orphans");
+  expect(native.officialUninstall).not.toHaveBeenCalled();
+  expect(native.fullCleanup).not.toHaveBeenCalled();
 });
 
 it("guides the first uninstall without starting a write", async () => {

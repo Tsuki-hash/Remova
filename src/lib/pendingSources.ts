@@ -1,0 +1,45 @@
+import { useSyncExternalStore } from "react";
+import type { IgnoreLists } from "./api";
+import { getHistoryRevision, subscribeHistoryRevision } from "./historyRevision";
+
+const changesPending = new Set([
+  "reset_corrupt_uninstall_reviews", "dismiss_pending_uninstall_review", "clear_corrupt_reboot_gate",
+  "run_official_uninstall", "delete_backup_session", "restore_session_by_name", "migrate_copy",
+  "migrate_cutover", "migrate_finish", "migrate_rollback", "cleanup_broken_install",
+]);
+let generation = 0;
+const listeners = new Set<() => void>();
+const subscribe = (fn: () => void) => {
+  listeners.add(fn);
+  return () => { listeners.delete(fn); };
+};
+export function refreshPending() {
+  generation++;
+  listeners.forEach(fn => fn());
+}
+export function watchPendingWrite<T>(command: string, operation: Promise<T>) {
+  return changesPending.has(command) ? operation.finally(refreshPending) : operation;
+}
+
+// Each account has its own app process. Keep only in-flight reads, never a
+// persisted result. A new projection or write must not join a previous read.
+export function usePendingScope(rules?: IgnoreLists) {
+  const history = useSyncExternalStore(subscribeHistoryRevision, getHistoryRevision);
+  const revision = useSyncExternalStore(subscribe, () => generation);
+  return JSON.stringify([history, revision, rules?.names, rules?.publishers, rules?.paths]);
+}
+
+export function sharePendingRead<T>(read: () => Promise<T>) {
+  const inFlight = new Map<string, Promise<T>>();
+  return (scope: string) => {
+    const existing = inFlight.get(scope);
+    if (existing) return existing;
+    const request = read().finally(() => inFlight.delete(scope));
+    inFlight.set(scope, request);
+    return request;
+  };
+}
+
+export function gateStatus(value: unknown) {
+  return value === "clear" || value === "pending" || value === "corrupt" ? value : "unknown";
+}

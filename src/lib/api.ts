@@ -2,6 +2,7 @@
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { currentLang } from "../i18n";
 import { trackNativeCall } from "./nativeActivity";
+import { watchPendingWrite } from "./pendingSources";
 import { notifyHistoryChanged } from "./historyRevision";
 import type { BackupSession } from "./backupSession";
 import type {
@@ -145,7 +146,7 @@ export type RestorePreview = {
 };
 
 function invoke<T>(command: string, args?: Record<string, unknown>, readOnly = false): Promise<T> {
-  return trackNativeCall(() => tauriInvoke<T>(command, args), command, readOnly);
+  return watchPendingWrite(command, trackNativeCall(() => tauriInvoke<T>(command, args), command, readOnly));
 }
 
 export type PendingUninstallReview = { id: number; name: string; version: string; hidden?: boolean };
@@ -224,6 +225,7 @@ export const api = {
     invoke<VendorReview>("review_before_uninstall", { app, scanId }),
   officialUninstall: (app: InstalledApp, vendorReview?: string, operationId?: number) =>
     invoke<OfficialUninstallResult>("run_official_uninstall", { app, ...(vendorReview && { vendorReview }), ...(operationId !== undefined && { operationId }) }).finally(diskChanged),
+  activeReportHistoryId: (reportId: string) => invoke<string | null>("active_report_history_id", { reportId }),
   verifyCleanupReport: (reportId: string, rows: number[], scanId: number) =>
     invoke<{ row: number; state: "removed" | "present" | "unknown" }[]>("verify_cleanup_report", { reportId, rows, scanId }),
   reviewRegistrySources: (reportId: string, sources: string[], scanId: number) =>

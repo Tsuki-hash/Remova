@@ -1434,7 +1434,7 @@ async fn run_full_cleanup(
             Some(request) => request.run(work),
             None => work(),
         };
-        if let Err(error) = history::append(
+        let saved = match history::append(
             &report.app_name,
             report.deleted,
             report.failed,
@@ -1444,10 +1444,14 @@ async fn run_full_cleanup(
             report.dry_run,
             &report.backup_dir,
         ) {
-            eprintln!("cleanup history could not be saved: {error}");
-            report.history_save_failed = true;
-        }
-        recheck::register(&app, &mut report);
+            Ok(entry) => entry,
+            Err(error) => {
+                eprintln!("cleanup history could not be saved: {error}");
+                report.history_save_failed = true;
+                None
+            }
+        };
+        recheck::register(&app, &mut report, saved);
         if let Some(id) = operation_id {
             executor::dispatch::finish(id, &report);
         }
@@ -2350,6 +2354,7 @@ pub fn run() {
         // `review_before_uninstall`
         // `prepare_batch`
         // `inspect_cleanup_request`
+        // `active_report_history_id`
         // `verify_cleanup_report`
         // `review_registry_sources`
         // `compare_installations`
@@ -2478,6 +2483,7 @@ pub fn run() {
             protection::vendor::review_before_uninstall,
             executor::dispatch::prepare_batch,
             executor::dispatch::inspect_cleanup_request,
+            recheck::active_report_history_id,
             recheck::verify_cleanup_report,
             recheck::review_registry_sources,
             install_comparison::compare_installations,

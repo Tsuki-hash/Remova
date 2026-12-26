@@ -7,11 +7,14 @@ import type { HistoryEntry } from "../types";
 import { useHistoryRevision } from "../hooks/useMoreHistory";
 import { ToolGlyph, type ToolIconName } from "./ToolIcons";
 import { requestBackupSession } from "../lib/backupSessionNavigation";
+import { ReportLink, type ActiveReport } from "./ReportLink";
 import { HomeReminders } from "./HomeReminders";
 import { AppStack } from "./AppStack";
 import "./TaskHome.css";
 
-export function TaskHome({ monitoring, monitorRecovery, ignoredNames, installed, disk, onSoftware, onSpace, onRadar, onOrphans, onHistory, onPending, pendingBlocked, batchActive }: {
+export function TaskHome({ activeReport, rules, monitoring, monitorRecovery, ignoredNames, installed, disk, onSoftware, onSpace, onRadar, onOrphans, onHistory, onPending, pendingBlocked, batchActive }: {
+  activeReport?: ActiveReport;
+  rules?: import("../lib/api").IgnoreLists;
   ignoredNames?: readonly string[] | null;
   monitoring?: boolean;
   monitorRecovery?: "recovered" | "unavailable" | null;
@@ -101,6 +104,8 @@ export function TaskHome({ monitoring, monitorRecovery, ignoredNames, installed,
           <summary>{L.homeSeeDetails}</summary>
           {time && <time dateTime={time.toISOString()}>{time.toLocaleString()}</time>}
           <p>{L.reportDeleted} {entry.deleted} · {L.reportFailed} {entry.failed} · {L.reportSkipped} {entry.skipped}</p>
+          <ReportLink active={entry === history && !historyIssue ? activeReport : undefined}
+            entryId={entry.id} disabled={pendingBlocked}/>
           {session && <button type="button" className="remova-home-link" disabled={pendingBlocked}
             onClick={() => requestBackupSession(session)}>{L.homeShowBackup}</button>}
         </details>}
@@ -111,7 +116,7 @@ export function TaskHome({ monitoring, monitorRecovery, ignoredNames, installed,
             <button type="button" className="remova-home-link" disabled={pendingBlocked} onClick={onPending}>{L.homeOpenPending}</button>
           </header>
           {monitoring === undefined ? <p>{L.homePendingHint}</p> :
-            <HomeReminders revision={historyRevision} open={onPending} ignoredNames={ignoredNames}
+            <HomeReminders rules={rules} revision={historyRevision} open={onPending} ignoredNames={ignoredNames}
               disabled={pendingBlocked} monitoring={monitoring} recovery={monitorRecovery} />}
         </div>
       </section>

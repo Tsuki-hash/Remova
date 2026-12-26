@@ -35,6 +35,7 @@ const COMMAND_KEYS = [
   "inspectCleanupRequest",
   "reviewBeforeUninstall",
   "officialUninstall",
+  "activeReportHistoryId",
   "verifyCleanupReport",
   "reviewRegistrySources",
   "orphanScan",
@@ -262,6 +263,8 @@ describe("api IPC contract", () => {
         ["update_install_baseline", {comparisonId:"current",clear:flag}],
       ]);
     }
+    await api.activeReportHistoryId("current");
+    expect(vi.mocked(invoke)).toHaveBeenLastCalledWith("active_report_history_id",{reportId:"current"});
     await api.verifyCleanupReport("report", [3, 7], 13);
     await api.officialUninstall(app, "review", 78);
     await api.inspectCleanupRequest(78, app);

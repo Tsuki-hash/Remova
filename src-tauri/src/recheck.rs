@@ -16,6 +16,7 @@ const EXPIRED: &str = "review:expired";
 const INVALID: &str = "review:invalid";
 struct Record {
     id: String,
+    history: Option<crate::history::HistoryEntry>,
     sid: String,
     at: Instant,
     app: InstalledApp,
@@ -24,7 +25,11 @@ struct Record {
 }
 static RECORDS: Mutex<VecDeque<Arc<Record>>> = Mutex::new(VecDeque::new());
 
-pub(crate) fn register(app: &InstalledApp, report: &mut FullCleanupReport) {
+pub(crate) fn register(
+    app: &InstalledApp,
+    report: &mut FullCleanupReport,
+    history: Option<crate::history::HistoryEntry>,
+) {
     if report.dry_run {
         return;
     }
@@ -41,6 +46,7 @@ pub(crate) fn register(app: &InstalledApp, report: &mut FullCleanupReport) {
     }
     records.push_back(Arc::new(Record {
         id: id.clone(),
+        history,
         sid,
         at: Instant::now(),
         app: app.clone(),
@@ -57,6 +63,33 @@ pub(crate) fn register(app: &InstalledApp, report: &mut FullCleanupReport) {
         }),
     }));
     report.report_id = Some(id);
+}
+
+// A saved row never contains a receipt. Only the live receipt can look up
+// its own unchanged row, and it cannot create or renew a verification session.
+fn linked_history(id: &str) -> Option<String> {
+    let record = find(id).ok()?;
+    let entry = record.history.as_ref()?;
+    let rules = crate::ignore::load_checked().ok()?;
+    crate::ignore::require_visible_app(&rules, &record.app).ok()?;
+    if record
+        .rows
+        .iter()
+        .any(|row| crate::ignore::is_path_ignored(&rules, &row.path))
+    {
+        return None;
+    }
+    let list = crate::history::load_checked(crate::history::HISTORY_MAX_ROWS).ok()?;
+    let mut matching = list.iter().filter(|row| row.id == entry.id);
+    (matching.next() == Some(entry) && matching.next().is_none()).then(|| entry.id.clone())
+}
+
+#[tauri::command]
+pub(crate) async fn active_report_history_id(report_id: String) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || linked_history(&report_id))
+        .await
+        .ok()
+        .flatten()
 }
 
 pub(crate) fn monitor_brief(
@@ -217,6 +250,53 @@ pub(crate) async fn review_registry_sources(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn history_link_requires_live_receipt_visible_app_and_intact_row() {
+        let tmp = crate::test_support::TempDir::new("report-link");
+        tmp.subdir("Remova");
+        let _guard = crate::history::use_history_dir(tmp.path());
+        let rules = tmp.join("rules.json");
+        crate::ignore::with_test_ignore_path(rules.clone(), || {
+            let app = InstalledApp {
+                name: "Twins".into(),
+                source: "HKCU".into(),
+                version: String::new(),
+                publisher: String::new(),
+                install_location: String::new(),
+                uninstall_string: String::new(),
+                quiet_uninstall_string: String::new(),
+                registry_key: "fixture".into(),
+                estimated_size_kb: 0,
+                install_date: String::new(),
+                display_icon: String::new(),
+            };
+            let mut report:FullCleanupReport=serde_json::from_value(serde_json::json!({
+                "app_name":app.name,"dry_run":false,"backup_dir":"","uninstall_ok":false,"uninstall_message":"",
+                "deleted":1,"failed":0,"skipped":0,"aborted":false,"restore_point_ok":false,
+                "restore_point_msg":"","errors":[],"item_details":[]
+            })).unwrap();
+            let append = || {
+                crate::history::append("Twins", 1, 0, 0, 0, false, false, "")
+                    .unwrap()
+                    .unwrap()
+            };
+            let first = append();
+            let id = first.id.clone();
+            let second = append();
+            assert_ne!(id, second.id);
+            register(&app, &mut report, Some(first));
+            let receipt = report.report_id.as_ref().unwrap();
+            assert_eq!(linked_history(receipt).as_deref(), Some(id.as_str()));
+            assert!(linked_history(&second.id).is_none());
+            std::fs::write(&rules, br#"{"names":["Twins"]}"#).unwrap();
+            assert!(linked_history(receipt).is_none());
+            std::fs::write(&rules, b"{}").unwrap();
+            assert_eq!(crate::history::delete_by_ids(&[id]).unwrap(), 1);
+            assert!(linked_history(receipt).is_none());
+            assert_eq!(crate::history::load_checked(2).unwrap(), vec![second]);
+        });
+    }
+
     fn item(status: &str) -> ItemDetail {
         ItemDetail {
             disposition: None,

@@ -1,7 +1,7 @@
 import { AppStack } from "./AppStack";
 import { requestBackupSession } from "../lib/backupSessionNavigation";
 import { ToolTitle } from "./MoreToolCard";
-import { useMemo, useLayoutEffect, useRef } from "react";
+import { useMemo, useLayoutEffect, useRef, useState } from "react";
 import { BackButton } from "./ui/BackButton";
 import { t } from "../i18n";
 import { VirtualList } from "./ui/VirtualList";
@@ -44,7 +44,7 @@ export function HistoryPanel({
   history: HistoryRow[];
   histQ: string;
   setHistQ: (v: string) => void;
-  onDelete: (id: string) => void;
+  onDelete: (id: string | string[]) => void;
   onClearAll: () => void;
   onExport?: () => void;
   onClose: () => void;
@@ -60,6 +60,10 @@ export function HistoryPanel({
   const q = histQ.trim().toLowerCase();
   const index = useMemo(()=>historyIndex(history,L),[history,L]);
   const rows = useMemo(() => history.filter(h => !q || h.app_name.toLowerCase().includes(q)), [history, q]);
+  const [selection, setSelection] = useState<{ rows: HistoryRow[]; ids: Set<string> }>();
+  // Only the displayed projection owns its selection. Search, refresh and
+  // privacy changes all produce a new row set, even if names are identical.
+  const picked = selection?.rows === rows ? selection.ids : undefined;
   const search = useRef<HTMLInputElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const deleteButtons = useRef(new Map<string, HTMLButtonElement>());
@@ -88,11 +92,11 @@ export function HistoryPanel({
   }
  // flatten day headers + entries into one windowed list.
   type HistoryUnit =
-    | { kind: "header"; day: string }
+    | { kind: "header"; day: string; first: string }
     | { kind: "entry"; h: HistoryRow; idx: number };
   const units: HistoryUnit[] = [];
   for (const g of groups) {
-    units.push({ kind: "header", day: g.day });
+    units.push({ kind: "header", day: g.day, first: g.items[0]!.id });
     g.items.forEach((h, idx) => units.push({ kind: "entry", h, idx }));
   }
 
@@ -114,6 +118,12 @@ export function HistoryPanel({
           value={histQ}
           onChange={(e) => setHistQ(e.target.value)}
         />
+        {onReload && !loadError && <button type="button" style={css.btnGhost}
+          disabled={loading || mutating} onClick={onReload}>{L.manageReload}</button>}
+        {picked?.size ? <button type="button" style={{...css.btnGhost,color:"var(--danger-text)"}}
+          disabled={loading || mutating} onClick={()=>onDelete(rows.filter(row=>picked.has(row.id)).map(row=>row.id))}>
+          {L.historyRemoveSelected(picked.size)}
+        </button> : null}
         {onExport && (
           <button type="button" style={{ ...css.btnGhost, height: 30 }}
             disabled={loading || !!loadError || empty || mutating}
@@ -150,7 +160,7 @@ export function HistoryPanel({
         ariaLabel={L.historyTitle}
         empty={<div style={css.muted}>{histQ ? L.emptySearch : corruptRows > 0 ? L.historyUnreadable : L.noHistory}</div>}
         keyOf={(u) =>
-          u.kind === "header" ? `day-${u.day}` : u.h.id || `${u.h.app_name}-${u.h.created_at || u.idx}`
+          u.kind === "header" ? `day-${u.day}-${u.first}` : u.h.id || `${u.h.app_name}-${u.h.created_at || u.idx}`
         }
         renderItem={(u) =>
           u.kind === "header" ? (
@@ -180,6 +190,14 @@ export function HistoryPanel({
                 background: "var(--surface-2)",
               }}
             >
+              <input type="checkbox" aria-label={L.historySelect(u.h.app_name, historyRecordDetail(u.h, history, L, index))}
+                checked={picked?.has(u.h.id) ?? false} disabled={mutating || loading}
+                onChange={event => {
+                  const ids = new Set(picked);
+                  if (event.currentTarget.checked) ids.add(u.h.id);
+                  else ids.delete(u.h.id);
+                  setSelection({ rows, ids });
+                }} />
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div style={{ fontWeight: 600 }}>{u.h.app_name}</div>
                 <div style={{ ...css.muted, fontFamily: "var(--mono)", fontSize: 11.5 }}>

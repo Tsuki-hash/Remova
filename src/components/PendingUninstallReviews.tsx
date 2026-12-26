@@ -5,6 +5,10 @@ import { cssStyles as css } from "../styles";
 import { requestConfirmEx } from "../lib/confirm";
 import { toast } from "../lib/toast";
 
+import { sharePendingRead, usePendingScope } from "../lib/pendingSources";
+
+export const readReviews = sharePendingRead(async () => api.pendingUninstallReviews());
+
 type Props = {
   busy: boolean;
   onGoOrphans: () => void;
@@ -27,6 +31,7 @@ function ReminderList({ busy, onGoOrphans, compact, showEmpty = false, rules }: 
   const [loadError, setLoadError] = useState<"unavailable" | "corrupt" | null>(null);
   const [resetting, setResetting] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const scope = usePendingScope(rules);
   const [retry, setRetry] = useState(0);
   const operation = useRef(false);
   useEffect(() => {
@@ -34,7 +39,7 @@ function ReminderList({ busy, onGoOrphans, compact, showEmpty = false, rules }: 
     let live = true;
     void (async () => {
       try {
-        const data = await api.pendingUninstallReviews();
+        const data = await readReviews(scope);
         if (!live) return;
         setRows(data ?? []);
         setLoadError(null);
@@ -49,7 +54,7 @@ function ReminderList({ busy, onGoOrphans, compact, showEmpty = false, rules }: 
       }
     })();
     return () => { live = false; };
-  }, [busy, active, resetting, retry]);
+  }, [busy, active, resetting, retry, scope]);
 
   async function resetReviews() {
     if (busy || operation.current || loadError !== "corrupt") return;

@@ -3,13 +3,33 @@
 use crate::fsutil;
 use crate::history;
 
-#[tauri::command]
-pub fn list_cleanup_history(all: Option<bool>) -> Result<history::HistoryRead, String> {
-    history::load_with_status(if all.unwrap_or(false) {
-        history::HISTORY_MAX_ROWS
-    } else {
-        crate::constants::HISTORY_LIST_CAP
+async fn history_worker<T: Send + 'static>(
+    job: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    #[cfg(test)]
+    let dir = history::test_history_dir();
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(test)]
+        if let Some(root) = dir {
+            let _guard = history::use_history_dir(&root);
+            return crate::ignore::with_test_ignore_path(root.join("ignore.json"), job);
+        }
+        job()
     })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn list_cleanup_history(all: Option<bool>) -> Result<history::HistoryRead, String> {
+    history_worker(move || {
+        history::load_with_status(if all.unwrap_or(false) {
+            history::HISTORY_MAX_ROWS
+        } else {
+            crate::constants::HISTORY_LIST_CAP
+        })
+    })
+    .await
 }
 
 /// Delete rows by IDs from `list_cleanup_history`. Returns removed count.
@@ -29,10 +49,13 @@ pub async fn clear_cleanup_history() -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn export_history_csv() -> Result<String, String> {
-    let result = history::load_with_status(history::HISTORY_MAX_ROWS)?;
-    let rules = crate::ignore::load_checked()?;
-    Ok(history_csv(result, &rules))
+pub async fn export_history_csv() -> Result<String, String> {
+    history_worker(|| {
+        let result = history::load_with_status(history::HISTORY_MAX_ROWS)?;
+        let rules = crate::ignore::load_checked()?;
+        Ok(history_csv(result, &rules))
+    })
+    .await
 }
 
 fn history_csv(result: history::HistoryRead, rules: &crate::ignore::IgnoreList) -> String {

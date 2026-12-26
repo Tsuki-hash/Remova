@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 // The toolbox keeps an always-visible Releases entry beside the update check.
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { getConfirm, settleConfirm } from "../lib/confirm";
+import { toast } from "../lib/toast";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MorePage } from "../components/MorePage";
 import { useMoreRestore } from "../hooks/useMoreRestore";
 import type { ComponentProps } from "react";
@@ -53,6 +55,24 @@ it.each(["zh", "en"] as const)("opens the Releases page alongside the update che
   await waitFor(() => expect(api.openPath).toHaveBeenCalledWith(RELEASES_URL));
   expect(screen.getByRole("button", { name: t().versionCheck }).hasAttribute("aria-expanded")).toBe(false);
   expect(screen.getByRole("button", { name: t().openReleases }).hasAttribute("aria-expanded")).toBe(false);
+  vi.mocked(api.openPath).mockClear();
+  const feedback=screen.getByRole("button",{name:t().openFeedback});
+  fireEvent.click(feedback);
+  expect(api.openPath).not.toHaveBeenCalled();
+  expect(getConfirm()?.message).toBe(t().feedbackPrivacy);
+  await act(async()=>settleConfirm(false));
+  expect(api.openPath).not.toHaveBeenCalled();
+  fireEvent.click(feedback);
+  await act(async()=>settleConfirm(true));
+  expect(api.openPath).toHaveBeenCalledWith("https://github.com/Tsuki-hash/Remova/issues/new/choose");
+  const discussions=screen.getByRole("button",{name:t().openDiscussions});
+  fireEvent.click(discussions);
+  expect(api.openPath).toHaveBeenCalledWith("https://github.com/Tsuki-hash/Remova/discussions");
+  const error=vi.spyOn(toast,"error").mockImplementation(()=>1);
+  vi.mocked(api.openPath).mockRejectedValueOnce(Error("open_path:failed"));
+  fireEvent.click(discussions);
+  await waitFor(()=>expect(error).toHaveBeenCalledOnce());
+  error.mockRestore();
   fireEvent.click(screen.getByRole("button", { name: t().groupGeneral }));
   expect(screen.getByRole("button", { name: t().aiSettings }).getAttribute("aria-expanded")).toBe("false");
 });

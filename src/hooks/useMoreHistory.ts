@@ -9,7 +9,7 @@ import {
   notifyHistoryChanged,
   subscribeHistoryRevision,
 } from "../lib/historyRevision";
-import { historyRecordDetail, visibleHistory } from "../lib/historyRecord";
+import { historyIndex, historyRecordDetail, visibleHistory } from "../lib/historyRecord";
 import type { HistoryEntry, HistoryRead } from "../types";
 
 function historyResult(result: HistoryEntry[] | HistoryRead): HistoryRead {
@@ -130,16 +130,22 @@ export function useMoreHistory(onError: (msg: string) => void, ignoredNames?: re
   }, [readHistory]);
 
   const deleteHistory = useCallback(
-    async (id: string) => {
+    async (selection: string | string[]) => {
       if (isWriting()) return;
       const L = t();
-      const row = history.find((h) => h.id === id);
-      // The name alone does not say which record: a retried cleanup of the
-      // same app can sit in the same minute, or second.
-      const detail = row ? historyRecordDetail(row, history, L) : "";
+      const ids = Array.isArray(selection) ? [...new Set(selection)] : [selection];
+      if (!ids.length) return;
+      const byId = new Map(history.map(row => [row.id, row]));
+      const rows = ids.flatMap(id => byId.get(id) ?? []);
+      if (Array.isArray(selection) && rows.length !== ids.length) return;
+      const row = rows[0];
+      const index = historyIndex(history, L);
+      const detail = row ? historyRecordDetail(row, history, L, index) : "";
       const ok = await requestConfirm({
         title: L.deleteHistory,
-        message: L.deleteHistoryConfirm(row?.app_name ?? id, detail),
+        message: ids.length > 1 ? L.historyIndependent : L.deleteHistoryConfirm(row?.app_name ?? ids[0]!, detail),
+        targets: ids.length > 1 ? rows.map(item =>
+          [item.app_name, historyRecordDetail(item, history, L, index)].join(" · ")) : undefined,
         confirmLabel: L.deleteHistory,
         danger: true,
       });
@@ -154,7 +160,7 @@ export function useMoreHistory(onError: (msg: string) => void, ignoredNames?: re
       try {
         let removed: number;
         try {
-          removed = await api.deleteHistory([id]);
+          removed = await api.deleteHistory(ids);
         } catch (e) {
           // The write was refused: the list still describes the file.
           onError(formatError(e));
@@ -178,7 +184,8 @@ export function useMoreHistory(onError: (msg: string) => void, ignoredNames?: re
           onError(message);
           return;
         }
-        if (removed > 0) toast.success(L.historyDeleted);
+        if (removed > 0 && removed < ids.length) toast.info(L.historyPartialRemoval(removed, ids.length));
+        else if (removed > 0) toast.success(L.historyDeleted);
         else toast.info(L.historyDeleteNoMatch);
       } finally {
         finish();
