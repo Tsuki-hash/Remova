@@ -36,6 +36,8 @@ export function useAppCoreState() {
       dispatch({ type: "scan/set", value, target, reviewReceipt }),
     [],
   );
+  const filterScan = useCallback((original: ScanResult, value: ScanResult | null) =>
+    dispatch({type:"scan/filter",original,value}), []);
   const setScanning = useCallback((value: boolean) => dispatch({ type: "scanning/set", value }), []);
   const setReport = useCallback(
     (value: CleanupReport | FullCleanupReport | null, expected?: FullCleanupReport) =>
@@ -67,6 +69,7 @@ export function useAppCoreState() {
       toggleMulti,
       setMulti,
       setScan,
+      filterScan,
       setScanning,
       setReport,
       setUseOfficial,
@@ -87,6 +90,7 @@ export function useAppCoreState() {
       toggleMulti,
       setMulti,
       setScan,
+      filterScan,
       setScanning,
       setReport,
       setUseOfficial,

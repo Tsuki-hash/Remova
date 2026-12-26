@@ -527,6 +527,52 @@ it.each(["variable","short","rule"])("retires an existing scan when the native p
   expect(software().selectedPaths.size).toBe(0);
 });
 
+it.each(["variable","short","rule"])("retires pending choices before a rule reversal when the native path decision hides its app (%s)",async mode=>{
+  const target={...demo,install_location:mode==="variable"?"%APPS%\\Demo":mode==="short"?"C:\\APPFOL~1\\Demo":"C:\\Apps\\Demo"};
+  const rule=mode==="rule"?"%APPS%\\Demo":mode==="short"?"C:\\App Folder":"C:\\Apps\\Demo";
+  native.listApps.mockResolvedValueOnce(inventory(target)).mockResolvedValue(inventory());
+  let finish!:()=>void;
+  native.ignoredPathFlags.mockImplementation((paths:string[])=>new Promise(resolve=>{finish=()=>resolve(paths.map(()=>true));}));
+  await mount();
+  act(()=>software().listAnalyze(target));
+  await waitFor(()=>expect(software().scan).toEqual(scan));
+  expect(software().selectedPaths.size).toBeGreaterThan(0);
+  await nav("more");
+  await act(async()=>more().onIgnoreListsChange?.({names:[],publishers:[],paths:[rule]}));
+  expect(native.ignoredPathFlags).toHaveBeenCalledOnce();
+  await act(async()=>more().onIgnoreListsChange?.({names:[],publishers:[],paths:[]}));
+  await act(async()=>finish());
+  await nav("software");
+  expect(software().scan).toBeNull();
+  expect(software().selectedPaths.size).toBe(0);
+  act(()=>software().onCleanup());
+  expect(native.fullCleanup).not.toHaveBeenCalled();
+});
+
+
+it.each(["variable","short","direct","neighbor"])("preserves manual mode during native filtering %s",async mode=>{
+ const target={...demo,install_location:"D:\\Fixture"};
+ const path=mode==="variable"?"%ProgramFiles%\\Common Files\\Demo":mode==="short"?"C:\\PROGRA~1\\COMMON~1\\Demo":mode==="direct"?"C:\\Program Files\\Common Files\\Demo":"C:\\Program Files\\Common Files Plus\\Demo";
+ const data={...scan,items:[{...scan.items[0]!,path}, {...scan.items[0]!,path:"D:\\Fixture\\Cache"}]};
+ native.analyze.mockResolvedValueOnce(data);native.listApps.mockResolvedValue(inventory(target));
+ native.ignoredPathFlags.mockResolvedValue([true]);
+ await mount();
+ act(()=>software().listAnalyze(target));
+ await waitFor(()=>expect(software().scan).toEqual(data));
+ act(()=>software().setUseOfficial(false));
+ await nav("more");
+ await act(async()=>more().onIgnoreListsChange?.({names:[],publishers:[],paths:["C:\\Program Files\\Common Files"]}));
+ await nav("software");
+ expect(software().scan?.items.length).toBe(mode==="neighbor"?2:1);
+ expect(software().useOfficial).toBe(false);
+ expect(native.fullCleanup).not.toHaveBeenCalled();
+ act(()=>software().setSelectedPaths(new Set([cleanupItemKey(data.items[1]!)])));
+ native.requestConfirmEx.mockResolvedValue({ok:true,checked:false});
+ act(()=>software().onCleanup());
+ await waitFor(()=>expect(native.fullCleanup).toHaveBeenCalledOnce());
+ expect(native.fullCleanup.mock.calls[0]?.[2]).toMatchObject({skip_official_uninstall:true,cleanup_source:"force"});
+ expect(native.officialUninstall).not.toHaveBeenCalled();
+});
 it("rechecks variable installation paths natively on a new path rule", async()=>{
   const neighbor={...other,install_location:"C:\\Apps\\DemoLite"};
   const variable={...demo, install_location:"%APPS%\\Demo"};

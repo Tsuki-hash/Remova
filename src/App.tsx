@@ -55,6 +55,7 @@ import {
   useCallback,
   useDeferredValue,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -244,12 +245,28 @@ export default function App() {
   }, [rawScan,core.scanTarget,ignorePub,ignoreName,retainedPaths]);
   // Retire withdrawn items, including their selection and any older approval.
   // Removing a rule later must never reactivate a previous scan.
-  const applyScan = core.setScan;
-  useEffect(() => {
-    if (checkingPaths || !rawScan || scan === rawScan) return;
+  const filterScan = core.filterScan;
+  const heldScan = useRef<{source: typeof rawScan; rules: string[]} | null>(null);
+  useLayoutEffect(() => {
+    const previous = heldScan.current;
+    heldScan.current = null;
+    if (!rawScan) return;
+    if (previous?.source === rawScan && (previous.rules.length !== ignorePaths.length ||
+        previous.rules.some((rule,i) => rule !== ignorePaths[i]))) {
+      // A second rule change superseded the unfinished check. Its old
+      // selection and preview must not be reinstated by a stale response.
+      setSelectedPaths(new Set());
+      filterScan(rawScan, null);
+      return;
+    }
+    if (scan === rawScan) return;
+    if (checkingPaths) {
+      heldScan.current = {source:rawScan, rules:ignorePaths};
+      return;
+    }
     setSelectedPaths(new Set());
-    applyScan(scan,core.scanTarget ?? undefined,core.scanReviewReceipt);
-  }, [checkingPaths,rawScan,scan,setSelectedPaths,applyScan,core.scanTarget,core.scanReviewReceipt]);
+    filterScan(rawScan, scan);
+  }, [checkingPaths,rawScan,scan,setSelectedPaths,filterScan,ignorePaths]);
   const ignoredLabel = t().backendAppIgnored;
   const { report, lastReport, orphanReport } = useMemo(() => {
     const args = [apps, core.scanTarget ?? rawSelected, ignorePub, ignoreName, retainedPaths, ignoredLabel] as const;

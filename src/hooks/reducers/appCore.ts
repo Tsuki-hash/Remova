@@ -43,6 +43,7 @@ export type AppCoreAction =
   | { type: "multi/set"; value: Set<string> }
   | { type: "multi/update"; updater: (m: Set<string>) => Set<string> }
   | { type: "scan/set"; value: ScanResult | null; target?: InstalledApp; reviewReceipt?: number }
+  | { type: "scan/filter"; original: ScanResult; value: ScanResult | null }
   | { type: "scanning/set"; value: boolean }
   | { type: "report/set"; expected?: FullCleanupReport; value: CleanupReport | FullCleanupReport | null }
   | { type: "useOfficial/set"; value: boolean }
@@ -133,6 +134,15 @@ export function appCoreReducer(state: AppCoreState, action: AppCoreAction): AppC
         scanTarget: scan && target ? { ...target } : null,
         scanReviewReceipt: scan ? action.reviewReceipt : undefined,
       };
+    }
+    case "scan/filter": {
+      // Withdrawing evidence is not a new analysis. It must never grant a
+      // different action, reassign the app, or reuse an earlier preview.
+      if (action.original !== state.scan) return state;
+      return { ...state, scan:action.value,
+        scanTarget:action.value ? state.scanTarget : null,
+        scanReviewReceipt:action.value ? state.scanReviewReceipt : undefined,
+        report: state.report?.dry_run ? null : state.report };
     }
     case "scanning/set":
       return { ...state, scanning: action.value };
