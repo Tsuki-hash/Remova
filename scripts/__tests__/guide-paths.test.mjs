@@ -54,6 +54,12 @@ test("exception handling includes the navigation available on each side of a rol
 });
 
 if (existsSync(file("docs/USER-GUIDE.md"))) {
+  test("the selection guide distinguishes blocked items and review modes", () => {
+    const text = read("docs/USER-GUIDE.md");
+    assert.doesNotMatch(text, /默认勾选统一为/);
+    assert.match(text, /普通分析.*低风险.*范围/);
+    assert.match(text, /强制清理.*复扫.*卸载后.*不预选/);
+  });
   test("timeout guidance separates single operations from the batch summary",()=>{
     const line=read("docs/USER-GUIDE.md").split("\n").find(s=>s.includes("等待 5 分钟"));
     assert.match(line,/单项.*本次.*结果/);
@@ -107,6 +113,33 @@ test("release notes distinguish suggested cleanup items from explicit selection"
 });
 
 if (existsSync(file("docs/ARCHITECTURE.md"))) {
+  for (const type of ["ScanResult", "CleanupItem"]) {
+    test("the cleanup data flow lists native " + type + " fields", () => {
+      const doc = read("docs/ARCHITECTURE.md").split("## 4. ")[1];
+      const source = read("src-tauri/src/scanner/mod.rs");
+      const fields = source.match(new RegExp("struct " + type + " \\{([\\s\\S]*?)\\n\\}"))?.[1];
+      const contract = doc.match(new RegExp("\\n" + type + " \\{([\\s\\S]*?)\\n\\}"))?.[1];
+      assert.ok(fields && contract, type);
+      assert.deepEqual([...contract.matchAll(/^\s*(\w+)\??:/gm)].map(m=>m[1]).sort(),
+        [...fields.matchAll(/^\s*pub (\w+):/gm)].map(m=>m[1]).sort());
+    });
+  }
+  test("the guide describes the actual analysis and preview dispatch", () => {
+    const doc = read("docs/ARCHITECTURE.md");
+    const scanner = read("src-tauri/src/scanner/mod.rs");
+    const source = read("src-tauri/src/lib.rs");
+    const operation = source.match(/scanner::(analyze_\w+)\(/)[1];
+    const args = scanner.match(new RegExp("fn " + operation + "\\(([\\s\\S]+?)\\)"))[1];
+    const signature = [...args.matchAll(/(\w+):\s/g)].map(m=>m[1]).join(", ");
+    assert.ok(doc.includes("scanner::" + operation + "(" + signature + ")"));
+    for (const name of ["run_cleanup_dry_run", "run_cleanup_dry_for_app_snapshot"]) {
+      assert.ok(source.includes(name) && doc.includes(name));
+    }
+    const flow = doc.split("### 4.2 ")[1].split("### 4.3 ")[0];
+    for (const field of ["scanId", "uninstallReview", "scope_blocked", "keepReport", "fromUninstall", "force"]) {
+      assert.ok(flow.includes(field), field);
+    }
+  });
   // Only the simple, explicitly enumerated return shapes in the command table.
   // A rename or custom serializer needs a corresponding contract check here.
   for (const [label, module, type = label, count = 1] of [
