@@ -44,7 +44,7 @@ export type AppCoreAction =
   | { type: "multi/update"; updater: (m: Set<string>) => Set<string> }
   | { type: "scan/set"; value: ScanResult | null; target?: InstalledApp; reviewReceipt?: number }
   | { type: "scanning/set"; value: boolean }
-  | { type: "report/set"; value: CleanupReport | FullCleanupReport | null }
+  | { type: "report/set"; expected?: FullCleanupReport; value: CleanupReport | FullCleanupReport | null }
   | { type: "useOfficial/set"; value: boolean }
   | { type: "admin/set"; value: boolean | null }
   | { type: "disk/set"; value: string }
@@ -137,6 +137,8 @@ export function appCoreReducer(state: AppCoreState, action: AppCoreAction): AppC
     case "scanning/set":
       return { ...state, scanning: action.value };
     case "report/set": {
+      // A late vendor exit cannot reopen or replace a newer report.
+      if (action.expected && action.expected !== state.report) return state;
       const value = action.value;
  // `lastReport` is derived here and nowhere else — one writer, no drift.
       const isFull = value !== null && isCompletedFullReport(value);

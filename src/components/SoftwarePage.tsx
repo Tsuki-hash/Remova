@@ -12,6 +12,7 @@ import type {
 import type { CategoryId, SortCol, SortSoftware } from "../lib/categories";
 import type { LinkedBucketId } from "../lib/linkedItems";
 import { findReportApp, scanMatchesApp } from "../lib/appKey";
+import { uninstallNeedsRestart } from "../lib/backendText";
 import { shouldRescanAfterUninstall } from "../lib/cleanupFeedback";
 import { projectionOf } from "../lib/reportVisibility";
 import { reviewSessionFor } from "../lib/rescanRounds";
@@ -308,7 +309,10 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
   const reportReview = reportReceipt === undefined ? undefined : p.uninstallReviews.find(review =>
     review.receipt === reportReceipt && original?.app_key === p.appKey(review.app) &&
     (!reportApp || sameReviewApp(review.app, reportApp)));
-  const rescanTarget = projected?.hidden ? undefined : report && (reportReceipt !== undefined || shouldRescanAfterUninstall(report))
+  const blocked = original && "uninstall_ok" in original && (original.uninstall_status === "observing" ||
+    original.uninstall_message.startsWith("vendor:") || original.reboot_pending || uninstallNeedsRestart(original.uninstall_message) ||
+    (original.aborted && original.uninstall_status === "failed" && reportReceipt === undefined));
+  const rescanTarget = projected?.hidden || blocked ? undefined : report && (reportReceipt !== undefined || shouldRescanAfterUninstall(report))
     ? reportReview && (canRescanReview(reportReview) || reportReview.rescan.phase === "scanning") ? reportReview.app : undefined
     : liveReportApp ?? reportApp;
   useEffect(() => {

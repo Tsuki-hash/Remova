@@ -1,7 +1,27 @@
 import type { InstalledApp } from "../types";
 
-const normalize = (s: string) => s.trim().replaceAll("/", "\\").replace(/\\+$/, "").toLowerCase();
+// Mirror native path comparisons without exposing environment values.
+// Variable-dependent matches are resolved on the next native inventory read.
+export const hasPathVariable = (path: string) => /%[^%]+%/.test(path);
+
+function normalize(raw: string) {
+  const path = raw.trim().replace(/^"+|"+$/g, "").trim().replaceAll("/", "\\")
+    .replace(/^(?:\\\\[?.]\\|\\\?\?\\)/,"").toLowerCase();
+  const unc = path.startsWith("\\\\") || path.startsWith("unc\\");
+  const floor = unc ? 2 : path[1] === ":" ? 1 : 0;
+  const parts: string[] = [];
+  for (const part of path.replace(/^unc\\/,"").split("\\")) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      if (parts.length > floor && parts.at(-1) !== "..") { parts.pop(); continue; }
+      if (floor) continue;
+    }
+    parts.push(part);
+  }
+  return (unc && parts.length ? "\\\\" : "") + parts.join("\\");
+}
 export function ignoredPath(path:string, paths:readonly string[]) {
+  if (!paths.length || !path) return false;
   const key = normalize(path);
   return paths.some(p => {
     const root = normalize(p);

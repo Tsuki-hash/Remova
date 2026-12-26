@@ -1,5 +1,5 @@
-import { observeVendor } from "../lib/uninstallFeedback";
-import { beginReview } from "../lib/resultReview";
+import { observeVendor, observedReport } from "../lib/uninstallFeedback";
+import { beginReview, retainObservedReview } from "../lib/resultReview";
 import { confirmVendor } from "../lib/vendorReview";
 import { chosenItems, cleanupKindLabel, summarizeScanTotal } from "../lib/cleanupPlan";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -40,10 +40,11 @@ export type CleanupFlowSetters = {
   setSelectedPaths?: (paths: Set<string>) => void;
   setScan?: (scan: ScanResult | null) => void;
   setMulti: (updater: Set<string> | ((m: Set<string>) => Set<string>)) => void;
+  claimVendor?: (app: InstalledApp) => () => boolean;
   setUninstallReview: (v: UninstallReview) => void;
   updateUninstallRescan: (v: UninstallReview) => void;
   setAiRisk: (v: string | null) => void;
-  setReport: (r: CleanupReport | FullCleanupReport | null) => void;
+  setReport: (r: CleanupReport | FullCleanupReport | null, expected?: FullCleanupReport) => void;
   setAiReportNote: (v: string | null) => void;
   setError: (e: string | null) => void;
 };
@@ -121,6 +122,7 @@ export function useCleanupHandlers({
     setMulti,
     setSelectedPaths,
     setScan,
+    claimVendor,
     setUninstallReview,
     updateUninstallRescan,
     setAiRisk,
@@ -202,18 +204,10 @@ export function useCleanupHandlers({
       if (batch?.current) throw new BeforeDispatch("cleanup cancelled");
       if (current && !current()) throw new BeforeDispatch("selection changed");
       batch?.dispatch(app, id);
+      const isLatest = options.skip_official_uninstall ? undefined : claimVendor?.(app);
       const report = await api.fullCleanup(app, items, options, id);
-      if (!batch && report.uninstall_message.startsWith("vendor:")) {
-        observeVendor(app, id, late => {
-          const completed = uninstallReviewFromResult(app, {
-            ok: late.ok, message: late.message, reboot: late.reboot_initiated, receipt: late.uninstall_review,
-          });
-          if (completed) setUninstallReview(completed);
-          void refreshApps();
-        });
-      }
       beginReview(report);
-      return report;
+      return { report, id, isLatest };
     } catch (error) {
       // A failed invocation may have left the reservation unclaimed.
       void api.cancelCleanup(id).catch(() => {});
@@ -224,7 +218,7 @@ export function useCleanupHandlers({
         if (!batch) setCleanupId(undefined);
       }
     }
-  }, [refreshApps, setUninstallReview]);
+  }, [claimVendor]);
 
   const dryRun = useCallback(async () => {
     if (!scan || !selected) return;
@@ -275,7 +269,7 @@ export function useCleanupHandlers({
     setCleaning(true);
     let afterCleanup: { app: InstalledApp; report: FullCleanupReport } | null = null;
     try {
-      const r = await runControlledCleanup(selected, items, {
+      const {report: r, id, isLatest} = await runControlledCleanup(selected, items, {
         dry_run: false,
         ...(scan.scope_revision !== undefined && { scope_revision: scan.scope_revision }),
         ...(uninstallReviewReceipt !== undefined && { uninstall_review: uninstallReviewReceipt }),
@@ -291,6 +285,32 @@ export function useCleanupHandlers({
       }, undefined, current);
       startReportReview(r, selected, source === "force", r.uninstall_review ?? uninstallReviewReceipt);
       setReport(r);
+      if (runOfficial && (r.uninstall_status === "observing" || r.uninstall_message.startsWith("vendor:"))) {
+        // Publish the initial result before the very first inspection, which
+        // can already be terminal. Never reuse the pre-uninstall selection.
+        setSelectedPaths?.(new Set());
+        setScan?.(null);
+        setAiReportNote(null);
+        toast.info(backendText(r.uninstall_message));
+        observeVendor(selected, id, late => {
+          const completed = uninstallReviewFromResult(selected, {
+            ok: late.ok, message: late.message, reboot: late.reboot_initiated, receipt: late.uninstall_review,
+          });
+          const updated = observedReport(r, late, completed?.receipt);
+          retainObservedReview(r, updated);
+          startReportReview(updated, selected, false, completed?.receipt);
+          setReport(updated, r);
+          if (completed && isLatest?.() !== false) setUninstallReview(completed);
+          void refreshApps();
+        }, () => {
+          const unknown: FullCleanupReport = {...r, uninstall_status:"unknown", uninstall_message:"vendor:wait",
+            uninstall_ok:false, uninstall_review:undefined};
+          startReportReview(unknown, selected);
+          setReport(unknown, r);
+        });
+        void refreshApps();
+        return;
+      }
       const review = runOfficial && uninstallReviewFromResult(selected, {
         ok: r.uninstall_ok, message: r.uninstall_message, reboot: r.reboot_pending, receipt: r.uninstall_review,
       });
@@ -601,7 +621,8 @@ export function useCleanupHandlers({
           runCleanup: (app, items, options) => {
             const stamp = stamps.get(installIdentity(app));
             if (!options.skip_official_uninstall && !stamp) throw new BeforeDispatch(L.batchItemChanged);
-            return runControlledCleanup(app, items, stamp ? {...options, batch_stamp:stamp} : options, control);
+            return runControlledCleanup(app, items, stamp ? {...options, batch_stamp:stamp} : options, control)
+              .then(({report}) => report);
           },
         }, backup, receipts, stop);
         await refreshApps();

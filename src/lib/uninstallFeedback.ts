@@ -1,7 +1,7 @@
 import { t } from "../i18n";
 import { api } from "./api";
 import { refreshPending } from "./pendingSources";
-import type { InstalledApp, OfficialUninstallResult } from "../types";
+import type { FullCleanupReport, InstalledApp, OfficialUninstallResult } from "../types";
 import { backendText, uninstallNeedsRestart, uninstallWasCancelled } from "./backendText";
 import { toast } from "./toast";
 
@@ -28,10 +28,26 @@ export function uninstallFeedback(result: OfficialUninstallResult): Feedback {
   return { kind:"error", message:L.uninstallFail, detail:backendText(result.message) };
 }
 
+/** Only the vendor action finished. Keep the aborted cleanup and its counters.
+ * A batch observation has no authority to start a follow-up scan. */
+export function observedReport(original: FullCleanupReport, exit: OfficialUninstallResult, receipt?: number): FullCleanupReport {
+  const needsRestart = uninstallNeedsRestart(exit.message);
+  const initiated = !!exit.reboot_initiated;
+  return {
+    ...original, uninstall_message: exit.message, uninstall_ok: exit.ok,
+    uninstall_review: exit.ok && !initiated && !needsRestart ? receipt : undefined,
+    uninstall_status: initiated ? "reboot_initiated" : needsRestart ? "reboot_required" : exit.ok ? "ok" : "failed",
+    reboot_pending: initiated,
+    reboot_gate_persisted: original.reboot_gate_persisted === false ? false : exit.reboot_gate_persisted ?? original.reboot_gate_persisted,
+    review_record_failed: exit.review_record_failed || original.review_record_failed,
+    errors: exit.ok ? (original.errors ?? []).filter(text => text !== "official uninstaller failed; leftover cleanup skipped") : original.errors,
+  };
+}
+
 /** Only inspect the original operation. Terminal replies may refresh a
  * list, never launch a second process or start a residual cleanup. */
 export function observeVendor(app: InstalledApp, id: number | undefined,
-  deliver: (result: OfficialUninstallResult) => void) {
+  deliver: (result: OfficialUninstallResult) => void, unavailable?: () => void) {
   if (id === undefined) return;
   const target = {...app};
   let delay = 750;
@@ -44,12 +60,13 @@ export function observeVendor(app: InstalledApp, id: number | undefined,
     } catch (error) {
       const code = error instanceof Error ? error.message : error;
       if (code === "batch:expired" || ++failures >= 3) {
+        unavailable?.();
         toast.info(t().batchUnclear);
         return;
       }
     }
     if (observation) {
-      if (observation.operation_id !== id) return;
+      if (observation.operation_id !== id) { unavailable?.(); return; }
       if (observation.late) {
         refreshPending();
         notifyUninstall(observation.late);

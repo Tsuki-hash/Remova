@@ -7,6 +7,7 @@ import { installIdentity } from "./batchSelection";
 import { backendText, uninstallNeedsRestart } from "./backendText";
 import { sourceLabel, prettyAppName } from "./format";
 import { getConfirmChecked, requestConfirmEx } from "./confirm";
+import { observedReport } from "./uninstallFeedback";
 import { beginReview, retainObservedReview } from "./resultReview";
 import { classifyOutcome, saveWarnings } from "./batchOutcome";
 import { toast } from "./toast";
@@ -106,13 +107,7 @@ export function observation(row: BatchItemResult, report: FullCleanupReport | nu
   if (late) {
     const result:BatchItemResult = {
       ...row, ...saveWarnings(observed, late), status: late.reboot_initiated || uninstallNeedsRestart(late.message) ? "reboot" : late.ok ? "ok" : "review",
-      officialDone: late.ok, readOnly: true, report: observed && {
-        ...observed, uninstall_message: late.message, uninstall_ok: late.ok,
-        reboot_gate_persisted: late.reboot_gate_persisted ?? observed.reboot_gate_persisted,
-        review_record_failed: late.review_record_failed || observed.review_record_failed,
-        uninstall_status: late.reboot_initiated ? "reboot_initiated" : uninstallNeedsRestart(late.message)
-          ? "reboot_required" : late.ok ? "ok" : "failed",
-      },
+      officialDone: late.ok, readOnly: true, report: observed && observedReport(observed, late),
       detail: [L.batchAfterExit, backendText(late.message)].filter(Boolean).join(" "),
     };
     reviewRecovered(result.report);

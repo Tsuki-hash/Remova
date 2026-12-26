@@ -22,7 +22,7 @@ import type { FolderInspection } from "./components/DirectoryWorkspace";
 import type { MorePageHandle, ToolboxRequest } from "./components/MorePage";
 import type { LinkedBucketId } from "./lib/linkedItems";
 import { visibleReport } from "./lib/reportVisibility";
-import { filterInventory, isAppIgnored } from "./lib/ignoreApps";
+import { filterInventory, isAppIgnored, hasPathVariable } from "./lib/ignoreApps";
 import { appKey, scanMatchesApp } from "./lib/appKey";
 import { blocksReadNavigation } from "./lib/nativeActivity";
 import { getConfirm, requestConfirm } from "./lib/confirm";
@@ -123,9 +123,9 @@ export default function App() {
   const [showInspector, setShowInspector] = useState(false);
   const [showInventory, setShowInventory] = useState(false);
   const [orphanReport, setOrphanReport] = useState<FullCleanupReport | null>(null);
-  const coreSetReport = useCallback((value: CleanupReport | FullCleanupReport | null) => {
+  const coreSetReport = useCallback((value: CleanupReport | FullCleanupReport | null, expected?: FullCleanupReport) => {
     if (value && "deleted" in value && !value.dry_run && !reviewSessionFor(value)) startReportReview(value);
-    rawSetReport(value);
+    rawSetReport(value, expected);
   }, [rawSetReport]);
 
   const { q, setQ, sortCol, setSortCol, sortDesc, setSortDesc, category, setCategoryState } =
@@ -384,12 +384,18 @@ export default function App() {
     lastRules.current = ignoreRules;
     if (previous === ignoreRules) return;
     const relaxed = (before: string[], after: string[]) => before.some(rule => !after.includes(rule));
-    if (relaxed(previous.names, ignoreName) || relaxed(previous.publishers, ignorePub) ||
+    const addedPaths = ignorePaths.filter(rule => !previous.paths.includes(rule));
+    // Only native code can resolve environment variables. Quarantine just
+    // the rows needing that check until a fresh, filtered inventory arrives.
+    const variableRule = addedPaths.some(hasPathVariable);
+    const recheck = addedPaths.length > 0 && (variableRule || apps.some(app => hasPathVariable(app.install_location)));
+    if (recheck) coreSetApps(apps.filter(app => !app.install_location || (!variableRule && !hasPathVariable(app.install_location))));
+    if (recheck || relaxed(previous.names, ignoreName) || relaxed(previous.publishers, ignorePub) ||
         relaxed(previous.paths, ignorePaths)) {
       setInventoryIncomplete(true);
       void refreshApps();
     }
-  }, [ignoreRules, ignoreName, ignorePub, ignorePaths, refreshApps]);
+  }, [ignoreRules, ignoreName, ignorePub, ignorePaths, refreshApps, apps, coreSetApps]);
 
   const onAfterCleanup = useCallback(
     (app: InstalledApp, report: FullCleanupReport) => {
@@ -418,6 +424,7 @@ export default function App() {
       setMulti: coreSetMulti,
       setSelectedPaths,
       setScan: core.setScan,
+      claimVendor: residualActions.claimVendor,
       setUninstallReview: residualActions.setUninstallReview,
       updateUninstallRescan: residualActions.updateUninstallRescan,
       setAiRisk,
@@ -429,6 +436,7 @@ export default function App() {
       coreSetMulti,
       setSelectedPaths,
       core.setScan,
+      residualActions.claimVendor,
       residualActions.setUninstallReview,
       residualActions.updateUninstallRescan,
       setAiRisk,
@@ -448,6 +456,7 @@ export default function App() {
       setIgnoreSuggestions: residualActions.setIgnoreSuggestions,
       setSelectedPaths,
       setError: core.setError,
+      claimVendor: residualActions.claimVendor,
       setUninstallReview: residualActions.setUninstallReview,
       updateUninstallRescan: residualActions.updateUninstallRescan,
       setUninstallingKey: core.setUninstallingKey,
@@ -464,6 +473,7 @@ export default function App() {
       residualActions.setIgnoreSuggestions,
       setSelectedPaths,
       core.setError,
+      residualActions.claimVendor,
       residualActions.setUninstallReview,
       residualActions.updateUninstallRescan,
       core.setUninstallingKey,

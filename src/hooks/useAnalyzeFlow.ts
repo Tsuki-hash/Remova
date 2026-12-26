@@ -40,6 +40,7 @@ export type AnalyzeFlowSetters = {
   setIgnoreSuggestions: (s: IgnoreSuggestion[]) => void;
   setSelectedPaths: (s: Set<string>) => void;
   setError: (e: string | null) => void;
+  claimVendor?: (app: InstalledApp) => () => boolean;
   setUninstallReview: (v: UninstallReview) => void;
   updateUninstallRescan: (v: UninstallReview) => void;
   setUninstallingKey: (k: string | null) => void;
@@ -71,6 +72,7 @@ export function useAnalyzeFlow({
     setIgnoreSuggestions,
     setSelectedPaths,
     setError,
+    claimVendor,
     setUninstallReview,
     updateUninstallRescan,
     setUninstallingKey,
@@ -243,6 +245,7 @@ export function useAnalyzeFlow({
         const operationId = onDispatch ? await api.beginCleanupOperation() : undefined;
         if (operationId !== undefined) onDispatch?.(operationId);
         dispatched = true;
+        const isLatest = claimVendor?.(app);
         const r = operationId === undefined
           ? await api.officialUninstall(app, review.id)
           : await api.officialUninstall(app, review.id, operationId);
@@ -254,7 +257,7 @@ export function useAnalyzeFlow({
           const completed = uninstallReviewFromResult(app, {
             ok: late.ok, message: late.message, reboot: late.reboot_initiated, receipt: late.uninstall_review,
           });
-          if (completed) setUninstallReview(completed);
+          if (completed && isLatest?.() !== false) setUninstallReview(completed);
           void refreshApps();
         });
         const rebootPending = Boolean(r.reboot_initiated || uninstallNeedsRestart(r.message));
@@ -276,7 +279,7 @@ export function useAnalyzeFlow({
         setUninstallingKey(null);
       }
     },
-    [scanApp, refreshApps, setSelected, setScan, setSelectedPaths, rememberUninstall, setUninstallReview,
+    [scanApp, refreshApps, setSelected, setScan, setSelectedPaths, rememberUninstall, claimVendor, setUninstallReview,
       runReadOnly, setUninstallingKey, setUninstallStage, setError, busyRef],
   );
   const startUninstall = useCallback((app: InstalledApp, onDispatch?: (id: number) => void, onApproved?: () => void, current?: () => boolean) =>

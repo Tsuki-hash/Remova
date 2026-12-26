@@ -38,7 +38,8 @@ export function useAppCoreState() {
   );
   const setScanning = useCallback((value: boolean) => dispatch({ type: "scanning/set", value }), []);
   const setReport = useCallback(
-    (value: CleanupReport | FullCleanupReport | null) => dispatch({ type: "report/set", value }),
+    (value: CleanupReport | FullCleanupReport | null, expected?: FullCleanupReport) =>
+      dispatch({ type: "report/set", value, expected }),
     [],
   );
   const setUseOfficial = useCallback(

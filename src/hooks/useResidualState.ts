@@ -1,5 +1,6 @@
-import { useCallback, useMemo, useReducer } from "react";
-import type { CleanupItem, IgnoreSuggestion } from "../types";
+import { useCallback, useMemo, useReducer, useRef } from "react";
+import { appKey } from "../lib/appKey";
+import type { CleanupItem, IgnoreSuggestion, InstalledApp } from "../types";
 import type { UninstallReview } from "../lib/uninstallReview";
 import { initialResidualState, residualReducer } from "./reducers/residual";
 
@@ -50,6 +51,15 @@ export function useResidualState() {
     },
     [],
   );
+  // Official-only and combined operations publish to the same queue slot.
+  // A later operation for that slot supersedes only its own predecessor.
+  const vendors = useRef(new Map<string, symbol>());
+  const claimVendor = useCallback((app: InstalledApp) => {
+    const key = appKey(app);
+    const token = Symbol();
+    vendors.current.set(key, token);
+    return () => vendors.current.get(key) === token;
+  }, []);
   const setUninstallReview = useCallback((value: UninstallReview) => {
     dispatch({ type: "uninstallReview/set", value });
   }, []);
@@ -68,6 +78,7 @@ export function useResidualState() {
       setIgnoreSuggestions,
       setMonitoring,
       setMonitorDiff,
+      claimVendor,
       setUninstallReview,
       updateUninstallRescan,
     }),
@@ -81,6 +92,7 @@ export function useResidualState() {
       setIgnoreSuggestions,
       setMonitoring,
       setMonitorDiff,
+      claimVendor,
       setUninstallReview,
       updateUninstallRescan,
     ],
