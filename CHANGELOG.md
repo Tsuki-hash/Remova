@@ -91,6 +91,8 @@ Get-FileHash -LiteralPath '.\Remova_1.6.0_x64-setup.exe' -Algorithm SHA256
 - 从本次批量重试或继续处理中移除一项，稍后仍可重新核对并确认。
 - 关闭忽略设置会跳过尚未开始的读取。忽略建议区分近名目录。保存遇冲突时刷新名单，重新分析后可再次确认。
 - 卸载残留扫描和软件分析会再次核对忽略规则。读取失败或规则已变时，停止展示该次结果并撤回旧的清理范围。已取消的分析会跳过多余的规则读取。
+- 清理和还原会核对个人及公共文件夹的实际位置，保护迁移后的文件夹及其上级目录。
+- 重叠的扫描范围只统计一次。开发环境检查会区分未安装和检测失败，系统痕迹显示实际省略的记录数。重新读取成功后会收起对应的错误提示。
 - 目录读不到或候选数超出上限时，体检和卸载残留标明扫描不完整。连续两次完整扫描才比较结果。防火墙和全局命令行工具也会区分读取失败、数量受限和确实为空。
 - 隐藏软件名称后，报告仍会区分取消官方卸载、取消清理和重启。缺失的短目录名不会影响对已核实上级的判断。
 - 同名清单和 MSI 诊断在无法读取规则时提示重试。目录反查覆盖本地路径前缀，普通长文件夹名里的波浪号会按原名核对。
@@ -227,6 +229,8 @@ Updates require a manual download. Before upgrading, let any uninstaller finish,
 - Leave an item out when retrying or resuming a batch and review it again later.
 - Closing ignore settings skips reads that have not started. Suggestions distinguish similar folder names. A conflict reloads the list so you can analyze again and confirm.
 - Leftover scans and app analysis recheck ignore rules. If the rules change or cannot be read, Remova withholds the results and withdraws the previous cleanup scope. Cancelled analyses skip redundant reads.
+- Cleanup and restore check where personal and public folders are located and protect those folders and their parents after a move.
+- Overlapping scans count each item once. Developer tools distinguish a failed check from a missing component. System traces report omitted records, and a successful retry clears the corresponding read error.
 - Checkup and Leftovers now flag unreadable folders and limits on candidates. Comparisons require two complete scans. Firewall and global CLI results also distinguish incomplete scans from empty lists.
 - Reports distinguish a cancelled uninstall, cancelled cleanup and a restart even when app names are hidden. A missing short folder name no longer affects verified parent folders.
 - The installation list and MSI diagnostics prompt you to retry unreadable rules. Folder lookups handle local path prefixes and literal tildes in long names.
