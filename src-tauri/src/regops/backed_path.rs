@@ -139,6 +139,7 @@ pub(crate) struct BackedPathResult {
     pub(crate) scopes: Vec<(&'static str, &'static str)>,
     pub(crate) removed: bool,
     pub(crate) kept: bool,
+    pub(crate) refusal: Option<&'static str>,
     pub(crate) errors: Vec<String>,
 }
 

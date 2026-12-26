@@ -516,7 +516,7 @@ fn delete_planned_items_with_native(
         &mut |path| {
             let _rules = match reviewed.hold() {
                 Ok(guard) => guard,
-                Err(reason) => return RegistryDelete::Kept(reason.into()),
+                Err(reason) => return RegistryDelete::Refused(reason),
             };
             delete_registry_target(
                 path,
@@ -548,7 +548,7 @@ fn delete_planned_items_with_native(
                     Err(reason) => {
                         return crate::regops::BackedPathResult {
                             kept: true,
-                            errors: vec![reason.into()],
+                            refusal: Some(reason),
                             ..Default::default()
                         }
                     }
@@ -600,6 +600,7 @@ enum RegistryDelete {
     Deleted(String),
     Missing,
     Kept(String),
+    Refused(&'static str),
     Failed(String),
 }
 
@@ -722,7 +723,9 @@ fn delete_planned_items_with_io<'a>(
                         }
                         _ => {
                             skipped += 1;
-                            if result.kept {
+                            if let Some(reason) = result.refusal {
+                                reason.to_owned()
+                            } else if result.kept {
                                 "PATH scope could not be verified against backup; kept".into()
                             } else {
                                 "not found in PATH".into()
@@ -749,7 +752,10 @@ fn delete_planned_items_with_io<'a>(
                 } else {
                     delete_registry(&it.path)
                 };
-                let unverified = matches!(&result, RegistryDelete::Kept(_));
+                let unverified = matches!(
+                    &result,
+                    RegistryDelete::Kept(_) | RegistryDelete::Refused(_)
+                );
                 let (status, message) = match result {
                     RegistryDelete::Deleted(note) => {
                         deleted += 1;
@@ -758,6 +764,11 @@ fn delete_planned_items_with_io<'a>(
                     RegistryDelete::Missing => {
                         skipped += 1;
                         ("skipped", "registry entry missing".into())
+                    }
+                    RegistryDelete::Refused(reason) => {
+                        kept_dependency = true;
+                        skipped += 1;
+                        ("skipped", reason.to_owned())
                     }
                     RegistryDelete::Kept(reason) => {
                         kept_dependency = true;
@@ -3348,6 +3359,9 @@ mod tests {
         path_mock::install(target, target);
         let mut entry = crate::scan_allow::tests::cleanup_item(target);
         entry.kind = ItemKind::Path;
+        entry.reason = "PATH entry (User)".into();
+        let mut machine = entry.clone();
+        machine.reason = "PATH entry (Machine)".into();
         let mut registry = crate::scan_allow::tests::cleanup_item(r"HKCU\Fixture\Editor");
         registry.kind = ItemKind::Registry;
         let _rows = crate::apps::inventory_test_support::use_source(|| {
@@ -3358,7 +3372,7 @@ mod tests {
         });
         crate::ignore::with_test_ignore_path(prefs.join("rules.json"), || {
             crate::ignore::save(&Default::default()).unwrap();
-            let items = [files[0].clone(), files[1].clone(), registry, entry];
+            let items = [files[0].clone(), files[1].clone(), registry, entry, machine];
             let review = crate::protection::Trees::new();
             let mut calls = 0;
             let result = crate::fsutil::with_delete_observer(
@@ -3389,6 +3403,24 @@ mod tests {
             assert_eq!(path_mock::get("Machine"), target);
             assert_eq!(result.deleted, 1);
             assert!(result.details.iter().skip(1).all(|d| d.status != "deleted"));
+            let kept: Vec<_> = result
+                .details
+                .iter()
+                .filter(|d| d.kind == "registry" || d.kind == "path")
+                .collect();
+            assert_eq!(kept.len(), 3);
+            assert_eq!(result.failed, 0, "{kept:?}");
+            assert!(
+                kept.iter().all(|d| d.status == "skipped"
+                    && d.message == "inventory:rules"
+                    && matches!(
+                        d.disposition,
+                        Some(crate::executor::Disposition::Unverified)
+                    )),
+                "{kept:?}"
+            );
+            assert!(kept.iter().any(|d| d.scope.as_deref() == Some("User")));
+            assert!(kept.iter().any(|d| d.scope.as_deref() == Some("Machine")));
         });
     }
 
@@ -3771,6 +3803,16 @@ mod tests {
         let _backup_lock = crate::backup::lock_backup_env();
         let _allow = crate::scan_allow::test_lock();
         let fixture = crate::test_support::TempDir::new("scan-delete-identity");
+        // A live application or service inventory can change underneath an
+        // unrelated test. Control both outcomes, retaining the real NTFS paths.
+        let _owners = isolated_file_owners();
+        crate::ignore::with_test_ignore_path(fixture.join("ignore.json"), || {
+            check_scan_object_identity(&fixture);
+        });
+    }
+
+    #[cfg(windows)]
+    fn check_scan_object_identity(fixture: &crate::test_support::TempDir) {
         let _env = crate::test_support::EnvVar::set("REMOVA_BACKUP_DIR", fixture.join("Backup"));
         let _store = crate::path_seal::TestStore::new(fixture.join("seals"));
         let install = fixture.subdir("FixtureApp");
@@ -3824,22 +3866,29 @@ mod tests {
                     Some(&scan),
                 );
                 assert_eq!(preview.deleted_planned, 1);
-                let report = run_full_cleanup_with_preflight(
-                    &app,
-                    std::slice::from_ref(&item),
-                    &options,
-                    Some(&scan),
+                let original_id = crate::fsutil::path_id_chain(&path).unwrap();
+                let report = crate::fsutil::with_delete_observer(
+                    |_, _| panic!("replaced object reached disposition"),
                     || {
-                        std::fs::rename(&path, &old).unwrap();
-                        if directory_after {
-                            std::fs::create_dir(&path).unwrap();
-                            std::fs::write(path.join("sentinel"), b"replacement").unwrap();
-                        } else {
-                            std::fs::write(&path, b"replacement").unwrap();
-                        }
+                        run_full_cleanup_with_preflight(
+                            &app,
+                            std::slice::from_ref(&item),
+                            &options,
+                            Some(&scan),
+                            || {
+                                std::fs::rename(&path, &old).unwrap();
+                                if directory_after {
+                                    std::fs::create_dir(&path).unwrap();
+                                    std::fs::write(path.join("sentinel"), b"replacement").unwrap();
+                                } else {
+                                    std::fs::write(&path, b"replacement").unwrap();
+                                }
+                            },
+                            |_, _, _| panic!("force cleanup must not dispatch the vendor"),
+                        )
                     },
-                    |app, elevated, _| run_official_uninstall_locked(app, elevated),
                 );
+                assert_ne!(crate::fsutil::path_id_chain(&path).unwrap(), original_id);
                 assert_eq!(
                     (report.deleted, report.skipped, report.delayed),
                     (0, 1, 0),
@@ -3904,7 +3953,47 @@ mod tests {
             scope_revision: revision,
             uninstall_review: None,
         };
-        let report = run_full_cleanup_for_scan(&app, &[item], &options, Some(&scan));
+        let stable_id = crate::fsutil::path_id_chain(&path).unwrap();
+        {
+            let _incomplete = crate::apps::inventory_test_support::use_source(|| {
+                (
+                    Vec::new(),
+                    crate::scan_contract::ScanCompleteness::partial(1, vec!["fixture".into()]),
+                )
+            });
+            let kept = crate::fsutil::with_delete_observer(
+                |_, _| panic!("incomplete inventory reached disposition"),
+                || {
+                    run_full_cleanup_for_scan(
+                        &app,
+                        std::slice::from_ref(&item),
+                        &options,
+                        Some(&scan),
+                    )
+                },
+            );
+            assert_eq!(
+                (kept.deleted, kept.skipped, kept.failed),
+                (0, 1, 0),
+                "{kept:?}"
+            );
+            assert_eq!(
+                kept.item_details[0].message,
+                crate::protection::tree::UNKNOWN
+            );
+            assert_eq!(std::fs::read(&path).unwrap(), b"scanned");
+            assert_eq!(crate::fsutil::path_id_chain(&path).unwrap(), stable_id);
+        }
+        let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = events.clone();
+        let report = crate::fsutil::with_delete_observer(
+            move |obj, done| seen.borrow_mut().push((obj.to_owned(), done)),
+            || run_full_cleanup_for_scan(&app, &[item], &options, Some(&scan)),
+        );
+        assert_eq!(
+            *events.borrow(),
+            [(path.clone(), false), (path.clone(), true)]
+        );
         assert_eq!((report.deleted, report.failed), (1, 0), "{report:?}");
         assert!(!path.exists());
 
