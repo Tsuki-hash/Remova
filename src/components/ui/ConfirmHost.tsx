@@ -254,8 +254,13 @@ function ConfirmBody({ opts }: { opts: NonNullable<ReturnType<typeof getConfirm>
         </section>)}
       </div>}
       {!!opts.targets?.length && <details className="confirm-targets">
-        <summary>{L.cleanupReviewList(opts.targets.length)}</summary>
+        <summary>{opts.targetsLabel ?? L.cleanupReviewList(opts.targets.length)}</summary>
+        {opts.targetContext && <div><bdi>{opts.targetContext}</bdi></div>}
         <ol>{opts.targets.map((path, i) => <li key={i}><bdi>{path}</bdi></li>)}</ol>
+      </details>}
+      {!!opts.retained?.length && <details className="confirm-targets">
+        <summary>{L.reviewVendorFound} ({opts.retained.length})</summary>
+        <ul>{opts.retained.map((item, i) => <li key={i}><bdi>{item}</bdi></li>)}</ul>
       </details>}
       {opts.remove && opts.remove.length > 1 && (
         <details style={{ fontSize: 12 }}>

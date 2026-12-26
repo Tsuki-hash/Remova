@@ -144,6 +144,7 @@ export function useMoreHistory(onError: (msg: string) => void, ignoredNames?: re
       const ok = await requestConfirm({
         title: L.deleteHistory,
         message: ids.length > 1 ? L.historyIndependent : L.deleteHistoryConfirm(row?.app_name ?? ids[0]!, detail),
+        targetsLabel: ids.length > 1 ? L.historyRemoveSelected(ids.length) : undefined,
         targets: ids.length > 1 ? rows.map(item =>
           [item.app_name, historyRecordDetail(item, history, L, index)].join(" · ")) : undefined,
         confirmLabel: L.deleteHistory,

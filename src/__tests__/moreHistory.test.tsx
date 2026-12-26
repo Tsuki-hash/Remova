@@ -96,7 +96,9 @@ it("refreshes normally and submits only reviewed IDs across days, names and filt
   const remove=screen.getByRole("button",{name:L.historyRemoveSelected(2)});
   fireEvent.click(remove);
   await waitFor(()=>expect(requestConfirm).toHaveBeenCalledOnce());
-  const shown=vi.mocked(requestConfirm).mock.calls[0]![0].targets!;
+  const opts = vi.mocked(requestConfirm).mock.calls[0]![0];
+  expect(opts.targetsLabel).toBe(L.historyRemoveSelected(2));
+  const shown=opts.targets!;
   expect(shown).toHaveLength(2);
   expect(shown[0]).not.toBe(shown[1]);
   expect(shown.every(line=>line.includes(demoEntry.app_name))).toBe(true);

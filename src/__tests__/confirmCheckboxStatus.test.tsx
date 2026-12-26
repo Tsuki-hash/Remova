@@ -52,6 +52,15 @@ it.each(["zh", "en"] as const)("locks the approved choices in the final step and
   await expect(answer).resolves.toEqual({ok:true, checked:false});
 });
 
+it.each(["zh","en"] as const)("identifies reviewed history rows as records in %s", lang => {
+  setLang(lang);
+  render(<ConfirmHost/>);
+  act(() => {void requestConfirmEx({title:t().deleteHistory, targets:["r1","r3"], targetsLabel:t().historyRemoveSelected(2)});});
+  expect(screen.queryByText(t().cleanupReviewList(2))).toBeNull();
+  fireEvent.click(screen.getByText(t().historyRemoveSelected(2)));
+  expect(screen.getAllByRole("listitem").map(row=>row.textContent)).toEqual(["r1","r3"]);
+});
+
 it.each(["zh","en"] as const)("lists exact confirmed targets with no change to cancellation in %s", async lang => {
   setLang(lang);
   render(<ConfirmHost/>);
