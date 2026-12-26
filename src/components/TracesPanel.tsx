@@ -63,7 +63,9 @@ export function TracesPanel({ onClose }: { onClose: () => void }) {
   const registered = new Set(catalog.map(entry => portableCatalogKey(entry.exe_path)));
 
   return (
-    <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }} aria-label={L.tracesTitle}>
+    <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }} aria-label={L.tracesTitle}
+      data-scan-state={busy ? "pending" : candidates.error || associations.error ? "failed"
+        : portable?.incomplete ? "partial" : shellAssoc?.completeness.status ?? "unknown"}>
       <ToolPageHeader tool="traces" title={L.tracesTitle} titleRef={heading}
         headline={L.introTraces}
         hint={L.introTracesHint} art="cache"

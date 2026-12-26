@@ -144,7 +144,8 @@ export function FirewallRulesPanel({
   };
 
   return (
-    <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }}>
+    <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }}
+      data-scan-state={busy || removing ? "pending" : loadError ? "failed" : completeness.status}>
       <ToolPageHeader tool="firewall" title={L.firewallTitle}
         headline={L.introFirewall}
         hint={<span id={hintId}>{L.firewallHint}</span>} art="report"

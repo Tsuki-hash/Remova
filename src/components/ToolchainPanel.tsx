@@ -69,7 +69,8 @@ export function ToolchainPanel({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }} aria-label={L.toolchainTitle}>
+    <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }} aria-label={L.toolchainTitle}
+      data-scan-state={busy ? "pending" : loadError ? "failed" : result?.completeness?.status ?? "unknown"}>
       <ToolPageHeader tool="toolaudit" title={L.toolchainTitle}
         headline={L.introToolchain}
         hint={L.introToolchainHint} art="terminal"

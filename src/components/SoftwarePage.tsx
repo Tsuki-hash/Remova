@@ -367,7 +367,7 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
         onToggleSmartFilter={() => setFilterMode(smartFilterOpen ? "closed" : "checking")}
       />
       {smartFilterOpen && (
-        <div className="software-filter-panel" id={filterId} ref={filterPanel}
+        <div className="software-filter-panel" data-filter-state={filterMode} id={filterId} ref={filterPanel}
           onKeyDown={event=>{
             if (event.key!=="Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
             event.stopPropagation();

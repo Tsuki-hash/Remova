@@ -90,7 +90,8 @@ export function VectorsPanel({ onClose }: { onClose: () => void }) {
   }, [load, invalidate]);
 
   return (
-    <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }} aria-label={L.vectorsTitle}>
+    <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }} aria-label={L.vectorsTitle}
+      data-scan-state={loadError ? "failed" : result?.completeness.status ?? "pending"}>
       <ToolPageHeader tool="vectors" title={L.vectorsTitle}
         headline={L.introVectors}
         hint={L.introVectorsHint} art="apps"
@@ -197,7 +198,8 @@ export function MsiPanel({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }} aria-label={L.msiTitle}>
+    <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }} aria-label={L.msiTitle}
+      data-scan-state={loading ? "pending" : loadError ? "failed" : completeness.status}>
       <ToolPageHeader tool="msi" title={L.msiTitle}
         headline={L.introMsi}
         hint={L.introMsiHint} art="report"

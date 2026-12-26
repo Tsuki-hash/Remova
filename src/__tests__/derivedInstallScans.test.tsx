@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { inspectTool } from "../../scripts/acceptance/secondary-readiness.cjs";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { BrokenInstallsPanel } from "../components/BrokenInstallsPanel";
 import { VectorsPanel } from "../components/AuditPanels";
@@ -43,6 +44,39 @@ it("only mounts vector rows after a family is opened", async () => {
   fireEvent(alpha, new Event("toggle"));
   expect(screen.queryByText("C:\\Alpha")).toBeNull();
   expect(native.installVectors).toHaveBeenCalledTimes(1);
+});
+
+
+it("observes actual inventory outcomes through the browser readiness collector",async()=>{
+  const L=t();
+  const observer = { waitForFunction: async (fn:(selector:string)=>unknown, selector:string) => {
+    const result = fn(selector);
+    if (!result) throw new Error("waiting");
+    return { jsonValue:async()=>result, dispose:async()=>{} };
+  }};
+  // jsdom has no renderer. Supply layout and text only, never scan status.
+  const rects = vi.spyOn(HTMLElement.prototype,"getClientRects").mockReturnValue([new DOMRect(0,0,50,20)] as unknown as DOMRectList);
+  const oldText = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "innerText");
+  Object.defineProperty(HTMLElement.prototype,"innerText",{configurable:true,get(){return this.textContent;}});
+  try {
+    for (const status of ["complete","failed","partial","cancelled","unknown"] as const) {
+      native.installVectors.mockResolvedValueOnce({items:[],omitted:0,
+        completeness:{status,roots_scanned:1,failed_roots:status==="complete"?[]:["fixture"]}});
+      const ui=render(<div className="shell-child-title"><div id="remova-more-tool-panel">
+        <VectorsPanel onClose={noop}/><div role="note">Read only</div>
+      </div></div>);
+      const refresh=screen.getByRole("button",{name:L.manageReload});
+      await waitFor(()=>expect(refresh.hasAttribute("disabled")).toBe(false));
+      const result=inspectTool(observer,L.vectorsTitle);
+      if(status==="complete") await expect(result).resolves.toBe("ready");
+      else await expect(result).rejects.toThrow(status);
+      ui.unmount();
+    }
+  } finally {
+    rects.mockRestore();
+    if (oldText) Object.defineProperty(HTMLElement.prototype,"innerText",oldText);
+    else Reflect.deleteProperty(HTMLElement.prototype, "innerText");
+  }
 });
 
 it.each(["zh", "en"] as const)("paginates large family lists without rescanning (%s)", async language => {

@@ -177,7 +177,8 @@ export function BrokenInstallsPanel({
   };
 
   return (
-    <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }}>
+    <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }}
+      data-scan-state={busy ? "pending" : loadError ? "failed" : result?.completeness.status ?? "unknown"}>
       <ToolPageHeader tool="broken" title={L.brokenInstallsTitle}
         headline={L.introBroken}
         hint={L.introBrokenHint} art="report"

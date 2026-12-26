@@ -364,7 +364,10 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }} aria-label={L.cliTitle}>
+    <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }} aria-label={L.cliTitle}
+      data-scan-state={inventoryLoading || residueLoading || yarnChecking ? "pending"
+        : loadError || residueFailed ? "failed" : completeness.status !== "complete"
+          ? completeness.status : residue?.completeness?.status ?? "unknown"}>
       <ToolPageHeader tool="cliglobals" title={L.cliTitle} titleRef={heading}
         headline={L.introCli}
         hint={L.introCliHint} art="terminal"
