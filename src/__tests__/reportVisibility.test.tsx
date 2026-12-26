@@ -178,6 +178,32 @@ it("indexes an entire long history once, including same-second and suffix ties",
   expect(historyRecordDetail(rows[0]!, rows.slice(0, 1), t())).not.toContain("shared");
 });
 
+it.each(["summary","detail"])("retries an unavailable batch path decision without replaying cleanup (%s)",async mode=>{
+  const {api}=await import("../lib/api");
+  const L=t();
+  const location="%APPS%\\Sensitive";
+  const target={...app,name:"HiddenCaption",install_location:mode==="summary"?location:"D:\\Fixture"};
+  const row={app:target,key:appKey(target),name:target.name,detail:"",status:"failed" as const,
+    report:{...report,app_name:target.name,app_key:appKey(target),item_details:[{...report.item_details[0]!,path:location}]}};
+  const check=vi.spyOn(api,"ignoredPathFlags").mockRejectedValueOnce(new Error("inventory:rules"))
+    .mockResolvedValueOnce([]).mockResolvedValue([false]);
+  const replay=vi.fn();
+  const view=render(<BatchSummaryPanel results={[row]} rules={{publishers:[],names:[],paths:["D:\\Other"]}}
+    onDismiss={vi.fn()} onRetryFailed={replay} />);
+  if(mode==="detail") fireEvent.click(view.getByText(L.rvRecord));
+  const sensitive=mode==="detail"?location:target.name;
+  for(let i=0;i<2;i++){
+    const retry=await view.findByRole("button",{name:L.retry});
+    expect(check).toHaveBeenCalledTimes(i+1);
+    expect(view.container.textContent).not.toContain(sensitive);
+    await act(async()=>{fireEvent.click(retry);});
+  }
+  await waitFor(()=>expect(view.container.textContent).toContain(sensitive));
+  expect(view.queryByText(L.inventoryRules)).toBeNull();
+  expect(check).toHaveBeenCalledTimes(3);
+  expect(replay).not.toHaveBeenCalled();
+});
+
 it("keeps unrelated actions in a mixed report without exposing cross-row diagnostics", () => {
   const detail = { ...report.item_details[0]!, path: "D:\\private\\bin" };
   const other = { ...detail, path: "D:\\shared", message: detail.path };

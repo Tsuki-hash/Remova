@@ -1,3 +1,4 @@
+import { PathCheckError } from "./StatusBanners";
 import { useMemo, useState, type Ref } from "react";
 import { CleanupResultDetails } from "./CleanupResultDetails";
 import { ResultReview } from "./ResultReview";
@@ -66,7 +67,7 @@ export function BatchSummaryPanel({
   const L = t();
   const label = L.backendAppIgnored;
   const targets = useMemo(() => results.map(row=>row.app?.install_location ?? ""), [results]);
-  const {paths,failed} = useNativePathRules(rules?.paths, targets);
+  const {paths,retry} = useNativePathRules(rules?.paths, targets);
   const display = useMemo(() => results.map(row => {
     if (!rules) return row;
     const {publishers, names} = rules;
@@ -116,7 +117,7 @@ export function BatchSummaryPanel({
           </button>
         </div>
       </div>
-      {failed && <p role="alert">{L.inventoryRules}</p>}
+      {retry && <PathCheckError retry={retry} />}
       <div className="batch-entries">
         {display.map((r, i) => (
           <div key={r.number ?? r.key} style={{ overflowWrap: "anywhere", padding: "7px 0", borderBottom: "1px solid var(--border)" }}>
@@ -178,7 +179,7 @@ function AttemptReport({ source, previous, rules, app }: {
   const label = String(L.backendAppIgnored);
   const details = useMemo(() => open && rules?.paths?.length ? (source.item_details ?? []).map(item => item.path) : [],
     [open, rules, source]);
-  const {paths, failed} = useNativePathRules(rules?.paths,details);
+  const {paths,retry} = useNativePathRules(rules?.paths,details);
   const report = useMemo(() => open && rules
     ? visibleReport(source, [], app ?? null, rules.publishers, rules.names, paths, label)
     : source, [open, rules, source, app, label, paths]);
@@ -186,7 +187,7 @@ function AttemptReport({ source, previous, rules, app }: {
   return <details onToggle={event=>setOpen(event.currentTarget.open)}>
     <summary style={{ cursor: "pointer" }}>{previous ? L.batchPreviousReport : L.rvRecord}</summary>
     {open && <>
-    {failed && <p role="alert">{L.inventoryRules}</p>}
+    {retry && <PathCheckError retry={retry} />}
     {previous && <strong>{L.rvLastExecution} · </strong>}
     {L.cleanupOutcome(report.deleted, report.failed, report.skipped, report.delayed ?? 0)}
     <ResultReview report={report} deep />

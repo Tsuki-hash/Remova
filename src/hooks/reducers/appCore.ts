@@ -16,6 +16,8 @@ export type AppCoreState = {
   multi: Set<string>;
   scan: ScanResult | null;
   scanTarget: InstalledApp | null;
+  /** A restriction creates a new scope within the original analysis. */
+  scanScope: { generation: number; narrowed: boolean };
   scanReviewReceipt?: number;
   scanning: boolean;
   report: CleanupReport | FullCleanupReport | null;
@@ -64,6 +66,7 @@ export function initialAppCoreState(): AppCoreState {
     multi: new Set(),
     scan: null,
     scanTarget: null,
+    scanScope: { generation: 0, narrowed: false },
     scanning: false,
     report: null,
     lastReport: null,
@@ -91,6 +94,18 @@ function visibleScan(state:AppCoreState,scan:ScanResult | null,target:InstalledA
   if (!state.ignorePaths.length) return scan;
   const items=scan.items.filter(it=>!ignoredPath(it.path,state.ignorePaths));
   return items.length===scan.items.length ? scan : {...scan,items};
+}
+
+/** Direct rules and native checks withdraw exactly the same evidence. */
+function restrictScan(state: AppCoreState, scan: ScanResult | null): AppCoreState {
+  if (scan === state.scan) return state;
+  return {
+    ...state, scan,
+    scanScope: { generation: state.scanScope.generation, narrowed: true },
+    scanTarget: scan ? state.scanTarget : null,
+    scanReviewReceipt: scan ? state.scanReviewReceipt : undefined,
+    report: state.report?.dry_run ? null : state.report,
+  };
 }
 
 export function appCoreReducer(state: AppCoreState, action: AppCoreAction): AppCoreState {
@@ -130,6 +145,7 @@ export function appCoreReducer(state: AppCoreState, action: AppCoreAction): AppC
       return {
         ...state,
         scan,
+        scanScope: { generation: state.scanScope.generation + 1, narrowed: scan !== action.value },
         useOfficial: !scan?.forceOnly,
         scanTarget: scan && target ? { ...target } : null,
         scanReviewReceipt: scan ? action.reviewReceipt : undefined,
@@ -139,10 +155,7 @@ export function appCoreReducer(state: AppCoreState, action: AppCoreAction): AppC
       // Withdrawing evidence is not a new analysis. It must never grant a
       // different action, reassign the app, or reuse an earlier preview.
       if (action.original !== state.scan) return state;
-      return { ...state, scan:action.value,
-        scanTarget:action.value ? state.scanTarget : null,
-        scanReviewReceipt:action.value ? state.scanReviewReceipt : undefined,
-        report: state.report?.dry_run ? null : state.report };
+      return restrictScan(state, action.value);
     }
     case "scanning/set":
       return { ...state, scanning: action.value };
@@ -181,9 +194,8 @@ export function appCoreReducer(state: AppCoreState, action: AppCoreAction): AppC
       const next={ ...state, ignorePub, ignoreName, ignorePaths, multi };
       const selected=state.selected && !hidden(next,state.selected) ? state.selected : null;
       const scan=visibleScan(next,state.scan,state.scanTarget ?? state.selected);
-      const stalePreview=state.report?.dry_run && (scan!==state.scan || (state.selected && !selected && scanMatchesApp(state.report,state.selected)));
-      return {...next,selected,scan,scanTarget:scan?state.scanTarget:null,
-        scanReviewReceipt:scan?state.scanReviewReceipt:undefined,report:stalePreview?null:state.report};
+      const stalePreview=state.report?.dry_run && state.selected && !selected && scanMatchesApp(state.report,state.selected);
+      return restrictScan({...next,selected,report:stalePreview?null:state.report},scan);
     }
     case "preview/close":
       return {

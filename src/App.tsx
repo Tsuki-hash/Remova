@@ -45,7 +45,7 @@ import { useMoreRestore } from "./hooks/useMoreRestore";
 import { useAppChrome, useCheckupStats } from "./hooks/useAppChrome";
 import { narrativeTarget, type NarrativeTarget } from "./lib/modelTarget";
 import { useAiScanNarrative } from "./hooks/useAiScanNarrative";
-import { ErrorBanner } from "./components/StatusBanners";
+import { ErrorBanner, PathCheckError } from "./components/StatusBanners";
 import { ShellStatus, ShellFooter } from "./components/ShellChrome";
 import { exportHtmlReport } from "./lib/exportHtmlReport";
 import { loadRescanAfterUninstall } from "./lib/rescanPref";
@@ -233,9 +233,9 @@ export default function App() {
     uninstallReviews,
     actions: residualActions,
   } = residual;
-  const {paths:retainedPaths, pending:checkingPaths} = useRetainedPaths(
+  const {paths:retainedPaths, pending:checkingPaths, retry:retryPaths} = useRetainedPaths(
     ignorePaths, uninstallReviews, rawReport, rawLastReport, apps, core.scanTarget ?? rawSelected,
-    coreSetError, rawScan, rawOrphanReport, rawSelected);
+    rawScan, rawOrphanReport, rawSelected);
   const selected = rawSelected && !isAppIgnored(rawSelected,ignorePub,ignoreName,retainedPaths) ? rawSelected : null;
   const scan = useMemo(() => {
     if (!rawScan || !retainedPaths.length) return rawScan;
@@ -246,27 +246,37 @@ export default function App() {
   // Retire withdrawn items, including their selection and any older approval.
   // Removing a rule later must never reactivate a previous scan.
   const filterScan = core.filterScan;
-  const heldScan = useRef<{source: typeof rawScan; rules: string[]} | null>(null);
+  const scope = core.scanScope;
+  const heldScan = useRef<{generation: number; rules: string[]; failed: boolean} | null>(null);
+  // A restricted scan keeps its mode and receipt, but never a selection
+  // made against a larger scope. This includes synchronous rule changes.
+  useLayoutEffect(() => {
+    if (scope.narrowed) setSelectedPaths(new Set());
+  }, [scope,setSelectedPaths]);
   useLayoutEffect(() => {
     const previous = heldScan.current;
     heldScan.current = null;
     if (!rawScan) return;
-    if (previous?.source === rawScan && (previous.rules.length !== ignorePaths.length ||
+    if (previous?.generation === scope.generation && (previous.rules.length !== ignorePaths.length ||
         previous.rules.some((rule,i) => rule !== ignorePaths[i]))) {
       // A second rule change superseded the unfinished check. Its old
       // selection and preview must not be reinstated by a stale response.
-      setSelectedPaths(new Set());
       filterScan(rawScan, null);
       return;
     }
     if (scan === rawScan) return;
-    if (checkingPaths) {
-      heldScan.current = {source:rawScan, rules:ignorePaths};
+    if (checkingPaths || retryPaths) {
+      // A later retry may restore visibility, never authorization. Retain
+      // the input only for the new check, not a previous confirmation.
+      if (retryPaths && (!previous?.failed || previous.generation !== scope.generation)) {
+        setSelectedPaths(new Set());
+        if (rawReport?.dry_run) coreSetReport(null);
+      }
+      heldScan.current = {generation:scope.generation, rules:ignorePaths, failed:!!retryPaths};
       return;
     }
-    setSelectedPaths(new Set());
     filterScan(rawScan, scan);
-  }, [checkingPaths,rawScan,scan,setSelectedPaths,filterScan,ignorePaths]);
+  }, [checkingPaths,retryPaths,rawScan,scan,scope,filterScan,ignorePaths,setSelectedPaths,rawReport,coreSetReport]);
   const ignoredLabel = t().backendAppIgnored;
   const { report, lastReport, orphanReport } = useMemo(() => {
     const args = [apps, core.scanTarget ?? rawSelected, ignorePub, ignoreName, retainedPaths, ignoredLabel] as const;
@@ -1135,6 +1145,7 @@ export default function App() {
         {nav !== "software" && batching && batchTotal > 0 && (
           <BatchProgress index={batchIndex} total={batchTotal} current={batchCurrent} onCancel={cancelBatch} />
         )}
+        {retryPaths && <PathCheckError retry={retryPaths} />}
         {inventoryError && !error && nav !== "software" && (
           <ErrorBanner error={inventoryError} onDismiss={() => setInventoryError(null)} />
         )}
@@ -1317,7 +1328,7 @@ export default function App() {
                 onFilterOpened={() => setFilterRequested(false)}
                 onShowInventory={() => { if (!taskNavigationBlocked()) setShowInventory(true); }}
                 inventoryIncomplete={inventoryIncomplete}
-                refreshInventory={refreshApps}
+                refreshInventory={() => { retryPaths?.(); return refreshApps(); }}
                 previewStale={Boolean(report?.dry_run && previewStale)}
               />
             </>

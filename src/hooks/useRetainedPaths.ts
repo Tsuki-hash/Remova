@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../lib/api";
-import { formatError } from "../lib/format";
 import { findReportApp } from "../lib/appKey";
 import { needsNativePath } from "../lib/ignoreApps";
 import { reviewSessionFor } from "../lib/rescanRounds";
@@ -14,8 +13,7 @@ type Report = FullCleanupReport | CleanupReport | null;
  * Keep unresolved subjects hidden until the matching response arrives. */
 export function useRetainedPaths(
   paths: string[], reviews: UninstallReview[], current: Report, last: Report,
-  apps: InstalledApp[], selected: InstalledApp | null, onError: (error: string) => void,
-  scan: ScanResult | null, orphan: Report, detail: InstalledApp | null,
+  apps: InstalledApp[], selected: InstalledApp | null, scan: ScanResult | null, orphan: Report, detail: InstalledApp | null,
 ) {
   const subjects = useMemo(() => {
     if (!paths.length) return [];
@@ -31,14 +29,14 @@ export function useRetainedPaths(
     }
     return all;
   }, [paths, reviews, current, last, orphan, apps, selected, detail, scan]);
-  return useNativePathRules(paths,subjects,onError);
+  return useNativePathRules(paths,subjects);
 }
 
 const empty: string[] = [];
 
 /** Batch rows, expanded details, scans and retained reports use the same
  * native decision contract. Unknown entries stay masked until resolved. */
-export function useNativePathRules(saved: string[] | undefined, subjects: string[], onError?: (error: string) => void) {
+export function useNativePathRules(saved: string[] | undefined, subjects: string[]) {
   const paths = saved ?? empty;
   const encoded = useMemo(() => {
     if (!paths.length) return;
@@ -46,9 +44,12 @@ export function useNativePathRules(saved: string[] | undefined, subjects: string
     const candidates = new Set(subjects.filter(path => path && (nativeRule || needsNativePath(path))));
     if (candidates.size) return JSON.stringify([...candidates]);
   }, [paths, subjects]);
-  // Inventory refreshes can replace app objects without changing the request.
-  const query = useMemo(() => encoded ? {paths, candidates: JSON.parse(encoded) as string[]} : undefined,
-    [paths, encoded]);
+  // Refreshes can replace app objects without changing the request. An
+  // explicit retry starts a fresh check of the same rules and subjects.
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt(value => value + 1), []);
+  const query = useMemo(() => encoded ? {paths, candidates: JSON.parse(encoded) as string[], attempt} : undefined,
+    [paths, encoded, attempt]);
   const [resolved, setResolved] = useState<{query: typeof query; hidden: string[]; failed?: boolean}>();
   useEffect(() => {
     if (!query) return;
@@ -70,10 +71,9 @@ export function useNativePathRules(saved: string[] | undefined, subjects: string
     void read().catch(() => {
       if (!live) return;
       setResolved({query,hidden:query.candidates,failed:true});
-      onError?.(formatError("inventory:rules"));
     });
     return () => {live = false;};
-  }, [query, onError]);
+  }, [query]);
   const current = query && resolved?.query === query ? resolved : undefined;
   return {
     paths: useMemo(() => {
@@ -83,6 +83,6 @@ export function useNativePathRules(saved: string[] | undefined, subjects: string
       return projection;
     }, [query,paths,current]),
     pending: !!query && !current,
-    failed: !!current?.failed,
+    retry: current?.failed ? retry : undefined,
   };
 }

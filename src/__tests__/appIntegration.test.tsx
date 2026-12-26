@@ -275,6 +275,129 @@ it("keeps home first and sends a home search to the full inventory without autho
   expect(native.fullCleanup).not.toHaveBeenCalled();
 });
 
+it.each(["variable","short","rule"])("retires the whole old selection when replacement rules remove a direct row %s",async mode=>{
+  const target={...demo,install_location:mode==="variable"?"%APPS%\\Demo":mode==="short"?"C:\\APPFOL~1\\Demo":"C:\\Apps\\Demo"};
+  const rule=mode==="rule"?"%APPS%\\Demo":mode==="short"?"C:\\App Folder":"C:\\Apps\\Demo";
+  const data={...scan,items:[{...scan.items[0]!,path:"D:\\Other\\A"}, {...scan.items[0]!,path:"D:\\Keep\\B"}]};
+  native.analyze.mockResolvedValueOnce(data);
+  native.listApps.mockResolvedValue(inventory(target));
+  let finish!:()=>void;
+  native.ignoredPathFlags.mockImplementationOnce((paths:string[])=>new Promise(resolve=>{finish=()=>resolve(paths.map(()=>true));})).mockImplementation(async (paths:string[])=>paths.map(()=>false));
+  await mount();
+  act(()=>software().listAnalyze(target));
+  await waitFor(()=>expect(software().scan).toEqual(data));
+  act(()=>software().setSelectedPaths(new Set(data.items.map(item=>cleanupItemKey(item)))));
+  expect(software().selectedPaths.size).toBe(2);
+  await nav("more");
+  await act(async()=>more().onIgnoreListsChange?.({names:[],publishers:[],paths:[rule]}));
+  expect(native.ignoredPathFlags).toHaveBeenCalledOnce();
+  await act(async()=>more().onIgnoreListsChange?.({names:[],publishers:[],paths:["D:\\Other"]}));
+  await act(async()=>finish());
+  await nav("software");
+  expect(native.fullCleanup).not.toHaveBeenCalled();
+  expect(software().selectedPaths.size).toBe(0);
+  expect(software().scan).toBeNull();
+});
+
+it.each(["visible","hidden","stale"])("does not revive a selection or preview after a failed check (%s)",async mode=>{
+  const data={...scan,items:[{...scan.items[0]!,path:"%APPS%\\Sensitive"}, {...scan.items[0]!,path:"D:\\Keep\\B"}]};
+  native.analyze.mockResolvedValueOnce(data);
+  let finish!:(flags:boolean[])=>void;
+  native.ignoredPathFlags.mockReset().mockRejectedValueOnce(new Error("inventory:rules"))
+    .mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}))
+    .mockResolvedValue([false]);
+  await mount();
+  act(()=>software().listAnalyze(demo));
+  await waitFor(()=>expect(software().scan).toEqual(data));
+  act(()=>software().setSelectedPaths(new Set(data.items.map(item=>cleanupItemKey(item)))));
+  act(()=>software().onDryRun());
+  await waitFor(()=>expect(software().report?.dry_run).toBe(true));
+  await act(async()=>software().onIgnoreApplied([],[],["C:\\Apps\\Sensitive"]));
+  expect(software().scan?.items.map(row=>row.path)).toEqual(["D:\\Keep\\B"]);
+  expect(software().selectedPaths.size).toBe(0);
+  expect(software().report).toBeNull();
+  if (mode==="visible") {
+    act(()=>software().setSelectedPaths(new Set([cleanupItemKey(data.items[1]!)])));
+    act(()=>software().onDryRun());
+    await waitFor(()=>expect(native.dryRun).toHaveBeenCalledTimes(2));
+    expect(native.dryRun.mock.calls[1]?.[1]).toEqual([data.items[1]]);
+    expect(software().report?.dry_run).toBe(true);
+    act(()=>software().setSelectedPaths(new Set()));
+  }
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:i18n.t().retry}));});
+  expect(software().scan?.items.length).toBe(1);
+  if(mode==="stale") await act(async()=>software().onIgnoreApplied([],[],[]));
+  await act(async()=>finish([mode==="hidden"]));
+  if(mode==="stale") expect(software().scan).toBeNull();
+  else expect(software().scan?.items.length).toBe(mode==="hidden"?1:2);
+  expect(software().selectedPaths.size).toBe(0);
+  expect(software().report).toBeNull();
+  expect(native.fullCleanup).not.toHaveBeenCalled();
+});
+
+it("withdraws direct suggestions before accepting a new selection",async()=>{
+  const target={...demo,install_location:"D:\\Fixture"};
+  const data={...scan,items:[{...scan.items[0]!,path:"C:\\Program Files\\Common Files\\Demo\\Cache"}, {...scan.items[0]!,path:"D:\\Keep\\B"}]};
+  native.analyze.mockResolvedValueOnce(data);
+  native.listApps.mockResolvedValue(inventory(target));
+  await mount();
+  act(()=>software().listAnalyze(target));
+  await waitFor(()=>expect(software().scan).toEqual(data));
+  act(()=>software().setSelectedPaths(new Set(data.items.map(item=>cleanupItemKey(item)))));
+  expect(software().selectedPaths.size).toBe(2);
+  await act(async()=>software().onIgnoreApplied([],[],["C:\\Program Files\\Common Files"]));
+  expect(software().scan?.items.length).toBe(1);
+  expect(software().selectedPaths.size).toBe(0);
+  act(()=>software().onCleanup());
+  expect(native.requestConfirmEx).not.toHaveBeenCalled();
+  expect(native.fullCleanup).not.toHaveBeenCalled();
+  act(()=>software().setUseOfficial(false));
+  act(()=>software().setSelectedPaths(new Set([cleanupItemKey(data.items[1]!)])));
+  native.requestConfirmEx.mockResolvedValue({ok:true,checked:false});
+  act(()=>software().onCleanup());
+  await waitFor(()=>expect(native.fullCleanup).toHaveBeenCalledOnce());
+  expect(native.fullCleanup.mock.calls[0]?.[1]).toEqual([data.items[1]]);
+  expect(native.fullCleanup.mock.calls[0]?.[2]).toMatchObject({skip_official_uninstall:true,cleanup_source:"force"});
+});
+
+it.each(["variable","variableRule","short"])("retries native rules without another operation for retained results and review receipts (%s)",async mode=>{
+  const location=mode==="variable"?"%APPS%\\Demo":mode==="short"?"C:\\APPFOL~1\\Demo":demo.install_location;
+  const rule=mode==="variableRule"?"%APPS%\\Demo":mode==="short"?"C:\\App Folder":"C:\\Apps\\Demo";
+  const target={...demo,name:"HiddenCaption",install_location:location};
+  const data={...scan,app_name:target.name,app_key:appKey(target)};
+  const completed={...report,app_name:target.name,app_key:appKey(target),backup_dir:"C:\\backup\\session",backup_verified:true};
+  native.listApps.mockResolvedValueOnce(inventory(target)).mockResolvedValue(inventory());
+  native.analyze.mockResolvedValueOnce(data);
+  native.fullCleanup.mockResolvedValueOnce(completed);
+  native.requestConfirmEx.mockResolvedValue({ok:true,checked:false});
+  saveRescanAfterUninstall(false);
+
+  native.ignoredPathFlags.mockRejectedValueOnce(new Error("inventory:rules")).mockResolvedValue([false]);
+  await mount();
+  act(()=>software().listAnalyze(target));
+  await waitFor(()=>expect(software().scan?.app_name).toBe(target.name));
+  act(()=>software().onCleanup());
+  await waitFor(()=>expect(software().uninstallReviews[0]?.receipt).toBe(42));
+  await nav("more");
+  await act(async()=>more().onIgnoreListsChange?.({paths:[rule+"Extra"],names:[],publishers:[]}));
+  expect(more().lastReport?.app_name).toBe(i18n.t().backendAppIgnored);
+  await nav("software");
+  expect(software().uninstallReviews).toHaveLength(0);
+  expect(native.ignoredPathFlags).toHaveBeenCalledOnce();
+  if (mode==="variableRule") {
+    await act(async()=>fireEvent.click(screen.getByRole("button",{name:i18n.t().retry})));
+  } else {
+    await act(async()=>software().refreshInventory?.());
+  }
+  expect(screen.queryByText(i18n.t().inventoryRules)).toBeNull();
+  await nav("more");
+  expect(native.ignoredPathFlags).toHaveBeenCalledTimes(2);
+  expect(more().lastReport?.app_name).toBe(target.name);
+  await nav("software");
+  expect(software().uninstallReviews[0]?.receipt).toBe(42);
+  expect(native.fullCleanup).toHaveBeenCalledOnce();
+});
+
 
 it("shares the latest home history while mounted again and expires it after a write",async()=>{
   const {notifyHistoryChanged}=await import("../lib/historyRevision");
