@@ -73,7 +73,7 @@ export type CleanupSourceId =
   | "installer"
   | "toolcache";
 
-export type BatchCheck = "ready" | "ignored" | "expired" | "reviewed" | "changed";
+export type BatchCheck = "ready" | "ignored" | "unverified" | "expired" | "reviewed" | "changed";
 export type BatchPreflight = { account: string; rules: string; stamps: (string | null)[]; states: BatchCheck[] };
 export type VendorReview = {
   id: string;

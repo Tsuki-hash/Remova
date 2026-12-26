@@ -5,6 +5,14 @@ use crate::apps::{app_key, InstalledApp, ScannedApp};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
+const UNVERIFIED: &str = "uninstall review could not verify installation";
+
+/// A temporary read failure prevents this operation but leaves the same
+/// receipt valid for a later check. Expired and replaced entries are final.
+pub(super) fn can_recheck(error: &str) -> bool {
+    error == UNVERIFIED
+}
+
 #[derive(Clone)]
 struct Review {
     id: u64,
@@ -136,13 +144,11 @@ pub(super) fn verify_with_inventory(
     let review = find(app, id)?;
     #[cfg(test)]
     if FAIL_NEXT_VERIFY.replace(false) {
-        return Err("uninstall review could not verify installation".into());
+        return Err(UNVERIFIED.into());
     }
     match check_registration(&review.scanned, &review.argv) {
         RegistrationState::Present => return Err(found_installed(app, id)),
-        RegistrationState::Unverified => {
-            return Err("uninstall review could not verify installation".into())
-        }
+        RegistrationState::Unverified => return Err(UNVERIFIED.into()),
         RegistrationState::Removed => {}
     }
     let original = review.scanned.app;
@@ -159,16 +165,14 @@ pub(super) fn verify_with_inventory(
                 .any(|source| source != crate::apps::STORE_INVENTORY_ROOT)
                 || completeness.status == crate::scan_contract::ScanStatus::Cancelled
             {
-                return Err("uninstall review could not verify installation".into());
+                return Err(UNVERIFIED.into());
             }
             fresh = raw;
             &fresh
         };
         match replacement_state(&original, rows) {
             RegistrationState::Present => return Err(found_installed(app, id)),
-            RegistrationState::Unverified => {
-                return Err("uninstall review could not verify installation".into())
-            }
+            RegistrationState::Unverified => return Err(UNVERIFIED.into()),
             RegistrationState::Removed => {}
         }
     }

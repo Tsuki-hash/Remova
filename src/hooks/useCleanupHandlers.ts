@@ -583,6 +583,11 @@ export function useCleanupHandlers({
       const withExclusions = (latest: BatchItemResult[]) => latest.map(row => {
         const skip = row.app && skips.get(installIdentity(row.app));
         if (!skip) return row;
+        // A temporary registration read has no authority to run the item
+        // or discard its receipt. Keep only its existing retry eligibility.
+        if (skip.recheck && row.uninstallReview !== undefined) {
+          return { ...row, detail: skip.detail, attempt };
+        }
         return { ...row, name: skip.hidden ? L.backendAppIgnored : row.name, app: skip.hidden ? undefined : row.app,
           status: "skipped" as const, skipReason: "protected" as const, detail: skip.detail, attempt };
       });

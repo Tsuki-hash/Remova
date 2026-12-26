@@ -1545,7 +1545,7 @@ fn run_full_cleanup_with_preflight(
     before_delete();
     if let Some(id) = uninstall_review {
         if let Err(error) = super::uninstall_review::verify(app, id) {
-            let retryable = error == "uninstall review could not verify installation";
+            let retryable = super::uninstall_review::can_recheck(&error);
             let mut report = aborted_report(
                 app,
                 backup_dir,

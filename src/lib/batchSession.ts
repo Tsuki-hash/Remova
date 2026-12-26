@@ -55,6 +55,7 @@ export function candidates(rows: BatchItemResult[], intent: Intent) {
 type Target = { app: InstalledApp; stamp?: string; receipt?: number };
 function exclusion(reason: BatchCheck) {
   const L = t();
+  if (reason === "unverified") return L.uninstallReviewUnverified;
   return reason === "expired" ? L.uninstallReviewExpired : reason === "reviewed" ? L.batchResidualOnly :
     reason === "ignored" ? L.backendAppIgnored : L.batchItemChanged;
 }
@@ -63,13 +64,14 @@ export function checkedList(targets: Target[], check: BatchPreflight, account?: 
   if (!check.account || !check.rules || check.states.length !== targets.length || check.stamps?.length !== targets.length || (account && check.account !== account))
     throw new Error("batch:state");
   const accepted: Target[] = [];
-  const excluded: { app: InstalledApp; detail: string; hidden: boolean }[] = [];
+  const excluded: { app: InstalledApp; detail: string; hidden: boolean; recheck?: boolean }[] = [];
   targets.forEach((target, index) => {
     const stamp = check.stamps[index] ?? undefined;
     const changed = target.receipt === undefined && (!stamp || (target.stamp && target.stamp !== stamp));
     const state = changed && check.states[index] === "ready" ? "changed" : check.states[index]!;
     if (state === "ready") accepted.push({ ...target, stamp });
-    else excluded.push({ app: target.app, detail: exclusion(state), hidden: state === "ignored" });
+    else excluded.push({ app: target.app, detail: exclusion(state), hidden: state === "ignored",
+      ...(state === "unverified" && target.receipt !== undefined && {recheck:true}) });
   });
   return { accepted, excluded, account: check.account, rules: check.rules };
 }
@@ -140,7 +142,7 @@ export async function confirmAttempt(targets: Target[], intent: Intent, session:
   while (valid()) {
     const permitted = review.accepted.filter(target => !removed.has(installIdentity(target.app)));
     const excluded = [...review.excluded, ...review.accepted.filter(x => removed.has(installIdentity(x.app)))
-      .map(({app}) => ({ app, detail: L.batchExcluded, hidden: false }))];
+      .map(({app}) => ({ app, detail: L.batchExcluded, hidden: false, recheck: false }))];
     const reasons = excluded.map(x => x.hidden ? x.detail : targetLabel(x.app) + " · " + x.detail);
     if (!permitted.length) { toast.info([L.batchNone, ...new Set(reasons)].join("\n")); return; }
     const title = intent === "new" ? L.batchUninstall : intent === "retry" ? L.batchRetryFailed : L.batchResume;

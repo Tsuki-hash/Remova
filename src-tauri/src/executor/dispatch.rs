@@ -266,12 +266,14 @@ fn preflight_states(
                 return "ignored";
             }
             if let Some(receipt) = target.receipt {
-                return if super::uninstall_review::verify_with_inventory(app, receipt, Some(&raw))
-                    .is_ok_and(|live| same_registration(app, &live))
-                {
-                    "ready"
-                } else {
-                    "expired"
+                return match super::uninstall_review::verify_with_inventory(
+                    app,
+                    receipt,
+                    Some(&raw),
+                ) {
+                    Ok(live) if same_registration(app, &live) => "ready",
+                    Err(error) if super::uninstall_review::can_recheck(&error) => "unverified",
+                    _ => "expired",
                 };
             }
             if super::uninstall_review::has_review(app) {
@@ -578,11 +580,34 @@ mod tests {
         undecided.registry_key.push_str("-uncertain");
         let check = super::super::uninstall_review::verify_with_inventory;
         assert_eq!(
-            check(&app, ticket, Some(&[undecided])).unwrap_err(),
+            check(&app, ticket, Some(std::slice::from_ref(&undecided))).unwrap_err(),
             "uninstall review could not verify installation"
         );
         assert!(check(&app, ticket, Some(&[])).is_ok());
+        let input = [Target {
+            app: app.clone(),
+            receipt: Some(ticket),
+        }];
+        let retry = |rows: Vec<InstalledApp>| {
+            let _source = inventory_test_support::use_source(move || {
+                (rows.clone(), ScanCompleteness::complete())
+            });
+            preflight_states(&input, &Default::default())
+                .unwrap()
+                .0
+                .remove(0)
+        };
+        let first = retry(vec![undecided]);
+        let recovered = retry(vec![]);
+        super::super::uninstall_review::fail_next_verification();
+        let delayed = retry(vec![]);
+        let recovered_again = retry(vec![]);
         super::super::uninstall_review::retire(&app);
+        let retired = retry(vec![]);
+        assert_eq!(
+            [first, recovered, delayed, recovered_again, retired],
+            ["unverified", "ready", "unverified", "ready", "expired"]
+        );
     }
 
     #[test]
