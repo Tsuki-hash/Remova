@@ -2,8 +2,8 @@
 
 use super::reboot::{self, GateStatus};
 use super::uninstall::{check_registration, RegistrationState};
-use super::uninstall_review::protects_installation;
-use crate::apps::{scan_install_owners, InstalledApp, ScannedApp};
+use super::uninstall_review::replacement_state;
+use crate::apps::{scan_install_registrations, InstalledApp, ScannedApp};
 use crate::fsutil;
 use serde::{Deserialize, Serialize};
 use std::io::{ErrorKind, Read};
@@ -287,22 +287,15 @@ fn review_registration(scanned: &ScannedApp) -> RegistrationState {
     if result != RegistrationState::Removed {
         return result;
     }
-    let current = scan_install_owners();
-    if current
-        .apps
-        .iter()
-        .any(|other| crate::apps::same_product(app, other))
-        || current
-            .install_roots
-            .iter()
-            .any(|root| protects_installation(app, root))
+    let (rows, completeness) = scan_install_registrations();
+    let state = replacement_state(app, &rows);
+    if state != RegistrationState::Present
+        && (completeness.status != crate::scan_contract::ScanStatus::Complete
+            || !completeness.failed_roots.is_empty())
     {
-        return RegistrationState::Present;
-    }
-    if current.completeness.status != crate::scan_contract::ScanStatus::Complete {
         return RegistrationState::Unverified;
     }
-    RegistrationState::Removed
+    state
 }
 
 pub(crate) fn check(id: u32) -> Result<ReviewStatus, String> {
@@ -350,6 +343,52 @@ mod tests {
             .unwrap();
             assert_eq!(load(&path).unwrap().sequence, 1);
         }
+    }
+
+    #[test]
+    fn review_after_restart_finds_new_product_codes_at_equivalent_locations() {
+        let _lock = crate::test_support::EnvLock::new();
+        let dir = crate::test_support::TempDir::new("restart-reinstall");
+        let fixture = dir.subdir("New Product");
+        let _env = crate::test_support::EnvVar::set("REMOVA_RESTART_TEST", dir.path().as_os_str());
+        let old=Reminder{id:1,boot:Some("previous".into()),name:"Restart Fixture".into(),version:"1".into(),
+          publisher:"Fixture".into(),source:"HKCU".into(),
+          registry_key:r"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\RemovaReviewFixtureNeverInstalled".into(),
+          install_location:fixture.display().to_string(),aliases:vec![]}.scanned();
+        let get = |location: &str, unnamed: bool| {
+            let mut live = old.app.clone();
+            live.registry_key.push_str("-reinstalled");
+            live.uninstall_string = "inert.exe --new-product".into();
+            live.install_location = location.into();
+            if unnamed {
+                live.name.clear();
+            }
+            let _source = crate::apps::inventory_test_support::use_source(move || {
+                (
+                    vec![live.clone()],
+                    crate::scan_contract::ScanCompleteness::complete(),
+                )
+            });
+            inspect(Some("previous"), Some("now"), GateStatus::Clear, || {
+                review_registration(&old)
+            })
+        };
+        assert_eq!(
+            get(r"%REMOVA_RESTART_TEST%\New Product Plus", false),
+            ReviewStatus::Removed
+        );
+        assert_eq!(
+            get(r"%REMOVA_RESTART_TEST%\New Product", false),
+            ReviewStatus::Installed
+        );
+        assert_eq!(
+            get(r"%REMOVA_RESTART_TEST%\New Product\Data", true),
+            ReviewStatus::Installed
+        );
+        assert_eq!(
+            get(&dir.join("UNKNOWN~").display().to_string(), false),
+            ReviewStatus::Unverified
+        );
     }
 
     #[test]

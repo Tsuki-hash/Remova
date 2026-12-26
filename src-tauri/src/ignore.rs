@@ -532,6 +532,58 @@ fn match_keys(path: &str) -> impl Iterator<Item = MatchKey> {
         .flatten()
 }
 
+/// Registration evidence only. Do not substitute this for the recorded path
+/// when opening files, dispatching an uninstaller or matching an approval.
+pub(crate) struct InstallLocation {
+    key: Option<MatchKey>,
+    unresolved_variable: bool,
+}
+
+impl InstallLocation {
+    pub(crate) fn new(raw: &str) -> Self {
+        let expanded = crate::regops::expand_env_string(raw);
+        let text = comparison_key(&expanded);
+        let unresolved_variable = text.matches('%').nth(1).is_some();
+        let (resolved, tail) = alias_evidence(&text);
+        let key = (!text.is_empty()).then(|| MatchKey::new(resolved.unwrap_or(text), tail));
+        Self {
+            key,
+            unresolved_variable,
+        }
+    }
+
+    /// No location is not a claim on a directory. An ambiguous alias is
+    /// grounds for waiting, not evidence of a successful removal or reinstall.
+    pub(crate) fn overlaps(&self, other: &Self) -> Option<bool> {
+        let (Some(left), Some(right)) = (&self.key, &other.key) else {
+            return Some(false);
+        };
+        if self.unresolved_variable || other.unresolved_variable {
+            // Compare any known ancestors before an unexpanded %VAR%.
+            let known = |value: &MatchKey| {
+                let prefix = value
+                    .text
+                    .split('\\')
+                    .take_while(|part| !part.contains('%'))
+                    .collect::<Vec<_>>()
+                    .join("\\");
+                MatchKey {
+                    text: prefix,
+                    unknown_from: value.unknown_from,
+                }
+            };
+            let a = known(left);
+            let b = known(right);
+            return (!a.text.is_empty() && !b.text.is_empty() && !a.covers(&b) && !b.covers(&a))
+                .then_some(false);
+        }
+        if !left.covers(right) && !right.covers(left) {
+            return Some(false);
+        }
+        (left.unknown_from == usize::MAX && right.unknown_from == usize::MAX).then_some(true)
+    }
+}
+
 pub fn is_path_ignored(list: &IgnoreList, path: &str) -> bool {
     if list.paths.is_empty() || path.trim().is_empty() {
         return false;

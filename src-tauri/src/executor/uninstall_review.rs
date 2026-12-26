@@ -3,7 +3,6 @@
 use super::uninstall::{check_registration, RegistrationState};
 use crate::apps::{app_key, InstalledApp, ScannedApp};
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
 #[derive(Clone)]
@@ -76,20 +75,23 @@ pub(crate) fn analysis_key(app: &InstalledApp, receipt: Option<u64>) -> String {
     }
 }
 
-pub(super) fn protects_installation(app: &InstalledApp, location: &str) -> bool {
-    let Some(old) = crate::fsutil::path_key(Path::new(&app.install_location)) else {
-        return false;
-    };
-    let Some(live) = crate::fsutil::path_key(Path::new(location)) else {
-        return false;
-    };
-    old == live
-        || live
-            .strip_prefix(&old)
-            .is_some_and(|tail| tail.starts_with('\\'))
-        || old
-            .strip_prefix(&live)
-            .is_some_and(|tail| tail.starts_with('\\'))
+/// Use the raw rows, including unnamed registrations and duplicate views.
+/// An unverified match blocks this check without retiring a usable receipt.
+pub(super) fn replacement_state(app: &InstalledApp, rows: &[InstalledApp]) -> RegistrationState {
+    let original = crate::ignore::InstallLocation::new(&app.install_location);
+    let mut result = RegistrationState::Removed;
+    for other in rows {
+        if crate::apps::same_product(app, other) {
+            return RegistrationState::Present;
+        }
+        let location = crate::ignore::InstallLocation::new(&other.install_location);
+        match original.overlaps(&location) {
+            Some(true) => return RegistrationState::Present,
+            None => result = RegistrationState::Unverified,
+            Some(false) => {}
+        }
+    }
+    result
 }
 
 fn find(app: &InstalledApp, id: u64) -> Result<Review, String> {
@@ -162,11 +164,12 @@ pub(super) fn verify_with_inventory(
             fresh = raw;
             &fresh
         };
-        if rows.iter().any(|other| {
-            protects_installation(&original, &other.install_location)
-                || crate::apps::same_product(&original, other)
-        }) {
-            return Err(found_installed(app, id));
+        match replacement_state(&original, rows) {
+            RegistrationState::Present => return Err(found_installed(app, id)),
+            RegistrationState::Unverified => {
+                return Err("uninstall review could not verify installation".into())
+            }
+            RegistrationState::Removed => {}
         }
     }
     Ok(original)

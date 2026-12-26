@@ -494,6 +494,97 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn review_reinstallations_use_live_location_evidence_before_preflight() {
+        let _lock = crate::test_support::EnvLock::new();
+        let dir = crate::test_support::TempDir::new("reinstalled-location");
+        let fixture = dir.subdir("Installed Product");
+        let _env =
+            crate::test_support::EnvVar::set("REMOVA_REINSTALL_TEST", dir.path().as_os_str());
+        let full = fixture.display().to_string();
+        let short = crate::fsutil::short_path_form(&fixture).unwrap_or_else(|| full.clone());
+        let variable = r"%REMOVA_REINSTALL_TEST%\Installed Product".to_owned();
+        let neighbor = format!("{variable} Plus");
+        let child = format!(r"{variable}\Data");
+        let dot = format!(r"{}\.\Installed Product", dir.path().display());
+        let quoted = format!("\"{variable}\"");
+        let native = format!(r"\\?\{full}");
+        let unresolved = dir.join("MISSING~").display().to_string();
+        eprintln!("review has distinct short name: {}", full != short);
+        let result = [
+            (&full, &variable),
+            (&variable, &full),
+            (&full, &child),
+            (&child, &full),
+            (&full, &short),
+            (&short, &full),
+            (&short, &variable),
+            (&full, &dot),
+            (&native, &full),
+            (&quoted, &full),
+        ]
+        .map(|(before, after)| {
+            let mut app = sample_app();
+            app.install_location = before.clone();
+            let mut replacement = app.clone();
+            replacement.registry_key.push_str("-replacement");
+            replacement.version = "2".into();
+            replacement.uninstall_string = "different.exe --new-product".into();
+            replacement.install_location = after.clone();
+            let ticket = super::super::uninstall_review::issue(
+                ScannedApp {
+                    app: app.clone(),
+                    registration_aliases: vec![],
+                },
+                vec![],
+            )
+            .unwrap();
+            let targets = [Target {
+                app: app.clone(),
+                receipt: Some(ticket),
+            }];
+            let state = |location: &str| {
+                let mut live = replacement.clone();
+                live.install_location = location.to_owned();
+                let _source = inventory_test_support::use_source(move || {
+                    (vec![live.clone()], ScanCompleteness::complete())
+                });
+                preflight_states(&targets, &Default::default())
+                    .unwrap()
+                    .0
+                    .remove(0)
+            };
+            assert_eq!(state(&neighbor), "ready");
+            let denied = state(after);
+            (denied, state(&neighbor))
+        });
+        eprintln!("reinstall and subsequent unrelated row: {result:?}");
+        assert_eq!(result, [("expired", "expired"); 10]);
+
+        let mut app = sample_app();
+        app.install_location = full;
+        let ticket = super::super::uninstall_review::issue(
+            ScannedApp {
+                app: app.clone(),
+                registration_aliases: vec![],
+            },
+            vec![],
+        )
+        .unwrap();
+        let mut undecided = app.clone();
+        undecided.install_location = unresolved;
+        undecided.uninstall_string = "unknown.exe".into();
+        undecided.registry_key.push_str("-uncertain");
+        let check = super::super::uninstall_review::verify_with_inventory;
+        assert_eq!(
+            check(&app, ticket, Some(&[undecided])).unwrap_err(),
+            "uninstall review could not verify installation"
+        );
+        assert!(check(&app, ticket, Some(&[])).is_ok());
+        super::super::uninstall_review::retire(&app);
+    }
+
     #[test]
     fn residual_receipts_share_only_the_current_preflight() {
         let app = sample_app();
