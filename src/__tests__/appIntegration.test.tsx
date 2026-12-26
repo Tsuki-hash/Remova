@@ -275,6 +275,131 @@ it("keeps home first and sends a home search to the full inventory without autho
   expect(native.fullCleanup).not.toHaveBeenCalled();
 });
 
+it("clears the read error after keyboard reload in ignore settings", async()=>{
+  const {api}=await import("../lib/api");
+  const {WhitelistPanel}=await import("../components/WhitelistPanel");
+  vi.mocked(api.loadIgnore).mockReset().mockRejectedValueOnce(new Error("inventory:rules"))
+    .mockRejectedValueOnce(new Error("settings read unavailable")).mockResolvedValue({names:[other.name],publishers:[]});
+  await mount();
+  await nav("more");
+  const panel=render(<WhitelistPanel onError={more().onError} onClose={()=>{}} onListsChange={more().onIgnoreListsChange}/>);
+  const retry=await screen.findByRole("button",{name:i18n.t().manageReload});
+  retry.focus();
+  await act(async()=>{fireEvent.click(retry);});
+  await screen.findByText(other.name);
+  expect(screen.queryByText(/settings read unavailable/)).toBeNull();
+  const focus=panel.container.contains(document.activeElement);
+  panel.unmount();
+  await nav("software");
+  expect(software().error).toBeNull();
+  expect(focus).toBe(true);
+});
+
+it("serializes both ignore changes across software and history",async()=>{
+  let finish!:()=>void;
+  native.ignoreAppName.mockReset()
+    .mockImplementationOnce(()=>new Promise(resolve=>{finish=()=>resolve({names:[demo.name],publishers:[],paths:[]});}))
+    .mockResolvedValue({names:[demo.name,other.name],publishers:[],paths:[]});
+  native.history.mockResolvedValue([{id:"record",app_name:other.name,deleted:1,failed:0,skipped:0}]);
+  await mount();
+  act(()=>software().listIgnoreApp(demo));
+  act(()=>software().listIgnoreApp(other));
+  const started=native.ignoreAppName.mock.calls.length;
+  await act(async()=>finish());
+  const after=software().filtered.map(app=>app.name);
+  await nav("more");
+  const names=more().ignoredNames;
+  fireEvent.click(screen.getByRole("button",{name:i18n.t().navHome}));
+  await screen.findByText(i18n.t().homeCleanupCounts(1,0,0));
+  expect(screen.queryByText(other.name)).toBeNull();
+  expect(started).toBe(1);
+  expect(native.ignoreAppName.mock.calls.map(([name])=>name)).toEqual([demo.name,other.name]);
+  expect(after).toEqual([]);
+  expect(names).toEqual([demo.name,other.name]);
+});
+
+it.each(["success","empty","failure","late-error"])("uses only the newest inventory when retrying rules before startup completes (%s)", async mode=>{
+  const {api}=await import("../lib/api");
+  vi.mocked(api.loadIgnore).mockReset().mockRejectedValueOnce(new Error("inventory:rules")).mockResolvedValue({names:[],publishers:[]});
+  let finish!:()=>void;
+  native.listApps.mockImplementationOnce(()=>new Promise((resolve,reject)=>{
+    finish=()=>mode==="late-error"?reject(new Error("old request")):resolve(inventory(demo));
+  }));
+  if(mode==="failure") native.listApps.mockRejectedValueOnce(new Error("current request"));
+  else native.listApps.mockResolvedValueOnce(mode==="empty"?inventory():inventory(other));
+  render(<App/>);
+  await screen.findByTestId("software");
+  await act(async()=>{fireEvent.click(await screen.findByRole("button",{name:i18n.t().retry}));});
+  const snapshot={loading:software().loading,names:software().apps.map(app=>app.name)};
+  await act(async()=>finish());
+  const names=mode==="empty"||mode==="failure"?[]:[other.name];
+  expect(snapshot).toEqual({loading:false,names});
+  expect(software().apps.map(app=>app.name)).toEqual(names);
+  expect(software().inventoryIncomplete).toBe(mode==="failure");
+  expect(software().error??"").not.toContain("old request");
+});
+
+it.each(["zh","en"] as const)("records a final replacement even after the cleanup report closes %s",async lang=>{
+  i18n.setLang(lang);
+  native.showRealSoftwarePage=true;
+  const next={...demo,registry_key:"changed-key",version:"2"};
+  native.listApps.mockResolvedValueOnce(inventory(demo)).mockResolvedValue(inventory(next));
+  saveRescanAfterUninstall(false);
+  native.requestConfirmEx.mockResolvedValue({ok:true,checked:false});
+  native.fullCleanup.mockResolvedValueOnce({...report,aborted:true,deleted:0,uninstall_review:undefined,
+    uninstall_ok:true,uninstall_status:"ok",uninstall_message:"uninstall review found an installed application"});
+  await mount();
+  await analyzeDemo();
+  act(()=>software().onCleanup());
+  await waitFor(()=>expect(software().uninstallReviews).toHaveLength(1));
+  await act(async()=>software().onBack());
+  const region=await screen.findByRole("region",{name:i18n.t().uninstallReviewList});
+  const saved=software().uninstallReviews[0]!;
+  expect(native.fullCleanup).toHaveBeenCalledOnce();
+  expect(saved.receipt).toBeUndefined();
+  expect(saved.rescan.phase).toBe("installed");
+  for(const explanation of [i18n.t().pendingReviewInstalled,i18n.t().uninstallReviewInstalled]){
+    expect(explanation).toMatch(lang==="zh"?/目录/:/folder/i);
+  }
+  expect(region.textContent).toContain(i18n.t().uninstallReviewInstalled);
+  expect(region.querySelectorAll("button")).toHaveLength(0);
+});
+
+it.each(["unverified","expired"] as const)("limits mixed retries to checked receipts (%s)",async state=>{
+  const b={...other,publisher:"Fixture",install_location:"D:\\Other",uninstall_string:"other.exe"};
+  native.listApps.mockResolvedValue(inventory(demo,b));
+  native.analyze.mockImplementation(async (app:InstalledApp)=>({...scan,app_key:appKey(app),app_name:app.name,items:[{...scan.items[0]!,path:app.install_location+"\\Cache"}]}));
+  native.requestConfirmEx.mockImplementation(async (options:{toggle?:{onChange:(stop:boolean)=>void}})=>{options.toggle?.onChange(false);return {ok:true,checked:false};});
+  native.fullCleanup.mockImplementation(async(app:InstalledApp,_items,options)=>({...report,app_key:appKey(app),app_name:app.name,
+    uninstall_ok:!options.skip_official_uninstall,uninstall_review:app.name===demo.name?42:43,failed:options.skip_official_uninstall?0:1,deleted:1}));
+  let excluded=false;
+  native.prepareBatch.mockImplementation(async (targets:{app:InstalledApp}[])=>({states:targets.map(({app})=>app.name===demo.name && excluded?state:"ready"),
+    stamps:targets.map(()=> "133900000000000001"),account:"current",rules:"unchanged"}));
+  await mount();
+  act(()=>{software().toggleMulti(appKey(demo));software().toggleMulti(appKey(b));});
+  await act(async()=>software().batchCleanup());
+  await waitFor(()=>expect(software().batching).toBe(false));
+  expect(native.fullCleanup).toHaveBeenCalledTimes(2);
+  excluded=true;
+  await act(async()=>software().retryFailedBatch());
+  await waitFor(()=>expect(software().batching).toBe(false));
+  expect(native.fullCleanup).toHaveBeenCalledTimes(3);
+  const held=software().batchResults.find(r=>r.app?.name===demo.name);
+  expect(held?.status).toBe(state==="unverified"?"failed":"skipped");
+  expect(held?.detail).toBe(state==="unverified"?i18n.t().uninstallReviewUnverified:i18n.t().uninstallReviewExpired);
+  expect(native.fullCleanup.mock.calls[2]?.[0].name).toBe(b.name);
+  expect(native.fullCleanup.mock.calls[2]?.[2]).toMatchObject({uninstall_review:43,skip_official_uninstall:true});
+  excluded=false;
+  await act(async()=>software().retryFailedBatch());
+  await waitFor(()=>expect(software().batching).toBe(false));
+  expect(native.fullCleanup).toHaveBeenCalledTimes(state==="unverified"?4:3);
+  if(state==="unverified"){
+    expect(native.fullCleanup.mock.calls[3]?.[0].name).toBe(demo.name);
+    expect(native.fullCleanup.mock.calls[3]?.[2]).toMatchObject({uninstall_review:42,skip_official_uninstall:true});
+  }
+  expect(native.officialUninstall).not.toHaveBeenCalled();
+});
+
 it.each(["boot","retry","newer"])("a late rule read never replaces a newer saved snapshot (%s)",async mode=>{
   const {api}=await import("../lib/api");
   const load=vi.mocked(api.loadIgnore).mockReset();
