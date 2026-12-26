@@ -1860,9 +1860,23 @@ mod tests {
 #[test]
 fn handoff_rechecks_rules_after_registration_read_before_dispatch() {
     use crate::apps::inventory_test_support;
-    for change in ["none", "name", "publisher", "path", "unreadable"] {
+    let _lock = crate::test_support::EnvLock::new();
+    for change in [
+        "none",
+        "name",
+        "publisher",
+        "path",
+        "unreadable",
+        "quoted",
+        "variable",
+        "prefix",
+        "adjacent",
+        "variable_rule",
+    ] {
         let root = crate::test_support::TempDir::new("handoff-visibility");
         let file = root.join("ignore.json");
+        let _var = crate::test_support::EnvVar::set("REMOVA_REVIEW_ROOT", root.as_os_str());
+        let absolute = root.join("app").display().to_string();
         crate::ignore::with_test_ignore_path(file.clone(), || {
             crate::ignore::save(&Default::default()).unwrap();
             let app = crate::apps::InstalledApp {
@@ -1871,7 +1885,13 @@ fn handoff_rechecks_rules_after_registration_read_before_dispatch() {
                 source: "HKCU".into(),
                 registry_key: "HKCU\\Fixture".into(),
                 publisher: "Vendor".into(),
-                install_location: root.join("app").display().to_string(),
+                install_location: match change {
+                    "quoted" => format!("\"{absolute}\\child\""),
+                    "variable" => r#""%REMOVA_REVIEW_ROOT%/app/child""#.into(),
+                    "prefix" => format!(r"\\?\{absolute}\child"),
+                    "adjacent" => format!("{absolute}Extra"),
+                    _ => absolute.clone(),
+                },
                 display_icon: String::new(),
                 estimated_size_kb: 1,
                 install_date: String::new(),
@@ -1890,9 +1910,14 @@ fn handoff_rechecks_rules_after_registration_read_before_dispatch() {
                         "publisher" => {
                             crate::ignore::add_publisher(&row.publisher).unwrap();
                         }
-                        "path" => {
+                        "path" | "quoted" | "variable" | "prefix" | "adjacent"
+                        | "variable_rule" => {
                             crate::ignore::save(&crate::ignore::IgnoreList {
-                                paths: vec![row.install_location.clone()],
+                                paths: vec![if change == "variable_rule" {
+                                    r#""%REMOVA_REVIEW_ROOT%\app""#.to_string()
+                                } else {
+                                    absolute.clone()
+                                }],
                                 ..Default::default()
                             })
                             .unwrap();
@@ -1910,7 +1935,11 @@ fn handoff_rechecks_rules_after_registration_read_before_dispatch() {
             if let Ok(_guard) = verify_handoff(&app, &app, None, None) {
                 dispatches += 1;
             }
-            assert_eq!(dispatches, usize::from(change == "none"), "{change}");
+            assert_eq!(
+                dispatches,
+                usize::from(matches!(change, "none" | "adjacent")),
+                "{change}"
+            );
         });
     }
 }

@@ -6,16 +6,6 @@ const STALE: &str = "broken install record no longer present";
 const UNVERIFIED: &str = "broken:unverified";
 const BACKUP: &str = "broken:backup_changed";
 
-fn visible(rules: &crate::ignore::IgnoreList, app: &InstalledApp) -> bool {
-    is_visible_registration(app, rules)
-        && !crate::ignore::is_path_ignored(
-            rules,
-            crate::regops::expand_env_string(app.install_location.trim())
-                .trim()
-                .trim_matches('"'),
-        )
-}
-
 pub fn scan_broken_installs() -> crate::scan_contract::InventoryScan<BrokenInstall> {
     use crate::scan_contract::InventoryScan;
     let (rows, completeness) = scan_install_registrations();
@@ -29,7 +19,7 @@ pub fn scan_broken_installs() -> crate::scan_contract::InventoryScan<BrokenInsta
     // Keep hidden, unnamed and healthy rows for the ownership veto.
     let items = rows
         .iter()
-        .filter(|app| visible(&rules, app))
+        .filter(|app| is_visible_registration(app, &rules))
         .filter_map(broken_install_from)
         .map(|mut row| {
             row.observing = observing;
@@ -185,7 +175,7 @@ pub(super) fn cleanup_broken_with<V: Fn(&str) -> Result<bool, String>>(
         return Err("administrator privileges are required for machine-wide records".into());
     }
     let rules = crate::ignore::load_checked()?;
-    if !visible(&rules, &target.app) {
+    if !is_visible_registration(&target.app, &rules) {
         return Err("app is ignored".into());
     }
     let policy = crate::ignore::WriteRules::new(rules);

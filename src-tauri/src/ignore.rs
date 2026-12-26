@@ -387,19 +387,70 @@ fn normalize_rule_path(path: &str) -> String {
     crate::inventory::normalized(path)
 }
 
+/// Comparison keys only. Never replace the registered command, original rule
+/// or path used for object identity and filesystem operations with a key.
+fn comparison_key(raw: &str) -> String {
+    let path = raw
+        .trim()
+        .trim_matches('"')
+        .trim()
+        .replace('/', "\\")
+        .to_lowercase();
+    let path = [r"\\?\", r"\??\", r"\\.\"]
+        .into_iter()
+        .find_map(|prefix| path.strip_prefix(prefix))
+        .unwrap_or(&path);
+    let unc = path.starts_with(r"\\") || path.starts_with(r"unc\");
+    let path = path.strip_prefix(r"unc\").unwrap_or(path);
+    let floor = if unc {
+        2
+    } else if path.as_bytes().get(1) == Some(&b':') {
+        1
+    } else {
+        0
+    };
+    let mut parts = Vec::new();
+    for part in path.split('\\') {
+        match part {
+            "" | "." => (),
+            ".." if parts.len() > floor && parts.last() != Some(&"..") => {
+                parts.pop();
+            }
+            ".." if floor > 0 => (),
+            value => parts.push(value),
+        }
+    }
+    let mut key = parts.join("\\");
+    if unc && !key.is_empty() {
+        key.insert_str(0, r"\\");
+    }
+    key
+}
+
+fn match_keys(path: &str) -> impl Iterator<Item = String> {
+    let expanded = path
+        .matches('%')
+        .nth(1)
+        .is_some()
+        .then(|| crate::regops::expand_env_string(path))
+        .filter(|s| s != path);
+    std::iter::once(comparison_key(path))
+        .chain(expanded.map(|value| comparison_key(&value)))
+        .filter(|key| !key.is_empty())
+}
+
 pub fn is_path_ignored(list: &IgnoreList, path: &str) -> bool {
-    let p = normalize_rule_path(path);
-    if p.is_empty() {
+    if list.paths.is_empty() || path.trim().is_empty() {
         return false;
     }
-    list.paths.iter().any(|x| {
-        let pref = normalize_rule_path(x);
-        if pref.is_empty() {
-            return false;
-        }
-        // prefix match only on path-segment boundaries (`C:\Foo` must not
-        // swallow `C:\Foobar\...`).
-        p == pref || p.starts_with(&format!("{pref}\\"))
+    match_keys(path).any(|key| {
+        list.paths
+            .iter()
+            .flat_map(|rule| match_keys(rule))
+            .any(|prefix| {
+                key.strip_prefix(&prefix)
+                    .is_some_and(|tail| tail.is_empty() || tail.starts_with('\\'))
+            })
     })
 }
 
@@ -791,6 +842,29 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner())
             .is_none();
         assert!(cached, "an edit must drop the cached read");
+    }
+
+    #[test]
+    fn equivalent_local_spellings_never_unhide_an_installation() {
+        let list = IgnoreList {
+            paths: vec![r"C:\Program Files\Common Files".into()],
+            ..Default::default()
+        };
+        for raw in [
+            r#""c:\PROGRAM FILES\Common Files\Tool\ ""#,
+            r"C:/Program Files//Common Files/Tool",
+            r"C:\Program Files\Other\..\Common Files\Tool",
+            r"\\?\C:\Program Files\Common Files\Tool",
+            r"C:\Program Files\.\Common Files\Tool",
+        ] {
+            assert!(is_app_ignored(&list, "", "", raw), "{raw}");
+        }
+        assert!(!is_app_ignored(
+            &list,
+            "",
+            "",
+            r"C:\Program Files\Common FilesOld"
+        ));
     }
 
     #[test]
