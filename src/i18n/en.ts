@@ -1412,6 +1412,7 @@ export const dict: EnDict = {
     riskTierPrefix: (tier: string) => `Risk level: ${tier}`,
     confirmForceRiskPrefix: (tier: string) => `Force-clean risk: ${tier}`,
     versionDownloadHint: "Download the latest installer",
+    ignoreSuggestionsChanged: "Ignore rules changed. Analyze again before applying suggestions.",
     ignoreSuggestTitle: "Ignore suggestions",
     ignoreSuggestSharedRoot: "Shared runtime or installer cache that keeps appearing in leftovers",
     ignoreSuggestPublisher: "This publisher has several shared-path leftovers; optionally ignore the whole publisher (make sure no critical component is included)",

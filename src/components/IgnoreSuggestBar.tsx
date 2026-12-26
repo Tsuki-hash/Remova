@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { orderedIgnoreRequest } from "../lib/ignoreApps";
-import { api } from "../lib/api";
+import { api, type IgnoreLists } from "../lib/api";
 import { CloseGlyph } from "./ui/Glyph";
 import { t } from "../i18n";
 import { cssStyles as css } from "../styles";
@@ -10,10 +10,12 @@ import type { IgnoreSuggestion } from "../types";
 
 export function IgnoreSuggestBar({
   suggestions,
+  expected,
   onApplied,
   onDismiss,
 }: {
   suggestions: IgnoreSuggestion[];
+  expected?: IgnoreLists;
   onApplied: (p: string[], n: string[], paths: string[]) => void;
   onDismiss: () => void;
 }) {
@@ -57,7 +59,7 @@ export function IgnoreSuggestBar({
           setPending(true);
           void (async () => {
             try {
-              const ig = await orderedIgnoreRequest(() => api.applyIgnoreSuggestions(suggestions));
+              const ig = await orderedIgnoreRequest(() => api.applyIgnoreSuggestions(suggestions, expected));
               onApplied(ig.publishers || [], ig.names || [], ig.paths || []);
               toast.success(L.ignoreSuggestDone);
             } catch (e) {

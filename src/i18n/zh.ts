@@ -1397,6 +1397,7 @@ export const dict = {
     riskTierPrefix: (tier: string) => `风险层级：${tier}`,
     confirmForceRiskPrefix: (tier: string) => `强制清理风险：${tier}`,
     versionDownloadHint: "下载最新安装包",
+    ignoreSuggestionsChanged: "忽略规则已变化。请重新分析后再应用建议。",
     ignoreSuggestTitle: "忽略建议",
     ignoreSuggestSharedRoot: "共享运行库/安装缓存目录，反复出现在残留中",
     ignoreSuggestPublisher: "该发布者存在多处共享路径残留，可选择整体忽略（请确认无本软件关键组件）",

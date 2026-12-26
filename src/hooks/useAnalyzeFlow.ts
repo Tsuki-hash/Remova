@@ -1,7 +1,7 @@
 import { installIdentity } from "../lib/batchSelection";
 import { vendorOptions } from "../lib/vendorReview";
 import { cleanupItemKey } from "../lib/cleanupPlan";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { api } from "../lib/api";
 import type { CleanupReport, FullCleanupReport, InstalledApp, OfficialUninstallResult, ScanResult } from "../types";
 import { t } from "../i18n";
@@ -48,6 +48,27 @@ export type AnalyzeFlowSetters = {
   setUninstallStage: (s: UninstallStage) => void;
   setEvidence: (v: string | null) => void;
 };
+
+/** A completed analysis may lose rows while its suggestions are in flight.
+ * Publish only for the settled, visible result, including after a rules edit. */
+export function useVisibleSuggestions(
+  scan: ScanResult | null, publisher: string | undefined, setSuggestions: (items: IgnoreSuggestion[]) => void,
+) {
+  useLayoutEffect(() => {
+    setSuggestions([]);
+    if (!scan || !publisher) return;
+    const paths = scan.items.filter(item => item.shared).map(item => item.path);
+    if (!paths.length) return;
+    let current = true;
+    void api.suggestIgnoreRules(publisher, paths).then(items => {
+      if (current) setSuggestions(items ?? []);
+    }, () => {
+      // Optional advice is unavailable. Never restore a previous suggestion.
+      if (current) setSuggestions([]);
+    });
+    return () => { current = false; };
+  }, [scan, publisher, setSuggestions]);
+}
 
 /** Deep-analyze + official uninstall flow used by list rows and detail drawer. */
 export function useAnalyzeFlow({
@@ -138,15 +159,6 @@ export function useAnalyzeFlow({
         if (afterUninstall) {
           updateUninstallRescan({ app, receipt, rescan: reviewRound.complete
             ? { phase: "complete", count: r.items.length } : { phase: "incomplete" } });
-        }
-        const sharedPaths = r.items.filter((it) => it.shared).map((it) => it.path);
-        if (sharedPaths.length > 0 && app.publisher) {
-          void api
-            .suggestIgnoreRules(app.publisher, sharedPaths)
-            .then((sugs) => {
-              if (seq === analyzeSeqRef.current) setIgnoreSuggestions(sugs || []);
-            })
-            .catch(() => {});
         }
         setSelectedPaths(keepReport || force || opts?.fromUninstall ? new Set() : new Set(r.items.filter(defaultSelectable).map(cleanupItemKey)));
         setError(null);

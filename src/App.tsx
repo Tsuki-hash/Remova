@@ -31,7 +31,7 @@ import { useSizeEstimate } from "./hooks/useSizeEstimate";
 import { useAppFilter } from "./hooks/useAppFilter";
 import { usePendingAnalyze, useDragDropAnalyze } from "./hooks/useAppNavAssist";
 import { useCleanupHandlers } from "./hooks/useCleanupHandlers";
-import { useAnalyzeFlow, type AnalyzeOptions } from "./hooks/useAnalyzeFlow";
+import { useAnalyzeFlow, useVisibleSuggestions, type AnalyzeOptions } from "./hooks/useAnalyzeFlow";
 import { ORPHAN_SCAN_STAGES, ScanProgressBar } from "./components/ScanProgressBar";
 import { useAppBoot } from "./hooks/useAppBoot";
 import { useAiPanelState } from "./hooks/useAiPanelState";
@@ -291,6 +291,10 @@ export default function App() {
     }
     filterScan(rawScan, scan);
   }, [checkingPaths,retryPaths,rawScan,scan,scope,filterScan,ignorePaths,setSelectedPaths,rawReport,coreSetReport]);
+  useVisibleSuggestions(
+    scan === rawScan && !checkingPaths && !retryPaths ? scan : null,
+    core.scanTarget?.publisher, residualActions.setIgnoreSuggestions,
+  );
   const ignoredLabel = t().backendAppIgnored;
   const { report, lastReport, orphanReport } = useMemo(() => {
     const args = [apps, core.scanTarget ?? rawSelected, ignorePub, ignoreName, retainedPaths, ignoredLabel] as const;

@@ -468,6 +468,7 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
       {p.scan && p.ignoreSuggestions.length > 0 && (
         <IgnoreSuggestBar
           suggestions={p.ignoreSuggestions}
+          expected={p.ignoreRules}
           onApplied={p.onIgnoreApplied}
           onDismiss={p.onDismissIgnore}
         />

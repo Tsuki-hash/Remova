@@ -371,8 +371,8 @@ export const api = {
   cancelRestore: (operationId: string) => invoke<boolean>("cancel_restore", { operationId }),
   suggestIgnoreRules: (publisher: string, paths: string[]) =>
     invoke<IgnoreSuggestion[]>("suggest_ignore_rules", { publisher, paths }),
-  applyIgnoreSuggestions: (suggestions: IgnoreSuggestion[]) =>
-    invoke<IgnoreLists>("apply_ignore_suggestions", { suggestions }),
+  applyIgnoreSuggestions: (suggestions: IgnoreSuggestion[], expected?: IgnoreLists) =>
+    invoke<IgnoreLists>("apply_ignore_suggestions", { suggestions, expected }),
   ignorePublisher: (name: string) => invoke<IgnoreLists>("ignore_publisher", { name }),
   ignoreAppName: (name: string) => invoke<IgnoreLists>("ignore_app_name", { name }),
   unignorePublisher: (name: string) => invoke<IgnoreLists>("unignore_publisher", { name }),
