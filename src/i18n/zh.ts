@@ -890,7 +890,7 @@ export const dict = {
     brokenInstallsGone: "该损坏记录已不存在，请重新扫描",
     lockRetryFailed: (msg: string) => `进程已结束，但重试失败：${msg}`,
     brokenInstallsRunning: "正在运行卸载器…",
-    brokenInstallsRerunOk: "卸载器已完成，正在重新扫描…",
+    brokenInstallsRerunOk: "卸载器已完成",
     brokenInstallsStillBroken: "卸载器未能清除该记录；可稍后手动清理安装记录",
     brokenInstallsFailed: (msg: string) => `卸载器失败：${msg}`,
     diskSizeApprox: (s: string) => `约 ${s}`,

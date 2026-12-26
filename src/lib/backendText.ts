@@ -6,6 +6,10 @@ export function isNamedStreamRefusal(raw: string) {
   return raw.trimEnd().endsWith("named data streams cannot be backed up or restored");
 }
 
+export function uninstallWasCancelled(raw: string) {
+  return raw === "uninstaller exited with Some(1602) [user_cancelled]";
+}
+
 export function uninstallNeedsRestart(raw: string) {
   return raw === "uninstall requires reboot before verification" ||
     raw.startsWith("uninstaller finished (reboot required): ");
@@ -144,6 +148,7 @@ export function backendText(raw: string, context: "cleanup" | "scan" = "cleanup"
   if (raw.startsWith("specialty cleanup scan expired") || raw.startsWith("specialty cleanup item not authorized") ||
       raw.startsWith("specialty cleanup object changed")) return L.specialtyCleanupRescan;
   if (raw.startsWith("uninstaller timed out (5m): ")) return L.backendTimeout;
+  if (uninstallWasCancelled(raw)) return L.uninstallCancelled;
   if (raw.startsWith("uninstaller exited with ")) {
     const code = raw.match(/Some\((-?\d+)\)/)?.[1] ?? "?";
     const classMatch = raw.match(/\[([a-z_]+)\]$/);

@@ -264,6 +264,8 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
     && (yarnState === "ready" || yarnState === "unavailable");
   const changeYarn = async (action: Parameters<typeof api.manageYarnClassic>[0], title: string, message: string, opener: HTMLButtonElement) => {
     if (busy || activePackageAction || yarnChecking || yarnError || !yarnState) return;
+    const subject = (labels: ReturnType<typeof t>) => action.kind === "remove" ? action.name
+      : action.kind === "discard" ? labels.cliYarnDiscard : labels.restore;
     let acquired = false;
     setBusy(true);
     try {
@@ -274,8 +276,8 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
       ownsPackageAction.current = true;
       setPackageAction(title);
       const state = await api.manageYarnClassic(action);
-      results.show({ subject:action.kind === "remove" ? action.name : title,
-        message:L.cliYarnActionDone, detail:state === "backup" ? L.cliYarnBackupHint : undefined });
+      results.show(labels => ({ subject:subject(labels),
+        message:labels.cliYarnActionDone, detail:state === "backup" ? labels.cliYarnBackupHint : undefined }));
       toast.success(L.cliYarnActionDone);
       if (mounted.current) {
         const doc = opener.ownerDocument;
@@ -292,7 +294,8 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
     } catch (error) {
       const raw = typeof error === "string" ? error : error instanceof Error ? error.message : null;
       const detail = raw ? backendErrorText(raw) : formatError(error);
-      results.show({ subject:action.kind === "remove" ? action.name : title, message:L.cliYarnActionFailed, error:true, detail });
+      results.show(labels => ({ subject:subject(labels), message:labels.cliYarnActionFailed, error:true,
+        detail:raw ? backendErrorText(raw) : formatError(error) }));
       toast.error(L.cliYarnActionFailed, { detail });
       if (mounted.current) await reload();
     } finally {
@@ -325,7 +328,7 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
       ownsPackageAction.current = true;
       setPackageAction(L.cliRemove);
       const report = await api.removeNpmGlobals(packages);
-      results.show({subject:"npm", report});
+      results.show(() => ({subject:"npm", report}));
       if (report.failed.length) {
         toast.error(L.cliRemoveFailed(report.failed.length), {
           detail: report.failed.join("\n"),
@@ -344,10 +347,15 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
       if (detail) {
         const title = message === L.cliNpmBackupMapTooLarge ? message : L.backendNpmBackupFailed;
         const reason = message === title ? detail : [message, detail].join("\n");
-        results.show({subject:"npm", message:title, error:true, detail:[targets, reason].join("\n")});
+        results.show(labels => {
+          const translated = formatError(e);
+          const heading = translated === labels.cliNpmBackupMapTooLarge ? translated : labels.backendNpmBackupFailed;
+          return {subject:"npm",message:heading,error:true,
+            detail:[targets, translated === heading ? "" : translated, detail].filter(Boolean).join("\n")};
+        });
         toast.error(title, { detail: reason });
       } else {
-        results.show({subject:"npm", message:backendErrorText(message), error:true, detail:targets});
+        results.show(() => ({subject:"npm", message:backendErrorText(formatError(e)), error:true, detail:targets}));
         toast.error(backendErrorText(message));
       }
     } finally {

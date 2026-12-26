@@ -295,6 +295,7 @@ fn classify_uninstaller_exit(code: Option<i32>) -> &'static str {
         Some(0) => "ok",
         Some(3010) => "reboot_required",
         Some(1641) => "reboot_initiated",
+        Some(1602) => "user_cancelled",
         Some(1605) => "product_absent",
         Some(1610) => "config_corrupt",
         Some(1612) => "install_source_missing",
@@ -1197,20 +1198,21 @@ mod tests {
             RegistrationState::Removed,
             RegistrationState::Unverified,
         ] {
-            for code in [0, 1603, 1605, 1610, 1612, 3010, 1641] {
+            for code in [0, 1602, 1603, 1605, 1610, 1612, 3010, 1641] {
                 let result = uninstall_result_after_exit(Some(code), &exe, &app, || state);
                 assert_eq!(
                     result.ok,
                     code == 1641
                         || (matches!(code, 0 | 3010) && state == RegistrationState::Removed)
                 );
+                assert_eq!(result.message.ends_with("[user_cancelled]"), code == 1602);
                 assert_eq!(result.reboot_initiated, code == 1641);
                 assert_eq!(restart_required(&result.message), code == 3010);
                 assert!(result.uninstall_review.is_none());
                 crate::executor::reboot::reset_for_test();
             }
         }
-        for code in [1603, 1605, 1610, 1612, 3010, 1641] {
+        for code in [1602, 1603, 1605, 1610, 1612, 3010, 1641] {
             for exe in ["fixture.exe", r"C:\Tools\msiexec.exe"] {
                 let result = uninstall_result_after_exit(Some(code), exe, &app, || {
                     panic!("unverified executable")

@@ -10,6 +10,7 @@ import { cssStyles as css } from "../styles";
 import { formatError } from "../lib/format";
 import { backendErrorText } from "../lib/backendText";
 import { needsAdminRights, offerElevatedRestart } from "../lib/elevate";
+import { notifyUninstall, uninstallFeedback } from "../lib/uninstallFeedback";
 import { toast } from "../lib/toast";
 import { requestConfirmEx } from "../lib/confirm";
 import type { BrokenInstall, InventoryScan } from "../types";
@@ -49,7 +50,9 @@ export function BrokenInstallsPanel({
     setBusy(true);
     setLoadError(null);
     try {
-      setResult(normalizeScan(await api.brokenInstalls()));
+      const inventory = normalizeScan(await api.brokenInstalls());
+      setResult(inventory);
+      return inventory;
     } catch (e) {
       const msg = formatError(e);
       setLoadError(msg);
@@ -91,32 +94,40 @@ export function BrokenInstallsPanel({
       // uninstaller the user never chose. Only the record still listed once.
       const confirmed = latest.items.filter((r) => sameRecord(r, row));
       if (confirmed.length !== 1) {
-        results.show({ subject: row.app.name, message: L.brokenInstallsRerunStale, error: true, detail: target });
+        results.show(labels => ({subject:row.app.name, message:labels.brokenInstallsRerunStale, error:true,
+          detail:labels.brokenInstallsTarget(row.app.install_location, row.guid)}));
         toast.info(L.brokenInstallsRerunStale);
         return;
       }
       const review = await confirmVendor(confirmed[0]!.app, false);
       if (!review) return;
       const result = await api.officialUninstall(confirmed[0]!.app, review);
-      if (result.ok) {
-        results.show({ subject: row.app.name, message: L.brokenInstallsRerunOk, detail: target });
-        toast.success(L.brokenInstallsRerunOk);
-        await scan();
-      } else {
-        const message = L.brokenInstallsFailed(backendErrorText(result.message));
-        results.show({ subject: row.app.name, message, error:true, detail:target });
-        toast.error(message);
-        // The record may still be gone even when the uninstaller exits non-zero
-        // (1605/1603); a rescan tells the truth.
-        const next = normalizeScan(await api.brokenInstalls());
-        setResult(next);
-        if (next.items.some((r) => sameRecord(r, row))) {
-          results.show({ subject: row.app.name, message, error:true, detail: [target,L.brokenInstallsStillBroken].join("\n") });
-          toast.info(L.brokenInstallsStillBroken);
-        }
+      const publish = (remains: boolean) => results.show(labels => {
+        const outcome = uninstallFeedback(result);
+        const summary = outcome.kind === "success" ? labels.brokenInstallsRerunOk :
+          outcome.detail ? labels.brokenInstallsFailed(outcome.detail) : outcome.message;
+        return {
+          subject:row.app.name,
+          message:[summary, result.review_record_failed && labels.pendingReviewSaveFailed].filter(Boolean).join(" "),
+          error:outcome.kind === "error" || result.review_record_failed,
+          restart:result.reboot_initiated,
+          detail:[labels.brokenInstallsTarget(row.app.install_location,row.guid), remains && labels.brokenInstallsStillBroken]
+            .filter(Boolean).join("\n"),
+        };
+      });
+      publish(false);
+      notifyUninstall(result);
+      // A new inventory is independent of the vendor outcome. Its failure
+      // must not replace a restart warning or turn it into an uninstall error.
+      const next = await scan();
+      if (uninstallFeedback(result).kind === "error" && !result.reboot_initiated &&
+          next?.items.some(r => sameRecord(r,row))) {
+        publish(true);
+        toast.info(t().brokenInstallsStillBroken);
       }
     } catch (e) {
-      results.show({ subject: row.app.name, message: formatError(e), error:true, detail:target });
+      results.show(labels => ({subject:row.app.name,message:formatError(e),error:true,
+        detail:labels.brokenInstallsTarget(row.app.install_location, row.guid)}));
       onError(formatError(e));
       // The rows are now older than the last failed read; drop them so no
       // action can start from evidence the backend could not refresh.
@@ -148,7 +159,7 @@ export function BrokenInstallsPanel({
         row.app.registry_key,
         row.guid,
       );
-      results.show({subject:row.app.name, report, detail:L.brokenInstallsTarget(row.app.install_location,row.guid)});
+      results.show(labels => ({subject:row.app.name, report, detail:labels.brokenInstallsTarget(row.app.install_location,row.guid)}));
       if (report.failed.length > 0) {
         toast.error(L.brokenInstallsRemovePartial(report.failed.length), {
           detail: report.backup_dir,
@@ -162,9 +173,9 @@ export function BrokenInstallsPanel({
       // per-user installs, so the backend refuses a non-elevated removal whole.
       // Match the raw refusal — formatError would already localize it away.
       const raw = typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
-      results.show({ subject:row.app.name, error:true,
-        message:needsAdminRights(raw) ? L.brokenInstallsNeedAdmin : L.brokenInstallsRemoveFailed(backendErrorText(formatError(e))),
-        detail:L.brokenInstallsTarget(row.app.install_location,row.guid) });
+      results.show(labels => ({ subject:row.app.name, error:true,
+        message:needsAdminRights(raw) ? labels.brokenInstallsNeedAdmin : labels.brokenInstallsRemoveFailed(backendErrorText(formatError(e))),
+        detail:labels.brokenInstallsTarget(row.app.install_location,row.guid) }));
       if (needsAdminRights(raw)) {
         await offerElevatedRestart(L.brokenInstallsNeedAdmin);
       } else {

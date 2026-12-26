@@ -6,7 +6,8 @@ import { api } from "../lib/api";
 import type { CleanupReport, FullCleanupReport, InstalledApp, OfficialUninstallResult, ScanResult } from "../types";
 import { t } from "../i18n";
 import { formatError } from "../lib/format";
-import { backendText, uninstallNeedsRestart } from "../lib/backendText";
+import { notifyUninstall } from "../lib/uninstallFeedback";
+import { uninstallNeedsRestart } from "../lib/backendText";
 import { requestConfirm, requestConfirmEx } from "../lib/confirm";
 import { toast } from "../lib/toast";
 import { defaultSelectable } from "../lib/decision";
@@ -45,26 +46,6 @@ export type AnalyzeFlowSetters = {
   setUninstallStage: (s: UninstallStage) => void;
   setEvidence: (v: string | null) => void;
 };
-
-function notifyUninstall(result: OfficialUninstallResult, L: ReturnType<typeof t>) {
-  if (result.review_record_failed) toast.error(L.pendingReviewSaveFailed);
-  if (!result.had_command) {
-    toast.info(L.uninstallNoCmd);
-  } else if (result.reboot_initiated) {
-    if (result.reboot_gate_persisted === false) toast.error(L.backendRebootGateNotPersisted);
-    else toast.info(L.backendRebootInitiated);
-  } else if (uninstallNeedsRestart(result.message)) {
-    toast.info(backendText(result.message), { ttl: 7000 });
-  } else if (result.ok) {
-    toast.success(L.uninstallOk);
-  } else if (result.message.startsWith("uninstall registration ")) {
-    toast.info(backendText(result.message), { ttl: 7000 });
-  } else if (result.message.includes("1602")) {
-    toast.info(L.uninstallCancelled);
-  } else {
-    toast.error(L.uninstallFail, { detail: backendText(result.message) });
-  }
-}
 
 /** Deep-analyze + official uninstall flow used by list rows and detail drawer. */
 export function useAnalyzeFlow({
@@ -267,7 +248,7 @@ export function useAnalyzeFlow({
           : await api.officialUninstall(app, review.id, operationId);
         outcome = r;
         setUninstallStage("idle");
-        notifyUninstall(r, strings);
+        notifyUninstall(r);
         rememberUninstall(app, r);
         const rebootPending = Boolean(r.reboot_initiated || uninstallNeedsRestart(r.message));
         if (r.had_command && r.ok && checked && !rebootPending && r.uninstall_review !== undefined) {

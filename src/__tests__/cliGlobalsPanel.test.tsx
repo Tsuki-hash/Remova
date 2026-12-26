@@ -43,7 +43,7 @@ it("retains the Yarn refusal while fetching a fresh inventory",async()=>{
   vi.mocked(api.cliGlobals).mockResolvedValue({items:[item],completeness:complete,omitted:0,notes:[]});
   vi.mocked(api.manageYarnClassic).mockResolvedValueOnce("ready")
     .mockRejectedValueOnce(Error("read only")).mockResolvedValueOnce("ready");
-  render(<CliGlobalsPanel onClose={vi.fn()}/>);
+  const current = render(<CliGlobalsPanel onClose={vi.fn()}/>);
   fireEvent.click(await screen.findByRole("button",{name:L.cliYarnReview(item.name)}));
   fireEvent.click(await screen.findByRole("button",{name:L.cliYarnBackupRemove}));
   await waitFor(()=>expect(api.cliGlobals).toHaveBeenCalledTimes(2));
@@ -51,6 +51,10 @@ it("retains the Yarn refusal while fetching a fresh inventory",async()=>{
   expect(receipt.textContent).toContain(L.cliYarnActionFailed);
   expect(receipt.textContent).toContain("read only");
   expect(receipt.textContent).toContain(item.name);
+  setLang("en");
+  current.rerender(<CliGlobalsPanel onClose={vi.fn()}/>);
+  expect(receipt.textContent).toContain(t().cliYarnActionFailed);
+  expect(api.manageYarnClassic).toHaveBeenCalledTimes(3);
 });
 
 it.each(["zh", "en"] as const)("rechecks Yarn backup ownership before offering writes in %s", async lang => {

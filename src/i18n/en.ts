@@ -888,7 +888,7 @@ export const dict: EnDict = {
     brokenInstallsGone: "The broken record no longer exists; rescan",
     lockRetryFailed: (msg: string) => `Process ended, but the retry failed: ${msg}`,
     brokenInstallsRunning: "Running the uninstaller…",
-    brokenInstallsRerunOk: "Uninstaller finished; rescanning…",
+    brokenInstallsRerunOk: "Uninstaller finished",
     brokenInstallsStillBroken: "The uninstaller did not remove this record; manual record cleanup will be offered later",
     brokenInstallsFailed: (msg: string) => `Uninstaller failed: ${msg}`,
     diskSizeApprox: (s: string) => `~${s}`,

@@ -1,11 +1,12 @@
 import { useSyncExternalStore } from "react";
-import { t } from "../i18n";
+import { t, type Strings } from "../i18n";
 import { cssStyles as css } from "../styles";
 
 type Outcome = {
   subject: string;
   message?: string;
   error?: boolean;
+  restart?: boolean;
   detail?: string;
   report?: { removed: string[]; failed: string[]; backup_dir: string };
 };
@@ -13,7 +14,8 @@ type Outcome = {
 // Writes can finish in the panel that initiated them or in a newly opened
 // panel. Keep results separate from inventory reads and out of persistence.
 export function actionResults() {
-  let current: Outcome | null = null;
+  type Content = (labels: Strings) => Outcome;
+  let current: Content | null = null;
   const listeners = new Set<() => void>();
   const subscribe = (listener: () => void) => {
     listeners.add(listener);
@@ -22,7 +24,7 @@ export function actionResults() {
       if (!listeners.size) current = null;
     };
   };
-  const show = (result: Outcome | null) => {
+  const show = (result: Content | null) => {
     current = result;
     listeners.forEach(listener => listener());
   };
@@ -30,9 +32,10 @@ export function actionResults() {
 }
 
 export function ActionResult({ source }: { source: ReturnType<typeof actionResults> }) {
-  const outcome = useSyncExternalStore(source.subscribe, source.read);
-  if (!outcome) return null;
+  const content = useSyncExternalStore(source.subscribe, source.read);
+  if (!content) return null;
   const L = t();
+  const outcome = content(L);
   const { subject, message, detail, report } = outcome;
   const error = outcome.error || !!report?.failed.length;
   return (
@@ -45,7 +48,7 @@ export function ActionResult({ source }: { source: ReturnType<typeof actionResul
         </strong>
         <button type="button" style={css.btnGhost} onClick={() => source.show(null)}>{L.actionDismiss}</button>
       </div>
-      {error && <div style={css.muted}>{L.actionRecheck}</div>}
+      {error && !outcome.restart && <div style={css.muted}>{L.actionRecheck}</div>}
       {(report || detail) && <details>
         <summary style={{cursor:"pointer"}}>{report?.backup_dir ? L.actionBackup : L.actionDetails}</summary>
         <div style={{maxHeight:160, overflow:"auto", whiteSpace:"pre-wrap"}}>

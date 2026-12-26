@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // M1 (SOP §9.7): broken MSI records are detected read-only and the first
 // action is re-running the vendor uninstaller, followed by a rescan.
+import { uninstallFeedback } from "../lib/uninstallFeedback";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { BrokenInstallsPanel } from "../components/BrokenInstallsPanel";
@@ -55,6 +56,53 @@ beforeEach(() => {
   vi.clearAllMocks();
   setLang("zh");
 });
+
+
+it.each([
+  "uninstaller exited with Some(1602) [vendor_failure]",
+  "uninstaller exited with Some(11602) [unknown_failure]",
+  "uninstaller timed out (5m): C:/1602/tool.exe",
+])("never infers cancellation from digits in a vendor error or path: %s", message => {
+  const result = uninstallFeedback({ ok:false, had_command:true, message });
+  expect(result.kind).toBe("error");
+  expect(result.detail).toBeTruthy();
+});
+
+for (const lang of ["zh","en"] as const) {
+  it.each([
+    ["complete",true,"done","brokenInstallsRerunOk"],
+    ["3010",true,"uninstaller finished (reboot required): msiexec.exe","backendRebootRequired"],
+    ["3010-unverified",false,"uninstall requires reboot before verification","backendUninstallRebootBeforeVerify"],
+    ["1641",true,"official uninstaller initiated reboot; residual cleanup skipped","backendRebootInitiated"],
+    ["1641-save",true,"official uninstaller initiated reboot; residual cleanup skipped","backendRebootGateNotPersisted"],
+    ["unverified",false,"uninstall registration could not be verified","backendUninstallUnverified"],
+    ["cancel",false,"uninstaller exited with Some(1602) [user_cancelled]","uninstallCancelled"],
+  ] as const)("reports "+lang+" rerun %s after refresh and language changes",async(mode,ok,message,key)=>{
+    setLang(lang);
+    brokenInstalls.mockResolvedValueOnce(complete([row])).mockResolvedValueOnce(complete([row])).mockResolvedValue(complete([]));
+    officialUninstall.mockResolvedValue({ok,message,had_command:true,reboot_initiated:mode.startsWith("1641"),
+      reboot_gate_persisted:mode!=="1641-save",review_record_failed:mode==="1641-save"});
+    const draw=()=><BrokenInstallsPanel onClose={vi.fn()} onError={vi.fn()}/>;
+    const view=render(draw());
+    await screen.findByText(row.app.name);
+    fireEvent.click(action(t().brokenInstallsRerun));
+    await screen.findByText(t().brokenInstallsEmpty);
+    const check=()=>{
+      const receipt=screen.getByLabelText(t().actionResult);
+      expect(receipt.textContent).toContain(t()[key]);
+      expect(receipt.textContent).not.toMatch(/正在重新扫描|rescanning|卸载器失败|Uninstaller failed/i);
+      if(mode==="1641-save"){
+        expect(receipt.getAttribute("role")).toBe("alert");
+        expect(receipt.textContent).toContain(t().pendingReviewSaveFailed);
+      }
+    };
+    check();
+    setLang(lang==="en"?"zh":"en");
+    view.rerender(draw());
+    check();
+    expect(officialUninstall).toHaveBeenCalledOnce();
+  });
+}
 
 
 it.each([true,false])("keeps the exact registration outcome after refresh, partial=%s",async partial=>{
