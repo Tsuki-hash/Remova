@@ -353,6 +353,22 @@ mod tests {
                 sibling.registry_key.push('2');
                 sibling.version = "1".into();
                 sibling.install_location = tmp.join("OtherRoot").to_string_lossy().into_owned();
+                // Even confirmed personal data cannot make an ambiguous
+                // vendor command safe to hand off.
+                {
+                    let rows = vec![app.clone(), sibling.clone()];
+                    let _source = apps::inventory_test_support::use_source(move || {
+                        (
+                            rows.clone(),
+                            crate::scan_contract::ScanCompleteness::complete(),
+                        )
+                    });
+                    assert_eq!(validate(&app, None, true).unwrap_err(), IDENTITY);
+                    assert_eq!(validate(&sibling, None, true).unwrap_err(), IDENTITY);
+                }
+                // Keep the same display name and shared installer but give
+                // the other installation its own product selector.
+                sibling.uninstall_string.push_str(" --product=other");
                 let row = app.clone();
                 let _source = apps::inventory_test_support::use_source(move || {
                     (
