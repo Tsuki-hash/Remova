@@ -373,6 +373,87 @@ it.each([false,true])("checks pending panel requests on repeated navigation, fir
   expect(read).toHaveBeenCalledTimes(2);
 });
 
+it.each(["startup","changed","hidden","read-failed","other-error","queued"])("refreshes an outdated suggestion snapshot without replaying a write: %s",async mode=>{
+  const {api}=await import("../lib/api");
+  const {getToasts}=await import("../lib/toast");
+  const {IgnoreSuggestBar}=await import("../components/IgnoreSuggestBar");
+  const root="C:\\Program Files\\Microsoft Shared";
+  const empty={names:[],publishers:[],paths:[]};
+  const saved={...empty,names:["Unrelated"],paths:mode==="hidden"?[root]:[]};
+  const read=vi.mocked(api.loadIgnore).mockReset().mockResolvedValue(empty);
+  if(mode==="startup") read.mockRejectedValueOnce("inventory:rules");
+  else read.mockResolvedValueOnce(empty);
+  if(mode==="read-failed") read.mockRejectedValueOnce(new Error("offline"));
+  let finish!:()=>void;
+  if(mode==="queued") read.mockImplementationOnce(()=>new Promise(ok=>{finish=()=>ok(saved);}));
+  read.mockResolvedValueOnce(saved);
+  native.analyze.mockResolvedValue({...scan,items:[{...scan.items[0]!,path:root+"\\Data",shared:true}]});
+  native.suggestIgnoreRules.mockResolvedValue([{kind:"path",value:root,reason:"shared_root"}]);
+  let writes=0;
+  native.applyIgnoreSuggestions.mockImplementation(async(_items,expected)=>{
+    if(mode==="other-error") throw new Error("unavailable");
+    if(expected?.names.join()!=="Unrelated") throw new Error("ignore:changed");
+    writes++;
+    return {...saved,paths:[root]};
+  });
+  if(mode==="changed") native.applyIgnoreSuggestions.mockRejectedValueOnce("ignore:changed");
+  const run=async()=>{
+    act(()=>software().listAnalyze(demo));
+    await waitFor(()=>expect(software().ignoreSuggestions[0]?.value).toBe(root));
+    const view=render(<IgnoreSuggestBar expected={software().ignoreRules} suggestions={software().ignoreSuggestions}
+      onApplied={software().onIgnoreApplied} onDismiss={vi.fn()}/>);
+    await act(async()=>{fireEvent.click(within(view.container).getByText(i18n.t().ignoreSuggestApply));});
+    view.unmount();
+  };
+  try {
+    await mount();
+    await run();
+    expect(writes).toBe(0);
+    expect(native.applyIgnoreSuggestions).toHaveBeenCalledOnce();
+    expect(read).toHaveBeenCalledTimes(mode==="other-error"?1:2);
+    expect(native.fullCleanup).not.toHaveBeenCalled();
+    if(mode==="queued"){
+      native.ignoreAppName.mockResolvedValueOnce({...saved,names:[...saved.names,other.name]});
+      act(()=>{void software().listIgnoreApp(other);});
+      expect(native.ignoreAppName).not.toHaveBeenCalled();
+      await act(async()=>finish());
+      await waitFor(()=>expect(software().ignoreRules?.names).toEqual([...saved.names,other.name]));
+      expect(native.ignoreAppName).toHaveBeenCalledOnce();
+      expect(native.applyIgnoreSuggestions).toHaveBeenCalledOnce();
+      return;
+    }
+    if(mode==="other-error" || mode==="read-failed"){
+      expect(software().ignoreRules).toEqual(empty);
+      expect(getToasts().some(t=>t.kind==="error" && t.message!==i18n.t().ignoreSuggestionsChanged)).toBe(true);
+      if(mode==="read-failed") expect(getToasts().some(t=>t.message===i18n.t().ignoreReloadFailed)).toBe(true);
+      return;
+    }
+    expect(getToasts().some(t=>t.message===i18n.t().ignoreSuggestionsChanged)).toBe(true);
+    expect(software().ignoreRules).toEqual(saved);
+    expect(software().ignoreSuggestions).toHaveLength(0);
+    if(mode==="hidden"){
+      expect(software().scan?.items).toEqual([]);
+      return;
+    }
+    await act(async()=>software().onBack());
+    await run();
+    expect(native.applyIgnoreSuggestions).toHaveBeenCalledTimes(2);
+    expect(native.applyIgnoreSuggestions.mock.calls[1]?.[1]).toEqual(saved);
+    expect(writes).toBe(1);
+    expect(software().ignoreRules).toEqual({...saved,paths:[root]});
+  } finally {
+    read.mockReset().mockResolvedValue(empty);
+  }
+});
+
+it.each(["zh","en"] as const)("explains why orphan results are unavailable in %s",async lang=>{
+  i18n.setLang(lang);
+  const {ScanCompletenessNotice}=await import("../components/ScanCompletenessNotice");
+  const view=render(<ScanCompletenessNotice completeness={{status:"failed",roots_scanned:0,failed_roots:["inventory:rules"]}}/>);
+  expect(view.container.textContent).toContain(i18n.t().inventoryRules);
+  expect(view.container.textContent).not.toContain("inventory:rules");
+});
+
 it.each(["reply","error"])("discards a late suggestion %s after a path is hidden", async outcome => {
   const a = "C:\\Program Files\\Common Files", b = "C:\\Windows\\assembly";
   let finish!: () => void;
