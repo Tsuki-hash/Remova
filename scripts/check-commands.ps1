@@ -32,9 +32,9 @@ foreach ($m in [regex]::Matches($apiText, 'invoke(?:<[^>]*>)?\s*\(\s*"([a-z][a-z
 }
 
 # Backend-only handlers that api.ts does not call (kept explicit so the check stays honest).
-# `list_restore_sessions` is used indirectly: useMoreRestore.ts calls
-# `list_backup_sessions`, whose command wrapper is the only surface that needs it;
-# the safety-vault selector itself never invokes it from the webview.
+# `list_restore_sessions` lists sealed session names. The webview uses
+# `list_backup_sessions` for session metadata across statuses. The two
+# handlers share directory enumeration and do not call each other.
 $backendOnly = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 foreach ($n in @('list_restore_sessions')) { $null = $backendOnly.Add($n) }
 

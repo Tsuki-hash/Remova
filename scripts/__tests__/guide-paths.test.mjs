@@ -107,6 +107,34 @@ test("release notes distinguish suggested cleanup items from explicit selection"
 });
 
 if (existsSync(file("docs/ARCHITECTURE.md"))) {
+  // Only the simple, explicitly enumerated return shapes in the command table.
+  // A rename or custom serializer needs a corresponding contract check here.
+  for (const [label, module, type = label, count = 1] of [
+    ["InstalledAppsSnapshot", "apps"],
+    ["SizeEstimate", "lib", "SizeEstimate", 2],
+    ["work", "scan_task", "WorkProgress"],
+    ["BackupSession", "restore", "SessionInfo"],
+    ["DiskInfo", "lib"],
+    ["ManageItem", "manage"],
+    ["TriageScanResult", "triage"],
+    ["DirChildrenResult", "diskradar"],
+  ]) {
+    test("the command table describes the returned fields of " + label, () => {
+      const section = read("docs/ARCHITECTURE.md").split("## 3. ")[1].split("## 4. ")[0];
+      const shape = new RegExp("\\b" + label + "[\x60: ]*\\{([^}]+)\\}", "g");
+      const entries = [...section.matchAll(shape)];
+      assert.equal(entries.length, count);
+      const source = read("src-tauri/src/" + module + ".rs");
+      const body = source.match(new RegExp("struct " + type + "\\s*\\{([\\s\\S]*?)\\n\\}"))?.[1];
+      assert.ok(body, type);
+      assert.doesNotMatch(body, /serde\([^)]*(?:rename|flatten)/);
+      const fields = [...body.matchAll(/^\s*(?:pub(?:\([^)]*\))?\s+)?(\w+)\s*:/gm)].map(m => m[1]).sort();
+      assert.ok(fields.length);
+      for (const [, entry] of entries) {
+        assert.deepEqual(entry.split(",").map(name => name.trim().replace(/\?$/, "")).sort(), fields);
+      }
+    });
+  }
   test("the local command table tracks registered handlers and their execution model", () => {
     const handlers = read("src-tauri/src/lib.rs").match(/tauri::generate_handler!\[([\s\S]+?)\]/)[1]
       .split(",").map(path => path.trim().split("::").at(-1)).filter(Boolean);
