@@ -81,6 +81,7 @@ impl<'a> LiveOwnership<'a> {
         path: &'b str,
     ) -> impl FnMut() -> Result<(), &'static str> + 'b + use<'a, 'b> {
         let mut checked = false;
+        let libraries = crate::safety::libraries::Guard::new();
         move || {
             #[cfg(test)]
             let simulated = crate::apps::inventory_test_support::current().is_some();
@@ -143,6 +144,7 @@ impl<'a> LiveOwnership<'a> {
                 }
                 services.index.verify_links()?;
             }
+            libraries.check(path)?;
             if generation.invalidated() || services.invalidated() {
                 return Err(UNKNOWN);
             }

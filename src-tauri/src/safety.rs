@@ -1,6 +1,9 @@
 //! Safety guards — port of Python safety.py for later delete paths.
 //! Read-only phase: functions are unit-tested here for parity.
 
+#[cfg(windows)]
+pub(crate) mod libraries;
+
 /// Critical Windows service names that must never be deleted or disabled via manage IPC.
 pub fn critical_service_names() -> &'static [&'static str] {
     &[
@@ -603,6 +606,12 @@ pub fn is_safe_fs_for_delete(p: &std::path::Path) -> bool {
 /// protected system prefixes. Unlike delete, 8.3 profile names (`Users\RUNNER~1\…`) are
 /// legitimate restore destinations ( + CI temp homes).
 pub fn is_safe_restore_target(p: &std::path::Path) -> bool {
+    p.to_str().is_some_and(|s| !is_user_data_path(s)) && is_safe_restore_parent(p)
+}
+
+/// Check the existing container separately from the actual destination.
+/// A sealed child may be put back inside a library, never over the library.
+pub(crate) fn is_safe_restore_parent(p: &std::path::Path) -> bool {
     let Some(s) = p.to_str().map(|s| s.to_string()) else {
         // Non-UTF-8 destinations never restore (no lossy compare).
         return false;
@@ -610,7 +619,7 @@ pub fn is_safe_restore_target(p: &std::path::Path) -> bool {
     if s.trim().is_empty() {
         return false;
     }
-    if looks_like_sync_conflict(&s) || is_user_data_path(&s) {
+    if looks_like_sync_conflict(&s) {
         return false;
     }
     // Same fail-closed shape gate as delete (8.3 short names / extended prefixes).
@@ -693,10 +702,45 @@ fn normalize_path_segments(p: &str) -> String {
         .join("\\")
 }
 
+#[cfg(test)]
+thread_local! {
+    static TEST_LIBRARIES: std::cell::RefCell<Option<Vec<std::path::PathBuf>>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn test_library_paths() -> Option<Vec<std::path::PathBuf>> {
+    TEST_LIBRARIES.with_borrow(Clone::clone)
+}
+
+#[cfg(test)]
+pub(crate) fn replace_test_libraries(paths: Vec<std::path::PathBuf>) {
+    TEST_LIBRARIES.with(|slot| slot.replace(Some(paths)));
+}
+
+#[cfg(test)]
+pub(crate) fn with_test_libraries<T>(paths: Vec<std::path::PathBuf>, f: impl FnOnce() -> T) -> T {
+    struct Reset(Option<Vec<std::path::PathBuf>>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            TEST_LIBRARIES.with(|slot| slot.replace(self.0.take()));
+        }
+    }
+    let _reset = Reset(TEST_LIBRARIES.with(|slot| slot.replace(Some(paths))));
+    f()
+}
+
 /// Red line: the user's library **roots** (Documents/Downloads/…) and sync-conflict trees.
 /// Never delete these. Subfolders under a library (e.g. `Documents\<App>`, updater caches)
 /// are **not** red-lined — they may be cleaned when associated. See [`is_user_library_path`].
 pub fn is_user_data_path(p: &str) -> bool {
+    #[cfg(windows)]
+    if libraries::includes_root(p) {
+        return true;
+    }
+    is_profile_library_root(p)
+}
+
+pub(crate) fn is_profile_library_root(p: &str) -> bool {
     // Library-root red line is based on segment names. Abnormal `\\?\` / 8.3 shapes are
     // rejected by `is_safe_fs` for deletes; they must not mark every `Users\RUNNER~1\…`
     // as user_data or restores into CI/profile temp homes become impossible.
@@ -727,6 +771,10 @@ pub fn is_user_data_path(p: &str) -> bool {
 pub fn is_user_library_path(p: &str) -> bool {
     if is_user_data_path(p) {
         return false;
+    }
+    #[cfg(windows)]
+    if libraries::under_root(p) {
+        return true;
     }
     let low = normalize_path_segments(p);
     let markers = [

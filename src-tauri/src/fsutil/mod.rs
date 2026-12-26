@@ -2061,6 +2061,13 @@ pub(crate) fn remove_regenerable_contents(
     }
     let limit = crate::path_seal::MAX_PAYLOAD_NODES;
     let policy = crate::ignore::WriteRules::new(rules.clone());
+    let libraries = crate::safety::libraries::Guard::new();
+    let layout_name = layout
+        .to_str()
+        .ok_or_else(|| std::io::Error::other("invalid cache root"))?;
+    libraries
+        .check(layout_name)
+        .map_err(std::io::Error::other)?;
     let mut first_error = None;
     for name in relative_names_with_limit(root, limit)? {
         if crate::executor::cleanup_cancelled() {
@@ -2083,6 +2090,9 @@ pub(crate) fn remove_regenerable_contents(
                 if crate::executor::cleanup_cancelled() {
                     return Err(std::io::Error::other("cleanup cancelled"));
                 }
+                libraries
+                    .check(layout_name)
+                    .map_err(std::io::Error::other)?;
                 protected.verify(target).map_err(std::io::Error::other)?;
                 policy.hold().map_err(std::io::Error::other)
             };

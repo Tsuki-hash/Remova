@@ -319,8 +319,11 @@ fn restore_with_before_copy(
                 messages.push(format!("skipped redirected restore target: {original}"));
                 continue;
             }
-            if !crate::safety::is_safe_restore_target(Path::new(pin.final_path()))
-                || crate::safety::looks_like_sync_conflict(pin.final_path())
+            let resolved_parent = Path::new(pin.final_path());
+            if !crate::safety::is_safe_restore_parent(resolved_parent)
+                || !dest.file_name().is_some_and(|leaf| {
+                    crate::safety::is_safe_restore_target(&resolved_parent.join(leaf))
+                })
             {
                 messages.push(format!("skipped protected restore target: {original}"));
                 continue;

@@ -298,7 +298,8 @@ impl Tree {
             .as_ref()
             .ok_or_else(|| std::io::Error::other(UNKNOWN))?;
         if crate::safety::looks_like_sync_conflict(name)
-            || (!totals_only && crate::safety::is_user_data_path(name))
+            || (!totals_only && crate::safety::is_profile_library_root(name))
+            || (depth == 0 && crate::safety::libraries::includes_root(name))
             || crate::ignore::should_skip_leftover_path(rules, name)
         {
             self.reasons.insert(Reason::Unverified);

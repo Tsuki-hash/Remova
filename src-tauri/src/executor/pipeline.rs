@@ -3426,6 +3426,196 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn redirected_library_scope_is_retained_before_and_during_cleanup() {
+        use crate::safety::with_test_libraries;
+        use crate::scan_contract::ScanCompleteness;
+        let _backup_lock = crate::backup::lock_backup_env();
+        let _allow = crate::scan_allow::test_lock();
+        let fixture = crate::test_support::TempDir::new("library-review");
+        let _env = crate::test_support::EnvVar::set("REMOVA_BACKUP_DIR", fixture.join("Backup"));
+        let _store = crate::path_seal::TestStore::new(fixture.join("seals"));
+        let _history = crate::history::use_history_dir(fixture.path());
+        let _rows = crate::apps::inventory_test_support::use_source(|| {
+            (vec![], ScanCompleteness::complete())
+        });
+        let app = crate::apps::InstalledApp {
+            name: "Orphan fixture".into(),
+            install_location: String::new(),
+            source: "Orphan".into(),
+            registry_key: String::new(),
+            version: String::new(),
+            publisher: String::new(),
+            uninstall_string: String::new(),
+            quiet_uninstall_string: String::new(),
+            estimated_size_kb: 0,
+            install_date: String::new(),
+            display_icon: String::new(),
+        };
+        let mut failures = Vec::new();
+        crate::ignore::with_test_ignore_path(fixture.join("ignore.json"), || {
+            for backup in [false, true] {
+                for mode in [
+                    "root",
+                    "parent",
+                    "after_scan",
+                    "just_before_write",
+                    "child",
+                    "sibling",
+                ] {
+                    let parent = fixture.subdir(&format!("Data-{mode}-{backup}"));
+                    let library = parent.join("Inbox");
+                    std::fs::create_dir(&library).unwrap();
+                    let target = match mode {
+                        "parent" => parent.clone(),
+                        "child" => library.join("ReviewedApp"),
+                        "sibling" => parent.join("Inbox Plus"),
+                        _ => library.clone(),
+                    };
+                    std::fs::create_dir_all(&target).unwrap();
+                    for name in ["a.tmp", "b.tmp", "c.tmp"] {
+                        std::fs::write(target.join(name), name).unwrap();
+                    }
+                    if mode == "parent" {
+                        std::fs::write(library.join("kept.tmp"), b"sentinel").unwrap();
+                    }
+                    if mode == "child" || mode == "sibling" {
+                        std::fs::write(library.join("outside.tmp"), b"outside").unwrap();
+                    }
+                    let expected_remove = matches!(mode, "child" | "sibling");
+                    let initial = if matches!(mode, "after_scan" | "just_before_write") {
+                        vec![]
+                    } else {
+                        vec![library.clone()]
+                    };
+                    // The fixture owns the entire search root. Only the one
+                    // direct child specified here can ever reach dispatch.
+                    let _roots = crate::orphans::use_test_roots(vec![target
+                        .parent()
+                        .unwrap()
+                        .to_path_buf()]);
+                    let result = with_test_libraries(initial, || {
+                        crate::orphans::scan_orphans(&[], &ScanCompleteness::complete(), false)
+                    });
+                    let it = result
+                        .items
+                        .iter()
+                        .find(|it| std::path::Path::new(&it.path) == target)
+                        .expect("reviewed row");
+                    let items = std::slice::from_ref(it);
+                    assert!(target.starts_with(fixture.path()));
+                    let scan = crate::scan_allow::resolve_app_files(
+                        crate::scan_allow::ORPHAN_SCAN_KEY,
+                        result.scope_revision,
+                        items,
+                    )
+                    .unwrap();
+                    let options = FullCleanupOptions {
+                        batch_stamp: None,
+                        vendor_review: None,
+                        dry_run: false,
+                        skip_official_uninstall: true,
+                        backup_enabled: backup,
+                        restore_point: false,
+                        cleanup_source: Some("orphan".into()),
+                        scope_revision: result.scope_revision,
+                        uninstall_review: None,
+                    };
+                    let now = if mode == "just_before_write" {
+                        vec![]
+                    } else {
+                        vec![library.clone()]
+                    };
+                    let removed = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+                    let counter = removed.clone();
+                    let redirect = library.clone();
+                    let (preview, report) = with_test_libraries(now, || {
+                        let preview = crate::executor::run_cleanup_dry_for_app_snapshot(
+                            &app,
+                            items,
+                            crate::policy::CleanupSource::Orphan,
+                            Some(&scan),
+                        );
+                        let report = crate::fsutil::with_delete_observer(
+                            move |path, done| {
+                                if done {
+                                    counter.borrow_mut().push(path.to_path_buf());
+                                } else if mode == "just_before_write" {
+                                    crate::safety::replace_test_libraries(vec![redirect.clone()]);
+                                }
+                            },
+                            || run_full_cleanup_for_scan(&app, items, &options, Some(&scan)),
+                        );
+                        (preview, report)
+                    });
+                    let count = removed.borrow().len();
+                    eprintln!("library {mode} backup={backup} protected={} child={} planned={} deleted={} closes={count} exists={}",it.user_data,it.user_library,preview.deleted_planned,report.deleted,target.exists());
+                    if !expected_remove && (count != 0 || !target.exists() || report.deleted != 0) {
+                        failures.push((mode, backup, count));
+                        continue;
+                    }
+                    if expected_remove {
+                        assert_eq!(preview.deleted_planned, 1);
+                        assert_eq!(report.deleted, 1, "{report:?}");
+                        assert_eq!(count, 4);
+                        assert!(!target.exists());
+                        assert_eq!(
+                            std::fs::read(library.join("outside.tmp")).unwrap(),
+                            b"outside"
+                        );
+                    } else {
+                        assert_eq!(
+                            preview.deleted_planned,
+                            u32::from(mode == "just_before_write")
+                        );
+                        assert!(report.failed + report.skipped > 0 || report.aborted);
+                        for name in ["a.tmp", "b.tmp", "c.tmp"] {
+                            assert_eq!(std::fs::read_to_string(target.join(name)).unwrap(), name);
+                        }
+                        if mode == "parent" {
+                            assert_eq!(
+                                std::fs::read(library.join("kept.tmp")).unwrap(),
+                                b"sentinel"
+                            );
+                        }
+                    }
+                    if backup && (expected_remove || mode == "just_before_write") {
+                        assert!(report.backup_verified);
+                        let session = std::path::Path::new(&report.backup_dir);
+                        crate::path_seal::verified_seal(session).unwrap();
+                        if expected_remove {
+                            let restored = with_test_libraries(vec![library.clone()], || {
+                                crate::restore::restore_session(session)
+                            })
+                            .unwrap();
+                            assert!(target.is_dir(), "{restored:?}");
+                            for name in ["a.tmp", "b.tmp", "c.tmp"] {
+                                assert_eq!(
+                                    std::fs::read_to_string(target.join(name)).unwrap(),
+                                    name
+                                );
+                            }
+                        }
+                    }
+                    if matches!(mode, "root" | "parent") {
+                        assert!(it.user_data);
+                    }
+                    if mode == "child" {
+                        assert!(it.user_library);
+                    }
+                    if mode == "sibling" {
+                        assert!(!it.user_library && !it.user_data);
+                    }
+                }
+            }
+        });
+        assert!(
+            failures.is_empty(),
+            "protected directory dispositions: {failures:?}"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn saving_ignore_rules_stops_remaining_cleanup_members() {
         let _backup_lock = crate::backup::lock_backup_env();
         let _allow = crate::scan_allow::test_lock();

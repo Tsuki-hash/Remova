@@ -177,18 +177,30 @@ fn build_match_index<'a>(
     installed: &[InstalledApp],
     install_roots: impl IntoIterator<Item = &'a str>,
 ) -> InstalledMatch {
-    let roots =
-        crate::protection::ProtectedRoots::collect(install_roots.into_iter().filter(|raw| {
-            raw.contains('%')
-                || raw
-                    .replace('/', "\\")
-                    .split('\\')
-                    .filter(|s| !s.is_empty())
-                    .count()
-                    >= 2
-        }));
+    if crate::scan_task::cancelled() {
+        return InstalledMatch {
+            roots: Default::default(),
+            tokens: Vec::new(),
+        };
+    }
+    let roots = crate::protection::ProtectedRoots::collect_until(
+        install_roots
+            .into_iter()
+            .take_while(|_| !crate::scan_task::cancelled())
+            .filter(|raw| {
+                raw.contains('%')
+                    || raw
+                        .replace('/', "\\")
+                        .split('\\')
+                        .filter(|s| !s.is_empty())
+                        .count()
+                        >= 2
+            }),
+        crate::scan_task::cancelled,
+    );
     let tokens = installed
         .iter()
+        .take_while(|_| !crate::scan_task::cancelled())
         .flat_map(|app| slug_tokens(&app.name))
         .filter(|token| token.len() >= 4)
         .collect();
@@ -290,6 +302,7 @@ fn orphan_roots() -> Vec<std::path::PathBuf> {
             &FOLDERID_ProgramData,
         ]
         .into_iter()
+        .take_while(|_| !crate::scan_task::cancelled())
         .filter_map(crate::sysops::known_folder)
         .collect()
     }
@@ -329,11 +342,16 @@ pub(crate) fn use_test_roots(roots: Vec<PathBuf>) -> TestRootsGuard {
 /// instead of preselecting user files. Relocated Known Folders resolve here,
 /// which is exactly the case a hardcoded `%USERPROFILE%\Documents` misses.
 fn user_library_roots() -> Vec<std::path::PathBuf> {
+    #[cfg(test)]
+    if let Some(paths) = crate::safety::test_library_paths() {
+        return paths;
+    }
     #[cfg(windows)]
     {
         use windows::Win32::UI::Shell::{FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads};
         [&FOLDERID_Documents, &FOLDERID_Downloads, &FOLDERID_Desktop]
             .into_iter()
+            .take_while(|_| !crate::scan_task::cancelled())
             .filter_map(crate::sysops::known_folder)
             .collect()
     }
@@ -341,12 +359,6 @@ fn user_library_roots() -> Vec<std::path::PathBuf> {
     {
         Vec::new()
     }
-}
-
-fn is_under_user_library(path: &str) -> bool {
-    user_library_roots()
-        .iter()
-        .any(|root| path_same_or_under(path, root.to_string_lossy().as_ref()))
 }
 
 /// Keep the same protections and error accounting for expanded scopes as
@@ -358,6 +370,9 @@ fn extend_directories(
     roots: &mut Vec<PathBuf>,
     include: impl Fn(&str, &std::path::Path) -> bool,
 ) -> bool {
+    if crate::scan_task::cancelled() {
+        return false;
+    }
     if crate::ignore::is_path_ignored(rules, &root.to_string_lossy()) {
         return true;
     }
@@ -397,6 +412,9 @@ fn extend_directories(
 fn extended_roots(rules: &crate::ignore::IgnoreList) -> (Vec<PathBuf>, bool) {
     let mut roots = Vec::new();
     let mut complete = true;
+    if crate::scan_task::cancelled() {
+        return (roots, false);
+    }
     let covered: std::collections::HashSet<String> = orphan_roots()
         .iter()
         .map(|p| p.to_string_lossy().to_lowercase())
@@ -430,7 +448,13 @@ fn extended_roots(rules: &crate::ignore::IgnoreList) -> (Vec<PathBuf>, bool) {
                 )
         });
     }
+    if crate::scan_task::cancelled() {
+        return (roots, false);
+    }
     roots.extend(user_library_roots());
+    if crate::scan_task::cancelled() {
+        return (roots, false);
+    }
     if let Some(home) = std::env::var_os("USERPROFILE").map(PathBuf::from) {
         complete &= extend_directories(&home, rules, &mut roots, |name, _| {
             name.starts_with('.')
@@ -470,6 +494,16 @@ pub(crate) fn scan_orphans_with_install_owners(
     )
 }
 
+fn cancelled_orphans() -> OrphanScanResult {
+    OrphanScanResult {
+        items: vec![],
+        omitted: 0,
+        completeness: crate::scan_contract::ScanCompleteness::cancelled(0),
+        cleanup_allowed: false,
+        scope_revision: None,
+    }
+}
+
 fn rules_unavailable() -> OrphanScanResult {
     OrphanScanResult {
         items: Vec::new(),
@@ -487,13 +521,7 @@ fn scan_orphans_with_install_roots<'a>(
     extended: bool,
 ) -> OrphanScanResult {
     if crate::scan_task::cancelled() {
-        return OrphanScanResult {
-            items: Vec::new(),
-            omitted: 0,
-            completeness: crate::scan_contract::ScanCompleteness::cancelled(0),
-            cleanup_allowed: false,
-            scope_revision: None,
-        };
+        return cancelled_orphans();
     }
     let Ok(ignore) = crate::ignore::load_checked() else {
         crate::scan_allow::retire_scan(crate::scan_allow::ORPHAN_SCAN_KEY);
@@ -504,6 +532,9 @@ fn scan_orphans_with_install_roots<'a>(
     let mut expanded = true;
     if extended {
         let (extra, complete) = extended_roots(&ignore);
+        if crate::scan_task::cancelled() {
+            return cancelled_orphans();
+        }
         expanded = complete;
         roots.extend(extra);
         home_dotdirs.extend(
@@ -516,7 +547,13 @@ fn scan_orphans_with_install_roots<'a>(
                 .cloned(),
         );
     }
+    if crate::scan_task::cancelled() {
+        return cancelled_orphans();
+    }
     let index = build_match_index(installed, install_roots);
+    if crate::scan_task::cancelled() {
+        return cancelled_orphans();
+    }
     let mut result = scan_candidates(&index, &ignore, roots, &home_dotdirs, inventory, true);
     if !expanded
         && matches!(
@@ -594,6 +631,7 @@ fn scan_candidates(
         failed_roots.push("inventory".into());
     }
     let mut roots_scanned = 0u32;
+    let mut visited = std::collections::HashSet::new();
     for root in roots {
         if !crate::scan_task::checkpoint("files", candidates.total) {
             return OrphanScanResult {
@@ -611,8 +649,22 @@ fn scan_candidates(
             failed_roots.push(root.to_string_lossy().into_owned());
             continue;
         };
+        // The same physical root can be a fixed-drive child, a known
+        // library and a dot directory. Charge the cap only once.
+        #[cfg(windows)]
+        let identity = _pins.last().and_then(|pin| pin.file_identity().ok());
+        #[cfg(not(windows))]
+        let identity = Some(root.clone());
+        let Some(identity) = identity else {
+            note_gap(&mut failed_roots, "orphan:unreadable");
+            continue;
+        };
+        if visited.contains(&identity) {
+            continue;
+        }
         let rd = match std::fs::read_dir(&root) {
             Ok(rd) => {
+                visited.insert(identity);
                 roots_scanned += 1;
                 rd
             }
@@ -807,10 +859,10 @@ fn scan_candidates(
                 .iter()
                 .any(|d| path_same_or_under(&path_str, d.to_string_lossy().as_ref())),
             service_bound: false,
-            user_data: false,
+            user_data: crate::safety::is_user_data_path(&path_str),
             // A candidate under a user library is confirm-class: the gate and
             // the UI never preselect user files, even app-shaped ones.
-            user_library: is_under_user_library(&path_str),
+            user_library: crate::safety::is_user_library_path(&path_str),
             size_kb: None,
             size_capped: false,
             bucket: None,
@@ -1418,6 +1470,60 @@ mod tests {
             scan.completeness.status,
             crate::scan_contract::ScanStatus::Partial
         );
+    }
+
+    #[test]
+    fn overlapping_orphan_roots_spend_one_candidate_slot_per_path() {
+        let _lock = crate::scan_allow::test_lock();
+        let tmp = crate::test_support::TempDir::new("orphan-overlap");
+        let root = tmp.subdir("Inbox");
+        for i in 0..41 {
+            let dir = root.join(format!("App{i:03}"));
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::write(dir.join("app.exe"), b"fixture").unwrap();
+        }
+        let result = crate::safety::with_test_libraries(vec![root.clone()], || {
+            scan_orphans_in_roots(&[], &Default::default(), vec![root.clone(), root.clone()])
+        });
+        assert_eq!(result.items.len(), 41);
+        assert_eq!(result.omitted, 0);
+        assert_eq!(result.completeness.roots_scanned, 1);
+        assert!(result
+            .items
+            .iter()
+            .all(|it| it.user_library && !it.user_data && was_recent_orphan_item(it)));
+        assert!(was_recent_orphan_path(
+            &root.join("App040").to_string_lossy()
+        ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cancelled_extended_scan_does_not_advance_the_owner_index() {
+        let tmp = crate::test_support::TempDir::new("cancel-expanded");
+        let count = std::cell::Cell::new(0);
+        let complete = std::cell::Cell::new(false);
+        let id = crate::scan_task::begin().unwrap();
+        let result = crate::scan_task::run(id, || {
+            assert!(crate::scan_task::cancel(id).unwrap());
+            complete.set(extend_directories(
+                tmp.path(),
+                &Default::default(),
+                &mut vec![],
+                |_, _| true,
+            ));
+            let paths = std::iter::repeat_n(tmp.path().to_str().unwrap(), 12)
+                .inspect(|_| count.set(count.get() + 1));
+            let matched = build_match_index(&[app("SampleEditor", "")], paths);
+            assert!(
+                matched.tokens.is_empty(),
+                "after cancellation no names should be indexed"
+            );
+        });
+        assert_eq!(result.unwrap_err(), "scan:cancelled");
+        assert_eq!(count.get(), 0);
+        assert!(!complete.get());
+        assert!(crate::scan_task::progress(id).is_none());
     }
 
     #[test]

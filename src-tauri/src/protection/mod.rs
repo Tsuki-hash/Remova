@@ -203,6 +203,39 @@ impl ProtectedRoots {
         Ok(())
     }
 
+    /// Unlike a protected installation, a personal library permits a separate
+    /// review of an application *below* it. Its own root and ancestors cannot
+    /// be treated as individual applications.
+    pub(crate) fn includes_root(&self, path: &str) -> bool {
+        if self.paths.is_empty() {
+            return false;
+        }
+        let Some(key) = crate::fsutil::path_key(Path::new(path)) else {
+            return true;
+        };
+        if self.paths.iter().any(|p| {
+            p.strip_prefix(&key)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('\\'))
+        }) {
+            return true;
+        }
+        crate::fsutil::path_id_chain(Path::new(path))
+            .ok()
+            .and_then(|ids| ids.last().copied())
+            .is_some_and(|id| self.ancestors.contains(&id))
+    }
+
+    pub(crate) fn verify_library_target(&self, path: &str) -> Result<(), &'static str> {
+        if self.incomplete {
+            return Err(UNKNOWN);
+        }
+        self.verify_links()?;
+        if self.includes_root(path) {
+            return Err(tree::PROTECTED);
+        }
+        Ok(())
+    }
+
     pub(crate) fn overlaps(&self, path: &str) -> bool {
         if self.incomplete || self.verify_links().is_err() {
             return true;

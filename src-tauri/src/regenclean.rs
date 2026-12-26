@@ -860,6 +860,34 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn redirected_library_prevents_emptying_a_cache_layout() {
+        let tmp = crate::test_support::TempDir::new("library-layout");
+        let layout = tmp.subdir("Temp");
+        let child = layout.join("Incoming");
+        std::fs::create_dir(&child).unwrap();
+        let payload = child.join("a.tmp");
+        let marker = layout.join("b.tmp");
+        let names = [layout.to_string_lossy().into_owned()];
+        let layouts = vec![(layout.clone(), "win_temp")];
+        crate::ignore::with_test_ignore_path(tmp.join("rules.json"), || {
+            for root in [&layout, &child] {
+                std::fs::write(&payload, b"keep").unwrap();
+                std::fs::write(&marker, b"keep").unwrap();
+                crate::safety::with_test_libraries(vec![root.clone()], || {
+                    let report = crate::fsutil::with_delete_observer(
+                        |_, done| assert!(!done, "must not remove a library member"),
+                        || delete_with(&layouts, || false, &names).unwrap(),
+                    );
+                    assert!(report.cleaned.is_empty());
+                    assert_eq!(std::fs::read(&payload).unwrap(), b"keep");
+                    assert_eq!(std::fs::read(&marker).unwrap(), b"keep");
+                });
+            }
+        });
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn delete_removes_contents_but_keeps_the_layout_directory() {
         let tmp = crate::test_support::TempDir::new("regenclean-del");
         let layout = tmp.path().join("Temp");

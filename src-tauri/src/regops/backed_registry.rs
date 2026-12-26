@@ -191,6 +191,25 @@ impl InstallationWatch {
                 .collect::<Option<Vec<_>>>()?,
         )
     }
+    pub(crate) fn library_settings() -> Option<Self> {
+        let sources = [
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders",
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders",
+            r"HKLM64\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders",
+            r"HKLM64\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders",
+            r"HKCU\Environment",
+        ];
+        Self::from_locations(
+            sources
+                .into_iter()
+                .map(|source| {
+                    let (root, sub, view) = parse(source)?;
+                    Some(Location { root, sub, view })
+                })
+                .collect::<Option<Vec<_>>>()?,
+        )
+    }
+
     pub(crate) fn services() -> Option<Self> {
         let (root, sub, view) = parse(r"HKLM64\SYSTEM\CurrentControlSet\Services")?;
         Self::from_locations(vec![Location { root, sub, view }])
