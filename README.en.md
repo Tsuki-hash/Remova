@@ -23,7 +23,7 @@
 
 ## Software changes in the 1.6.0 development preview
 
-What else appeared when you installed a converter? Open **Software changes** and select **Save current list**. Expand **View current list** to review names and versions first. Select an entry to see its location. On your next visit, compare new registrations, version or folder changes and entries that no longer appear. Two programs appearing together does not establish who installed them.
+What else appeared when you installed a converter? Open **Uninstall apps → ••• → Software changes** and select **Save current list**. Expand **View current list** to review names and versions first. Select an entry to see its location. On your next visit, compare new registrations, version or folder changes and entries that no longer appear. Two programs appearing together does not establish who installed them.
 
 ![A fictional example with one new registration, one update and one missing entry](website/assets/install-changes-en.png)
 
@@ -75,7 +75,7 @@ Deep uninstall runs the app’s uninstaller first and scans for leftovers after 
 - Sources: HKLM64 / HKLM32 / HKCU / Microsoft Store (MSIX). Conflicting registrations remain available for review.
 - Icons come from Windows app packages, uninstall records, MSI products, or matching local shortcuts and executables.
 - Open **Uninstall apps → ••• → Software changes** to preview and save one local list of desktop registrations. Compare changes and filter a new orphan scan by a previous installation folder. Sparse, nested and custom folders may be missed. Review any cleanup independently on the Leftovers page.
-- Smart filters check your model settings when opened. Set up a model or choose **Use local filters** to search by name, publisher, size or recent installation. Filters preserve selections. Both online samples and local matches exclude apps ignored by name, publisher or location. Review or deselect apps in the batch bar. Only selected matches are included unless you explicitly choose all selected apps.
+- Smart filters check your model settings when opened. Set up a model or choose **Use local filters** to search by name, publisher, size or recent installation. Before submitting, review the model endpoint and sample limit. Only an explicit submission sends your text and up to 40 visible names from the current results. Filters preserve selections. Both online samples and local matches exclude apps ignored by name, publisher or location. Review or deselect apps in the batch bar. Only selected matches are included unless you explicitly choose all selected apps.
 - Filter by size over 500 MB or install date. Apps without uninstallers offer **Inspect**. The recent installation filter covers the last 30 local calendar days, including today.
 - Search, sort, virtualized list; drop exe or install folder to analyze
 - Choose **Select apps** to enable checkboxes. Review the app names before confirming a batch uninstall. Ignoring an app name or publisher removes the matching apps from the selection.
@@ -207,7 +207,7 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for conventions.
 - Backups are best-effort and **not** a system backup substitute; the backup tree uses a private DACL (SYSTEM / Administrators / current user).
 - Cleanup with backup keeps files that changed or appeared after backup. It also keeps originals whose backup copies are missing or fail verification, and originals with named NTFS data streams the backup format cannot save.
 - If the preview shows **Can resume**, choose the same backup to fill in missing items in directories Remova can verify it created. Existing files are kept. If the preview shows **Already exists**, including for a partial restore from an older version that cannot be identified, inspect the existing contents first. Move the conflicting items to a safe location before previewing again if you want to restore them to their original paths.
-- A pending 1641 reboot blocks every cleanup and restore entry; an unreadable gate file is treated as pending (fail-closed).
+- A pending Windows Installer reboot (1641) blocks every cleanup and restore entry; an unreadable gate file is treated as pending (fail-closed).
 - Services and scheduled tasks are high risk and unchecked by default. Removal requires manual selection, confirmation and successful ownership, identity and permission checks. A registry backup alone may be insufficient to recreate a service or task.
 
 ---

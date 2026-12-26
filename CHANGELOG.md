@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [1.6.0] - Unreleased
 
+- Check product arguments before handing off to a vendor uninstaller. Respect current ignore rules during cache cleanup and flag unreadable locations.
+- Show the model endpoint before submitting smart filters and keep input method confirmation local.
+- Start cache and leftover selection empty. Show selected paths before cleanup and modification dates for installer candidates.
+- Show restart protection in pending tasks. Refresh history, delete selected records and return to an available live report.
+- Improve keyboard focus, restore navigation, feedback privacy and upgrade instructions.
+
 本版提供未签名 Windows 安装包。Windows 可能显示发布者或 SmartScreen 提示。
 
 ### 下载与校验
