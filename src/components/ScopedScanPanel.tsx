@@ -1,3 +1,4 @@
+import { useReadFailure } from "../hooks/useReadFailure";
 import { ToolEmpty } from "./MoreToolCard";
 import { ToolPageHeader } from "./ToolPage";
 import { ResultReview } from "./ResultReview";
@@ -144,6 +145,7 @@ export function ScopedScanPanel({
     return out;
   }, [items]);
 
+  const reportRead = useReadFailure(onError);
   const runScan = useCallback(async (quiet = false, recheck = false) => {
     const round = nextScanRound();
     setBusy(true);
@@ -171,6 +173,7 @@ export function ScopedScanPanel({
       if (!isCurrentScanRound(round)) return;
       scopeRevision.current = found.scope_revision;
       setItems(found.items);
+      reportRead(null);
       setOmitted(found.omitted);
       setDegraded(found.degraded);
       setLastScanCount(found.items.length);
@@ -193,12 +196,12 @@ export function ScopedScanPanel({
       }
       const msg = formatError(e, "analyze");
       setFailure("failed");
-      onError(msg);
+      reportRead(msg);
       toast.error(msg, { channel: quiet ? `${channel}-refresh` : channel });
     } finally {
       if (isCurrentScanRound(round)) setBusy(false);
     }
-  }, [scan, runReadOnly, L, onError, channel, nextScanRound, isCurrentScanRound,
+  }, [scan, runReadOnly, L, reportRead, channel, nextScanRound, isCurrentScanRound,
       setBusy, setManualChoice, setItems, setFailure, setLastScanCount, setSelected, setOmitted, setDegraded, setResult]);
 
   useEffect(() => {

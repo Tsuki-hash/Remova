@@ -1,3 +1,4 @@
+import { useReadFailure } from "./useReadFailure";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, type IgnoreLists } from "../lib/api";
 import { currentPendingScope, usePendingScope } from "../lib/pendingSources";
@@ -96,6 +97,7 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
   const [restoreArea, setRestoreArea] = useState<"records" | "more" | null>(null);
   const openRestore = restoreArea !== null;
   const [previewVisible, setPreviewVisibility] = useState(false);
+  const reportRead = useReadFailure(onError);
   const [restoreLoadError, setRestoreLoadError] = useState<string | null>(null);
   const [restorePreview, setRestorePreview] = useState<RestorePreview | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
@@ -120,12 +122,13 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
     listPending.current = false;
     requested.current = undefined;
     listScope.current = null;
+    reportRead(null);
     setRestoreArea(null);
     setRestoreLoading(false);
     setRestoreLoadError(null);
     setRestorePick("");
     setSessions([]);
-  }, []);
+  }, [reportRead]);
 
   const setPreviewVisible = useCallback((visible: boolean) => {
     if (!visible) {
@@ -182,21 +185,22 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
       setSessions(list);
       if (requestedName && !restorable.some(session => session.name === requestedName)) {
         setRestoreLoadError(t().restoreSessionMissing);
-        onError(t().restoreSessionMissing);
+        reportRead(t().restoreSessionMissing);
         return;
       }
+      reportRead(null);
       setRestorePick(requestedName ?? restorable[0]?.name ?? "");
     } catch (e) {
       if (!current()) return;
       setRestoreLoadError(formatError(e));
-      onError(formatError(e));
+      reportRead(formatError(e));
     } finally {
       if (current()) {
         listPending.current = false;
         setRestoreLoading(false);
       }
     }
-  }, [onError, scope]);
+  }, [reportRead, scope]);
 
   useLayoutEffect(() => {
     // A cleanup can finish on another page while this list is open. Retire
@@ -243,20 +247,21 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
         const list = await readBackups(afterDelete);
         const restorable = list.filter(canPreviewBackup);
         setSessions(list);
+        reportRead(null);
         setRestoreLoadError(null);
         setRestorePick(cur => {
           return restorable.some(session => session.name === cur) ? cur : "";
         });
       } catch (e) {
         const error = formatError(e);
-        if (deleted) setRestoreLoadError(error);
-        onError(error);
+        if (deleted) { setRestoreLoadError(error); reportRead(error); }
+        else onError(error);
       } finally {
         operation.current = false;
         setRestoreBusy(false);
       }
     },
-    [onError, restorePreview, rules, sessions],
+    [onError, reportRead, restorePreview, rules, sessions],
   );
 
   const runRestore = useCallback(async () => {

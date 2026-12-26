@@ -1,3 +1,4 @@
+import { useReadFailure } from "../hooks/useReadFailure";
 import { AppStack } from "./AppStack";
 import { ResultReview } from "./ResultReview";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -44,6 +45,7 @@ export function OrphanPage({
   onError?: (e: string | null) => void;
 }) {
   const L = t();
+  const reportRead = useReadFailure(onError);
   const [items, setItems] = useState<CleanupItem[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -104,6 +106,7 @@ export function OrphanPage({
       );
       if (!isCurrentScanRound(round)) return;
       const { items: list, completeness, cleanupAllowed, scopeRevision } = normalizeOrphanScan(raw);
+      reportRead(null);
       setCompleteness(completeness);
       setCleanupAllowed(cleanupAllowed);
       setScopeRevision(scopeRevision);
@@ -136,7 +139,7 @@ export function OrphanPage({
         return;
       }
       const msg = formatError(e, "analyze");
-      onError?.(msg);
+      reportRead(msg);
       toast.error(msg, { channel: quiet ? `${ORPHAN_CHANNEL}-refresh` : ORPHAN_CHANNEL });
     } finally {
       if (progressToast !== undefined) toast.dismiss(progressToast);

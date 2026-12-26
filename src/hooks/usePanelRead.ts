@@ -1,3 +1,4 @@
+import { useReadFailure } from "./useReadFailure";
 import {useCallback, useEffect, useLayoutEffect, useRef, useState} from "react";
 import {pendingRevision, sharePendingRead} from "../lib/pendingSources";
 import {formatError} from "../lib/format";
@@ -24,8 +25,9 @@ export function usePanelRead<T>(
   const [reading, setReading] = useState(false);
   const {next, isCurrent, invalidate} = useRequestSeq();
   const mounted = useRef(false);
-  const callbacks = useRef({onError, onStart});
-  useLayoutEffect(() => { callbacks.current = {onError, onStart}; }, [onError, onStart]);
+  const reportRead = useReadFailure(onError);
+  const callbacks = useRef({onStart});
+  useLayoutEffect(() => { callbacks.current = {onStart}; }, [onStart]);
 
   const scan = useCallback(async (fresh = true): Promise<T | undefined> => {
     if (!mounted.current) return;
@@ -44,6 +46,7 @@ export function usePanelRead<T>(
           const value = await (fresh ? source.load() : source.initial(revision));
           if (!current()) return;
           if (revision !== pendingRevision()) continue;
+          reportRead(null);
           setResult(value);
           return value;
         } catch (error) {
@@ -52,14 +55,14 @@ export function usePanelRead<T>(
           const message = formatError(error);
           setLoadError(message);
           setResult(null);
-          callbacks.current.onError(message);
+          reportRead(message);
           return;
         }
       }
     } finally {
       if (current()) setReading(false);
     }
-  }, [next, isCurrent, source]);
+  }, [next, isCurrent, source, reportRead]);
 
   useEffect(() => {
     mounted.current = true;

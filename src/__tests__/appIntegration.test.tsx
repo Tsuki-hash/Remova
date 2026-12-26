@@ -373,6 +373,39 @@ it.each([false,true])("checks pending panel requests on repeated navigation, fir
   expect(read).toHaveBeenCalledTimes(2);
 });
 
+it.each(["start","scan"])("checks recovery of a failed orphan view %s",async mode=>{
+  const {api}=await import("../lib/api");
+  native.showRealOrphanPage=true;
+  const item={...scan.items[0]!,path:"D:\\Synthetic\\Test"};
+  if(mode==="start") vi.mocked(api.beginAssociationScan).mockRejectedValueOnce("scan:busy");
+  native.orphanScan.mockReset().mockResolvedValue({items:[item],omitted:0,cleanup_allowed:true,scope_revision:90,
+    completeness:{status:"complete",roots_scanned:1,failed_roots:[]}});
+  if(mode==="scan") native.orphanScan.mockRejectedValueOnce(new Error("orphan read failed"));
+  await mount();
+  await nav("orphans");
+  await waitFor(()=>expect(screen.getAllByRole("alert").length).toBeGreaterThan(0));
+  const retry=screen.getByRole("button",{name:i18n.t().orphanScan});
+  await act(async()=>fireEvent.click(retry));
+  await screen.findByRole("checkbox",{name:item.path});
+  expect(screen.queryByRole("alert")).toBeNull();
+  await nav("software");
+   expect(software().error).toBeNull();
+  expect(native.fullCleanup).not.toHaveBeenCalled();
+});
+it("only retires the read error that the retry actually replaced",async()=>{
+  const {useAppCoreState}=await import("../hooks/useAppCoreState");
+  const {renderHook}=await import("@testing-library/react");
+  const {result}=renderHook(()=>useAppCoreState());
+  let release!:()=>void;
+  act(()=>{release=result.current.setError("one");});
+  act(()=>{result.current.setError("one");});
+  act(()=>release());
+  expect(result.current.error).toBe("one");
+  act(()=>{release=result.current.setError("different request");});
+  act(()=>release());
+  expect(result.current.error).toBeNull();
+});
+
 it.each(["startup","changed","hidden","read-failed","other-error","queued"])("refreshes an outdated suggestion snapshot without replaying a write: %s",async mode=>{
   const {api}=await import("../lib/api");
   const {getToasts}=await import("../lib/toast");

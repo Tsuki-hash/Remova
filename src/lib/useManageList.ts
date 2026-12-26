@@ -1,3 +1,4 @@
+import { useReadFailure } from "../hooks/useReadFailure";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { formatError } from "./format";
@@ -14,6 +15,7 @@ const LIST_FN: Record<ManageTabId, (scanId?: number) => Promise<ManageItem[]>> =
 };
 
 export function useManageList(tab: ManageTabId, onError?: (msg: string) => void) {
+  const reportRead = useReadFailure(onError);
   const [items, setItems] = useState<ManageItem[]>([]);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
@@ -28,16 +30,16 @@ export function useManageList(tab: ManageTabId, onError?: (msg: string) => void)
     setItems([]);
     try {
       const list = await runItems(LIST_FN[tab]);
-      if (isCurrentRequest(seq)) setItems(list);
+      if (isCurrentRequest(seq)) { setItems(list); reportRead(null); }
     } catch (e) {
-      if (isCurrentRequest(seq) && !scanCancelled(e)) onError?.(formatError(e));
+      if (isCurrentRequest(seq) && !scanCancelled(e)) reportRead(formatError(e));
     } finally {
       if (isCurrentRequest(seq)) {
         busyRef.current = false;
         setBusy(false);
       }
     }
-  }, [tab, onError, runItems, nextRequest, isCurrentRequest]);
+  }, [tab, reportRead, runItems, nextRequest, isCurrentRequest]);
 
   useEffect(() => {
     void reload();

@@ -13,6 +13,7 @@ export type AppCoreState = {
   apps: InstalledApp[];
   loading: boolean;
   error: string | null;
+  errorOwner?: symbol;
   selected: InstalledApp | null;
   multi: Set<string>;
   scan: ScanResult | null;
@@ -40,7 +41,8 @@ export type AppCoreState = {
 export type AppCoreAction =
   | { type: "apps/set"; value: InstalledApp[] }
   | { type: "loading/set"; value: boolean }
-  | { type: "error/set"; value: string | null }
+  | { type: "error/set"; value: string | null; owner?: symbol }
+  | { type: "error/retire"; owner: symbol }
   | { type: "selected/set"; value: InstalledApp | null }
   | { type: "multi/toggle"; key: string }
   | { type: "multi/set"; value: Set<string> }
@@ -125,7 +127,9 @@ export function appCoreReducer(state: AppCoreState, action: AppCoreAction): AppC
     case "loading/set":
       return { ...state, loading: action.value };
     case "error/set":
-      return { ...state, error: action.value };
+      return { ...state, error: action.value, errorOwner: action.owner };
+    case "error/retire":
+      return state.errorOwner === action.owner ? { ...state, error: null, errorOwner: undefined } : state;
     case "selected/set":
       return { ...state, selected: action.value && !hidden(state,action.value) ? action.value : null };
     case "multi/toggle": {
@@ -208,6 +212,7 @@ export function appCoreReducer(state: AppCoreState, action: AppCoreAction): AppC
         scanReviewReceipt: undefined,
         report: null,
         error: null,
+        errorOwner: undefined,
       };
     default:
       return state;

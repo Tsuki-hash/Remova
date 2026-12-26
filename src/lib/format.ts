@@ -84,7 +84,7 @@ export function formatError(e: unknown, ctx: ErrorContext = "invoke"): string {
   if (raw === "cache:rescan") return L.specialtyCleanupRescan;
   if (raw === "ignore:changed") return L.ignoreSuggestionsChanged;
   if (raw === "inventory:rules") return L.inventoryRules;
-  if (raw === "update:busy") return L.taskBusy;
+  if (raw === "update:busy" || raw === "scan:busy") return L.taskBusy;
   if (raw === "update:manual_only_type") return L.updateManualOnlyType;
   if (raw === "update:manual_only_env") return L.updateManualOnlyElevated;
   if (raw === "update:version_changed") return L.versionChanged;

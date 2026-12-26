@@ -14,7 +14,11 @@ export function useAppCoreState() {
 
   const setApps = useCallback((value: InstalledApp[]) => dispatch({ type: "apps/set", value }), []);
   const setLoading = useCallback((value: boolean) => dispatch({ type: "loading/set", value }), []);
-  const setError = useCallback((value: string | null) => dispatch({ type: "error/set", value }), []);
+  const setError = useCallback((value: string | null) => {
+    const owner = Symbol();
+    dispatch({ type: "error/set", value, owner });
+    return () => dispatch({ type: "error/retire", owner });
+  }, []);
   const setSelected = useCallback(
     (value: InstalledApp | null) => dispatch({ type: "selected/set", value }),
     [],

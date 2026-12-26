@@ -1,3 +1,4 @@
+import { useReadFailure } from "./useReadFailure";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { api } from "../lib/api";
 import { readHistoryList } from "../lib/activityReads";
@@ -56,6 +57,7 @@ export function useMoreHistory(onError: (msg: string) => void, ignoredNames?: re
   const [histQ, setHistQ] = useState("");
   const [openHistory, setOpenHistory] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const reportRead = useReadFailure(onError);
   const [historyLoadError, setHistoryLoadError] = useState<string | null>(null);
   /** True while a delete/clear is in flight; the list controls stay disabled. */
   const historyMutating = useSyncExternalStore(subscribe, isWriting);
@@ -97,6 +99,7 @@ export function useMoreHistory(onError: (msg: string) => void, ignoredNames?: re
       }
       const h = historyResult(await readHistoryList(JSON.stringify([getHistoryRevision(), projection]), !reuse));
       if (sequence !== loadSequence.current) return;
+      reportRead(null);
       setHistory(h.entries);
       setHistoryCorruptRows(h.corrupt_rows);
       setOpenHistory(true);
@@ -109,11 +112,11 @@ export function useMoreHistory(onError: (msg: string) => void, ignoredNames?: re
         setHistoryCorruptRows(0);
       }
       setHistoryLoadError(message);
-      onError(message);
+      reportRead(message);
     } finally {
       if (sequence === loadSequence.current) setHistoryLoading(false);
     }
-  }, [onError, projection]);
+  }, [reportRead, projection]);
 
   const loadHistory = useCallback(async (reuse = false) => {
     viewing.current = true;
@@ -181,6 +184,7 @@ export function useMoreHistory(onError: (msg: string) => void, ignoredNames?: re
         try {
           const h = historyResult(await api.history(true));
           if (sequence !== loadSequence.current) return;
+          reportRead(null);
           setHistory(h.entries);
           setHistoryCorruptRows(h.corrupt_rows);
         } catch (e) {
@@ -191,7 +195,7 @@ export function useMoreHistory(onError: (msg: string) => void, ignoredNames?: re
           setHistory([]);
           setHistoryCorruptRows(0);
           setHistoryLoadError(message);
-          onError(message);
+          reportRead(message);
           return;
         }
         if (removed > 0 && removed < ids.length) toast.info(L.historyPartialRemoval(removed, ids.length));
@@ -201,7 +205,7 @@ export function useMoreHistory(onError: (msg: string) => void, ignoredNames?: re
         finish();
       }
     },
-    [history, onError, announceChange],
+    [history, onError, reportRead, announceChange],
   );
 
   const clearHistory = useCallback(async () => {
