@@ -29,13 +29,22 @@ test("the real launch wait uses the executable version and both visible enabled 
     foreach ($v in @('1.4.0','1.5.3.0','1.6.0')) {
       $labels = Get-RemovaNavigationLabels $v
       foreach ($i in 0,2) {
-        $first = @{Name=$labels[$i]; IsEnabled=$true; IsOffscreen=$false}
-        $last = @{Name=$labels[$i+1]; IsEnabled=$true; IsOffscreen=$false}
+        $region = if ($i -eq 0) { '导航' } else { 'Navigation' }
+        $first = @{Name=$labels[$i]; IsEnabled=$true; IsOffscreen=$false; Owner="sidebar"; Region=$region}
+        $last = @{Name=$labels[$i+1]; IsEnabled=$true; IsOffscreen=$false; Owner="sidebar"; Region=$region}
         $script:snapshot = @{Version=$v; Buttons=@($first,$last)}
         if (!(Wait-RemovaUiReady $proc 300)) { throw "missed $v language $i" }
-        foreach ($invalid in 'disabled','hidden','missing','blank','wrongVersion','mixedLanguages') {
+        foreach ($invalid in 'disabled','hidden','missing','blank','wrongVersion','mixedLanguages','sameNameOnHome','otherNavigation','bothOutside','staleRegion','missingOwner') {
           $script:snapshot = @{Version=$v; Buttons=@($first.Clone(),$last.Clone())}
           switch ($invalid) {
+            sameNameOnHome {
+              $snapshot.Buttons[0].IsEnabled=$false
+              $snapshot.Buttons+=@{Name=$first.Name; IsEnabled=$true; IsOffscreen=$false; Owner='home'; Region='main'}
+            }
+            otherNavigation { $snapshot.Buttons[1].Owner='second' }
+            bothOutside { $snapshot.Buttons | ForEach-Object { $_.Region = 'main' } }
+            staleRegion { $snapshot.Buttons[0].Region = if ($i -eq 0) { 'Navigation' } else { '导航' } }
+            missingOwner { $snapshot.Buttons[0].Owner=$null }
             disabled { $snapshot.Buttons[1].IsEnabled=$false }
             hidden { $snapshot.Buttons[0].IsOffscreen=$true }
             missing { $snapshot.Buttons=@($first) }

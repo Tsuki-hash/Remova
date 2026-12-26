@@ -249,7 +249,9 @@ function Get-RemovaNavigationLabels([string]$ProductVersion) {
     '卸载软件', '全部工具', 'Uninstall apps', 'All tools'
 }
 
-# A blank or failed WebView can reach input idle. Require two visible controls.
+# The home screen has buttons with the same names. Query each named
+# navigation container separately and keep its identity through matching.
+function Get-RemovaNavigationRegions { '导航', 'Navigation' }
 function Get-RemovaUiSnapshot([Diagnostics.Process]$Process) {
     if ($Process.MainWindowHandle -eq [IntPtr]::Zero -or !$Process.WaitForInputIdle(100)) { return }
     Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -265,8 +267,29 @@ function Get-RemovaUiSnapshot([Diagnostics.Process]$Process) {
         $button = [System.Windows.Automation.PropertyCondition]::new(
             $element::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
         $filter = [System.Windows.Automation.AndCondition]::new($button, $captionFilter)
-        $controls = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $filter)
-        $buttons = foreach ($control in $controls) { $control.Current }
+        $regions = foreach ($label in (Get-RemovaNavigationRegions)) {
+            [System.Windows.Automation.PropertyCondition]::new($element::NameProperty, $label)
+        }
+        $regionFilter = [System.Windows.Automation.OrCondition]::new([System.Windows.Automation.Condition[]]$regions)
+        $descendants = [System.Windows.Automation.TreeScope]::Descendants
+        $buttons = foreach ($region in $root.FindAll($descendants, $regionFilter)) {
+            $container = $region.Current
+            if (!$container.IsEnabled -or $container.IsOffscreen -or
+                $container.ControlType -notin @([System.Windows.Automation.ControlType]::Group,
+                                               [System.Windows.Automation.ControlType]::Pane)) { continue }
+            $owner = $region.GetRuntimeId() -join '/'
+            if (!$owner) { continue }
+            foreach ($control in $region.FindAll($descendants, $filter)) {
+                $info = $control.Current
+                @{
+                    Owner = $owner
+                    Region = $container.Name
+                    Name = $info.Name
+                    IsEnabled = $info.IsEnabled
+                    IsOffscreen = $info.IsOffscreen
+                }
+            }
+        }
         @{ Version = $version; Buttons = $buttons }
     } catch [System.Windows.Automation.ElementNotAvailableException] {
         # WebView can replace the accessible tree during startup.
@@ -282,10 +305,20 @@ function Wait-RemovaUiReady([Diagnostics.Process]$Process, [int]$TimeoutMs = 300
         $snapshot = Get-RemovaUiSnapshot $Process
         if ($snapshot) {
             $labels = Get-RemovaNavigationLabels $snapshot.Version
-            $shown = @($snapshot.Buttons | Where-Object { $_.IsEnabled -and !$_.IsOffscreen } | ForEach-Object { $_.Name })
+            $regions = Get-RemovaNavigationRegions
+            $visible = @($snapshot.Buttons | Where-Object {
+                $_ -and $_.IsEnabled -eq $true -and $_.IsOffscreen -eq $false -and $_.Owner
+            })
             foreach ($index in 0, 2) {
-                if ($shown -ccontains $labels[$index] -and $shown -ccontains $labels[$index + 1]) {
-                    return $timer.ElapsedMilliseconds -lt $TimeoutMs -and !$Process.HasExited
+                $region = $regions[$index / 2]
+                $members = @($visible | Where-Object { $_.Region -ceq $region })
+                foreach ($first in $members) {
+                    if ($first.Name -cne $labels[$index]) { continue }
+                    foreach ($second in $members) {
+                        if ($second.Owner -ceq $first.Owner -and $second.Name -ceq $labels[$index + 1]) {
+                            return $timer.ElapsedMilliseconds -lt $TimeoutMs -and !$Process.HasExited
+                        }
+                    }
                 }
             }
         }
