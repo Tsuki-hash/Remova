@@ -267,7 +267,7 @@ export const api = {
   estimateCliGlobalSize: (path: string) =>
     invoke<{ kb: number; capped: boolean }>("estimate_cli_global_size", { path }),
   /** Remove npm global packages (server re-admits; Safety Vault backup first). */
-  removeNpmGlobals: (packages: { name: string; path: string; object_id: string }[]) =>
+  removeNpmGlobals: (packages: { name: string; path: string; version: string | null; object_id: string }[]) =>
     invoke<NpmCleanupReport>("remove_npm_globals", { packages }),
   manageYarnClassic: (action: { kind: "status" | "restore" | "discard" } | { kind: "remove"; name: string; path: string; object_id: string; version?: string | null }) =>
     invoke<"unavailable" | "ready" | "backup" | "recovery" | "discard_pending">("manage_yarn_classic", { action }, action.kind === "status"),

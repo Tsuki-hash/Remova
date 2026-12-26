@@ -87,9 +87,8 @@ export function FirewallRulesPanel({
 
   const removeSelected = async () => {
     if (busy || removing || selected.size === 0) return;
-    const selections = (rows ?? [])
-      .filter(row => selected.has(row.value_name))
-      .map(({ value_name, revision }) => ({ value_name, revision }));
+    const picked = (rows ?? []).filter(row => selected.has(row.value_name));
+    const selections = picked.map(({ value_name, revision }) => ({ value_name, revision }));
     if (!selections.length) return;
     const id = nextRemoval();
     setRemoving(true);
@@ -103,6 +102,11 @@ export function FirewallRulesPanel({
       const { ok } = await requestConfirmEx({
         title: L.firewallDeleteSelected,
         message: L.firewallDeleteConfirm(selections.length),
+        targets: picked.map(row => [
+          row.rule_name, row.direction === "Out" ? L.firewallDirectionOut : L.firewallDirectionIn,
+          row.action === "Block" ? L.firewallActionBlock : L.firewallActionAllow,
+          row.protocol, row.app_path, row.value_name,
+        ].filter(Boolean).join(" · ")),
         confirmLabel: L.firewallDeleteSelected,
         danger: true,
       });

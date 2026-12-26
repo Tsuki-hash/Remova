@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NpmPackageRef {
     pub name: String,
+    pub version: Option<String>,
     pub path: Option<String>,
     pub object_id: Option<String>,
 }
@@ -55,6 +56,10 @@ pub(crate) fn package_path(node_modules: &Path, name: &str) -> Result<PathBuf, S
 pub(crate) fn bin_entries(raw: &str, name: &str) -> Result<Vec<(String, String)>, String> {
     let v: serde_json::Value =
         serde_json::from_str(raw).map_err(|e| format!("invalid manifest: {e}"))?;
+    manifest_bins(&v, name)
+}
+
+fn manifest_bins(v: &serde_json::Value, name: &str) -> Result<Vec<(String, String)>, String> {
     if !v.is_object() {
         return Err("manifest must be an object".into());
     }
@@ -154,8 +159,20 @@ fn collect_targets(
         let raw = pkg
             .read_text(&dir.join("package.json"))
             .map_err(|e| format!("manifest: {e}"))?;
+        // An in-place upgrade can keep both the path and the directory ID.
+        // Read version and shims from the same pinned manifest before backup.
+        let manifest: serde_json::Value =
+            serde_json::from_str(&raw).map_err(|e| format!("invalid manifest: {e}"))?;
+        let version = match manifest.get("version") {
+            None => None,
+            Some(serde_json::Value::String(v)) if v.len() <= 256 => Some(v.as_str()),
+            _ => return Err("npm:package_changed".into()),
+        };
+        if version != w.version.as_deref() {
+            return Err("npm:package_changed".into());
+        }
         let mut files = vec![];
-        for (stem, target) in bin_entries(&raw, &w.name)? {
+        for (stem, target) in manifest_bins(&manifest, &w.name)? {
             // The entry itself must be an ordinary file in this held package.
             if !pkg.contains_file(&dir.join(target.replace('/', std::path::MAIN_SEPARATOR_STR))) {
                 return Err("bin entry is not an ordinary file in the selected package".into());
@@ -361,6 +378,7 @@ pub fn remove_npm_globals(wanted: &[NpmPackageRef]) -> Result<NpmCleanupReport, 
             || !fresh.items.iter().any(|i| {
                 i.manager == "npm"
                     && i.name == w.name
+                    && i.version == w.version
                     && Some(i.path.as_str()) == w.path.as_deref()
                     && i.object_id == w.object_id
             })
@@ -401,6 +419,7 @@ mod tests {
     fn wanted(name: &str) -> Vec<NpmPackageRef> {
         vec![NpmPackageRef {
             name: name.into(),
+            version: None,
             path: None,
             object_id: None,
         }]
@@ -537,6 +556,95 @@ mod tests {
     }
 
     #[test]
+    fn npm_selection_carries_the_version_to_the_pinned_manifest() {
+        let _lock = crate::backup::lock_backup_env();
+        let root = crate::test_support::TempDir::new("npm-version");
+        let _backup = crate::test_support::EnvVar::set("REMOVA_BACKUP_DIR", root.join("Backup"));
+        let _store = crate::path_seal::TestStore::new(root.join("seals"));
+        let name = "@scope/test";
+        let (prefix, nm) = seed(root.path(), name);
+        let folder = nm.join(name);
+        let file = folder.join("package.json");
+        let version = |v: &str| {
+            serde_json::json!({"name":name,"version":v,"bin":{"tool":"cli.js"}}).to_string()
+        };
+        std::fs::write(&file, version("1.0.0")).unwrap();
+        let object_id = || {
+            crate::fsutil::pin_local_scan_path(&folder)
+                .unwrap()
+                .last()
+                .unwrap()
+                .object_id()
+                .unwrap()
+        };
+        let id = object_id();
+        let selected = |expected: Option<&str>| {
+            serde_json::from_value::<NpmPackageRef>(
+                serde_json::json!({"name":name,"path":folder,"object_id":id,"version":expected}),
+            )
+            .unwrap()
+        };
+        let requested = [selected(Some("1.0.0"))];
+        let later = nm.join("another");
+        std::fs::create_dir(&later).unwrap();
+        std::fs::write(later.join("package.json"), b"{}").unwrap();
+        for raw in [version("2.0.0"), "{}".into(), "{".into()] {
+            std::fs::write(&file, &raw).unwrap();
+            assert_eq!(object_id(), id);
+            let writes = std::cell::Cell::new(0);
+            let batch = [wanted("another")[0].clone(), requested[0].clone()];
+            let refused = remove_with_backup(&prefix, &nm, &batch, |_, _| {
+                writes.set(writes.get() + 1);
+                Err("unexpected backup".into())
+            });
+            assert!(refused.is_err());
+            assert_eq!(
+                writes.get(),
+                0,
+                "the entire request is checked before backup"
+            );
+            assert!(later.join("package.json").is_file());
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), raw);
+            intact(&prefix, &nm, name);
+        }
+        std::fs::write(&file, version("1.0.0")).unwrap();
+        assert!(collect_targets(&prefix, &nm, &[selected(None)]).is_err());
+        crate::executor::begin_cleanup_control();
+        let writes = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = writes.clone();
+        let report = crate::fsutil::with_delete_observer(
+            move |p, done| {
+                if done {
+                    seen.borrow_mut().push(p.to_owned())
+                }
+            },
+            || remove_with(&prefix, &nm, &requested),
+        )
+        .unwrap();
+        assert_eq!(report.removed, [name]);
+        assert!(report.failed.is_empty());
+        assert!(!folder.exists());
+        for expected in [
+            folder.clone(),
+            file.clone(),
+            folder.join("cli.js"),
+            prefix.join("tool"),
+            prefix.join("tool.cmd"),
+            prefix.join("tool.ps1"),
+        ] {
+            assert_eq!(
+                writes.borrow().iter().filter(|p| **p == expected).count(),
+                1
+            );
+        }
+        let session = Path::new(&report.backup_dir);
+        crate::path_seal::verified_seal(session).unwrap();
+        crate::restore::restore_session(session).unwrap();
+        intact(&prefix, &nm, name);
+        assert_eq!(std::fs::read_to_string(file).unwrap(), version("1.0.0"));
+    }
+
+    #[test]
     fn same_name_in_another_prefix_does_not_match_the_confirmed_package() {
         let tmp = crate::test_support::TempDir::new("npm_confirmation");
         let (first, one) = seed(&tmp.subdir("one"), "tool");
@@ -545,6 +653,7 @@ mod tests {
         let pins = crate::fsutil::pin_local_scan_path(&dir).unwrap();
         let wanted = [NpmPackageRef {
             name: "tool".into(),
+            version: None,
             path: Some(dir.to_str().unwrap().into()),
             object_id: Some(pins.last().unwrap().object_id().unwrap()),
         }];

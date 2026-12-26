@@ -84,6 +84,21 @@ it("deletes only selected rules after confirmation and rescans", async () => {
   await screen.findByText(t().firewallEmpty);
 });
 
+it.each(["zh", "en"] as const)("shows the exact rules even when names match in %s",async lang=>{
+  setLang(lang);
+  const second={...rule,value_name:"Second",direction:"Out",revision:"r2"};
+  firewallOrphans.mockResolvedValueOnce({rules:[rule,second],omitted:0,completeness:{status:"complete",roots_scanned:1,failed_roots:[]}});
+  requestConfirmEx.mockResolvedValueOnce({ok:false,checked:false});
+  panel();
+  for (const box of await screen.findAllByRole("checkbox")) fireEvent.click(box);
+  fireEvent.click(screen.getByRole("button",{name:new RegExp(t().firewallDeleteSelected)}));
+  await waitFor(()=>expect(requestConfirmEx).toHaveBeenCalledOnce());
+  expect(requestConfirmEx).toHaveBeenCalledWith(expect.objectContaining({
+    targets:expect.arrayContaining([expect.stringContaining(rule.value_name),expect.stringContaining(second.value_name)]),
+  }));
+  expect(deleteFirewallRules).not.toHaveBeenCalled();
+});
+
 it("selects all rules at once, clears on a second click, and deletes the batch", async () => {
   const second = { ...rule, value_name: "Vendor-Share-In-2", rule_name: "Vendor File Share 2", revision: "second-observed-revision" };
   firewallOrphans.mockResolvedValueOnce({ rules: [rule, second], omitted: 0, completeness: { status: "complete", roots_scanned: 1, failed_roots: [] } });

@@ -300,7 +300,7 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
 
   const removeSelected = async () => {
     const packages = npmRows.flatMap(item => item.object_id && sel.has(packageIdentity(item))
-      ? [{ name: item.name, path: item.path, object_id: item.object_id }]
+      ? [{ name: item.name, path: item.path, version: item.version, object_id: item.object_id }]
       : []);
     if (!showNpm || !packages.length || !canSelectNpm) return;
     const request = inventoryRequest.current;
@@ -310,6 +310,7 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
       const { ok } = await requestConfirmEx({
         title: L.cliRemoveTitle,
         message: L.cliRemoveConfirm(packages.length),
+        targets: packages.map(pkg => [pkg.name, pkg.version || L.unknownField, pkg.path].join(" · ")),
         confirmLabel: L.cliRemove,
         danger: true,
       });

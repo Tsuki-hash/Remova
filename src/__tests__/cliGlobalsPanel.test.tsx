@@ -400,6 +400,22 @@ it("surfaces load errors as an alert", async () => {
   expect(screen.getByRole("alert").textContent).toContain("boom");
 });
 
+it.each(["zh","en"] as const)("confirms exact same-name npm selections and cancels without dispatch in %s", async lang => {
+  setLang(lang);
+  const rows = ["X", "Y"].map((drive,i) => ({ manager:"npm",name:"tool",version:i?"3":null,
+    path:drive+":/bin/node_modules/tool", object_id:drive, size_kb:0, size_capped:false }));
+  vi.mocked(api.cliGlobals).mockResolvedValue({ items:rows, omitted:0,notes:[],completeness:complete });
+  vi.mocked(requestConfirmEx).mockResolvedValueOnce({ok:false,checked:false});
+  render(<CliGlobalsPanel onClose={vi.fn()}/>);
+  for (const box of await screen.findAllByRole("checkbox",{name:"tool"})) fireEvent.click(box);
+  fireEvent.click(screen.getByRole("button",{name:t().cliRemove}));
+  await waitFor(()=>expect(requestConfirmEx).toHaveBeenCalledOnce());
+  const targets=vi.mocked(requestConfirmEx).mock.calls[0]![0].targets;
+  expect(targets).toEqual(expect.arrayContaining(rows.map(row=>expect.stringContaining(row.path))));
+  expect(targets).toHaveLength(2);
+  expect(api.removeNpmGlobals).not.toHaveBeenCalled();
+});
+
 it("removes selected npm packages after a no-override confirm and reports", async () => {
   const L = t();
   vi.mocked(api.cliGlobals)
@@ -422,9 +438,11 @@ it("removes selected npm packages after a no-override confirm and reports", asyn
   fireEvent.click(await screen.findByRole("checkbox", { name: "rimraf" }));
   fireEvent.click(screen.getByRole("button", { name: L.cliRemove }));
   await waitFor(() =>
-    expect(api.removeNpmGlobals).toHaveBeenCalledWith([{ name: "rimraf", path: "C:\\npm\\node_modules\\rimraf", object_id: "fixture-id" }]),
+    expect(api.removeNpmGlobals).toHaveBeenCalledWith([{ name: "rimraf", path: "C:\\npm\\node_modules\\rimraf", version: "6.0.0", object_id: "fixture-id" }]),
   );
   await waitFor(() => expect(toast.success).toHaveBeenCalled());
+  const targets = vi.mocked(requestConfirmEx).mock.calls.at(-1)?.[0].targets;
+  expect(targets).toEqual(["rimraf · 6.0.0 · C:\\npm\\node_modules\\rimraf"]);
   // pnpm rows never get a checkbox: only npm is gated.
   expect(screen.queryByRole("checkbox", { name: "cowsay" })).toBeNull();
 });
