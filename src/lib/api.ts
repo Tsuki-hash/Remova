@@ -146,13 +146,24 @@ export type RestorePreview = {
 };
 
 function invoke<T>(command: string, args?: Record<string, unknown>, readOnly = false): Promise<T> {
-  return watchPendingWrite(command, trackNativeCall(() => tauriInvoke<T>(command, args), command, readOnly));
+  const call = watchPendingWrite(command, trackNativeCall(() => tauriInvoke<T>(command, args), command, readOnly));
+  return !readOnly && mayChangeDisk.has(command) ? call.finally(diskChanged) : call;
 }
 
 export type PendingUninstallReview = { id: number; name: string; version: string; hidden?: boolean };
 export type PendingUninstallReviewStatus = "awaiting_restart" | "installed" | "removed" | "unverified";
 type BrokenInstallInventory = InventoryScan<BrokenInstall> | BrokenInstall[];
 type ProductFamilyInventory = InventoryScan<ProductFamily> | ProductFamily[];
+
+// Failed or interrupted writes may still have changed free space. Invalidate
+// the measurement, never add an estimate. Full cleanup also has a dry-run mode
+// so that command checks the returned report separately.
+const mayChangeDisk = new Set([
+  "run_official_uninstall", "restore_session_by_name", "delete_backup_session",
+  "delete_regenerable_layouts", "remove_npm_globals", "manage_yarn_classic",
+  "migrate_copy", "migrate_cutover", "migrate_finish", "migrate_rollback",
+  "delete_firewall_rules", "cleanup_broken_install",
+]);
 
 function diskChanged() {
   if (typeof window !== "undefined") window.dispatchEvent(new Event("remova:disk-changed"));
@@ -224,7 +235,7 @@ export const api = {
   reviewBeforeUninstall: (app: InstalledApp, scanId: number) =>
     invoke<VendorReview>("review_before_uninstall", { app, scanId }),
   officialUninstall: (app: InstalledApp, vendorReview?: string, operationId?: number) =>
-    invoke<OfficialUninstallResult>("run_official_uninstall", { app, ...(vendorReview && { vendorReview }), ...(operationId !== undefined && { operationId }) }).finally(diskChanged),
+    invoke<OfficialUninstallResult>("run_official_uninstall", { app, ...(vendorReview && { vendorReview }), ...(operationId !== undefined && { operationId }) }),
   activeReportHistoryId: (reportId: string) => invoke<string | null>("active_report_history_id", { reportId }),
   verifyCleanupReport: (reportId: string, rows: number[], scanId: number) =>
     invoke<{ row: number; state: "removed" | "present" | "unknown" }[]>("verify_cleanup_report", { reportId, rows, scanId }),
@@ -248,7 +259,7 @@ export const api = {
   spaceTriage: () => invoke<TriageScanResult>("scan_space_triage"),
   /** Read-only: an optional path narrows the scan to an exact fixed layout. */
   regenerableLayouts: (path?: string, probe?: boolean) => invoke<RegenerableScanResult>("scan_regenerable_layouts", probe ? { path, probe } : { path }),
-  /** Delete the contents of regenerable layouts (server re-admits each path). */
+  /** Delete the contents of regenerable layouts (one-use stamp binds the scanned objects and rules). */
   deleteRegenerableLayouts: (paths: string[], rulesStamp: string) =>
     invoke<RegenerableCleanupReport>("delete_regenerable_layouts", { paths, rulesStamp }),
   /** Global CLI package inventory, npm/pnpm/yarn (read-only). */
@@ -345,7 +356,7 @@ export const api = {
   deleteBackupSession: (name: string, expectedStatus?: "verified" | "unsealed") =>
     invoke("delete_backup_session", { name, expectedStatus }),
   restoreSessionByName: (name: string, operationId?: string) =>
-    invoke<string[]>("restore_session_by_name", { name, operationId }).finally(diskChanged),
+    invoke<string[]>("restore_session_by_name", { name, operationId }),
   cancelRestore: (operationId: string) => invoke<boolean>("cancel_restore", { operationId }),
   suggestIgnoreRules: (publisher: string, paths: string[]) =>
     invoke<IgnoreSuggestion[]>("suggest_ignore_rules", { publisher, paths }),

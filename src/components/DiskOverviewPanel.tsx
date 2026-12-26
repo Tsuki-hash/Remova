@@ -213,7 +213,10 @@ export function DiskOverviewPanel({
   const triage = triageScan.data;
   const cacheItems = regenScan.data?.items.filter(item => !focused || item.path === focusCachePath) ?? [];
   const unverified = regenScan.data?.unverified ?? 0;
-  const [regenSel, setRegenSel] = useState<Set<string>>(new Set());
+  const [picked, setPicked] = useState<{ scan: RegenerableScanResult | null; paths: Set<string> }>();
+  // A path which reappears in a later scan may name a different object.
+  const regenSel = picked && picked.scan === regenScan.data ? picked.paths : new Set<string>();
+  const setRegenSel = (paths: Set<string>) => setPicked({ scan: regenScan.data, paths });
   const { next: beginReview, isCurrent: stillReviewing, invalidate: endReview } = useRequestSeq();
   useEffect(() => endReview, [endReview, focusCachePath, regenScan.data]);
   const [regenBusy, setRegenBusy] = useState(false);
@@ -296,15 +299,9 @@ export function DiskOverviewPanel({
   };
 
   const toggleRegen = (path: string) => {
-    setRegenSel((prev) => {
-      const next = new Set(prev);
-      if (next.has(path)) {
-        next.delete(path);
-      } else {
-        next.add(path);
-      }
-      return next;
-    });
+    const next = new Set(regenSel);
+    if (!next.delete(path)) next.add(path);
+    setRegenSel(next);
   };
 
   const reveal = (path: string) => {
@@ -379,7 +376,13 @@ export function DiskOverviewPanel({
         danger: true,
       });
       if (!ok || !stillReviewing(review)) return;
-      const report = await api.deleteRegenerableLayouts(chosen, stamp);
+      // The writer consumes the scan even if the operation fails. Never
+      // retry or transfer the old selection to a fresh scan.
+      setRegenSel(new Set());
+      const report = await api.deleteRegenerableLayouts(chosen, stamp).catch(async (error: unknown) => {
+        if (stillReviewing(review)) await regenScan.reload();
+        throw error;
+      });
       if (report.skipped.length) {
         toast.error(L.regenSkipped(report.skipped.length), {
           detail: report.skipped.map((s) => `${s.path}: ${s.message}`).join("\n"),
@@ -390,7 +393,6 @@ export function DiskOverviewPanel({
       } else if (report.cleaned.length) {
         toast.success(L.regenDone(report.cleaned.length, formatSize(report.reclaimed_kb)));
       }
-      setRegenSel(new Set());
       await Promise.all(scans.filter(scan => !scan.pending).map(scan => scan.reload()));
     } catch (e) {
       toast.error(backendErrorText(formatError(e)));

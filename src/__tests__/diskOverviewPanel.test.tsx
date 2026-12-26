@@ -131,6 +131,25 @@ function mockLoads() {
   });
 }
 
+it.each(["overview", "standalone", "radar"])("discards the confirmed cache selection after a changed root in %s", async mode => {
+  mockLoads();
+  const L = t(), path = "C:\\Windows\\Temp";
+  vi.mocked(api.deleteRegenerableLayouts).mockRejectedValueOnce("cache:rescan");
+  render(<DiskOverviewPanel onClose={vi.fn()} initialCleanup={mode === "standalone"}
+    focusCachePath={mode === "radar" ? path : undefined} />);
+  if (mode === "overview") fireEvent.click(screen.getByRole("tab", { name: L.diskOverviewTabCleanup }));
+  const checkbox = () => screen.findByRole("checkbox", { name: /C:\\Windows\\Temp/ });
+  fireEvent.click(await checkbox());
+  fireEvent.click(screen.getByRole("button", { name: L.regenClean }));
+  await waitFor(() => expect(api.deleteRegenerableLayouts).toHaveBeenCalledWith([path], "revision"));
+  await waitFor(() => expect(api.regenerableLayouts).toHaveBeenCalledTimes(2));
+  expect((await checkbox() as HTMLInputElement).checked).toBe(false);
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: L.regenClean }).disabled).toBe(true);
+  expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/重新|重扫/));
+  expect(api.deleteRegenerableLayouts).toHaveBeenCalledTimes(1);
+  expect(toast.success).not.toHaveBeenCalled();
+});
+
 it.each(["overview","standalone","radar"])("stops before confirmation when current rules cannot be read in %s",async mode=>{
   mockLoads();
   const path="C:\\Windows\\Temp";

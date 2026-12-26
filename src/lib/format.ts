@@ -80,6 +80,7 @@ export function formatError(e: unknown, ctx: ErrorContext = "invoke"): string {
   // update:* tokens from the update slot and the update commands — the single
   // token table (installUpdate.updateErrorMessage delegates here).
   if (raw === "ai:filter_target_changed") return L.filterTargetChanged;
+  if (raw === "cache:rescan") return L.specialtyCleanupRescan;
   if (raw === "inventory:rules") return L.inventoryRules;
   if (raw === "update:busy") return L.taskBusy;
   if (raw === "update:manual_only_type") return L.updateManualOnlyType;
