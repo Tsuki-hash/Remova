@@ -157,6 +157,85 @@ fn exercise(case: &str) {
         assert!(!snapshot.exists(), "{case}");
     }
 }
+
+#[test]
+fn the_repair_tool_cannot_offer_hidden_system_updates() {
+    let dir = TempDir::new("repair-visibility");
+    let mut target = fixture(dir.join("missing").to_string_lossy().into_owned());
+    target.name = "Update for Fixture".into();
+    let mut visible = vec![target.clone()];
+    filter_visible_apps(&mut visible, &crate::ignore::IgnoreList::default());
+    assert!(visible.is_empty());
+    let _guard = inventory_test_support::use_source(move || {
+        (vec![target.clone()], ScanCompleteness::complete())
+    });
+    crate::ignore::with_test_ignore_path(dir.join("ignore.json"), || {
+        assert!(scan_broken_installs().items.is_empty());
+    });
+}
+
+fn fixture(location: String) -> InstalledApp {
+    InstalledApp {
+        name: "Fixture".into(),
+        publisher: "Vendor".into(),
+        version: "2".into(),
+        source: "HKLM32".into(),
+        registry_key: format!(r"HKLM32\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{ID}"),
+        install_location: location,
+        uninstall_string: format!("MsiExec.exe /X{ID}"),
+        quiet_uninstall_string: String::new(),
+        display_icon: String::new(),
+        install_date: String::new(),
+        estimated_size_kb: 0,
+    }
+}
+
+#[test]
+fn shared_installer_product_and_redirected_registration_are_each_planned_once() {
+    let dir = TempDir::new("product-views");
+    let app = fixture(dir.join("absent").to_string_lossy().into_owned());
+    let record = broken_install_from(&app).unwrap();
+    let mut reads = vec![];
+    let planned = broken::product_scopes(&record, |path| {
+        reads.push(path.to_owned());
+        Ok(Some(7))
+    })
+    .unwrap();
+    assert_eq!(planned.len(), 1);
+    assert_eq!(planned[0].path, PRODUCT);
+    assert_eq!(reads, [PRODUCT]);
+    assert!(broken::product_scopes(&record, |_| Ok(None))
+        .unwrap()
+        .is_empty());
+    assert!(broken::product_scopes(&record, |_| Err("unreadable".into())).is_err());
+    let lookup = |_: &BrokenInstall| broken::product_scopes(&record, |_| Ok(Some(7)));
+    let _inventory = inventory_test_support::use_source(move || {
+        (vec![app.clone()], ScanCompleteness::complete())
+    });
+    let keys = broken::scope(
+        &record,
+        std::slice::from_ref(&record.app),
+        &ScanCompleteness::complete(),
+        &lookup,
+    )
+    .unwrap();
+    assert_eq!(keys[0].path, PRODUCT);
+    assert_eq!(keys[1].path, record.app.registry_key);
+}
+
+#[test]
+fn the_uninstall_operand_can_be_in_either_command_but_never_inferred() {
+    let dir = TempDir::new("both-commands");
+    let mut app = fixture(dir.join("missing").to_string_lossy().into_owned());
+    app.quiet_uninstall_string = format!("MsiExec.exe /I{ID}");
+    assert!(broken_install_from(&app).is_some());
+    std::mem::swap(&mut app.uninstall_string, &mut app.quiet_uninstall_string);
+    assert!(broken_install_from(&app).is_some());
+    app.quiet_uninstall_string.clear();
+    assert!(broken_install_from(&app).is_none());
+    app.quiet_uninstall_string = "MsiExec.exe /X{11111111-1111-1111-1111-111111111112}".into();
+    assert!(broken_install_from(&app).is_none());
+}
 #[test]
 fn broken_checks_all_installations_and_failed_sources() {
     for case in [

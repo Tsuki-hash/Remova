@@ -295,16 +295,15 @@ fn uninstall_records(
         .rows
         .into_iter()
         .filter_map(|app| {
-            let cmd = if !app.uninstall_string.trim().is_empty() {
-                &app.uninstall_string
-            } else {
-                &app.quiet_uninstall_string
+            let code = match crate::msi_target::removal_product(&app) {
+                Ok(code) => code,
+                Err(()) => {
+                    failures.push("invalid_uninstall_product_code".into());
+                    return None;
+                }
             };
-            let code = super_msiexec_guid(cmd);
-            if code.is_none() && crate::msi_target::parse(cmd).is_some_and(|v| v.uninstall) {
-                failures.push("invalid_uninstall_product_code".into());
-            }
             code.map(|code| {
+                let code = code.to_ascii_uppercase();
                 let location_exists = exists(app.install_location.trim());
                 (code, app.name, app.install_location, location_exists)
             })
@@ -392,10 +391,6 @@ pub fn scan_msi_consistency() -> MsiConsistencyReport {
         report.completeness.status = crate::scan_contract::ScanStatus::Cancelled;
     }
     report
-}
-
-fn super_msiexec_guid(cmd: &str) -> Option<String> {
-    crate::apps::msiexec_uninstall_guid_public(cmd).map(|s| s.to_ascii_uppercase())
 }
 
 #[cfg(test)]

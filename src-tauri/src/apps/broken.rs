@@ -7,7 +7,7 @@ const UNVERIFIED: &str = "broken:unverified";
 const BACKUP: &str = "broken:backup_changed";
 
 fn visible(rules: &crate::ignore::IgnoreList, app: &InstalledApp) -> bool {
-    crate::ignore::require_visible_app(rules, app).is_ok()
+    is_visible_registration(app, rules)
         && !crate::ignore::is_path_ignored(
             rules,
             crate::regops::expand_env_string(app.install_location.trim())
@@ -29,7 +29,7 @@ pub fn scan_broken_installs() -> crate::scan_contract::InventoryScan<BrokenInsta
     // Keep hidden, unnamed and healthy rows for the ownership veto.
     let items = rows
         .iter()
-        .filter(|app| !app.name.trim().is_empty() && visible(&rules, app))
+        .filter(|app| visible(&rules, app))
         .filter_map(broken_install_from)
         .map(|mut row| {
             row.observing = observing;
@@ -49,29 +49,39 @@ fn products(record: &BrokenInstall) -> Result<Vec<BrokenKey>, String> {
     if !crate::msi_target::record_context(&record.guid, &record.app) {
         return Err(UNVERIFIED.into());
     }
-    let packed = packed_product_code(&record.guid).ok_or(UNVERIFIED)?;
-    let mut result = Vec::new();
-    for view in ["HKLM64", "HKLM32"] {
-        let path = format!(r"{view}\SOFTWARE\Classes\Installer\Products\{packed}");
-        if !crate::regops::key_present(&path).ok_or(UNVERIFIED)? {
-            continue;
+    product_scopes(record, |path| {
+        if !crate::regops::key_present(path).ok_or(UNVERIFIED)? {
+            return Ok(None);
         }
-        let stamp = crate::regops::registration_time(&path).ok_or(UNVERIFIED)?;
-        if !crate::regscan::read_string(&path, "ProductName")
+        let stamp = crate::regops::registration_time(path).ok_or(UNVERIFIED)?;
+        if !crate::regscan::read_string(path, "ProductName")
             .is_some_and(|name| name.trim().eq_ignore_ascii_case(record.app.name.trim()))
-            || crate::regops::registration_time(&path) != Some(stamp)
+            || crate::regops::registration_time(path) != Some(stamp)
         {
             return Err(UNVERIFIED.into());
         }
-        result.push(BrokenKey {
-            path,
-            stamp: stamp.to_string(),
-        });
-    }
-    Ok(result)
+        Ok(Some(stamp))
+    })
 }
 
-fn scope(
+pub(super) fn product_scopes(
+    record: &BrokenInstall,
+    mut lookup: impl FnMut(&str) -> Result<Option<u64>, String>,
+) -> Result<Vec<BrokenKey>, String> {
+    let packed = packed_product_code(&record.guid).ok_or(UNVERIFIED)?;
+    // Installer\Products inherits the shared Classes view on supported
+    // Windows versions. This does not apply to the Uninstall registration.
+    let path = format!(r"HKLM64\SOFTWARE\Classes\Installer\Products\{packed}");
+    Ok(lookup(&path)?
+        .map(|stamp| BrokenKey {
+            path,
+            stamp: stamp.to_string(),
+        })
+        .into_iter()
+        .collect())
+}
+
+pub(super) fn scope(
     record: &BrokenInstall,
     rows: &[InstalledApp],
     coverage: &ScanCompleteness,

@@ -23,6 +23,47 @@ fn app(command: &str) -> crate::apps::InstalledApp {
     }
 }
 
+#[test]
+fn maintenance_and_removal_are_reconciled_together() {
+    for reversed in [true, false] {
+        let mut target = app(&format!("msiexec /x{GUID} /qn"));
+        target.quiet_uninstall_string = format!("msiexec /i{GUID}");
+        if reversed {
+            std::mem::swap(
+                &mut target.uninstall_string,
+                &mut target.quiet_uninstall_string,
+            );
+        }
+        let report = collect_report(
+            || Collected {
+                rows: vec![target],
+                failures: vec![],
+            },
+            snapshot,
+            database,
+            |_| Some(true),
+        );
+        assert_eq!(report.products[0].class, "consistent");
+        assert!(report.products[0].has_uninstall_record);
+    }
+    let mut target = app(&format!("msiexec /i{GUID}"));
+    target.quiet_uninstall_string = format!("msiexec /x{OTHER}");
+    let report = collect_report(
+        || Collected {
+            rows: vec![target],
+            failures: vec![],
+        },
+        snapshot,
+        database,
+        |_| Some(true),
+    );
+    assert_ne!(
+        report.completeness.status,
+        crate::scan_contract::ScanStatus::Complete
+    );
+    assert!(!report.products[0].has_uninstall_record);
+}
+
 fn inventory(known: bool, rows: bool) -> Collected<crate::apps::InstalledApp> {
     Collected {
         rows: if rows {
@@ -247,7 +288,10 @@ fn uninstall_command_identity_is_exact_not_an_embedded_brace_group() {
         format!(r#""C:\Windows\System32\msiexec.exe" /x {GUID}"#),
     ] {
         assert_eq!(
-            super_msiexec_guid(&command).as_deref(),
+            crate::msi_target::removal_product(&app(&command))
+                .unwrap()
+                .map(|code| code.to_ascii_uppercase())
+                .as_deref(),
             Some(GUID),
             "{command}"
         );
@@ -261,7 +305,13 @@ fn uninstall_command_identity_is_exact_not_an_embedded_brace_group() {
         format!("msiexec /i{GUID}"),
         format!("msiexec /x /qn {GUID}"),
     ] {
-        assert!(super_msiexec_guid(&command).is_none(), "{command}");
+        assert!(
+            crate::msi_target::removal_product(&app(&command))
+                .ok()
+                .flatten()
+                .is_none(),
+            "{command}"
+        );
     }
     let mut quiet = app("");
     quiet.quiet_uninstall_string = format!("msiexec /x{GUID}");

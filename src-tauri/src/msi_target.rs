@@ -247,6 +247,50 @@ pub(crate) fn registered(app: &InstalledApp) -> Result<Option<String>, ()> {
     Ok(target)
 }
 
+type InstallerProperty = Result<Option<String>, ()>;
+
+fn property_text(result: u32, n: u32, buf: &[u16]) -> InstallerProperty {
+    if result != 0 || n as usize >= buf.len() {
+        return Err(());
+    }
+    if n == 0 {
+        return Ok(None);
+    }
+    let bytes = &buf[..n as usize];
+    if bytes.contains(&0) || buf[n as usize] != 0 {
+        return Err(());
+    }
+    String::from_utf16(bytes).map(Some).map_err(|_| ())
+}
+
+fn record_properties(
+    app: &InstalledApp,
+    guid_key: bool,
+    location: InstallerProperty,
+    version: InstallerProperty,
+) -> bool {
+    let (Ok(location), Ok(version)) = (location, version) else {
+        return false;
+    };
+    let expected = crate::regops::expand_env_string(app.install_location.trim().trim_matches('"'));
+    location.as_deref().map_or(guid_key, |path| {
+        crate::inventory::normalized(path) == crate::inventory::normalized(&expected)
+    }) && (app.version.is_empty() || version.as_ref().map_or(guid_key, |v| v == &app.version))
+}
+
+/// Reconciliation and broken-registration discovery require an explicit
+/// uninstall action, and every other non-empty action must agree with it.
+pub(crate) fn removal_product(app: &InstalledApp) -> Result<Option<String>, ()> {
+    let explicit = [&app.uninstall_string, &app.quiet_uninstall_string]
+        .into_iter()
+        .filter_map(|raw| parse(raw))
+        .any(|action| action.uninstall);
+    if !explicit {
+        return Ok(None);
+    }
+    registered(app)
+}
+
 fn unique_context(id: &str, app: &InstalledApp) -> bool {
     context_matches(id, app, false)
 }
@@ -327,23 +371,17 @@ fn context_matches(id: &str, app: &InstalledApp, record_only: bool) -> bool {
                 Some(&mut n),
             )
         };
-        (result == 0 && n > 0 && n < buf.len() as u32)
-            .then(|| String::from_utf16_lossy(&buf[..n as usize]))
+        property_text(result, n, &buf)
     };
     if record_only {
-        // A product with its own, different installation must be retained.
-        // A genuinely missing location has no directory handle to compare.
-        let location = property(INSTALLPROPERTY_INSTALLLOCATION);
-        let expected =
-            crate::regops::expand_env_string(app.install_location.trim().trim_matches('"'));
-        return location.as_deref().map_or(guid_key, |path| {
-            crate::inventory::normalized(path) == crate::inventory::normalized(&expected)
-        }) && (app.version.is_empty()
-            || property(INSTALLPROPERTY_VERSIONSTRING)
-                .as_ref()
-                .map_or(guid_key, |version| version == &app.version));
+        return record_properties(
+            app,
+            guid_key,
+            property(INSTALLPROPERTY_INSTALLLOCATION),
+            property(INSTALLPROPERTY_VERSIONSTRING),
+        );
     }
-    let Some(location) = property(INSTALLPROPERTY_INSTALLLOCATION) else {
+    let Ok(Some(location)) = property(INSTALLPROPERTY_INSTALLLOCATION) else {
         return false;
     };
     let Ok(actual) = crate::fsutil::local_directory_id(std::path::Path::new(&location)) else {
@@ -356,7 +394,7 @@ fn context_matches(id: &str, app: &InstalledApp, record_only: bool) -> bool {
     };
     actual == expected
         && (app.version.is_empty()
-            || property(INSTALLPROPERTY_VERSIONSTRING).as_ref() == Some(&app.version))
+            || matches!(property(INSTALLPROPERTY_VERSIONSTRING), Ok(Some(version)) if version == app.version))
 }
 
 /// Distinct vendor programs are only interchangeable with independent proof
@@ -848,4 +886,53 @@ fn installed_product_scope_and_action_agree() {
     }
     println!("registered={candidates} verified={verified}");
     assert!(verified > 0);
+}
+
+#[test]
+fn installer_read_failure_is_distinct_from_a_successful_empty_property() {
+    let app = InstalledApp {
+        name: "Fixture".into(),
+        source: "HKLM64".into(),
+        version: "2".into(),
+        publisher: "Vendor".into(),
+        registry_key: r"HKLM64\Uninstall\{11111111-1111-1111-1111-111111111111}".into(),
+        install_location: "C:\\Gone".into(),
+        uninstall_string: String::new(),
+        quiet_uninstall_string: String::new(),
+        install_date: String::new(),
+        display_icon: String::new(),
+        estimated_size_kb: 0,
+    };
+    let location = || property_text(0, 7, &crate::fsutil::to_wide("C:\\Gone"));
+    let version = || property_text(0, 1, &[50, 0]);
+    let empty = || property_text(0, 0, &[0]);
+    assert!(record_properties(&app, true, location(), version()));
+    assert!(record_properties(&app, true, empty(), empty()));
+    assert!(!record_properties(&app, false, empty(), version()));
+    for result in [5, 234, 1605, 1608, 1610] {
+        assert!(
+            !record_properties(&app, true, property_text(result, 0, &[0]), version()),
+            "{result}"
+        );
+        assert!(!record_properties(
+            &app,
+            true,
+            location(),
+            property_text(result, 0, &[0])
+        ));
+    }
+    for (len, buf) in [(8, &[0, 0]), (2, &[50, 0]), (1, &[0xd800, 0]), (1, &[0, 0])] {
+        assert!(!record_properties(
+            &app,
+            true,
+            property_text(0, len, buf),
+            version()
+        ));
+    }
+    assert!(!record_properties(
+        &app,
+        true,
+        location(),
+        property_text(0, 1, &[51, 0])
+    ));
 }

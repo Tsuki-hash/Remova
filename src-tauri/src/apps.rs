@@ -443,11 +443,15 @@ fn publish_visible_inventory(
 }
 
 pub(crate) fn filter_visible_apps(out: &mut Vec<InstalledApp>, ignore: &crate::ignore::IgnoreList) {
-    out.retain(|a| {
-        (!a.uninstall_string.trim().is_empty() || !a.quiet_uninstall_string.trim().is_empty())
-            && !looks_system_update(&a.name)
-            && !crate::ignore::is_app_ignored(ignore, &a.name, &a.publisher, &a.install_location)
-    });
+    out.retain(|app| is_visible_registration(app, ignore));
+}
+
+fn is_visible_registration(app: &InstalledApp, ignore: &crate::ignore::IgnoreList) -> bool {
+    !app.name.trim().is_empty()
+        && (!app.uninstall_string.trim().is_empty()
+            || !app.quiet_uninstall_string.trim().is_empty())
+        && !looks_system_update(&app.name)
+        && crate::ignore::require_visible_app(ignore, app).is_ok()
 }
 
 /// Named inventory and source coverage, including products hidden from the app
@@ -1227,15 +1231,7 @@ pub struct BrokenInstall {
 pub const BROKEN_INSTALL_MISSING_DIR: &str = "broken_install_missing_dir";
 
 fn broken_install_from(app: &InstalledApp) -> Option<BrokenInstall> {
-    let cmd = if !app.uninstall_string.trim().is_empty() {
-        app.uninstall_string.as_str()
-    } else {
-        app.quiet_uninstall_string.as_str()
-    };
-    let guid = msiexec_uninstall_guid(cmd)?;
-    if crate::msi_target::registered(app).ok()?? != guid {
-        return None;
-    }
+    let guid = crate::msi_target::removal_product(app).ok()??;
     let location = crate::regops::expand_env_string(app.install_location.trim());
     let location = location.trim().trim_matches('"').trim();
     // An unexpanded variable, relative path, UNC/removable/offline location
