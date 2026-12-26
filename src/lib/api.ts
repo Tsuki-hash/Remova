@@ -153,7 +153,7 @@ function invoke<T>(command: string, args?: Record<string, unknown>, readOnly = f
 export type PendingUninstallReview = { id: number; name: string; version: string; hidden?: boolean };
 export type PendingUninstallReviewStatus = "awaiting_restart" | "installed" | "removed" | "unverified";
 type BrokenInstallInventory = InventoryScan<BrokenInstall> | BrokenInstall[];
-type ProductFamilyInventory = InventoryScan<ProductFamily> | ProductFamily[];
+type ProductFamilyInventory = (InventoryScan<ProductFamily> & {rules_unavailable?: boolean}) | ProductFamily[];
 
 // Failed or interrupted writes may still have changed free space. Invalidate
 // the measurement, never add an estimate. Full cleanup also has a dry-run mode

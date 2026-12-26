@@ -189,7 +189,14 @@ fn diagnostic_visibility_preserves_three_way_facts() {
     crate::ignore::with_test_ignore_path(file.clone(), || {
         let mut row = app(&format!("msiexec /x{GUID}"));
         row.publisher = "Fixture company".into();
-        for mode in ["normal", "name", "publisher", "path", "unreadable"] {
+        for mode in [
+            "normal",
+            "name",
+            "publisher",
+            "path",
+            "unreadable",
+            "normal",
+        ] {
             let mut rules = crate::ignore::IgnoreList::default();
             match mode {
                 "name" => rules.names.push(row.name.clone()),
@@ -207,6 +214,20 @@ fn diagnostic_visibility_preserves_three_way_facts() {
                 snapshot,
                 database,
                 |_| Some(true),
+            );
+            let wire = serde_json::to_value(&report).unwrap();
+            assert_eq!(
+                wire["rules_unavailable"].as_bool(),
+                Some(mode == "unreadable"),
+                "{mode}"
+            );
+            assert_eq!(
+                wire["products"][0]["hidden"].as_bool(),
+                Some(mode != "normal")
+            );
+            assert_eq!(
+                report.completeness.status,
+                crate::scan_contract::ScanStatus::Complete
             );
             let p = &report.products[0];
             assert!(p.has_uninstall_record && p.has_installer_key && p.in_msi_db);

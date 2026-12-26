@@ -20,6 +20,26 @@ function productCode(index: number): string {
   return `{593674B6-8B0D-4E23-8413-${String(index).padStart(12, "0")}}`;
 }
 
+it.each(["zh","en"] as const)("distinguishes an unavailable visibility check from hidden and unnamed MSI products in %s",async lang=>{
+  setLang(lang);
+  const L=t();
+  const hidden=diagnosis(1);
+  const masked={...hidden,products:[{...hidden.products[0]!,hidden:true,display_name:""}]};
+  const missing={...hidden,products:[{...hidden.products[0]!,display_name:""}]};
+  const failed={...masked,rules_unavailable:true};
+  vi.mocked(api.msiConsistency).mockResolvedValueOnce(failed).mockResolvedValueOnce(masked)
+    .mockResolvedValueOnce(missing).mockResolvedValueOnce(hidden);
+  render(<MsiPanel onClose={()=>{}}/>);
+  expect(await screen.findByText(L.inventoryRules)).toBeTruthy();
+  expect(screen.queryByText(L.msiUnnamed)).toBeNull();
+  expect(screen.queryByText(L.backendAppIgnored)).toBeNull();
+  for(const label of [L.backendAppIgnored,L.msiUnnamed,"Product 0"]){
+    fireEvent.click(screen.getByRole("button",{name:L.manageReload}));
+    expect(await screen.findByText(label)).toBeTruthy();
+    expect(screen.queryByText(L.inventoryRules)).toBeNull();
+  }
+});
+
 /** `count` products of one class; a complete three-view scan. */
 function diagnosis(count: number, cls: string = "consistent"): MsiConsistencyReport {
   return {

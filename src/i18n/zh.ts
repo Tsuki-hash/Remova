@@ -201,6 +201,7 @@ export const dict = {
     inventoryCompare: "与上次比较",
     inventoryFirstHint: "先保存今天的清单，下次可对比新增、版本和位置变化。",
     inventoryLimit: "超过 10,000 项或 8 MiB，未截断或替换原清单。",
+    hiddenName: "名称已隐藏",
     inventoryRules: "无法读取忽略规则。请检查规则后重试。",
     inventorySources: "桌面登记未读全，无法比较或保存。请重试。",
     inventoryRetry: "清单可能已变化或暂时无法访问。请刷新后重新核对。",

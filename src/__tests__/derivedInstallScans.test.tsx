@@ -28,6 +28,24 @@ const cases = [
   ["install sources", () => <VectorsPanel onClose={noop} />, native.installVectors, () => t().vectorsEmpty],
 ] as const;
 
+it.each(["zh","en"] as const)("separates failed visibility checks from hidden and readable installations in %s",async lang=>{
+  setLang(lang);
+  const L=t();
+  const row={vector_id:"hidden-0-0",source:"HKCU",name:"",install_location:"",registry_key:"",version:"",per_user:true,estimated_size_kb:0};
+  const snapshot={items:[{family:"",vectors:[row]}],completeness:{status:"complete",roots_scanned:4,failed_roots:[]}};
+  native.installVectors.mockResolvedValueOnce({...snapshot,rules_unavailable:true})
+    .mockResolvedValueOnce({...snapshot,rules_unavailable:false})
+    .mockResolvedValueOnce({...snapshot,items:[{family:"visible",vectors:[{...row,name:"Visible"}]}]});
+  render(<VectorsPanel onClose={noop}/>);
+  expect(await screen.findByText(L.inventoryRules)).toBeTruthy();
+  expect(screen.queryByText(L.backendAppIgnored)).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:L.manageReload}));
+  expect(await screen.findByText(L.backendAppIgnored)).toBeTruthy();
+  expect(screen.queryByText(L.inventoryRules)).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:L.manageReload}));
+  expect(await screen.findByText("visible")).toBeTruthy();
+});
+
 it("only mounts vector rows after a family is opened", async () => {
   native.installVectors.mockResolvedValue({
     items: [

@@ -293,6 +293,7 @@ export type ProductFamily = { family: string; vectors: InstallationVector[] };
 
 /** M4E.3: MSI database cross-check diagnosis (read-only). */
 export type MsiDiagnosis = {
+  hidden?: boolean;
   product_code: string;
   display_name: string;
   install_location: string;
@@ -303,6 +304,7 @@ export type MsiDiagnosis = {
   class: string;
 };
 export type MsiConsistencyReport = {
+  rules_unavailable?: boolean;
   products: MsiDiagnosis[];
   notes: string[];
   completeness: ScanCompleteness;

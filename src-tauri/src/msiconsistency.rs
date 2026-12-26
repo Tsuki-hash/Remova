@@ -19,6 +19,8 @@ pub struct MsiDiagnosis {
     /// Braced, upper-cased ProductCode GUID.
     pub product_code: String,
     pub display_name: String,
+    #[serde(default)]
+    pub hidden: bool,
     pub install_location: String,
     /// None = the location is empty/UNC/unknown (existence not judgeable).
     pub location_exists: Option<bool>,
@@ -35,6 +37,8 @@ pub struct MsiDiagnosis {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct MsiConsistencyReport {
     pub products: Vec<MsiDiagnosis>,
+    #[serde(default)]
+    pub rules_unavailable: bool,
     /// Per-source status: `uninstall_ok`, `installer_keys_ok`, `msi_db_ok`,
     /// or `<source>_unavailable:<reason>`. An ok note certifies only that source;
     /// overall completeness remains authoritative for the entire report.
@@ -209,6 +213,7 @@ fn reconcile_views(
             MsiDiagnosis {
                 product_code: code.to_uppercase(),
                 display_name: name,
+                hidden: false,
                 install_location: location,
                 location_exists,
                 has_uninstall_record,
@@ -404,7 +409,10 @@ fn collect_scoped(
     database: impl FnOnce() -> Result<Vec<String>, String>,
     exists: impl FnMut(&str) -> Option<bool>,
 ) -> MsiConsistencyReport {
-    let mut report = MsiConsistencyReport::default();
+    let mut report = MsiConsistencyReport {
+        rules_unavailable: rules.is_none(),
+        ..Default::default()
+    };
     let apps = inventory();
     let installer = installer_key_codes(snapshot);
     let db = validate_codes(Collected::from_result(database()));
@@ -451,6 +459,7 @@ fn collect_scoped(
     report.products = reconcile_views(&uninstall, &installer, &db);
     for product in &mut report.products {
         if hidden.contains(&product.product_code) {
+            product.hidden = true;
             product.display_name.clear();
             product.install_location.clear();
         }

@@ -1581,8 +1581,7 @@ async fn scan_orphan_leftovers(
 /// vector (per-machine / per-user / Store). Read-only; grouping never merges
 /// authorization identities.
 #[tauri::command]
-async fn scan_install_vectors(
-) -> Result<scan_contract::InventoryScan<vectors::ProductFamily>, String> {
+async fn scan_install_vectors() -> Result<vectors::VectorInventory, String> {
     tauri::async_runtime::spawn_blocking(vectors::scan_install_vectors)
         .await
         .map_err(|e| e.to_string())

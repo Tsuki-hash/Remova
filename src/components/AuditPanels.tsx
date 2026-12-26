@@ -18,14 +18,15 @@ const FAMILIES_PER_PAGE = 100;
 // and its collapsed product code, before the first frame.
 const MSI_PRODUCTS_PER_PAGE = 100;
 
-function VectorFamily({ family }: { family: ProductFamily }) {
+function VectorFamily({ family, rulesUnavailable }: { family: ProductFamily; rulesUnavailable?: boolean }) {
   const L = t();
+  const hidden = rulesUnavailable ? L.hiddenName : L.backendAppIgnored;
   const [open, setOpen] = useState(false);
   return (
     <details style={{ marginTop: 6, borderTop: "1px solid var(--border)", paddingTop: 6 }}
       onToggle={event => setOpen(event.currentTarget.open)}>
       <summary style={{ cursor: "pointer", fontWeight: 600 }}>
-        {family.family || L.backendAppIgnored}{" "}
+        {family.family || hidden}{" "}
         <span style={css.muted}>{L.vectorsVectorCount(family.vectors.length)}</span>
       </summary>
       {open && family.vectors.map((v) => (
@@ -45,7 +46,7 @@ function VectorFamily({ family }: { family: ProductFamily }) {
           <span style={{ ...css.mono, flexShrink: 0 }}>{v.source}</span>
           <span>{v.version}</span>
           <span className="ell" style={{ ...css.muted, flex: 1, minWidth: 120 }} title={v.install_location}>
-            {v.name ? v.install_location || L.vectorsNoLocation : L.backendAppIgnored}
+            {v.name ? v.install_location || L.vectorsNoLocation : hidden}
           </span>
           {v.estimated_size_kb > 0 && (
             <span style={{ ...css.mono, color: "var(--muted)" }}>{formatSize(v.estimated_size_kb)}</span>
@@ -65,7 +66,7 @@ function VectorFamily({ family }: { family: ProductFamily }) {
  */
 export function VectorsPanel({ onClose }: { onClose: () => void }) {
   const L = t();
-  const [result, setResult] = useState<InventoryScan<ProductFamily> | null>(null);
+  const [result, setResult] = useState<(InventoryScan<ProductFamily> & {rulesUnavailable?: boolean}) | null>(null);
   const families = result?.items;
   const [page, setPage] = useState(0);
   const pageCount = Math.ceil((families?.length ?? 0) / FAMILIES_PER_PAGE);
@@ -78,8 +79,8 @@ export function VectorsPanel({ onClose }: { onClose: () => void }) {
     setPage(0);
     setLoadError(null);
     try {
-      const response = normalizeScan(await api.installVectors());
-      if (isCurrent(request)) setResult(response);
+      const raw = await api.installVectors();
+      if (isCurrent(request)) setResult({...normalizeScan(raw),rulesUnavailable: !Array.isArray(raw) && raw?.rules_unavailable});
     } catch (e) {
       if (isCurrent(request)) setLoadError(formatError(e));
     }
@@ -91,7 +92,7 @@ export function VectorsPanel({ onClose }: { onClose: () => void }) {
 
   return (
     <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }} aria-label={L.vectorsTitle}
-      data-scan-state={loadError ? "failed" : result?.completeness.status ?? "pending"}>
+      data-scan-state={loadError ? "failed" : result?.rulesUnavailable && result.completeness.status==="complete" ? "partial" : result?.completeness.status ?? "pending"}>
       <ToolPageHeader tool="vectors" title={L.vectorsTitle}
         headline={L.introVectors}
         hint={L.introVectorsHint} art="apps"
@@ -105,8 +106,9 @@ export function VectorsPanel({ onClose }: { onClose: () => void }) {
         <div role="alert" style={{ color: "var(--danger-text)", marginBottom: 8 }}>{loadError}</div>
       )}
       {!families && !loadError && <p style={css.muted}>{L.loadingGeneric}</p>}
+      {result?.rulesUnavailable && <p role="alert" style={{color:"var(--danger-text)"}}>{L.inventoryRules}</p>}
       {result && <ScanCompletenessNotice completeness={result.completeness} />}
-      {result?.completeness.status === "complete" && families?.length === 0 && <ToolEmpty>{L.vectorsEmpty}</ToolEmpty>}
+      {!result?.rulesUnavailable && result?.completeness.status === "complete" && families?.length === 0 && <ToolEmpty>{L.vectorsEmpty}</ToolEmpty>}
       {families && families.length > 0 && (
         <p style={{ ...css.muted, fontSize: 12 }}>{L.vectorsFamilies(families.length)}</p>
       )}
@@ -121,7 +123,7 @@ export function VectorsPanel({ onClose }: { onClose: () => void }) {
         </nav>
       )}
       {families?.slice(page * FAMILIES_PER_PAGE, (page + 1) * FAMILIES_PER_PAGE).map(family => (
-        <VectorFamily key={family.family || family.vectors[0]?.vector_id} family={family} />
+        <VectorFamily key={family.family || family.vectors[0]?.vector_id} family={family} rulesUnavailable={result?.rulesUnavailable} />
       ))}
     </section>
   );
@@ -199,7 +201,7 @@ export function MsiPanel({ onClose }: { onClose: () => void }) {
 
   return (
     <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }} aria-label={L.msiTitle}
-      data-scan-state={loading ? "pending" : loadError ? "failed" : completeness.status}>
+      data-scan-state={loading ? "pending" : loadError ? "failed" : report?.rules_unavailable && completeness.status==="complete" ? "partial" : completeness.status}>
       <ToolPageHeader tool="msi" title={L.msiTitle}
         headline={L.introMsi}
         hint={L.introMsiHint} art="report"
@@ -220,6 +222,7 @@ export function MsiPanel({ onClose }: { onClose: () => void }) {
       )}
       {report && (
         <>
+          {report.rules_unavailable && <p role="alert" style={{color:"var(--danger-text)"}}>{L.inventoryRules}</p>}
           <ScanCompletenessNotice completeness={completeness} />
           {report.notes.length > 0 && (
             <details className="remova-tool-disclosure">
@@ -231,7 +234,7 @@ export function MsiPanel({ onClose }: { onClose: () => void }) {
               </div>
             </details>
           )}
-          {products.length === 0 && (completeness.status === "complete"
+          {products.length === 0 && !report.rules_unavailable && (completeness.status === "complete"
             ? <ToolEmpty>{L.msiEmpty}</ToolEmpty>
             : <p role="note" style={css.muted}>{L.msiEmptyIncomplete}</p>)}
           {products.length > 0 && (
@@ -254,7 +257,7 @@ export function MsiPanel({ onClose }: { onClose: () => void }) {
                     key={d.product_code}
                     style={{ display: "flex", gap: 8, padding: "6px 8px", borderBottom: "1px solid var(--border)", fontSize: 12, alignItems: "center", flexWrap: "wrap" }}
                   >
-                    <strong style={{ flex: "1 1 180px" }}>{d.display_name || L.msiUnnamed}</strong>
+                    <strong style={{ flex: "1 1 180px" }}>{d.hidden ? (report.rules_unavailable ? L.hiddenName : L.backendAppIgnored) : d.display_name || L.msiUnnamed}</strong>
                     <span style={css.muted}>{classLabel(d.class)}</span>
                     <details className="remova-tool-row-detail">
                       <summary>{L.brokenInstallsGuid}</summary>

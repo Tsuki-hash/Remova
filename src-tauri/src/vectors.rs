@@ -79,7 +79,15 @@ pub fn group_families(apps: &[InstalledApp]) -> Vec<ProductFamily> {
     families
 }
 
-pub fn scan_install_vectors() -> crate::scan_contract::InventoryScan<ProductFamily> {
+/// Scan coverage is independent of whether names may be displayed.
+#[derive(Debug, Serialize)]
+pub struct VectorInventory {
+    pub items: Vec<ProductFamily>,
+    pub completeness: crate::scan_contract::ScanCompleteness,
+    pub rules_unavailable: bool,
+}
+
+pub fn scan_install_vectors() -> VectorInventory {
     let (apps, completeness) = crate::apps::scan_installed_inventory_with_completeness();
     // Group before projection. Neither a hidden installation nor an
     // unreadable rules file may turn multiple installations into one.
@@ -108,7 +116,8 @@ pub fn scan_install_vectors() -> crate::scan_contract::InventoryScan<ProductFami
             group.family.clear();
         }
     }
-    crate::scan_contract::InventoryScan {
+    VectorInventory {
+        rules_unavailable: rules.is_none(),
         items,
         completeness,
     }
@@ -183,7 +192,7 @@ mod tests {
                     crate::scan_contract::ScanCompleteness::complete(),
                 )
             });
-            for mode in ["plain", "path", "publisher", "name", "unreadable"] {
+            for mode in ["plain", "path", "publisher", "name", "unreadable", "plain"] {
                 let mut rules = crate::ignore::IgnoreList::default();
                 match mode {
                     "name" => rules.names.push("HiddenFamily".into()),
@@ -196,6 +205,16 @@ mod tests {
                     std::fs::write(&file, b"{").unwrap();
                 }
                 let scan = scan_install_vectors();
+                let wire = serde_json::to_value(&scan).unwrap();
+                assert_eq!(
+                    wire["rules_unavailable"].as_bool(),
+                    Some(mode == "unreadable"),
+                    "{mode}"
+                );
+                assert_eq!(
+                    scan.completeness.status,
+                    crate::scan_contract::ScanStatus::Complete
+                );
                 assert_eq!(scan.items.len(), 2);
                 assert_eq!(
                     scan.items

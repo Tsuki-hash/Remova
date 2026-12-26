@@ -213,6 +213,7 @@ export const dict: EnDict = {
     inventoryCompare: "Compare with the saved list",
     inventoryFirstHint: "Save today’s list to compare new apps, versions and locations next time.",
     inventoryLimit: "Over 10,000 entries or 8 MiB. Nothing was truncated or replaced.",
+    hiddenName: "Name hidden",
     inventoryRules: "Could not read ignore rules. Check the rules and try again.",
     inventorySources: "Some desktop registrations could not be read. Retry before comparing or saving.",
     inventoryRetry: "The list may have changed or be unavailable. Refresh to check again.",
