@@ -155,15 +155,27 @@ fn scan_compat_store(out: &mut Vec<ShellAssocOrphan>, omitted: &mut u32, failed:
             return;
         }
     };
+    collect_compat_values(out, omitted, KEY, values);
+}
+
+fn collect_compat_values(
+    out: &mut Vec<ShellAssocOrphan>,
+    omitted: &mut u32,
+    key: &str,
+    values: Vec<String>,
+) {
     for value_name in values {
-        if out.len() >= RESULT_CAP {
-            *omitted += 1;
-            continue;
+        if crate::scan_task::cancelled() {
+            return;
         }
         if let Some(path) = orphan_value_path(&value_name) {
+            if out.len() >= RESULT_CAP {
+                *omitted += 1;
+                continue;
+            }
             out.push(ShellAssocOrphan {
                 class: "compat_store".into(),
-                key: KEY.into(),
+                key: key.into(),
                 exe_path: path,
             });
         }
@@ -189,7 +201,11 @@ pub fn scan_shell_assoc_orphans() -> ShellAssocScanResult {
         return result;
     }
     scan_compat_store(&mut result.orphans, &mut result.omitted, &mut failed);
-    if failed.is_empty() {
+    if crate::scan_task::cancelled() {
+        result.completeness.status = crate::scan_contract::ScanStatus::Cancelled;
+        return result;
+    }
+    if failed.is_empty() && result.omitted == 0 {
         result.completeness.status = crate::scan_contract::ScanStatus::Complete;
     } else {
         result.completeness.status = crate::scan_contract::ScanStatus::Partial;
@@ -200,6 +216,29 @@ pub fn scan_shell_assoc_orphans() -> ShellAssocScanResult {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    #[test]
+    fn compat_omissions_count_only_missing_targets_regardless_of_order() {
+        let tmp = crate::test_support::TempDir::new("compat-values");
+        let valid = tmp.join("installed.exe");
+        std::fs::write(&valid, b"present").unwrap();
+        for n in [RESULT_CAP, RESULT_CAP + 1] {
+            let mut values: Vec<_> = (0..n)
+                .map(|i| tmp.join(format!("missing-{i}.exe")).display().to_string())
+                .collect();
+            values.extend([valid.display().to_string(), "invalid".into()]);
+            for _ in 0..2 {
+                let mut items = Vec::new();
+                let mut omitted = 0;
+                collect_compat_values(&mut items, &mut omitted, "simulated", values.clone());
+                assert_eq!(items.len(), RESULT_CAP);
+                assert_eq!(omitted as usize, n - RESULT_CAP);
+                assert!(items.iter().all(|it| it.exe_path.contains("missing-")));
+                values.reverse();
+            }
+        }
+    }
+
     use super::*;
 
     #[test]

@@ -129,97 +129,104 @@ fn is_consumer_file(name_lower: &str) -> bool {
 
 /// Bounded consumer search: depth 7, prune dirs, cap hits, count the rest.
 pub fn find_consumers(roots: &[String]) -> ConsumerSearchResult {
+    use crate::scan_contract::{ScanCompleteness, ScanStatus};
+    use std::collections::{HashSet, VecDeque};
     let mut result = ConsumerSearchResult::default();
-    if crate::scan_task::cancelled() {
-        result.completeness = crate::scan_contract::ScanCompleteness::cancelled(0);
-        return result;
-    }
+    let mut directories = HashSet::new();
     let mut failed = Vec::new();
     let mut roots_scanned = 0u32;
-    // Total entries visited across every root. A user-chosen profile can hold
-    // hundreds of thousands of entries at depth 7; without a budget the search
-    // keeps walking long after the hit cap made the extra work pointless.
     let mut visited = 0usize;
-    for raw in roots {
-        let root = raw.trim();
-        if root.is_empty() {
+    let mut queue = VecDeque::new();
+    let mut truncated = false;
+
+    // Multi-source breadth first: an explicitly selected nested root is
+    // always visited at depth zero, regardless of the order of the inputs.
+    for root in roots.iter().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        if crate::scan_task::cancelled() {
+            break;
+        }
+        queue.push_back((std::path::PathBuf::from(root), root, 0usize));
+    }
+    'search: while let Some((dir, root, depth)) = queue.pop_front() {
+        if crate::scan_task::cancelled() {
+            break;
+        }
+        let Ok(pins) = crate::fsutil::pin_local_scan_path(&dir) else {
+            failed.push(dir.to_string_lossy().into_owned());
+            continue;
+        };
+        #[cfg(windows)]
+        let identity = pins.last().and_then(|pin| pin.file_identity().ok());
+        #[cfg(not(windows))]
+        let identity = Some(dir.clone());
+        let Some(identity) = identity else {
+            failed.push(dir.to_string_lossy().into_owned());
+            continue;
+        };
+        if directories.contains(&identity) {
             continue;
         }
-        if !crate::fsutil::is_local_drive_path(root) || !std::path::Path::new(root).is_dir() {
-            failed.push(root.to_string());
+        let Ok(read) = std::fs::read_dir(&dir) else {
+            failed.push(dir.to_string_lossy().into_owned());
             continue;
+        };
+        directories.insert(identity);
+        if depth == 0 {
+            roots_scanned += 1;
         }
-        roots_scanned += 1;
-        let mut stack = vec![(std::path::PathBuf::from(root), 0usize)];
-        while let Some((dir, depth)) = stack.pop() {
-            if crate::scan_task::cancelled() {
-                result.completeness.status = crate::scan_contract::ScanStatus::Cancelled;
-                result.completeness.roots_scanned = roots_scanned;
-                result.completeness.failed_roots = failed;
-                return result;
+        let mut incomplete = false;
+        for entry in read {
+            if visited >= CONSUMER_VISIT_BUDGET {
+                truncated = true;
+                break 'search;
             }
-            let Ok(read) = std::fs::read_dir(&dir) else {
-                failed.push(dir.to_string_lossy().into_owned());
+            if visited.is_multiple_of(256) && crate::scan_task::cancelled() {
+                break 'search;
+            }
+            visited += 1;
+            let Ok(entry) = entry else {
+                incomplete = true;
                 continue;
             };
-            for entry in read {
-                if visited >= CONSUMER_VISIT_BUDGET {
-                    result.omitted += 1;
-                    result.completeness.status = crate::scan_contract::ScanStatus::Partial;
-                    result.completeness.roots_scanned = roots_scanned;
-                    result.completeness.failed_roots = failed;
-                    result.hits.sort_by(|a, b| a.path.cmp(&b.path));
-                    return result;
+            let Ok(meta) = entry.metadata() else {
+                incomplete = true;
+                continue;
+            };
+            if crate::fsutil::is_reparse_metadata(&meta) {
+                continue;
+            }
+            let path = entry.path();
+            let lower = entry.file_name().to_string_lossy().to_lowercase();
+            if meta.is_dir() {
+                if depth < CONSUMER_DEPTH && !should_prune(&lower) {
+                    queue.push_back((path, root, depth + 1));
                 }
-                // Cancellation must land per entry, not only per directory: one
-                // very wide directory would otherwise delay it for a long time.
-                if visited.is_multiple_of(256) && crate::scan_task::cancelled() {
-                    result.completeness.status = crate::scan_contract::ScanStatus::Cancelled;
-                    result.completeness.roots_scanned = roots_scanned;
-                    result.completeness.failed_roots = failed;
-                    result.hits.sort_by(|a, b| a.path.cmp(&b.path));
-                    return result;
-                }
-                visited += 1;
-                let Ok(entry) = entry else {
-                    continue;
-                };
-                let path = entry.path();
-                let name = entry.file_name().to_string_lossy().to_string();
-                let name_lower = name.to_lowercase();
-                if entry.file_type().is_ok_and(|t| t.is_dir()) {
-                    // A junction under a user-chosen root may point at a UNC
-                    // share: descending would authenticate to it. Same rule
-                    // as dirsize/shellassoc.
-                    if depth < CONSUMER_DEPTH
-                        && !should_prune(&name_lower)
-                        && !crate::fsutil::is_reparse_point(&path)
-                    {
-                        stack.push((path, depth + 1));
-                    }
-                    continue;
-                }
-                if !is_consumer_file(&name_lower) {
-                    continue;
-                }
+            } else if meta.is_file() && is_consumer_file(&lower) {
                 if result.hits.len() >= CONSUMER_CAP {
                     result.omitted += 1;
-                    continue;
+                } else {
+                    result.hits.push(ConsumerHit {
+                        root: root.to_owned(),
+                        path: path.to_string_lossy().into_owned(),
+                    });
                 }
-                result.hits.push(ConsumerHit {
-                    root: root.to_string(),
-                    path: path.to_string_lossy().into_owned(),
-                });
             }
+        }
+        if incomplete {
+            failed.push(dir.to_string_lossy().into_owned());
         }
     }
     result.hits.sort_by(|a, b| a.path.cmp(&b.path));
-    result.completeness.roots_scanned = roots_scanned;
-    result.completeness.failed_roots = failed;
-    result.completeness.status = if result.completeness.failed_roots.is_empty() {
-        crate::scan_contract::ScanStatus::Complete
-    } else {
-        crate::scan_contract::ScanStatus::Partial
+    result.completeness = ScanCompleteness {
+        roots_scanned,
+        status: if crate::scan_task::cancelled() {
+            ScanStatus::Cancelled
+        } else if !failed.is_empty() || truncated || result.omitted > 0 {
+            ScanStatus::Partial
+        } else {
+            ScanStatus::Complete
+        },
+        failed_roots: failed,
     };
     result
 }
@@ -242,6 +249,22 @@ fn probe_sdk(tool: &str, dirs: impl IntoIterator<Item = std::path::PathBuf>) -> 
     }
 }
 
+fn pin_vswhere(
+    path: Option<std::path::PathBuf>,
+) -> Result<(std::path::PathBuf, Vec<crate::fsutil::DirPin>), &'static str> {
+    let path = path.ok_or("vswhere_failed")?;
+    let pins = crate::fsutil::pin_local_scan_path(&path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            "vswhere_missing"
+        } else {
+            "vswhere_failed"
+        }
+    })?;
+    path.is_file()
+        .then_some((path, pins))
+        .ok_or("vswhere_failed")
+}
+
 /// Read-only Visual Studio family audit. Notes carry the evidence quality.
 pub fn audit_toolchains() -> ToolchainAuditResult {
     let mut result = ToolchainAuditResult::default();
@@ -257,14 +280,14 @@ pub fn audit_toolchains() -> ToolchainAuditResult {
             .map(|tool| probe_sdk(tool, std::env::split_paths(&path)))
             .collect();
     }
-    let Some((vswhere, _vswhere_pins)) = vswhere_path().and_then(|path| {
-        let pins = crate::fsutil::pin_local_scan_path(&path).ok()?;
-        path.is_file().then_some((path, pins))
-    }) else {
-        result.notes.push("vswhere_missing".into());
-        result.completeness.status = crate::scan_contract::ScanStatus::Partial;
-        result.completeness.failed_roots.push("vswhere".into());
-        return result;
+    let (vswhere, _vswhere_pins) = match pin_vswhere(vswhere_path()) {
+        Ok(found) => found,
+        Err(reason) => {
+            result.notes.push(reason.into());
+            result.completeness.status = crate::scan_contract::ScanStatus::Partial;
+            result.completeness.failed_roots.push("vswhere".into());
+            return result;
+        }
     };
     // The binary resolved: the audit can enumerate instances. Without this the
     // panel showed the "vswhere missing" warning even next to a full list.
@@ -371,6 +394,32 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn only_an_absent_executable_reports_vswhere_missing() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let tmp = crate::test_support::TempDir::new("probe-state");
+        let path = tmp.path().join("probe.exe");
+        let check = || pin_vswhere(Some(path.clone()));
+        assert_eq!(pin_vswhere(None).err(), Some("vswhere_failed"));
+        assert_eq!(
+            pin_vswhere(Some(tmp.path().into())).err(),
+            Some("vswhere_failed")
+        );
+        assert_eq!(check().err(), Some("vswhere_missing"));
+        std::fs::write(&path, b"metadata fixture").unwrap();
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        assert_eq!(check().err(), Some("vswhere_failed"));
+        drop(lock);
+        let (found, pins) = check().unwrap();
+        assert_eq!(found, path);
+        assert!(!pins.is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn sdk_probe_reports_local_path_without_running_it() {
         let tmp = crate::test_support::TempDir::new("sdk-probe");
         let candidate = tmp.path().join("dotnet.exe");
@@ -389,6 +438,51 @@ mod tests {
             assert!(should_prune(name), "{name} must be pruned");
         }
         assert!(!should_prune("projects"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn consumer_search_is_unique_for_overlapping_roots_in_both_orders() {
+        let tmp = crate::test_support::TempDir::new("tool-overlap");
+        let sub = tmp.subdir("Inner");
+        let outside = tmp.join("Sibling.sln");
+        std::fs::write(&outside, b"project").unwrap();
+        for i in 0..105 {
+            std::fs::write(sub.join(format!("p{i}.sln")), b"project").unwrap();
+        }
+        let root = tmp.path().display().to_string();
+        let child = sub.display().to_string();
+        for input in [
+            vec![root.clone(), child.clone(), root.clone()],
+            vec![child.clone(), root.clone(), child.clone()],
+        ] {
+            let result = find_consumers(&input);
+            assert_eq!(result.hits.len(), 106);
+            assert_eq!(result.omitted, 0);
+            assert_eq!(
+                result
+                    .hits
+                    .iter()
+                    .map(|hit| &hit.path)
+                    .collect::<std::collections::HashSet<_>>()
+                    .len(),
+                106
+            );
+            assert_eq!(
+                result.completeness.status,
+                crate::scan_contract::ScanStatus::Complete
+            );
+        }
+        for i in 105..205 {
+            std::fs::write(sub.join(format!("p{i}.sln")), b"project").unwrap();
+        }
+        let result = find_consumers(&[root, child]);
+        assert_eq!(result.hits.len(), CONSUMER_CAP);
+        assert_eq!(result.omitted, 6);
+        assert_eq!(
+            result.completeness.status,
+            crate::scan_contract::ScanStatus::Partial
+        );
     }
 
     #[test]
