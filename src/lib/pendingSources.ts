@@ -1,8 +1,9 @@
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import type { IgnoreLists } from "./api";
 import { getHistoryRevision, subscribeHistoryRevision } from "./historyRevision";
 
 const changesPending = new Set([
+  "remove_npm_globals", "delete_firewall_rules",
   "reset_corrupt_uninstall_reviews", "dismiss_pending_uninstall_review", "clear_corrupt_reboot_gate",
   "run_official_uninstall", "delete_backup_session", "restore_session_by_name", "migrate_copy",
   "migrate_cutover", "migrate_finish", "migrate_rollback", "cleanup_broken_install",
@@ -32,7 +33,7 @@ export const currentPendingScope = (rules?: IgnoreLists) => scopeKey(getHistoryR
 export function usePendingScope(rules?: IgnoreLists) {
   const history = useSyncExternalStore(subscribeHistoryRevision, getHistoryRevision);
   const revision = useSyncExternalStore(subscribe, () => generation);
-  return scopeKey(history, revision, rules);
+  return useMemo(() => scopeKey(history, revision, rules), [history, revision, rules]);
 }
 
 export function sharePendingRead<T>(read: () => Promise<T>) {

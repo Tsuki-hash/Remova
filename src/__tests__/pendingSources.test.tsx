@@ -39,6 +39,46 @@ it("shares pending work across home, inbox and back until a revision or refresh"
   await waitFor(()=>{for (const read of reads) expect(read).toHaveBeenCalledTimes(3);});
 });
 
+it.each(["pending","corrupt","clear"] as const)("does not revive a previous empty inbox during a new %s read",async state=>{
+  let resolve!:(value:typeof state)=>void;
+  vi.mocked(api.rebootGateStatus).mockResolvedValueOnce("clear").mockResolvedValueOnce(state)
+    .mockImplementationOnce(()=>new Promise(done=>{resolve=done;}));
+  function Page({open}:{open:boolean}){
+    return <><HomeReminders revision={0} disabled={open} open={vi.fn()}/>{open&&inbox}</>;
+  }
+  const view=render(<Page open={false}/>);
+  await screen.findByText(t().homePendingHint);
+  await act(async()=>view.rerender(<Page open/>));
+  await act(async()=>view.rerender(<Page open={false}/>));
+  expect(api.rebootGateStatus).toHaveBeenCalledTimes(3);
+  const empty = !!screen.queryByText(t().homePendingHint);
+  const loading = !!screen.queryByText(t().loadingGeneric);
+  await act(async()=>resolve(state));
+  expect(empty).toBe(false);
+  expect(loading).toBe(true);
+  await screen.findByText(state==="clear"?t().homePendingHint:state==="pending"?t().rebootGatePending:t().rebootGateCorruptTitle);
+});
+
+it("does not traverse unchanged rule and backup lists on unrelated renders", async()=>{
+  const ruleRead=vi.fn(()=> "sample");
+  const expiry=vi.fn(()=>1);
+  const rules={names:[ "sample" ],paths:[],publishers:[]};
+  Object.defineProperty(rules.names,0,{get:ruleRead});
+  vi.mocked(api.backupSessions).mockResolvedValueOnce([{name:"A",get expires_at_unix(){ return expiry(); },size_kb:1,sealed:true,created_at:""}]);
+  const view=render(<HomeReminders revision={0} rules={rules} open={vi.fn()}/>);
+  await screen.findByText(t().pendingExpiringBackup(1));
+  expect(ruleRead).toHaveBeenCalled();
+  expect(expiry).toHaveBeenCalled();
+  ruleRead.mockClear();
+  expiry.mockClear();
+  for(let i=0;i<3;i++) view.rerender(<HomeReminders revision={0} rules={rules} open={vi.fn()}/>);
+  expect(ruleRead).not.toHaveBeenCalled();
+  expect(expiry).not.toHaveBeenCalled();
+  await act(async()=>notifyHistoryChanged());
+  expect(api.backupSessions).toHaveBeenCalledTimes(2);
+  await screen.findByText(t().homePendingHint);
+});
+
 
 it("keeps the restart check independent of unavailable privacy rules",async()=>{
   vi.mocked(api.rebootGateStatus).mockResolvedValueOnce("pending");

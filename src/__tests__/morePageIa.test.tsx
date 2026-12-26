@@ -117,7 +117,8 @@ it("coalesces a reboot check between tools and storage until an actual write",as
 });
 
 
-it.each(["late","settled","named"])("refreshes an open backup inventory after a write (%s)", async timing=>{
+it.each(["history", "remove_npm_globals", "delete_firewall_rules", "cleanup_broken_install"].flatMap(command =>
+  ["late","settled","named"].map(timing=>({command,timing}))))("refreshes an open backup inventory after $command ($timing)", async ({command,timing})=>{
   const {notifyHistoryChanged}=await import("../lib/historyRevision");
   let finish!:()=>void;
   const requested=vaultSession("specified"), newest=vaultSession("added");
@@ -130,7 +131,14 @@ it.each(["late","settled","named"])("refreshes an open backup inventory after a 
   else fireEvent.click(screen.getByText(t().restore).closest("button")!);
   await waitFor(()=>expect(list).toHaveBeenCalledOnce());
   if(timing!=="late")await act(async()=>finish());
-  await act(async()=>notifyHistoryChanged());
+  const {watchPendingWrite}=await import("../lib/pendingSources");
+  await act(async()=>{
+    if (command==="history") notifyHistoryChanged();
+    else {
+      const operation = timing==="late" ? Promise.reject(Error("after export")) : Promise.resolve();
+      await watchPendingWrite(command,operation).catch(()=>{});
+    }
+  });
   if(timing==="late")await act(async()=>finish());
   expect(list).toHaveBeenCalledTimes(2);
   expect(screen.getByText(newest.name)).toBeTruthy();
