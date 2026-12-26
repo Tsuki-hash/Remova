@@ -84,6 +84,8 @@ Get-FileHash -LiteralPath '.\Remova_1.6.0_x64-setup.exe' -Algorithm SHA256
 - 清理同一目录时，复制和删除都会持续核对文件归属。若其他软件或服务中途接管，剩余内容会保留。已有文件被删除时，报告会提示部分失败和容量未核实。
 - 连续处理多个目录时，安装登记未变就复用已核对的安装清单。发现变化会重新读取，减少大批量任务的等待。
 - 联合卸载超时后，当前报告会跟进厂商程序的最终结果。清理会停止，核实卸载后可重新扫描并确认。
+- 调整忽略范围会撤回失效的勾选，保留手动选择的卸载方式。隐藏应用名称后，报告仍会说明取消和重启结果。
+- 同名清单和 MSI 诊断在无法读取规则时提示重试。目录反查覆盖本地路径前缀，普通长文件夹名里的波浪号会按原名核对。
 - 忽略规则识别带引号、环境变量和可核对的短目录名。目录被占用时仍核对忽略范围。扫描、批次、旧报告、复查队列和安装诊断会隐藏匹配的软件名。
 - MSI 只读诊断保留无名称和仅含维护命令的登记。同一产品的安装位置冲突时，仅该产品的位置无法确认。
 - 重新打开损坏安装记录或防火墙规则列表时，已关闭页面的读取结果不会覆盖当前状态。卸载器退出后，打开的损坏安装记录会刷新。
@@ -210,6 +212,8 @@ Updates require a manual download. Before upgrading, let any uninstaller finish,
 #### Fixed
 
 - If a combined uninstall times out, cleanup stops. Keep Remova open for the final result. Once removal is verified, scan again and confirm the selection.
+- Changing ignore rules clears outdated selections and preserves the chosen uninstall method. Reports retain cancellation and restart messages when app names are hidden.
+- The installation list and MSI diagnostics prompt you to retry unreadable rules. Folder lookups handle local path prefixes and literal tildes in long names.
 - Ignore rules recognize quotes, environment variables and verified short folder names. Folder checks stay active while a directory is busy. Scans, batches, existing reports, follow-up lists and installation diagnostics hide matching app names.
 - Read-only MSI checks include unnamed and maintenance-only registrations. A location conflict affects only the product in question.
 - Reopening broken install records or firewall rules discards stale results. The open records list refreshes when the uninstaller exits.
