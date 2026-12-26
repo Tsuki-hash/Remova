@@ -489,7 +489,16 @@ pub(crate) enum ClearCorruptGate {
     Cleared,
     Archived,
     NotCorrupt,
+    TooLarge,
     RenameFailed,
+}
+
+fn recovery_failure(error: &std::io::Error) -> ClearCorruptGate {
+    if error.kind() == std::io::ErrorKind::FileTooLarge {
+        ClearCorruptGate::TooLarge
+    } else {
+        ClearCorruptGate::RenameFailed
+    }
 }
 
 /// Recover from an unreadable state file only. A real pending gate (in-memory
@@ -516,7 +525,10 @@ pub(crate) fn clear_corrupt_gate() -> ClearCorruptGate {
             Ok(Recovery::Unchanged(HydrateAction::NoGate | HydrateAction::ClearAndUnblock)) => {
                 ClearCorruptGate::Cleared
             }
-            _ => return ClearCorruptGate::RenameFailed,
+            Err(error) => return recovery_failure(&error),
+            Ok(Recovery::Unchanged(HydrateAction::BlockGate)) => {
+                return ClearCorruptGate::RenameFailed
+            }
         };
         corrupt_gate().store(false, Ordering::SeqCst);
         result
@@ -574,7 +586,13 @@ mod tests {
         raw.push(b' ');
         std::fs::write(&path, &raw).unwrap();
         assert_eq!(load_state_from(&path), StateLoad::Corrupt);
-        assert!(recover_record(&path, None, 0).is_err());
+        let error = recover_record(&path, None, 0).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::FileTooLarge);
+        assert_eq!(recovery_failure(&error), ClearCorruptGate::TooLarge);
+        assert_eq!(
+            recovery_failure(&std::io::ErrorKind::PermissionDenied.into()),
+            ClearCorruptGate::RenameFailed
+        );
         assert_eq!(std::fs::read(&path).unwrap(), raw);
         assert!(!path.with_extension("json.corrupt").exists());
     }

@@ -1,3 +1,5 @@
+// @vitest-environment jsdom
+import { currentLang, setLang } from "../i18n";
 import { describe, expect, it } from "vitest";
 import {
   historyDate,
@@ -82,6 +84,16 @@ describe("formatError manage codes", () => {
 });
 
 describe("formatError reboot gate repair", () => {
+  it.each(["zh","en"] as const)("distinguishes a record beyond the read limit in %s",lang=>{
+    const was=currentLang();
+    try{
+      setLang(lang);
+      const label=formatError("reboot:gate_too_large");
+      expect(label).toContain("1 MiB");
+      expect(label).toMatch(lang==="zh"?/人工/:/support/i);
+      expect(label).not.toEqual(formatError("reboot:gate_rename_failed"));
+    }finally{setLang(was);}
+  });
   it("keeps not-corrupt and rename-failed distinct and localized", () => {
     const notCorrupt = formatError("reboot:gate_not_corrupt");
     const renameFailed = formatError("reboot:gate_rename_failed");

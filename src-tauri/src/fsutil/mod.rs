@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 pub(crate) fn check_record_size(size: usize, limit: usize) -> std::io::Result<()> {
     if size > limit {
         return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
+            std::io::ErrorKind::FileTooLarge,
             "record exceeds size limit",
         ));
     }

@@ -2206,6 +2206,7 @@ async fn clear_corrupt_reboot_gate() -> Result<bool, String> {
         executor::reboot::ClearCorruptGate::Archived => Ok(true),
         executor::reboot::ClearCorruptGate::Cleared => Ok(false),
         executor::reboot::ClearCorruptGate::NotCorrupt => Err("reboot:gate_not_corrupt".into()),
+        executor::reboot::ClearCorruptGate::TooLarge => Err("reboot:gate_too_large".into()),
         executor::reboot::ClearCorruptGate::RenameFailed => Err("reboot:gate_rename_failed".into()),
     })
     .await

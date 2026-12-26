@@ -93,6 +93,7 @@ export function formatError(e: unknown, ctx: ErrorContext = "invoke"): string {
   // Corrupt-gate repair: "nothing to repair" and "the rename was blocked" must
   // not collapse into the generic invoke-failed text.
   if (raw === "reboot:gate_not_corrupt") return L.rebootGateNotCorrupt;
+  if (raw === "reboot:gate_too_large") return L.rebootGateTooLarge;
   if (raw === "reboot:gate_rename_failed") return L.rebootGateRenameFailed;
   if (raw === "ai:endpoint_userinfo") return L.aiErrEndpointUserInfo;
   if (raw === "ai:endpoint_query_or_fragment" || raw.endsWith("::ai:endpoint_query_or_fragment")) {
