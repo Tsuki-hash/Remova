@@ -27,7 +27,9 @@ Get-FileHash -LiteralPath '.\Remova_1.6.0_x64-setup.exe' -Algorithm SHA256
 - 卸载前核对软件与产品参数。缓存目录或忽略规则变更时请重新扫描，未能读取的位置会单独提示。
 - 强制清理先列出关联项供选择。两步确认锁定备份和暂停选项，返回后可修改。
 - 移除全局 npm 包前重新核对版本。批量清理网络规则及 npm 包可展开查看目标。
-- 智能筛选在提交前显示接收地址，输入法选词不会发送请求。
+- 智能筛选在提交前显示接收地址，输入法选词不会发送请求。后台估算大小时，名单不变会保留筛选结果。
+- 生成解释、风险简报或报告总结前可查看发送范围。独立清理报告保留在本机。
+- 修复安装记录和处理命令行工具后，操作结果可在原页面查看。刷新还原清单时保留指定备份。
 - 缓存和残留需主动选择，确认前可核对位置。安装包候选显示修改日期。
 - 待处理事项提示重启状态。清理历史支持刷新、多选删除和返回仍可用的报告。
 - 改进键盘操作、备份导航、反馈隐私提示和升级说明。
@@ -138,7 +140,9 @@ Get-FileHash -LiteralPath '.\Remova_1.6.0_x64-setup.exe' -Algorithm SHA256
 - Check product arguments before handing off to a vendor uninstaller. Respect current ignore rules during cache cleanup and flag unreadable locations.
 - Review and select individual leftovers before forced cleanup. Go back to edit backup and pause options during two-step confirmation.
 - Recheck global npm package versions before removal. Review individual firewall rules and npm packages before confirming a batch.
-- Show the model endpoint before submitting smart filters and keep input method confirmation local.
+- Show the model endpoint before submitting smart filters and keep input method confirmation local. Preserve filter results when size estimates leave the list unchanged.
+- Review what will be sent before requesting an explanation, risk brief or summary. Standalone cleanup reports stay local.
+- Keep registration repair and command-line package outcomes on screen. Preserve the requested backup when refreshing the restore list.
 - Start cache and leftover selection empty. Show selected paths before cleanup and modification dates for installer candidates.
 - Show restart protection in pending tasks. Refresh history, delete selected records and return to an available live report.
 - Improve keyboard focus, restore navigation, feedback privacy and upgrade instructions.
