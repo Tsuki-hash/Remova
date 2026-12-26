@@ -1,5 +1,6 @@
 /** Batch cleanup loop extracted from App (pure control flow + callbacks). */
 import { api } from "./api";
+import { rescanFailure } from "./uninstallReview";
 import { BeforeDispatch } from "./batchSelection";
 import { t } from "../i18n";
 import { formatError, prettyAppName } from "../lib/format";
@@ -21,6 +22,16 @@ export type BatchCallbacks = {
   canProcessApp?: (app: InstalledApp) => boolean;
   runCleanup: typeof api.fullCleanup;
 };
+
+/** Never turn a revoked residual receipt into a fresh vendor attempt. */
+function reviewState(message: unknown, receipt?: number) {
+  const { phase } = rescanFailure(message);
+  if (phase === "expired" || phase === "installed") return {restriction:phase,readOnly:true};
+  return {
+    ...(phase === "unverified" && {restriction:phase}),
+    ...(receipt !== undefined && {uninstallReview:receipt}),
+  };
+}
 
 export async function runBatchCleanup(
   queue: InstalledApp[],
@@ -135,7 +146,7 @@ export async function runBatchCleanup(
         officialDone ||= runOfficial && report.uninstall_ok;
         const outcome = classifyOutcome(report, context);
         results.push({key, name:app.name, report, dispatched, ...outcome, ...saveWarnings(report),
-          ...(receipt !== undefined && {uninstallReview:receipt}),
+          ...reviewState(report.uninstall_message, receipt),
           ...(outcome.status === "unknown" && {readOnly:true, context}),
           officialDone: report.reboot_pending ? runOfficial && report.uninstall_ok : officialDone,
         });
@@ -175,7 +186,7 @@ export async function runBatchCleanup(
           status: "failed",
           detail: formatError(e, "cleanup"),
           officialDone,
-          ...(receipt !== undefined && { uninstallReview: receipt }),
+          ...reviewState(e, receipt),
         });
       }
     }

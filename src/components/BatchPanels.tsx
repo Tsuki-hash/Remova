@@ -2,7 +2,7 @@ import { PathCheckError } from "./StatusBanners";
 import { useMemo, useState, type Ref } from "react";
 import { CleanupResultDetails } from "./CleanupResultDetails";
 import { ResultReview } from "./ResultReview";
-import { targetLabel, eligible, lastExecution } from "../lib/batchSession";
+import { targetLabel, eligible, lastExecution, restrictionText, type BatchRestriction } from "../lib/batchSession";
 import type { FullCleanupReport, OfficialUninstallResult, InstalledApp } from "../types";
 import { isAppIgnored } from "../lib/ignoreApps";
 import type { IgnoreLists } from "../lib/api";
@@ -27,6 +27,7 @@ export type BatchItemResult = {
   operationId?: number;
   stamp?: string;
   readOnly?: boolean;
+  restriction?: BatchRestriction;
   report?: FullCleanupReport;
   previous?: FullCleanupReport;
   name: string;
@@ -69,14 +70,15 @@ export function BatchSummaryPanel({
   const targets = useMemo(() => results.map(row=>row.app?.install_location ?? ""), [results]);
   const {paths,retry,pending} = useNativePathRules(rules?.paths, targets);
   const display = useMemo(() => results.map(row => {
-    if (!rules) return row;
-    const {publishers, names} = rules;
-    const hidden = row.app ? isAppIgnored(row.app, publishers, names, paths)
-      : names.some(name => name.trim() && name.trim().toLowerCase() === row.name.trim().toLowerCase());
+    const {publishers = [], names = []} = rules ?? {};
+    const hidden = row.restriction === "ignored" || (row.app ? isAppIgnored(row.app, publishers, names, paths)
+      : names.some(name => name.trim() && name.trim().toLowerCase() === row.name.trim().toLowerCase()));
     if (hidden) return {
       ...row, name: label, app: undefined, report: undefined, previous: undefined, detail: "",
       operationId: undefined, readOnly: true,
     };
+    // Generate public explanations from fixed codes, never stored diagnostics.
+    if (row.restriction) return { ...row, detail: restrictionText(row.restriction) };
     // No collapsed row needs to read every file. A path rule can hide
     // details mentioned by the vendor, so show only independent facts here.
     return paths.length && (row.report || row.previous) ? { ...row, detail: "" } : row;

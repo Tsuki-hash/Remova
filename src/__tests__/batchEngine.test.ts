@@ -240,7 +240,9 @@ describe("runBatchCleanup", () => {
     await runBatchCleanup([target], true, keyOf, cb, false, new Map([[keyOf(target), 42]]));
     expect(analyze).toHaveBeenCalledWith(target, expect.any(Number), 42);
     expect(fullCleanup).not.toHaveBeenCalled();
-    expect(cb.onResults.mock.calls.at(-1)?.[0]?.[0]).toMatchObject({ status: "failed", officialDone: true, uninstallReview: 42 });
+    const result=cb.onResults.mock.calls.at(-1)?.[0]?.[0];
+    expect(result).toMatchObject({status:"failed",officialDone:true,readOnly:true,restriction:"installed"});
+    expect(result.uninstallReview).toBeUndefined();
   });
 
   it.each([true, false])("does not clear selection after an empty official failure (aborted=%s)", async (aborted) => {

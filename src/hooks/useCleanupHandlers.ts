@@ -24,7 +24,7 @@ import {
 } from "../lib/decision";
 import { appKey, scanMatchesApp } from "../lib/appKey";
 import { backendText, uninstallNeedsRestart } from "../lib/backendText";
-import { candidates, confirmAttempt, lastExecution, mergeAttempt, observation, type Session, type Intent } from "../lib/batchSession";
+import { applyExclusions, candidates, confirmAttempt, lastExecution, mergeAttempt, observation, type Session, type Intent } from "../lib/batchSession";
 import { BeforeDispatch, selectedApps, installIdentity } from "../lib/batchSelection";
 import { runBatchCleanup } from "../lib/batchEngine";
 import { cleanupAbortText, cleanupAccomplishedSomething, cleanupNothingText, cleanupOutcomeText } from "../lib/cleanupFeedback";
@@ -570,7 +570,13 @@ export function useCleanupHandlers({
     setBatchTotal(targets.length);
     setBatchCurrent(L.batchChecking);
     try {
-      const approved = await confirmAttempt(targets, intent, original, canProcessBatchApp, valid);
+      const approved = await confirmAttempt(targets, intent, original, canProcessBatchApp, valid, exclusions => {
+        // Preflight can be the last event: no queue, cancellation or a new
+        // confirmation. Record only the actual checks, never a user draft.
+        if (!original) return;
+        setSessions(all => all.map(session => session.id === original.id
+          ? {...session, rows:applyExclusions(session.rows, exclusions)} : session));
+      });
       if (!approved || !valid()) return;
       dispatched = true;
       preflight.current = null;
@@ -579,18 +585,6 @@ export function useCleanupHandlers({
       const attempt = ++sequence.current;
       const id = original?.id ?? attempt;
       currentId.current = id;
-      const skips = new Map(excluded.map(x => [installIdentity(x.app), x]));
-      const withExclusions = (latest: BatchItemResult[]) => latest.map(row => {
-        const skip = row.app && skips.get(installIdentity(row.app));
-        if (!skip) return row;
-        // A temporary registration read has no authority to run the item
-        // or discard its receipt. Keep only its existing retry eligibility.
-        if (skip.recheck && row.uninstallReview !== undefined) {
-          return { ...row, detail: skip.detail, attempt };
-        }
-        return { ...row, name: skip.hidden ? L.backendAppIgnored : row.name, app: skip.hidden ? undefined : row.app,
-          status: "skipped" as const, skipReason: "protected" as const, detail: skip.detail, attempt };
-      });
       const ids = new Map<string,number>();
       const control: BatchControl = {id: Symbol(), current: false, dispatch: (app, operation) => {
         ids.set(installIdentity(app), operation);
@@ -599,7 +593,7 @@ export function useCleanupHandlers({
         if (activeBatch.current !== control) return;
         setSessions(all => {
           const latest = all.find(x => x.id === id)?.rows ?? ledger;
-          const rows = mergeAttempt(withExclusions(latest), queue, results, attempt).map(row => {
+          const rows = mergeAttempt(applyExclusions(latest,excluded,attempt), queue, results, attempt).map(row => {
             const operationId = row.app && ids.get(installIdentity(row.app));
             const stamp = row.app && stamps.get(installIdentity(row.app));
             const next = stamp ? { ...row, stamp } : row;
