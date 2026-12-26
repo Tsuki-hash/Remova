@@ -236,8 +236,15 @@ function New-AcceptanceObservation($Check, [string]$Status, [string]$Actual, [st
     $record
 }
 
-# Input idle alone can be observed on a blank or failed WebView. A visible,
-# enabled React navigation button establishes that the application UI rendered.
+# Install and rollback runs also start the older executable. Select its own
+# captions from file metadata, never from a partial match in the current UI.
+function Get-RemovaNavigationLabels([string]$ProductVersion) {
+    if ($ProductVersion -match '^1\.4\.\d+(?:\.\d+)?$') { return '软件', '更多', 'Software', 'More' }
+    if ($ProductVersion -match '^1\.5\.\d+(?:\.\d+)?$') { return '软件', '工具箱', 'Software', 'Toolbox' }
+    '卸载软件', '全部工具', 'Uninstall apps', 'All tools'
+}
+
+# A blank or failed WebView can reach input idle. Require two visible controls.
 function Wait-RemovaUiReady([Diagnostics.Process]$Process, [int]$TimeoutMs = 30000) {
     Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
     $element = [System.Windows.Automation.AutomationElement]
@@ -245,11 +252,11 @@ function Wait-RemovaUiReady([Diagnostics.Process]$Process, [int]$TimeoutMs = 300
         $element::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
     $enabled = [System.Windows.Automation.PropertyCondition]::new($element::IsEnabledProperty, $true)
     $visible = [System.Windows.Automation.PropertyCondition]::new($element::IsOffscreenProperty, $false)
-    $english = [System.Windows.Automation.PropertyCondition]::new($element::NameProperty, 'Software')
-    $chinese = [System.Windows.Automation.PropertyCondition]::new($element::NameProperty, '软件')
-    $name = [System.Windows.Automation.OrCondition]::new($english, $chinese)
-    $filter = [System.Windows.Automation.AndCondition]::new(
-        [System.Windows.Automation.Condition[]]@($button, $enabled, $visible, $name))
+    $filters = foreach ($caption in @('卸载软件', '全部工具', 'Uninstall apps', 'All tools')) {
+        $name = [System.Windows.Automation.PropertyCondition]::new($element::NameProperty, $caption)
+        [System.Windows.Automation.AndCondition]::new(
+            [System.Windows.Automation.Condition[]]@($button, $enabled, $visible, $name))
+    }
     $timer = [Diagnostics.Stopwatch]::StartNew()
     while ($timer.ElapsedMilliseconds -lt $TimeoutMs) {
         $Process.Refresh()
@@ -257,7 +264,9 @@ function Wait-RemovaUiReady([Diagnostics.Process]$Process, [int]$TimeoutMs = 300
         if ($Process.MainWindowHandle -ne [IntPtr]::Zero -and $Process.WaitForInputIdle(100)) {
             try {
                 $root = $element::FromHandle($Process.MainWindowHandle)
-                if ($root -and $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $filter)) {
+                $scope = [System.Windows.Automation.TreeScope]::Descendants
+                if ($root -and (($root.FindFirst($scope, $filters[0]) -and $root.FindFirst($scope, $filters[1])) -or
+                    ($root.FindFirst($scope, $filters[2]) -and $root.FindFirst($scope, $filters[3])))) {
                     return $timer.ElapsedMilliseconds -lt $TimeoutMs -and -not $Process.HasExited
                 }
             } catch [System.Windows.Automation.ElementNotAvailableException] {

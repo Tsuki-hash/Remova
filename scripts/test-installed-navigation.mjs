@@ -3,8 +3,28 @@ import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
-const [profile, startTime] = process.argv.slice(2);
-if (!profile || !startTime || !Number.isFinite(Number(startTime))) throw new Error("Expected the test user's WebView directory and launch time");
+// A task card can have the same caption as the sidebar. Require both controls
+// under one navigation landmark, even when WebView2 inserts grouping nodes.
+export function hasReadyNavigation(nodes = []) {
+  const lookup = new Map(nodes.filter(node => node.nodeId != null).map(node => [node.nodeId, node]));
+  const controls = new Map();
+  for (const node of nodes) {
+    if (node.ignored || node.role?.value !== "button" ||
+        node.properties?.some(prop => prop.name === "disabled" && prop.value?.value === true)) continue;
+    let parent = lookup.get(node.parentId);
+    let depth = 0;
+    while (parent && parent.role?.value !== "navigation" && depth++ < lookup.size) {
+      parent = lookup.get(parent.parentId);
+    }
+    if (parent?.role?.value !== "navigation" || parent.ignored) continue;
+    const labels = controls.get(parent) ?? new Set();
+    labels.add(node.name?.value);
+    controls.set(parent, labels);
+    if ((labels.has("卸载软件") && labels.has("全部工具")) ||
+        (labels.has("Uninstall apps") && labels.has("All tools"))) return true;
+  }
+  return false;
+}
 
 async function hasSoftwareButton(endpoint) {
   const socket = new WebSocket(endpoint);
@@ -17,42 +37,45 @@ async function hasSoftwareButton(endpoint) {
         const reply = JSON.parse(data);
         if (reply.id !== 1) return;
         clearTimeout(timer);
-        resolve(reply.result?.nodes?.some(node => !node.ignored && node.role?.value === "button" &&
-          ["Software", "软件"].includes(node.name?.value) &&
-          !node.properties?.some(prop => prop.name === "disabled" && prop.value?.value === true)));
+        resolve(hasReadyNavigation(reply.result?.nodes));
       };
     });
   } finally { socket.close(); }
 }
 
-let observed = "waiting for the test user's WebView";
-const deadline = Date.now() + 55000;
-while (Date.now() < deadline) {
-  for (const folder of [join(profile, "EBWebView"), profile]) {
-    try {
-      const file = join(folder, "DevToolsActivePort");
-      if ((await stat(file)).mtimeMs + 1000 < Number(startTime)) continue;
-      const port = (await readFile(file, "utf8")).split(/\r?\n/, 1)[0].trim();
-      if (!/^[1-9]\d{0,4}$/.test(port) || Number(port) > 65535) continue;
-      observed = "the WebView listener is available";
-      const response = await fetch("http://127.0.0.1:" + port + "/json/list", { signal: AbortSignal.timeout(1500), redirect: "error" });
-      for (const page of await response.json()) {
-        if (page.type !== "page" || !/^(?:https?:\/\/tauri\.localhost|tauri:\/\/localhost)(?:\/|$)/i.test(page.url)) continue;
-        const endpoint = new URL(page.webSocketDebuggerUrl);
-        if (endpoint.protocol !== "ws:" || endpoint.username || endpoint.password ||
-            !["localhost", "127.0.0.1"].includes(endpoint.hostname) ||
-            endpoint.port !== port || !endpoint.pathname.startsWith("/devtools/page/")) continue;
-        endpoint.hostname = "127.0.0.1";
-        observed = "the Remova document is available";
-        if (await hasSoftwareButton(endpoint)) {
-          console.log("Installed Remova rendered its enabled Software navigation button.");
-          process.exit(0);
+async function observeNavigation([profile, startTime]) {
+  if (!profile || !startTime || !Number.isFinite(Number(startTime))) throw new Error("Expected the test user's WebView directory and launch time");
+  let observed = "waiting for the test user's WebView";
+  const deadline = Date.now() + 55000;
+  while (Date.now() < deadline) {
+    for (const folder of [join(profile, "EBWebView"), profile]) {
+      try {
+        const file = join(folder, "DevToolsActivePort");
+        if ((await stat(file)).mtimeMs + 1000 < Number(startTime)) continue;
+        const port = (await readFile(file, "utf8")).split(/\r?\n/, 1)[0].trim();
+        if (!/^[1-9]\d{0,4}$/.test(port) || Number(port) > 65535) continue;
+        observed = "the WebView listener is available";
+        const response = await fetch("http://127.0.0.1:" + port + "/json/list", { signal: AbortSignal.timeout(1500), redirect: "error" });
+        for (const page of await response.json()) {
+          if (page.type !== "page" || !/^(?:https?:\/\/tauri\.localhost|tauri:\/\/localhost)(?:\/|$)/i.test(page.url)) continue;
+          const endpoint = new URL(page.webSocketDebuggerUrl);
+          if (endpoint.protocol !== "ws:" || endpoint.username || endpoint.password ||
+              !["localhost", "127.0.0.1"].includes(endpoint.hostname) ||
+              endpoint.port !== port || !endpoint.pathname.startsWith("/devtools/page/")) continue;
+          endpoint.hostname = "127.0.0.1";
+          observed = "the Remova document is available";
+          if (await hasSoftwareButton(endpoint)) {
+            console.log("Remova rendered its enabled Apps and Tools navigation buttons.");
+            return;
+          }
         }
+      } catch (error) {
+        if (error.code !== "ENOENT") observed = error.message;
       }
-    } catch (error) {
-      if (error.code !== "ENOENT") observed = error.message;
     }
+    await delay(200);
   }
-  await delay(200);
+  throw new Error("Installed WebView did not render navigation: " + observed);
 }
-throw new Error("Installed WebView did not render navigation: " + observed);
+
+if (import.meta.main) await observeNavigation(process.argv.slice(2));
