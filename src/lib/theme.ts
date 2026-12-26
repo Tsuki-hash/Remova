@@ -41,12 +41,15 @@ export function resolveTheme(pref: ThemePreference): Theme {
   return pref === "system" ? systemTheme() : pref;
 }
 
-export type NavId = "home" | "software" | "startup" | "services" | "tasks" | "orphans" | "more" | "settings";
+export type NavId = "home" | "software" | "startup" | "services" | "tasks" | "space" | "records" | "orphans" | "more" | "settings";
 export type LaunchPage = Extract<NavId, "home" | "software">;
 const LAUNCH_PAGE_KEY = "remova_launch_page";
 
 export function loadNav(): LaunchPage {
-  try { return localStorage.getItem(LAUNCH_PAGE_KEY) === "software" ? "software" : "home"; }
+  try {
+    const saved = localStorage.getItem(LAUNCH_PAGE_KEY);
+    return saved === null || saved === "software" ? "software" : "home";
+  }
   catch { return "home"; }
 }
 

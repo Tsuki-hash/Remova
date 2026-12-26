@@ -7,7 +7,7 @@ import { useAssociationScan, scanCancelled } from "./useAssociationScan";
 import { formatError } from "../lib/format";
 import { requestConfirm } from "../lib/confirm";
 import { toast } from "../lib/toast";
-import { isRecentInstall } from "../lib/decision";
+import { recentRange } from "../lib/decision";
 import { normalizeOrphanScan } from "../lib/scopedScan";
 
 /** Grouped chrome/tool setters (same shape as CleanupFlowSetters). */
@@ -41,7 +41,8 @@ import { LARGE_APP_KB } from "../lib/decision";
 export function useCheckupStats(apps: InstalledApp[], sizeOf: (a: InstalledApp) => number) {
   return useMemo(() => {
     const large = apps.filter((a) => sizeOf(a) > LARGE_APP_KB).length;
-    const recent = apps.filter((a) => isRecentInstall(a.install_date, 30)).length;
+    const range = recentRange();
+    const recent = apps.filter(a => range.includes(a.install_date) !== null).length;
     return { total: apps.length, large, recent };
   }, [apps, sizeOf]);
 }

@@ -1,3 +1,4 @@
+import { AppStack } from "./AppStack";
 import { ToolTitle, ToolEmpty } from "./MoreToolCard";
 import { useLayoutEffect, useRef, useState } from "react";
 import { BackButton } from "./ui/BackButton";
@@ -118,7 +119,8 @@ export function RestorePanel({
     .sort((a, b) => statusOrder[a.status] - statusOrder[b.status]);
   return (
     <div ref={panel} className="remova-restore" style={css.card}>
-      <div className="remova-restore-header">
+      <div className="remova-restore-header home-overview page-summary">
+        <AppStack variant="report" />
         <div>
           <ToolTitle tool="restore" ref={title} tabIndex={-1}>{L.safetyVaultTitle}</ToolTitle>
           <p>{L.safetyVaultHint}</p>

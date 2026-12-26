@@ -2,6 +2,8 @@ import { forwardRef, type ComponentPropsWithoutRef } from "react";
 import { ToolGlyph, type ToolIconName } from "./ToolIcons";
 
 export type ToolId =
+  | "software" | "inspector" | "inventory" | "inspect" | "pending" | "batch" | "filter"
+  | "startup" | "services" | "tasks" | "settings" | "regen"
   | "history"
   | "restore"
   | "force"
@@ -40,6 +42,9 @@ export type ToolItem = {
 };
 
 const icons = {
+  software: "apps", inspector: "target", inventory: "compare", inspect: "folder", pending: "inbox",
+  batch: "task-multiple", filter: "ai", startup: "startup", services: "services", tasks: "tasks",
+  settings: "settings", regen: "refresh",
   history: "history", restore: "restore", force: "force", orphan: "orphan", monitor: "target",
   ignore: "whitelist", shell: "task-command", releases: "update", "open-releases": "installers",
   feedback: "feedback", csv: "file", report: "report", ai: "ai", installers: "installers",

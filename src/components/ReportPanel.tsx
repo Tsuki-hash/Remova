@@ -1,5 +1,6 @@
 import { hasPartialRemoval } from "../lib/reportPrivacy";
 import { auditEvidence, reviewStore } from "../lib/resultReview";
+import { AppStack } from "./AppStack";
 import { ResultReview, evidenceSummary, phaseLabel, registryStateLabel } from "./ResultReview";
 import { useEffect, useId, useRef, useState } from "react";
 import { api } from "../lib/api";
@@ -175,6 +176,7 @@ export function ReportPanel({
   return (
     <div
       ref={panel}
+      className="cleanup-report"
       style={{
         ...css.card,
         marginBottom: 10,
@@ -184,10 +186,12 @@ export function ReportPanel({
         background: "linear-gradient(145deg, var(--surface), var(--surface-2))",
       }}
     >
-      <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
-        <strong style={{ fontSize: 16 }}>
+      <div className={result ? "report-head home-overview page-summary" : "report-head"}>
+        {result && <AppStack variant="report" />}
+        <strong style={{ fontSize: result ? 20 : 16 }}>
           {report.dry_run ? L.dryRunSummary : L.cleanupResultCounts}: {report.app_name}
         </strong>
+        {result && sizes && <p>{sizes}</p>}
         <BackButton style={{ marginLeft: "auto" }} onClick={onDismiss} />
       </div>
       {result && hasPartialRemoval(result) && <p role="alert">{L.partialOwnershipChange}</p>}
@@ -198,7 +202,8 @@ export function ReportPanel({
         </p>
       )}
       {result && (
-        <div role="group" aria-label={L.cleanupResultCounts} style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+        <div className="report-split">
+        <div className="report-counts" role="group" aria-label={L.cleanupResultCounts} style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
           {[
             { label: L.reportDeleted, value: result.deleted, tone: "var(--ok-ink)" },
             { label: L.reportSkipped, value: result.skipped, tone: "var(--muted)" },
@@ -213,6 +218,8 @@ export function ReportPanel({
               <div style={css.muted}>{label}</div>
             </div>
           ))}
+        </div>
+        <ResultReview report={result} deep={!!deepCheckApp} />
         </div>
       )}
       {result?.reboot_gate_persisted === false && <p role="alert">{L.rebootGateNotPersisted}</p>}
@@ -238,7 +245,6 @@ export function ReportPanel({
           {residualRestart === "required" ? L.backendRebootRequired : L.backendUninstallRebootBeforeVerify}
         </div>
       )}
-      {sizes && <div style={{ ...css.muted, marginTop: 6, fontSize: 12 }}>{sizes}</div>}
       {nextStep && (
         <div style={{ display: "flex", alignItems: "center", gap: "6px 12px", flexWrap: "wrap", marginTop: 8 }}>
           <div aria-live="polite" style={{ flex: "1 1 240px", lineHeight: 1.5 }}>
@@ -389,7 +395,6 @@ export function ReportPanel({
           <span style={{ color: "var(--muted)", marginLeft: 8 }}>· {L.aiDisclaimer}</span>
         </div>
       )}
-      {result && <ResultReview report={result} deep={!!deepCheckApp} />}
       {!result?.report_id && !projectionOf(report) && deepCheckApp && <DeepRegistryCheck key={deepCheckApp.name} appName={deepCheckApp.name} />}
       {!!report.item_details.length && (
         <CleanupResultDetails

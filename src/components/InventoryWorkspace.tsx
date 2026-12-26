@@ -1,3 +1,4 @@
+import { AppStack } from "./AppStack";
 import { ToolGlyph } from "./ToolIcons";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -64,7 +65,8 @@ function Entry({ item }: { item: InventoryEntry }) {
   </div>;
 }
 
-export function InventoryWorkspace({ onBack, onOrphans, onSelect, apps }: {
+export function InventoryWorkspace({ onBack, onOrphans, onSelect, apps, backLabel }: {
+  backLabel?: string;
   onBack: () => void; onOrphans: () => void; onSelect: (app: InstalledApp) => void; apps: InstalledApp[];
 }) {
   const L = t();
@@ -153,7 +155,7 @@ export function InventoryWorkspace({ onBack, onOrphans, onSelect, apps }: {
     information: L.inventoryInformation, review: L.inventoryReview };
   return createPortal(<div className="inspection-layer" style={{ zIndex: dialogLayer.overview }}>
     <div ref={dialog} className="inspection inventory-workspace" data-first={view?.state === "first" || undefined} role="dialog" aria-modal="true" aria-label={L.inventoryTitle}>
-      <header><button disabled={busy === "write"} onClick={onBack}>← {L.backSoftware}</button>
+      <header><button disabled={busy === "write"} onClick={onBack}>← {backLabel ?? L.backSoftware}</button>
         <strong><ToolGlyph name="compare" size={21} />{L.inventoryTitle}</strong>
         <button disabled={!!busy} onClick={() => void refresh()}>{L.refreshEvidence}</button>
       </header>
@@ -163,10 +165,12 @@ export function InventoryWorkspace({ onBack, onOrphans, onSelect, apps }: {
             busy === "match" ? L.inventoryScanning : ""}</div>
           {error && <p role="alert" className="inspect-note">{error}</p>}
           {view && <>
-            {view.state === "first" ? <div className="inventory-intro">
+            <div className="home-overview page-summary inventory-intro">
+              <AppStack variant="report" />
+            {view.state === "first" ? <>
               <h1>{L.inventoryPurpose}</h1>
               <p>{L.inventoryFirstHint}</p>
-            </div> : <h1>{L.inventoryCompare}</h1>}
+            </> : <h1>{L.inventoryCompare}</h1>}
             {view.previous && <p>{L.inventoryPrior} · {date(view.previous)} → {date(view.captured_at)}</p>}
             {view.coverage.status !== "complete" && <p className="inspect-note">{L.inventoryStorePartial}</p>}
             {view.state !== "ready" && view.state !== "first" &&
@@ -175,6 +179,7 @@ export function InventoryWorkspace({ onBack, onOrphans, onSelect, apps }: {
               <button className="main" disabled={!!busy} onClick={() => void update(false)}>{saveLabel}</button>
               {view.state !== "first" && <button disabled={!!busy} onClick={() => void update(true)}>{L.inventoryClear}</button>}
               <button disabled={busy === "write"} onClick={onOrphans}>{L.inventoryOrphans} →</button>
+            </div>
             </div>
             {view.state === "ready" && <>
               {!!view.changes.length && <div className="inspect-counts">{Object.entries(labels).map(([kind, label]) => {

@@ -6,11 +6,15 @@ import { currentLang, t } from "../i18n";
 import type { HistoryEntry } from "../types";
 import { useHistoryRevision } from "../hooks/useMoreHistory";
 import { ToolGlyph, type ToolIconName } from "./ToolIcons";
+import { requestBackupSession } from "../lib/backupSessionNavigation";
+import { HomeReminders } from "./HomeReminders";
 import { AppStack } from "./AppStack";
 import "./TaskHome.css";
 
-export function TaskHome({ ignoredNames, installed, disk, onSoftware, onSpace, onRadar, onOrphans, onHistory, onPending, pendingBlocked, batchActive }: {
+export function TaskHome({ monitoring, monitorRecovery, ignoredNames, installed, disk, onSoftware, onSpace, onRadar, onOrphans, onHistory, onPending, pendingBlocked, batchActive }: {
   ignoredNames?: readonly string[] | null;
+  monitoring?: boolean;
+  monitorRecovery?: "recovered" | "unavailable" | null;
   installed?: number;
   disk?: string;
   onSoftware: () => void;
@@ -48,6 +52,8 @@ export function TaskHome({ ignoredNames, installed, disk, onSoftware, onSpace, o
     ["disk", L.homeLargeFolders, L.homeLargeFoldersHint, onRadar],
     ["orphan", L.homeLooseEnds, L.homeLooseEndsHint, onOrphans],
   ];
+  const entry = history && visibleHistory(history, ignoredNames, ignoredNames === null ? L.rvUnknown : L.backendAppIgnored);
+  const session = entry?.backup_dir?.split(/[\\/]/).filter(Boolean).at(-1);
   const time = historyDate(history?.created_at);
   return (
     <div className="remova-task-home">
@@ -72,10 +78,13 @@ export function TaskHome({ ignoredNames, installed, disk, onSoftware, onSpace, o
       </section>
       <section className="remova-home-record" aria-labelledby="task-home-record">
         <div>
-          <h2 id="task-home-record"><ToolGlyph name="history" />{L.homeRecentCleanup}</h2>
+          <header><h2 id="task-home-record"><ToolGlyph name="history" />{L.homeRecentCleanup}</h2>
+            <button type="button" className="remova-home-link" disabled={batchActive} onClick={onHistory}
+              aria-label={L.history}>{L.homeShowHistory}</button>
+          </header>
           {history && (
             <>
-              <p><strong>{visibleHistory(history,ignoredNames,ignoredNames===null ? L.rvUnknown : L.backendAppIgnored).app_name}</strong>{" "}{time && (
+              <p><strong>{entry?.app_name}</strong>{" "}{time && (
                 <time dateTime={time.toISOString()}>{time.toLocaleString(currentLang() === "zh" ? "zh-CN" : "en")}</time>
               )}</p>
               <p>{L.homeCleanupCounts(history.deleted, history.failed, history.skipped)}
@@ -88,14 +97,23 @@ export function TaskHome({ ignoredNames, installed, disk, onSoftware, onSpace, o
             : history === undefined ? <p role="status">{L.loadingGeneric}</p>
             : history === null && <p>{L.homeNoCleanup}</p>}
         </div>
-        <button type="button" className="remova-home-link" disabled={batchActive} onClick={onHistory}>{L.history}</button>
+        {entry && <details className="home-history-details">
+          <summary>{L.homeSeeDetails}</summary>
+          {time && <time dateTime={time.toISOString()}>{time.toLocaleString()}</time>}
+          <p>{L.reportDeleted} {entry.deleted} · {L.reportFailed} {entry.failed} · {L.reportSkipped} {entry.skipped}</p>
+          {session && <button type="button" className="remova-home-link" disabled={pendingBlocked}
+            onClick={() => requestBackupSession(session)}>{L.homeShowBackup}</button>}
+        </details>}
       </section>
       <section className="remova-home-record" aria-labelledby="task-home-pending">
         <div>
-          <h2 id="task-home-pending"><ToolGlyph name="inbox" />{L.homePending}</h2>
-          <p>{L.homePendingHint}</p>
+          <header><h2 id="task-home-pending"><ToolGlyph name="inbox" />{L.homePending}</h2>
+            <button type="button" className="remova-home-link" disabled={pendingBlocked} onClick={onPending}>{L.homeOpenPending}</button>
+          </header>
+          {monitoring === undefined ? <p>{L.homePendingHint}</p> :
+            <HomeReminders revision={historyRevision} open={onPending} ignoredNames={ignoredNames}
+              disabled={pendingBlocked} monitoring={monitoring} recovery={monitorRecovery} />}
         </div>
-        <button type="button" className="remova-home-link" disabled={pendingBlocked} onClick={onPending}>{L.homeOpenPending}</button>
       </section>
     </div>
   );

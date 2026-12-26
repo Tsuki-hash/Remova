@@ -412,6 +412,35 @@ describe("SoftwarePage report identity", () => {
 
 afterEach(cleanup);
 
+function sizeInventory() {
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(560);
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(1100);
+}
+afterEach(() => vi.restoreAllMocks());
+
+it("shows batch checkboxes only on request and never starts a job just by changing mode", () => {
+  sizeInventory();
+  const page = props({ selected: null, report: null, batchCleanup: vi.fn() });
+  render(<SoftwarePage {...page} />);
+  expect(screen.queryByRole("checkbox", { name: demo.name })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: t().batchMode }));
+  expect(screen.getByRole("checkbox", { name: demo.name })).toHaveProperty("checked", false);
+  fireEvent.click(screen.getByRole("button", { name: t().batchExit }));
+  expect(screen.queryByRole("checkbox", { name: demo.name })).toBeNull();
+  expect(page.batchCleanup).not.toHaveBeenCalled();
+});
+
+it("opens details for apps without an uninstaller", () => {
+  sizeInventory();
+  const app = { ...demo, uninstall_string: "" };
+  const page = props({ selected: null, report: null, apps: [app], filtered: [app] });
+  render(<SoftwarePage {...page} />);
+  fireEvent.click(screen.getByRole("button", { name: t().inspectApp }));
+  expect(page.selectApp).toHaveBeenCalledWith(app);
+  expect(page.listStartUninstall).not.toHaveBeenCalled();
+  expect(page.listForceClean).not.toHaveBeenCalled();
+});
+
 it("checks the saved model before offering a query and opens its settings", async () => {
   const settings = vi.fn();
   const cfg = {enabled:true, provider:"openai", base_url:"https://example.org/v1",model:"demo",

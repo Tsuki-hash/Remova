@@ -191,16 +191,18 @@ export function DiskOverviewPanel({
   onClose,
   onMigrate,
   focusCachePath,
+  initialCleanup,
   onCacheBusy,
 }: {
   onClose: () => void;
   onMigrate?: (path: string) => void;
   focusCachePath?: string;
+  initialCleanup?: boolean;
   onCacheBusy?: (busy: boolean) => void;
 }) {
   const L = t();
   const focused = focusCachePath !== undefined;
-  const [tab, setTab] = useState<OverviewTab>(focused ? "cleanup" : "overview");
+  const [tab, setTab] = useState<OverviewTab>(focused || initialCleanup ? "cleanup" : "overview");
   const volumeScan = useDiskScan(focused ? null : scanVolumes);
   const junctionScan = useDiskScan(focused ? null : scanJunctions);
   const triageScan = useDiskScan(focused ? null : scanDirectories);

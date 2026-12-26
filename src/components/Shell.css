@@ -1,69 +1,65 @@
 .remova-shell {
-  --gutter: clamp(18px, 2.1vw, 36px);
+  --gutter: clamp(16px, 2.66vw, 36px);
   display: flex;
   height: 100vh;
   overflow: hidden;
   background: var(--bg);
 }
 .remova-navigation {
-  --brand: #165bd3;
-  --brand-end: #3474eb;
   position: relative;
   z-index: 1;
   flex: none;
   display: flex;
   flex-direction: column;
   gap: 5px;
-  width: clamp(196px, 17vw, 232px);
-  padding: 0 14px 16px;
+  width: clamp(174px, 15.25vw, 210px);
+  padding: 0 11px 14px;
   border-right: 1px solid var(--border);
-  background: linear-gradient(158deg, var(--surface) 18%, var(--surface-2) 74%, var(--accent-soft) 145%);
+  background: var(--surface-2);
 }
 .remova-navigation-brand {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 84px;
+  height: 76px;
   padding-inline: 8px;
   font: 700 22px/1 var(--display);
   letter-spacing: -.9px;
 }
-.remova-navigation-brand img { width: 38px; height: 38px; }
+.remova-navigation-brand img { width: 32px; height: 32px; }
 .remova-navigation button {
   position: relative;
   display: flex;
   align-items: center;
   width: 100%;
-  min-height: 44px;
+  min-height: 40px;
   gap: 13px;
   padding: 8px 14px;
   border: none;
-  border-radius: 11px;
+  border-radius: 9px;
   background: transparent;
-  color: var(--fg);
+  color: var(--muted);
   line-height: 1.4;
   font-size: 14px;
-  font-weight: 550;
+  font-weight: 450;
   text-align: start;
   cursor: pointer;
 }
 .remova-navigation button svg { flex: none; color: var(--muted); }
 .remova-navigation button:hover { filter: none; background: var(--row-hover); color: var(--accent-text); }
 .remova-navigation button[aria-current] {
-  color: white;
-  background: linear-gradient(110deg, var(--brand), var(--brand-end));
-  box-shadow: 0 3px 9px #104fb52b, inset 0 1px #ffffff29;
+  color: var(--accent-text);
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
   font-weight: 650;
 }
 .remova-navigation button:is(:hover, [aria-current]) svg { color: inherit; }
-.remova-navigation-group { display: grid; gap: 4px; margin-top: 19px; }
-.remova-navigation-caption {
-  color: var(--muted); font-weight: 600; font-size: 12px; padding: 0 14px 5px;
-}
-.remova-navigation-tools, .remova-navigation-bottom {
-  border-top: 1px solid var(--border); margin-top: 10px; padding-top: 12px;
-}
-.remova-navigation-bottom { margin-top: auto; }
+.remova-navigation-tools { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 14px; }
+.remova-navigation-bottom { margin-top: auto; padding-top: 8px; }
+.remova-navigation-bottom > button, .shell-privilege { font-size: 13px; color: var(--muted); min-height: 36px; }
+.shell-privilege { display: flex; align-items: center; gap: 12px; padding: 8px 14px; }
+.remova-navigation[data-collapsed] .shell-privilege { justify-content: center; }
+.remova-navigation[data-collapsed] .shell-themes { display: none; }
+
 .remova-navigation[data-collapsed] { width: 72px; padding-inline: 12px; }
 .remova-navigation[data-collapsed] :is(.remova-navigation-brand, button) {
   justify-content: center; padding-inline: 0;
@@ -86,7 +82,7 @@
 .shell-frame { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .shell-bar, .shell-actions, .shell-info, .shell-window-buttons, .shell-footer { display: flex; align-items: center; }
 .shell-bar {
-  flex: none; gap: 12px; min-height: 76px; padding: 12px 10px 12px var(--gutter);
+  flex: none; gap: 12px; min-height: 72px; padding: 12px 10px 12px var(--gutter);
   background: var(--surface);
   border-bottom: 1px solid var(--border);
   user-select: none;
@@ -95,7 +91,30 @@
 .shell-title h1 { margin: 0; font: 650 23px/1.3 var(--display); letter-spacing: -.4px; }
 .shell-info { gap: 2px 12px; flex-wrap: wrap; color: var(--muted); margin-top: 4px; font-size: 12px; }
 .shell-info span + span { padding-left: 12px; border-left: 1px solid var(--border); }
-.shell-actions { gap: 6px; }
+.shell-actions { gap: 9px; min-width: 0; }
+.shell-actions:empty { display: none; }
+.shell-actions .page-action {
+  background: var(--surface); border: 1px solid var(--border); height: 39px; padding-inline: 13px;
+  white-space: nowrap; font-weight: 500;
+}
+.page-search { width: clamp(190px,26vw,330px); display: flex; position: relative; }
+.page-search .remova-search-box input, .shell-actions .remova-search-box input {
+  background: var(--surface-2) !important; padding-inline-end: 40px; font-size: 13px;
+}
+.page-search > button { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); color: var(--accent-text); }
+.page-tabs {
+  flex: none; display: flex; gap: 24px; background: var(--surface); border-bottom: 1px solid var(--border);
+  padding-inline: var(--gutter); overflow-x: auto;
+}
+.page-tabs button {
+  display: inline-flex; gap: 7px; align-items: center; color: var(--muted); border: 0; background: none;
+  font: inherit; cursor: pointer; padding: 9px 0 11px; white-space: nowrap;
+}
+.page-tabs button[aria-pressed=true], .page-tabs button:hover { color: var(--accent-text); filter: none; }
+.page-tabs button[aria-pressed=true] { box-shadow: inset 0 -3px currentColor; font-weight: 650; }
+.page-tabs button:focus-visible { outline-offset: -2px; }
+.shell-frame:has(> .page-tabs, .hub-tabs) .shell-bar { border-bottom-color: transparent; }
+
 .shell-actions button {
   display: inline-flex; align-items: center; justify-content: center; height: 34px;
   border: none; background: transparent; color: var(--fg); font-size: 13px; font-weight: 550;
@@ -109,8 +128,8 @@
   display: flex; align-items: center; gap: 2px; padding: 3px; margin-inline: 4px;
   background: var(--bg); border-radius: 10px; border: 1px solid var(--border);
 }
-.shell-themes button { padding: 0; width: 31px; height: 27px; color: var(--muted); border-radius: 7px; }
-.shell-themes button[aria-pressed="true"] {
+.remova-navigation .shell-themes button { display: grid; place-items: center; min-height: 27px; flex: 1; padding: 0; width: 31px; height: 27px; color: var(--muted); border-radius: 7px; }
+.remova-navigation .shell-themes button[aria-pressed="true"] {
   color: var(--accent-text); background: var(--surface-elevated); box-shadow: 0 1px 4px #102b5026;
 }
 .shell-window-buttons { padding-left: 8px; border-left: 1px solid var(--border); }
@@ -126,11 +145,11 @@
 @media (max-width: 1160px) {
   .shell-actions { gap: 2px; }
   .shell-bar { gap: 6px; }
-  .shell-shortcut span { display: none; }
+  .shell-actions .page-action span { display: none; }
 }
 @media (max-height: 670px) {
   .remova-navigation-brand { height: 62px; }
-  .remova-navigation-group { margin-top: 8px; gap: 2px; }
+  .remova-navigation-tools { margin-top: 4px; }
   .remova-navigation button { min-height: 38px; }
   .remova-navigation-bottom, .remova-navigation-tools { padding-top: 6px; }
   .shell-bar { min-height: 58px; padding-block: 7px; }
@@ -139,16 +158,28 @@
   .shell-footer { padding-block: 5px; min-height: 27px; }
 }
 @media (max-height: 500px) {
-  .remova-navigation { gap: 0; padding-bottom: 2px; }
+  .remova-navigation { overflow-y: auto; gap: 0; padding-bottom: 2px; }
   .remova-navigation button { min-height: 32px; padding-block: 5px; }
   .remova-navigation-brand { height: 44px; }
 }
 @media (max-width: 800px) {
   .remova-shell { --gutter: 12px; }
   .shell-bar { flex-wrap: wrap; }
-  .shell-title { flex-basis: 140px; }
+  .shell-title { flex-basis: 100px; }
+  .shell-actions { flex-wrap: wrap; }
   .shell-window-buttons { margin-inline-start: auto; }
 }
 @media (forced-colors: active) {
   .remova-navigation button[aria-current], .shell-themes button[aria-pressed="true"] { outline: 2px solid Highlight; }
+}
+
+.remova-navigation-bottom .shell-themes { margin-block: 6px; }
+.remova-navigation-bottom .shell-themes [aria-pressed=true] svg { color: var(--accent); }
+.remova-navigation button[aria-current]:hover { background: var(--accent-soft); }
+.remova-navigation button:disabled { cursor: default; }
+.shell-actions .guide-shortcut { border: 1px solid var(--border-strong); width: 22px; height: 22px; border-radius: 50%; color: var(--muted); }
+@media (max-height: 610px) { .remova-navigation-bottom .shell-themes { display: none; } }
+@media (max-width: 970px) {
+  .page-search { width: 218px; }
+  .shell-actions .page-action { padding-inline: 9px; }
 }

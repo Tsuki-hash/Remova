@@ -3,7 +3,7 @@
 // it actually exports the cleanup result, and its "New" badge never went away for
 // as long as `lastReport` was retained.
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MorePage } from "../components/MorePage";
 import { useMoreRestore } from "../hooks/useMoreRestore";
 import type { ComponentProps } from "react";
@@ -53,6 +53,7 @@ it("describes the export card as the cleanup result, not the analysis", () => {
 it("shows the New badge only for the first report of the session", () => {
   const L = t();
   const first = view(report);
+  fireEvent.click(screen.getByRole("button", { name: L.toolGroupRecords }));
   const card = screen.getByRole("button", { name: new RegExp(L.exportReport) });
   expect(card.textContent).toContain(L.badgeNew);
 
@@ -81,11 +82,13 @@ it("shows the New badge only for the first report of the session", () => {
 
   // A fresh mount is a fresh session: the next report is new again.
   view(report);
+  fireEvent.click(screen.getByRole("button", { name: L.toolGroupRecords }));
   expect(screen.getByRole("button", { name: new RegExp(L.exportReport) }).textContent)
     .toContain(L.badgeNew);
 });
 
 it("hides the export card entirely until a report exists", () => {
   view(null);
+  fireEvent.click(screen.getByRole("button", { name: t().toolGroupRecords }));
   expect(screen.queryByRole("button", { name: new RegExp(t().exportReport) })).toBeNull();
 });

@@ -20,6 +20,11 @@ it("maps Copilot identities to current inventory and drops removed products", ()
   const other = { ...old, name: "Other", registry_key: "other" };
   rerender({ ...options, apps: [other, current], copilotList: [old, other] });
   expect(result.current.filtered).toEqual([current, other]);
+  rerender({ ...options, apps: [other, current], deferredQ: "PROD", copilotList: null });
+  expect(result.current.searchApps).toEqual([current]);
+  expect(result.current.filtered).toEqual(result.current.searchApps);
+  rerender({ ...options, apps: [other, current], deferredQ: "vendor", ignoreName: ["Other"] });
+  expect(result.current.searchApps).toEqual([current]);
   rerender({ ...options, apps: [] });
   expect(result.current.filtered).toEqual([]);
   rerender({ ...options, apps: [current], copilotList: [] });

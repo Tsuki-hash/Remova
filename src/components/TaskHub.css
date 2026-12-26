@@ -1,0 +1,83 @@
+.hub-tabs {
+  margin: -20px calc(0px - var(--gutter)) 20px;
+  padding-bottom: 1px;
+}
+.task-directory h2, .preference-page h2 { margin: 17px 0 10px; font: 650 16px/1.4 var(--display); }
+.task-directory .storage-banner { min-height: 145px; }
+.storage-banner h2 { margin: 0; font-size: 22px; }
+.storage-banner progress {
+  margin-top: 10px; width: min(100%, 320px); height: 8px;
+  appearance: none; border: none;
+}
+.storage-banner progress::-webkit-progress-bar { background: var(--accent-soft); border-radius: 20px; }
+.storage-banner progress::-webkit-progress-value { background: linear-gradient(90deg, #2466ef, #369dff); border-radius: 20px; }
+.task-directory .page-search { margin-bottom: 14px; }
+.shell-actions .remova-tool-search { width: clamp(220px, 26vw, 360px); }
+.remova-tool-search kbd {
+  position: absolute; right: 10px; font: 12px var(--display); pointer-events: none;
+  border: 1px solid var(--border); color: var(--muted); border-radius: 4px; padding-inline: 4px;
+}
+.task-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 15px; }
+.task-cards .remova-tool-card[data-quick] { min-height: 90px; padding: 16px 18px; border-radius: 14px; }
+.task-cards .remova-tool-description { font-size: 12.5px; }
+.task-cards .remova-tool-icon:is([data-tool=inspector],[data-tool=batch],[data-tool=regen]) { color: var(--ok-ink); }
+.task-cards .remova-tool-icon:is([data-tool=inventory],[data-tool=installers],[data-tool=diskradar]) { color: var(--warn-ink); }
+.task-cards .remova-tool-icon:is([data-tool=monitor],[data-tool=filter],[data-tool=ignore],[data-tool=orphan]) { color: #6545c5; }
+[data-theme=dark] .task-cards .remova-tool-icon:is([data-tool=monitor],[data-tool=filter],[data-tool=ignore],[data-tool=orphan]) { color: #c2afff; }
+.remova-tool-catalog > summary:not([hidden]) { margin-bottom: 18px; }
+.remova-tool-catalog[open] > summary:not([hidden]) + .task-directory .hub-tabs { margin: 0 0 15px; padding-inline: 15px; }
+.preference-page > :is(.task-cards,.preference-list) { margin-top: 15px; }
+.remova-settings-card.preference-list { padding: 3px 20px; }
+.preference-list > div { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; padding-block: 11px; }
+.preference-list > div + div { border-top: 1px solid var(--border); }
+.preference-list > div > svg { border-radius: 12px; padding: 9px; width: 38px; height: 38px; background: var(--accent-soft); color: var(--accent-text); }
+.preference-list > div:nth-child(2) > svg { background: color-mix(in srgb,var(--ok-ink) 11%,transparent); color: var(--ok-ink); }
+.preference-list strong { flex: 1; min-width: 95px; font-size: 14px; }
+.preference-list .remova-segmented { margin: 0; }
+.preference-list .remova-segmented button { font-size: 12.5px; padding-inline: 12px; }
+.theme-previews { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 15px; }
+.theme-previews button {
+  padding: 8px 8px 12px; cursor: pointer; border: 1px solid var(--border);
+  border-radius: 12px; color: var(--fg); background: var(--surface); font: inherit; box-shadow: var(--shadow);
+}
+.theme-previews [aria-pressed=true] { color: var(--accent-text); border-color: currentColor; box-shadow: inset 0 0 0 1px; font-weight: 650; }
+.theme-previews [aria-pressed=true] > span:last-child::before { content: "✓"; margin-inline-end: 5px; }
+.theme-preview {
+  display: block; border-radius: 7px; height: clamp(54px,11vh,94px); margin-bottom: 10px;
+  padding: 12px 10% 0; background: #d9e9ff; overflow: hidden;
+}
+.theme-preview i {
+  display: block; border-radius: 6px 6px 0 0; height: 100%; background: linear-gradient(90deg,#f8fbff 25%,#e3edff 25%);
+  padding: 9px 6% 0 32%; box-shadow: 0 3px 10px #253a6318;
+}
+.theme-preview i::before, .theme-preview i::after { content: ""; display: block; height: 33%; background: linear-gradient(110deg,#a5d6ff,#4e83f3); border-radius: 3px; }
+.theme-preview i::after { background: linear-gradient(90deg,white 48%,transparent 48% 52%,white 52%); margin-top: 6px; }
+.theme-preview[data-mode=dark] { background: #324564; }
+.theme-preview[data-mode=dark] i { background: linear-gradient(90deg,#17243b 25%,#101d31 25%); }
+.theme-preview[data-mode=dark] i::after { background: linear-gradient(90deg,#33496c 48%,transparent 48% 52%,#33496c 52%); }
+.theme-preview[data-mode=system] { background: linear-gradient(90deg,#d9e9ff 50%,#324564 50%); }
+.theme-preview[data-mode=system] i { background: linear-gradient(90deg,#f8fbff 25%,#e3edff 25% 50%,#101d31 50%); }
+.theme-preview[data-mode=system] i::after { background: linear-gradient(90deg,white 30%,#33496c 30% 48%,transparent 48% 52%,#33496c 52%); }
+@media (max-height: 670px) {
+  .hub-tabs { margin-block: -12px 12px; }
+  .task-cards { gap: 11px; }
+  .task-cards .remova-tool-card[data-quick] { min-height: 74px; padding-block: 12px; }
+  .task-directory .storage-banner { min-height: 100px; }
+}
+@container (max-width: 580px) {
+  .task-cards { grid-template-columns: minmax(0,1fr); }
+  .theme-previews { gap: 6px; }
+}
+
+/* Common header for secondary tools. Keep the tool's own controls and focus target. */
+.remova-toolbox .remova-tool-heading:has(.remova-tool-title):not(.scope-results *) {
+  background: linear-gradient(105deg,var(--surface-2),var(--accent-soft));
+  padding: 16px 18px; border: 1px solid var(--border); border-radius: 13px;
+  min-height: 86px; margin-bottom: 16px;
+}
+.remova-toolbox .remova-tool-heading .remova-tool-icon { background: var(--surface); box-shadow: var(--shadow); }
+.remova-toolbox .remova-tool-note { line-height: 1.65; font-size: 13px; }
+.remova-toolbox .remova-tool-actions { gap: 8px; }
+@media (max-height: 660px) {
+  .remova-toolbox .remova-tool-heading:has(.remova-tool-title):not(.scope-results *) { min-height: 62px; padding: 9px 12px; margin-bottom: 10px; }
+}

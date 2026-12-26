@@ -1,3 +1,5 @@
+import { AppStack } from "./AppStack";
+import { requestBackupSession } from "../lib/backupSessionNavigation";
 import { ToolTitle } from "./MoreToolCard";
 import { useMemo, useLayoutEffect, useRef } from "react";
 import { BackButton } from "./ui/BackButton";
@@ -24,6 +26,7 @@ function dayKey(raw?: string): string {
 }
 
 export function HistoryPanel({
+  primary,
   history,
   histQ,
   setHistQ,
@@ -37,6 +40,7 @@ export function HistoryPanel({
   mutating,
   onReload,
 }: {
+  primary?: boolean;
   history: HistoryRow[];
   histQ: string;
   setHistQ: (v: string) => void;
@@ -93,12 +97,18 @@ export function HistoryPanel({
   }
 
   return (
+    <>
+    {primary && <section className="home-overview page-summary">
+      <AppStack variant="report" />
+      <h2>{loading ? L.loadingGeneric : loadError || corruptRows ? L.historyTitle : L.historyTotal(history.length)}</h2>
+      <p>{L.historyIndependent}</p>
+    </section>}
     <div style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }}>
       <div className="remova-tool-heading">
-        <ToolTitle tool="history">{L.historyTitle}</ToolTitle>
+        {!primary && <ToolTitle tool="history">{L.historyTitle}</ToolTitle>}
         <input
           ref={search}
-          style={{ ...css.input, maxWidth: 220, height: 32, marginLeft: "auto" }}
+          style={{ ...css.input, maxWidth: 220, height: 32, marginRight: "auto" }}
           aria-label={L.historySearch}
           placeholder={L.historySearch}
           value={histQ}
@@ -123,7 +133,7 @@ export function HistoryPanel({
         >
           {L.clearHistory}
         </button>
-        <BackButton onClick={onClose} />
+        {!primary && <BackButton onClick={onClose} />}
       </div>
       {!loading && !loadError && corruptRows > 0 && <p role="alert">{L.historyPartial(corruptRows)}</p>}
       {loading ? <p role="status" style={css.muted}>{L.loadingGeneric}</p>
@@ -189,6 +199,11 @@ export function HistoryPanel({
                     : ""}
                 </div>
               </div>
+              {u.h.backup_dir?.split(/[\\/]/).filter(Boolean).at(-1) && <button type="button"
+                style={css.btnGhost} disabled={mutating}
+                onClick={() => requestBackupSession(u.h.backup_dir.split(/[\\/]/).filter(Boolean).at(-1)!)}>
+                {L.homeShowBackup}
+              </button>}
               <button
                 ref={button => {
                   if (button) deleteButtons.current.set(u.h.id, button);
@@ -211,5 +226,6 @@ export function HistoryPanel({
         }
       />}
     </div>
+    </>
   );
 }

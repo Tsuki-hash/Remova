@@ -18,6 +18,20 @@ type TaskSnapshot = {
   incomplete: boolean;
 };
 
+/** Use one expiry window and the same incomplete-source rules on Home and in the inbox. */
+export async function readPendingTasks(): Promise<TaskSnapshot> {
+  const [backups, moves] = await Promise.allSettled([api.backupSessions(), api.pendingMigrations()]);
+  const latest = Date.now() / 1000 + ONE_DAY;
+  const backupCount = backups.status === "fulfilled" ? (backups.value ?? [])
+    .filter(session => (backupRetentionExpiry(session) ?? Infinity) <= latest).length : 0;
+  const migrationResult = moves.status === "fulfilled" ? moves.value : null;
+  return {
+    backupCount,
+    migrations: migrationResult?.entries ?? [],
+    incomplete: backups.status === "rejected" || moves.status === "rejected" || Boolean(migrationResult?.incomplete),
+  };
+}
+
 export function PendingTasks({ busy, monitoring, monitorRecovery, onClose, onOpenTool, onGoOrphans, rules }: {
   rules?: import("../lib/api").IgnoreLists;
   busy: boolean;
@@ -36,17 +50,9 @@ export function PendingTasks({ busy, monitoring, monitorRecovery, onClose, onOpe
   useDialogFocus(true, dialogRef, dialogLayer.overview, onClose);
   useEffect(() => {
     let current = true;
-    void Promise.allSettled([api.backupSessions(), api.pendingMigrations()]).then(([backups, moves]) => {
+    void readPendingTasks().then(data => {
       if (!current) return;
-      const latest = Date.now() / 1000 + ONE_DAY;
-      const backupCount = backups.status === "fulfilled" ? (backups.value ?? [])
-        .filter(session => (backupRetentionExpiry(session) ?? Infinity) <= latest).length : 0;
-      const migrationResult = moves.status === "fulfilled" ? moves.value : null;
-      setSnapshot({
-        backupCount,
-        migrations: migrationResult?.entries ?? [],
-        incomplete: backups.status === "rejected" || moves.status === "rejected" || Boolean(migrationResult?.incomplete),
-      });
+      setSnapshot(data);
       setLoading(false);
     });
     return () => { current = false; };

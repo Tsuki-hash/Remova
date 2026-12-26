@@ -33,7 +33,7 @@ function capturePosition(opener: HTMLButtonElement, dialog: HTMLDivElement | nul
 }
 
 export function DirectoryWorkspace({
-  radar, inspection, apps, onInspect, onBack, onClose, onOpenSoftware, onCacheBusy,
+  radar, inspection, apps, onInspect, onBack, onClose, onOpenSoftware, onCacheBusy, fallbackLabel,
 }: {
   radar: boolean;
   inspection: FolderInspection | null;
@@ -41,6 +41,7 @@ export function DirectoryWorkspace({
   onInspect: (inspection: FolderInspection) => void;
   onBack: () => void;
   onClose: () => void;
+  fallbackLabel?: string;
   onCacheBusy?: (busy: boolean) => void;
   onOpenSoftware: (app: InstalledApp, action: "analyze" | "uninstall") => void;
 }) {
@@ -91,7 +92,7 @@ export function DirectoryWorkspace({
             : inspection ? L.folderInspectTitle : L.diskRadarShortcut}</h2>
           <BackButton ref={backButton} onClick={back} disabled={cacheBusy}
             label={app || cachePath !== null ? L.folderInspectBack
-              : inspection && (radar || inspection.returnToRadar) ? L.folderInspectRadar : L.returnSoftwareList} />
+              : inspection && (radar || inspection.returnToRadar) ? L.folderInspectRadar : fallbackLabel ?? L.returnSoftwareList} />
         </header>
         {error && <p role="alert" className="folder-reference-incomplete">{error}</p>}
         {radar && (

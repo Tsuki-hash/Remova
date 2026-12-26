@@ -9,6 +9,7 @@ type Props = {
   busy: boolean;
   onGoOrphans: () => void;
   showEmpty?: boolean;
+  compact?: boolean;
   rules?: import("../lib/api").IgnoreLists;
 };
 
@@ -18,7 +19,7 @@ export function PendingUninstallReviews(props: Props) {
   return <ReminderList key={JSON.stringify(props.rules)} {...props} />;
 }
 
-function ReminderList({ busy, onGoOrphans, showEmpty = false, rules }: Props) {
+function ReminderList({ busy, onGoOrphans, compact, showEmpty = false, rules }: Props) {
   const L = t();
   const [rows, setRows] = useState<PendingUninstallReview[]>([]);
   const [statuses, setStatuses] = useState<Record<number, PendingUninstallReviewStatus>>({});
@@ -102,9 +103,11 @@ function ReminderList({ busy, onGoOrphans, showEmpty = false, rules }: Props) {
     removed: L.pendingReviewRemoved,
     unverified: L.pendingReviewUnverified,
   };
+  const Container = compact && !loadError ? "details" : "section";
   return (
-    <section aria-label={L.pendingReviewTitle} style={{ ...css.card, marginBottom: 10, padding: 12 }}>
-      <strong>{L.pendingReviewTitle}</strong>
+    <Container aria-label={L.pendingReviewTitle} style={{ ...css.card, marginBottom: 10, padding: compact ? "9px 14px" : 12 }}>
+      {compact && !loadError ? <summary style={{ cursor: "pointer", fontWeight: 600 }}>{L.pendingReviewTitle} · {rows.length}</summary>
+        : <strong>{L.pendingReviewTitle}</strong>}
       {showEmpty && !loadError && !rows.length && <p role="status">
         {loaded ? L.pendingNoUninstallReview : busy ? L.taskBusy : L.loadingGeneric}
       </p>}
@@ -129,6 +132,6 @@ function ReminderList({ busy, onGoOrphans, showEmpty = false, rules }: Props) {
             onClick={() => void review(row.id, true)}>{L.pendingReviewDismiss}</button>
         </div>;
       })}
-    </section>
+    </Container>
   );
 }

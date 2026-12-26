@@ -33,6 +33,7 @@ it.each(["zh", "en"] as const)("exports populated history from the toolbox in %s
   setLang(lang);
   render(<Toolbox />);
   const L = t();
+  fireEvent.click(screen.getByRole("button", { name: L.toolGroupRecords }));
   fireEvent.click(screen.getByRole("button", { name: L.history }));
   expect(await screen.findByText("UX-Probe")).toBeTruthy();
   expect(screen.getByRole("alert").textContent).toContain("CSV");
@@ -58,6 +59,7 @@ it.each(["zh", "en"] as const)("system-volume heading adapts to a D system drive
   setLang(lang);
   render(<Toolbox />);
   const L = t();
+  fireEvent.click(screen.getByRole("button", { name: L.toolGroupSpace }));
   fireEvent.click(screen.getByRole("button", { name: L.diskOverviewTitle }));
   expect(await screen.findByText(L.diskOverviewSystemVolume("D", "10.0 GB", "50.0 GB", "40.0 GB"))).toBeTruthy();
   expect(screen.getByRole("heading", { name: L.diskOverviewTitle }).textContent).not.toMatch(/^C/);

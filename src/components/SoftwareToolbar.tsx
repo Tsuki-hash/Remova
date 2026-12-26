@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type Ref } from "react";
+import { PageActions } from "./PageActions";
 import { SearchBox } from "./ui/SearchBox";
 import { ToolGlyph } from "./ToolIcons";
 import "./SoftwareToolbar.css";
@@ -9,9 +10,10 @@ import type { CategoryId, SortCol, SortSoftware } from "../lib/categories";
 
 export type { CategoryId };
 
-/** Beginner toolbar: search + 3 plain filters (store/desktop live in meta only). */
+/** Search, saved filters and explicit batch mode share the same inventory. */
 export function SoftwareToolbar({
   searchRef,
+  compact, batchMode, stats, onClearFilter, onShowOverview, onToggleBatch, onOpenMonitor, onInspectFolder, onOpenRadar,
   q,
   category,
   sortCol,
@@ -32,6 +34,15 @@ export function SoftwareToolbar({
   onToggleSmartFilter,
 }: {
   searchRef?: Ref<HTMLInputElement>;
+  compact?: boolean;
+  onClearFilter?: () => void;
+  onShowOverview?: () => void;
+  batchMode?: boolean;
+  stats?: { total: number; recent: number; large: number };
+  onToggleBatch?: () => void;
+  onOpenMonitor?: () => void;
+  onInspectFolder?: () => void;
+  onOpenRadar?: () => void;
   q: string;
   category: CategoryId;
   sortCol: SortCol;
@@ -60,9 +71,22 @@ export function SoftwareToolbar({
     ["size", false, L.softwareSortSizeReverse],
   ] as const;
   const currentSort = sortOptions.findIndex(([column, descending]) => column === sortCol && descending === sortDesc);
+  const menu = useRef<HTMLDetailsElement>(null);
   const [guideOpen, setGuideOpen] = useState(false);
   const guideRef = useRef<HTMLDivElement | null>(null);
 
+  useEffect(() => {
+    const close = (event: Event) => {
+      const root = menu.current;
+      if (root?.open && event.target instanceof Node && !root.contains(event.target)) root.open = false;
+    };
+    document.addEventListener("pointerdown", close);
+    document.addEventListener("focusin", close);
+    return () => {
+      document.removeEventListener("pointerdown", close);
+      document.removeEventListener("focusin", close);
+    };
+  }, []);
   useEffect(() => {
     if (!guideOpen) return;
     const onDown = (e: MouseEvent) => {
@@ -83,19 +107,46 @@ export function SoftwareToolbar({
 
   return (
     <div className="software-toolbar">
-      <SearchBox
-        ref={searchRef}
-        placeholder={L.search}
-        value={q}
-        onChange={(e) => onQuery(e.target.value)}
-        aria-label={L.search}
-      />
-      {onShowInspector && <button className="software-identify" type="button" onClick={onShowInspector}>
-        <ToolGlyph name="target" />{L.windowIdentify}
-      </button>}
-      {onShowInventory && <button type="button" onClick={onShowInventory}>
-        <ToolGlyph name="compare" />{L.inventoryTitle}
-      </button>}
+      <PageActions>
+        <div className="page-search">
+          <SearchBox ref={searchRef} placeholder={L.search} value={q} onChange={e => onQuery(e.target.value)}
+            aria-label={L.search} />
+          {onShowInspector && <button type="button" onClick={onShowInspector} title={L.windowIdentify} aria-label={L.windowIdentify}>
+            <ToolGlyph name="target" />
+          </button>}
+        </div>
+        {onToggleBatch && <button type="button" className="page-action" aria-pressed={batchMode} onClick={onToggleBatch}>
+          {batchMode ? L.batchExit : L.batchMode}
+        </button>}
+        <details className="software-more" ref={menu} onKeyDown={event => {
+          if (event.key === "Escape" && event.currentTarget.open) {
+            event.currentTarget.open = false;
+            event.currentTarget.querySelector("summary")?.focus();
+            event.stopPropagation();
+          }
+        }}>
+          <summary aria-label={L.moreBrowseTools} title={L.moreBrowseTools}>•••</summary>
+          <div onClick={() => { if (menu.current) menu.current.open = false; }}>
+            {onShowOverview && <button type="button" onClick={onShowOverview}><ToolGlyph name="apps" />{L.checkupTitle}</button>}
+            {onShowInventory && <button type="button" onClick={onShowInventory}><ToolGlyph name="compare" />{L.inventoryTitle}</button>}
+            {onOpenMonitor && <button type="button" onClick={onOpenMonitor}><ToolGlyph name="monitor" />{L.monitorInstall}</button>}
+            {onInspectFolder && <button type="button" onClick={onInspectFolder}><ToolGlyph name="folder" />{L.spaceFiles}</button>}
+            {onOpenRadar && <button type="button" onClick={onOpenRadar}><ToolGlyph name="disk" />{L.diskRadarShortcut}</button>}
+            <button type="button" onClick={onOpenAi} aria-label={aiEnabled ? L.aiEnabledChip : L.aiDisabledChip} title={aiEnabled ? L.aiEnabledChip : L.aiDisabledChip}>
+              <ToolGlyph name="ai" />{L.aiSettings}
+            </button>
+          </div>
+        </details>
+      </PageActions>
+      {!compact && <div className="remova-software-categories" role="group" aria-label={L.softwareCategories}>
+        {([["all", L.catAll, "apps", stats?.total], ["recent", L.catRecent, "history", stats?.recent],
+          ["large", L.catLarge, "drive", stats?.large]] as const).map(([id, label, icon, count]) =>
+          <button key={id} type="button" data-filter={id} aria-pressed={!onClearFilter && category === id} onClick={() => onCategory(id)}>
+            <span><ToolGlyph name={icon} size={19} /></span>{label}<strong>{count ?? "—"}</strong>
+          </button>)}
+      </div>}
+      <div className="software-filters">
+      {onClearFilter && <button type="button" className="filter-reset" onClick={onClearFilter}>{L.clearSoftwareSearch} ×</button>}
       <button
         type="button"
         ref={filterRef}
@@ -107,34 +158,6 @@ export function SoftwareToolbar({
         <ToolGlyph name="filter" />
         {smartFilterOpen ? L.smartFilterOpen : L.smartFilter}
       </button>
-      <button
-        type="button"
-        onClick={onOpenAi}
-        aria-label={aiEnabled ? L.aiEnabledChip : L.aiDisabledChip}
-        title={aiEnabled ? L.aiEnabledChip : L.aiDisabledChip}
-        data-enabled={aiEnabled || undefined}
-      >
-        <ToolGlyph name="ai" />
-      </button>
-      <div className="software-filters">
-        <div className="remova-software-categories remova-segmented" role="group" aria-label={L.softwareCategories}>
-          {(
-            [
-              ["all", L.catAll],
-              ["large", L.catLarge],
-              ["recent", L.catRecent],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              aria-pressed={category === id}
-              onClick={() => onCategory(id)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
         <select
           aria-label={L.softwareSort}
           style={{ ...css.input, minWidth: 0, maxWidth: "100%", height: 34, flex: "0 1 auto" }}

@@ -8,12 +8,14 @@ export function navTitle(nav: NavId, L: Strings): string {
       return L.navHome;
     case "software":
       return L.navSoftware;
+    case "space":
+      return L.navSpace;
+    case "records":
+      return L.navRecords;
     case "startup":
-      return L.navStartup;
     case "services":
-      return L.navServices;
     case "tasks":
-      return L.navTasks;
+      return L.navBoot;
     case "orphans":
       return L.navOrphans;
     case "more":

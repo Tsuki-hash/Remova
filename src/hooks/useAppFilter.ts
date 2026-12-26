@@ -35,13 +35,19 @@ export function useAppFilter({
   setSortDesc: (updater: boolean | ((d: boolean) => boolean)) => void;
 }) {
   const visibleApps = useMemo(() => filterInventory(apps, ignorePub, ignoreName,ignorePaths), [apps, ignorePub, ignoreName,ignorePaths]);
-  const filtered = useMemo(() => {
+  // Category buttons clear the optional smart filter but keep the text query.
+  // Derive their counts from exactly the same visible inventory and query.
+  const searchApps = useMemo(() => {
     const needle = deferredQ.trim().toLowerCase();
+    return needle ? visibleApps.filter(app =>
+      [app.name, app.publisher, app.install_location].some(field => field?.toLowerCase().includes(needle))) : visibleApps;
+  }, [visibleApps, deferredQ]);
+  const filtered = useMemo(() => {
     // performance fix: this Map is only read in the `copilotList !== null` branch, yet it
     // was rebuilt (300 `appKey` hashes) on every recompute — including every
     // keystroke and every size-estimate batch, when the branch is unreachable.
-    let list = copilotList === null ? visibleApps : (() => {
-      const current = new Map(visibleApps.map(app => [appKey(app), app]));
+    let list = copilotList === null ? searchApps : (() => {
+      const current = new Map(searchApps.map(app => [appKey(app), app]));
       return copilotList.flatMap(app => {
         const latest = current.get(appKey(app));
         return latest ? [latest] : [];
@@ -62,14 +68,6 @@ export function useAppFilter({
         return time === null ? [] : [{ app, time }];
       }).sort((a,b) => b.time - a.time).map(row => row.app);
     }
-    if (needle) {
-      list = list.filter(
-        (a) =>
-          (a.name || "").toLowerCase().includes(needle) ||
-          (a.publisher || "").toLowerCase().includes(needle) ||
-          (a.install_location || "").toLowerCase().includes(needle),
-      );
-    }
     if (!sortCol) return list;
     if (sortCol === "size") {
       const direction = sortDesc ? -1 : 1;
@@ -81,7 +79,7 @@ export function useAppFilter({
     }
     const s = [...list].sort((a,b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
     return sortDesc ? s.reverse() : s;
-  }, [visibleApps, copilotList, deferredQ, sortCol, sortDesc, sizeOf, category]);
+  }, [searchApps, copilotList, sortCol, sortDesc, sizeOf, category]);
 
   const sortBy = useCallback<SortSoftware>(
     (col, descending) => {
@@ -94,5 +92,5 @@ export function useAppFilter({
     [sortCol, setSortCol, setSortDesc],
   );
 
-  return { filtered, sortBy, visibleApps };
+  return { filtered, sortBy, visibleApps, searchApps };
 }

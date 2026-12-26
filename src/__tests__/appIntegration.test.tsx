@@ -193,7 +193,15 @@ async function nav(id: "startup" | "services" | "tasks" | "orphans" | "more" | "
   const labels = { startup: i18n.t().navStartup, services: i18n.t().navServices,
     tasks: i18n.t().navTasks, orphans: i18n.t().navOrphans,
     more: i18n.t().navMore, software: i18n.t().navSoftware };
-  fireEvent.click(screen.getByRole("button", { name: labels[id] }));
+  if (id === "orphans") {
+    fireEvent.click(screen.getByRole("button", { name: i18n.t().navHome }));
+    fireEvent.click(screen.getByRole("button", { name: i18n.t().homeLooseEnds }));
+  } else if (id === "startup") {
+    fireEvent.click(screen.getByRole("button", { name: i18n.t().navBoot }));
+  } else {
+    const root = id === "software" || id === "more" ? within(screen.getByRole("navigation")) : screen;
+    fireEvent.click(root.getByRole("button", { name: labels[id] }));
+  }
   await screen.findByTestId(id);
 }
 async function analyzeDemo() {
@@ -244,8 +252,29 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); toast.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-it("opens the task home by default and routes directly to disk overview", async () => {
+it("keeps home first and sends a home search to the full inventory without authorizing an action", async () => {
   localStorage.removeItem("remova_launch_page");
+  await mount();
+  const L = i18n.t();
+  const sidebar = within(screen.getByRole("navigation", { name: L.navRegion }));
+  const buttons = sidebar.getAllByRole("button");
+  expect(buttons[0]?.textContent).toBe(L.navHome);
+  expect(sidebar.getByRole("button", { name: L.navSoftware }).getAttribute("aria-current")).toBe("page");
+  act(() => software().onCategory("recent"));
+  fireEvent.click(buttons[0]!);
+  const input = screen.getByRole("searchbox", { name: L.search });
+  fireEvent.change(input, { target: { value: demo.publisher } });
+  fireEvent.submit(input.closest("form")!);
+  await screen.findByTestId("software");
+  await waitFor(() => expect(software().filtered).toContainEqual(demo));
+  expect(software().q).toBe(demo.publisher);
+  expect(software().category).toBe("all");
+  expect(native.officialUninstall).not.toHaveBeenCalled();
+  expect(native.fullCleanup).not.toHaveBeenCalled();
+});
+
+it("opens the chosen task home and routes directly to disk overview", async () => {
+  saveLaunchPage("home");
   const L = i18n.t();
   const latest = { id: "last", app_name: "Latest cleanup", dry_run: false, aborted: false,
     deleted: 2, failed: 0, skipped: 1, delayed: 1, backup_dir: "", created_at: "2026-11-30T00:00:00Z" };
@@ -271,7 +300,7 @@ it("opens the task home by default and routes directly to disk overview", async 
 });
 
 it("keeps the inventory total off home when an installation source is unavailable", async () => {
-  localStorage.removeItem("remova_launch_page");
+  saveLaunchPage("home");
   native.listApps.mockResolvedValueOnce({
     apps: [demo],
     completeness: { status: "partial", roots_scanned: 3, failed_roots: ["HKCU"] },
@@ -280,7 +309,7 @@ it("keeps the inventory total off home when an installation source is unavailabl
   await screen.findByRole("heading", { name: i18n.t().homeChooseTask });
   await screen.findByText(/10\.0 \/ 100 GB/);
   expect(screen.queryByText(i18n.t().installedCount(1))).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: i18n.t().homeUninstall }));
+  fireEvent.click(within(screen.getByRole("main")).getByRole("button", { name: i18n.t().homeUninstall }));
   await screen.findByTestId("software");
   expect(software().inventoryIncomplete).toBe(true);
 });
@@ -300,7 +329,7 @@ it("counts visible installations after rule changes and keeps an unavailable tot
 });
 
 it("does not reveal the latest history name before the ignore rules arrive", async()=>{
-  localStorage.removeItem("remova_launch_page");
+  saveLaunchPage("home");
   let finish!:(rules:{names:string[];publishers:string[]})=>void;
   vi.mocked((await import("../lib/api")).api.loadIgnore).mockReturnValueOnce(new Promise(resolve=>{finish=resolve;}));
   native.history.mockResolvedValue([{id:"record",app_name:demo.name,deleted:1,failed:0,skipped:0}]);
@@ -367,10 +396,10 @@ it("guides the first uninstall without starting a write", async () => {
 
 it("routes the remaining home choices and dismisses pending work", async () => {
   const L = i18n.t();
-  localStorage.removeItem("remova_launch_page");
+  saveLaunchPage("home");
   render(<App />);
   const goHome = () => fireEvent.click(screen.getByRole("button", { name: L.navHome }));
-  fireEvent.click(await screen.findByRole("button", { name: L.homeUninstall }));
+  fireEvent.click(await within(screen.getByRole("main")).findByRole("button", { name: L.homeUninstall }));
   await screen.findByTestId("software");
   goHome();
   await act(async () => {
@@ -666,7 +695,7 @@ describe("App orchestration", () => {
     native.deleteRegenerableLayouts.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
     await mount();
     const L = i18n.t();
-    fireEvent.click(screen.getByRole("button", { name: L.diskRadarShortcut }));
+    act(() => software().onOpenRadar!());
     fireEvent.click(await screen.findByRole("button", { name: `${L.diskRadarInspectGrowth}: ${path}` }));
     fireEvent.click(await screen.findByRole("button", { name: L.diskRadarCacheOpen }));
     const preview = within(screen.getByRole("dialog", { name: L.regenTitle }));
@@ -1278,7 +1307,7 @@ describe("App orchestration", () => {
     expect(pending.disabled).toBe(true);
     fireEvent.click(pending);
     expect(screen.queryByRole("dialog")).toBeNull();
-    for (const name of [i18n.t().navStartup,i18n.t().navServices,i18n.t().navMore]) {
+    for (const name of [i18n.t().navBoot,i18n.t().navSpace,i18n.t().navRecords,i18n.t().navMore]) {
       const button = screen.getByRole<HTMLButtonElement>("button",{name});
       expect(button.disabled).toBe(true);
       fireEvent.click(button);
@@ -1800,4 +1829,27 @@ describe("read-only workspaces in the software page", () => {
     await screen.findByTestId("orphans");
     expect(native.fullCleanup).not.toHaveBeenCalled();
   });
+});
+it("routes tool search and the space and activity pages without running cleanup", async () => {
+  await mount();
+  const L = i18n.t();
+  const sidebar = within(screen.getByRole("navigation"));
+  fireEvent.click(sidebar.getByRole("button", {name:L.navSpace}));
+  await screen.findByTestId("more");
+  expect(more().area).toBe("space");
+  act(() => more().onShortcut?.("orphans"));
+  await screen.findByTestId("orphans");
+  expect(sidebar.getByRole("button", {name:L.navSpace}).getAttribute("aria-current")).toBe("page");
+  fireEvent.click(sidebar.getByRole("button", {name:L.navRecords}));
+  await screen.findByTestId("more");
+  expect(more().area).toBe("records");
+  fireEvent.keyDown(window, { ctrlKey: true, key: "k" });
+  expect(more().area).toBe("more");
+  expect(more().focusSearch).toBeGreaterThan(0);
+  act(() => more().onSearchFocused?.());
+  act(() => more().onShortcut?.("filter"));
+  await screen.findByTestId("software");
+  expect(software().openFilter).toBe(true);
+  expect(native.officialUninstall).not.toHaveBeenCalled();
+  expect(native.fullCleanup).not.toHaveBeenCalled();
 });

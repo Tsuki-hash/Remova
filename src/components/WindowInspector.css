@@ -63,3 +63,20 @@
     padding-block: 10px; border-top: 1px solid var(--line); z-index: 2;
   }
 }
+
+.window-inspector:not([data-viewing]) .inspection-grid { grid-template-columns: minmax(0,1fr); }
+.window-inspector:not([data-viewing]) aside { padding: 20px clamp(20px, 5vw, 72px); background: var(--bg); }
+.window-inspector .window-prompt { margin-bottom: 18px; padding: 22px 33% 22px 26px; }
+.window-prompt h1 { font-size: 21px; }
+.window-prompt p { margin: 6px 0 14px; }
+.window-prompt .window-pick { margin: 0; max-width: 230px; background: var(--surface); }
+.window-inspector[data-viewing] .window-prompt { min-height: 0; margin: 0 0 14px; padding: 0; border: 0; background: none; }
+.window-inspector[data-viewing] .window-pick { max-width: none; }
+.window-keys { margin: 5px 0; }
+.window-inspector:not([data-viewing]) .window-options { padding: 2px 16px; background: var(--surface); border-radius: 14px; gap: 0; border: 1px solid var(--border); }
+.window-inspector:not([data-viewing]) .window-options button + button { border-top: 1px solid var(--border); border-radius: 0; }
+.window-inspector:not([data-viewing]) .window-options button::after { content: "›"; margin-inline-start: auto; color: var(--muted); font-size: 18px; }
+.window-inspector:not([data-viewing]) .window-options .window-icon { background: var(--accent-soft); }
+
+.window-inspector .window-options button:not([aria-pressed=true]) { border-color: transparent; }
+.window-inspector:not([data-viewing]) .window-options button:not(:first-child) { border-top-color: var(--border); }

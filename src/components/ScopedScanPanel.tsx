@@ -1,4 +1,5 @@
 import { ToolTitle, ToolEmpty } from "./MoreToolCard";
+import { AppStack } from "./AppStack";
 import { ResultReview } from "./ResultReview";
 import { BackButton } from "./ui/BackButton";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -85,6 +86,7 @@ export function ScopedScanPanel({
   const [omitted, setOmitted] = useState(0);
   const [degraded, setDegraded] = useState<string[]>([]);
   const [busy, setBusy] = useState<boolean>(false);
+  const [manualChoice, setManualChoice] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const scopeRevision = useRef<number | undefined>(undefined);
   /** Kept on screen after the toast fades so failures stay actionable. */
@@ -130,10 +132,11 @@ export function ScopedScanPanel({
     return out;
   }, [items]);
 
-  const runScan = useCallback(async (quiet = false) => {
+  const runScan = useCallback(async (quiet = false, recheck = false) => {
     const round = nextScanRound();
     setBusy(true);
     setItems(null);
+    setManualChoice(recheck);
     setScanError(null);
     setLastScanCount(null);
     setSelected(new Set());
@@ -159,7 +162,7 @@ export function ScopedScanPanel({
       setOmitted(found.omitted);
       setDegraded(found.degraded);
       setLastScanCount(found.items.length);
-      setSelected(new Set(found.items.filter(defaultSelectable).map(cleanupItemKey)));
+      setSelected(new Set(recheck ? [] : found.items.filter(defaultSelectable).map(cleanupItemKey)));
       // a degraded or capped scan must not read as a complete one —
       // the toast was the only part a screen reader actually announced.
       const partial = found.degraded.some(root => !root.startsWith("empty_shells_skipped:"));
@@ -184,7 +187,7 @@ export function ScopedScanPanel({
       if (isCurrentScanRound(round)) setBusy(false);
     }
   }, [scan, runReadOnly, L, onError, channel, nextScanRound, isCurrentScanRound,
-      setBusy, setItems, setScanError, setLastScanCount, setSelected, setOmitted, setDegraded, setResult]);
+      setBusy, setManualChoice, setItems, setScanError, setLastScanCount, setSelected, setOmitted, setDegraded, setResult]);
 
   useEffect(() => {
     void runScan();
@@ -278,8 +281,8 @@ export function ScopedScanPanel({
     const summary = [L.cleanupConfirmOptionalBackup(picked.length, false), size,
       riskTierLabel(maxRiskOf(picked), L)].filter(Boolean).join(" · ");
     const { ok, checked } = await requestConfirmEx({
-      title: L.cleanup,
-      message: [target, summary].filter(Boolean).join("\n") + riskNote,
+      title: cleanupSource === "toolcache" ? L.cacheOnlyTitle : L.cleanup,
+      message: [target, summary, cleanupSource === "toolcache" && L.cacheOnly].filter(Boolean).join("\n") + riskNote,
       confirmLabel: L.cleanup,
       danger: true,
       checkbox: { label: L.confirmBackupBeforeCleanup, defaultChecked: false, status: L.cleanupBackupStatus },
@@ -345,8 +348,10 @@ export function ScopedScanPanel({
   };
 
   return (
-    <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }}>
-      <div className="remova-tool-heading">
+    <section className="scope-results" style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }}>
+      <div className="home-overview page-summary">
+        <AppStack variant="cache" />
+        <div className="remova-tool-heading">
         <ToolTitle tool={cleanupSource === "installer" ? "installers" : "toolcache"}>{title}</ToolTitle>
         {!busy && lastScanCount !== null && (
           <span style={css.muted}>
@@ -360,9 +365,11 @@ export function ScopedScanPanel({
           <BackButton onClick={onClose} />
         </div>
       </div>
-      {hint && <p className="remova-tool-note">{hint}</p>}
+        {hint && <p>{hint}</p>}
+        {summaryText && <p>{summaryText}</p>}
+      </div>
       <div className="remova-tool-selection">
-        {summaryText && <div style={css.muted}>{summaryText}</div>}
+        {manualChoice && items && <span style={css.muted}>{L.scopeCheckNext}</span>}
         <div className="remova-tool-actions">
           <button
             style={{ ...css.btnGhost, height: 30 }}
@@ -483,7 +490,7 @@ export function ScopedScanPanel({
             />
             <LocalItemIcon path={row.item.path} kind={row.item.kind} size={18} />
             <span style={{ minWidth: 0, flex: 1 }}>
-              <div className="ell" style={{ fontFamily: "var(--mono)", fontSize: 11.5 }} title={row.item.path}>
+              <div className="ell" style={{ fontFamily: "var(--mono)", fontSize: 12.5 }} title={row.item.path}>
                 {row.item.path}
               </div>
               <div style={{ ...css.muted, fontSize: 11 }}>
@@ -508,6 +515,8 @@ export function ScopedScanPanel({
               </div>}
             </span>
           </label>
+          {scopeBlock(row.item) && <button type="button" style={css.btnGhost} disabled={busy || retryBusy}
+            title={L.scopeCheckHint} onClick={() => void runScan(false, true)}>{L.scopeCheckAgain}</button>}
           <button
             type="button"
             style={{ ...css.btnGhost, height: 26, padding: "0 8px", flexShrink: 0, alignSelf: "flex-start" }}

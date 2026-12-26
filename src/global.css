@@ -499,3 +499,33 @@
 .confirm-actions:not(:has(button[aria-keyshortcuts]:focus-visible)) .confirm-key-help {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
 }
+
+  .first-use-guide { background: linear-gradient(120deg,var(--surface),var(--accent-soft)) !important; }
+  .first-use-guide ul { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(210px,100%),1fr)); gap: 12px; padding: 0; margin: 12px 0 0; list-style: none; }
+  .first-use-guide li { background: var(--surface); padding: 10px 13px; border-radius: 10px; border: 1px solid var(--border); line-height: 1.55; }
+  .home-history-details { max-width: 100%; color: var(--muted); }
+  .home-history-details summary { cursor: pointer; font-weight: 600; color: var(--accent-text); }
+  .home-history-details time { display: block; white-space: normal; margin-top: 10px; padding: 0; }
+  .home-history-details button { margin-top: 8px; }
+  .scope-results .page-summary { margin: -3px -3px 14px; padding-inline-end: 27%; }
+  .scope-results .home-stack { width: 26%; }
+  .scope-results .remova-tool-heading { margin: 0; border-bottom: none; padding: 0; }
+  .scope-results .remova-tool-icon { display: none; }
+  .scope-results .page-summary p { margin-top: 6px; }
+  .scope-results .page-summary p:last-child { color: var(--fg); }
+  .cleanup-report { container-type: inline-size; }
+  .cleanup-report .report-head { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .cleanup-report .report-head.page-summary { min-height: 112px; display: grid; padding: 18px 35% 18px 20px; gap: 0; }
+  .cleanup-report .report-head.page-summary > button { position: absolute; top: 12px; right: 12px; }
+  .cleanup-report .report-head.page-summary .home-stack { right: 6%; width: 30%; }
+  .report-split { display: grid; gap: 14px; grid-template-columns: minmax(0,1fr) minmax(0,1fr); }
+  .report-split > section, .report-counts { border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+  .report-split > section { background: var(--surface) !important; }
+  .report-split .report-counts { margin-top: 0 !important; gap: 1px !important; align-items: center; text-align: center; }
+  .report-counts > div { min-width: 0; border: none !important; padding-inline: 6px !important; flex-basis: 74px !important; }
+  .report-counts > div + div { box-shadow: -1px 0 0 var(--border); }
+  .report-counts strong { font-variant-numeric: tabular-nums; }
+  @container (max-width: 760px) {
+    .report-split { grid-template-columns: minmax(0,1fr); }
+    .report-split .report-counts { padding: 4px; }
+  }

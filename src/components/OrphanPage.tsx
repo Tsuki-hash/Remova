@@ -1,3 +1,4 @@
+import { AppStack } from "./AppStack";
 import { ResultReview } from "./ResultReview";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
@@ -240,9 +241,9 @@ export function OrphanPage({
 
   return (
     <div className="remova-orphan">
-      <header className="remova-orphan-scan">
+      <header className="remova-orphan-scan home-overview page-summary">
+        <AppStack variant="cache" />
         <div className="remova-orphan-toolbar">
-          <div className="remova-orphan-icon"><ToolGlyph name="orphan" size={28} /></div>
           <div className="remova-orphan-intro">
             <p>{L.orphanPageHint}</p>
             {!busy && lastScanCount !== null && !(lastScanCount === 0 && completeness.status === "complete") && (

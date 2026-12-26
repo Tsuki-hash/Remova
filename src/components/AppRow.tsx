@@ -39,6 +39,7 @@ type Props = {
   rowKey: string;
   selected: boolean;
   checked: boolean;
+  batchMode?: boolean;
   sizeText: string;
   sizeKb: number;
   largestRegisteredSize?: number;
@@ -202,6 +203,7 @@ function AppRowImpl({
   rowKey,
   selected,
   checked,
+  batchMode = true,
   sizeText,
   sizeKb,
   largestRegisteredSize = 0,
@@ -223,7 +225,7 @@ function AppRowImpl({
   const hasUninstall = Boolean(
     (a.quiet_uninstall_string || a.uninstall_string || "").trim(),
   );
-  const chips = decisionChips(a, sizeKb, L, { compact: true });
+  const chips = decisionChips(a, sizeKb, L, { compact: true }).filter(chip => chip.id !== "large" && chip.id !== "recent");
   return (
     <tr
       ref={rowRef}
@@ -257,7 +259,7 @@ function AppRowImpl({
         boxShadow: selected ? "inset 2px 0 0 var(--accent)" : undefined,
       }}
     >
-      <td style={{ ...css.td, width: 40, textAlign: "center" as const, paddingTop: 12, paddingBottom: 12 }}>
+      {batchMode && <td style={{ ...css.td, width: 40, textAlign: "center" as const, paddingTop: 12, paddingBottom: 12 }}>
         <input
           type="checkbox"
           checked={checked}
@@ -270,11 +272,11 @@ function AppRowImpl({
           style={{ accentColor: "var(--accent)", cursor: "pointer", margin: 0 }}
           aria-label={variantCount > 1 ? targetLabel(a) : prettyAppName(a.name, a.source)}
         />
-      </td>
+      </td>}
       <td style={{ ...css.td, paddingTop: 9, paddingBottom: 9 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
           <span className="software-badge"><InstalledAppIcon app={a} /></span>
-          <div style={{ minWidth: 0 }}>
+          <div style={{ minWidth: 0, flex: 1 }}>
             <div
               className="ell"
               style={{ fontWeight: 600, minWidth: 0, fontSize: 14 }}
@@ -284,14 +286,13 @@ function AppRowImpl({
             </div>
             <div
               className="ell"
-              style={{ fontSize: 11, color: "var(--muted)", maxWidth: 360 }}
+              style={{ fontSize: 12, color: "var(--muted)", marginTop: 3 }}
               title={a.publisher}
             >
               {[
-                variantCount > 1 ? sourceLabel(a.source, L) : a.source === "Store" ? L.chipStore : L.chipDesktop,
-                a.version,
                 prettyPublisher(a.publisher),
-                a.install_date || "",
+                variantCount > 1 ? sourceLabel(a.source, L) : a.source === "Store" ? L.chipStore : "",
+                a.version,
               ]
                 .filter((s) => s && s !== "—")
                 .join(" · ")}
@@ -323,6 +324,7 @@ function AppRowImpl({
               </div>
             )}
           </div>
+          {a.install_date && <span className="app-install-date">{a.install_date}</span>}
         </div>
       </td>
       <td
@@ -349,18 +351,19 @@ function AppRowImpl({
               height: 28,
               color: "var(--accent-text)",
               borderColor: "var(--border)",
-              background: "var(--surface)",
+              background: "var(--accent-soft)",
               fontWeight: 550,
               opacity: uninstalling ? 0.6 : 1,
             }}
-            disabled={!hasUninstall || uninstalling}
+            disabled={uninstalling}
             title={hasUninstall ? L.uninstallConfirm(prettyAppName(a.name, a.source)) : L.uninstallNoCmd}
             onClick={(e) => {
               e.stopPropagation();
-              onUninstall(a);
+              if (hasUninstall) onUninstall(a);
+              else onSelect(a);
             }}
           >
-            {uninstalling ? L.uninstalling : L.uninstall}
+            {uninstalling ? L.uninstalling : hasUninstall ? L.uninstall : L.inspectApp}
           </button>
           <RowMenu
             app={a}

@@ -59,3 +59,7 @@ label.remova-restore-row-main { cursor: pointer; }
   align-items: center;
   gap: 6px;
 }
+
+.remova-restore .remova-restore-header.page-summary { display: flex; align-items: center; }
+.remova-restore-header.page-summary > div { flex: 1 1 256px; }
+.remova-restore-header.page-summary .remova-tool-icon { display: none; }

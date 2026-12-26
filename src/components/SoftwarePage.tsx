@@ -41,6 +41,13 @@ import { SoftwareListTable } from "./SoftwareListTable";
 import { BatchActionBar } from "./BatchActionBar";
 
 export type SoftwarePageProps = {
+  categoryStats?: { total: number; recent: number; large: number };
+  smartFiltered?: boolean;
+  openFilter?: boolean;
+  onFilterOpened?: () => void;
+  onOpenMonitor?: () => void;
+  onInspectFolder?: () => void;
+  onOpenRadar?: () => void;
   onShowInspector?: () => void;
   onShowInventory?: () => void;
  // list
@@ -163,6 +170,15 @@ export type SoftwarePageProps = {
 export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
   const L = t();
   const [filterMode, setFilterMode] = useState<"closed" | "checking" | "setup" | "error" | "model" | "local">("closed");
+  const [selecting, setSelecting] = useState(false);
+  const batchMode = selecting || p.multi.size > 0;
+  const { openFilter, onFilterOpened } = p;
+  useEffect(() => {
+    if (openFilter) {
+      setFilterMode("checking");
+      onFilterOpened?.();
+    }
+  }, [openFilter, onFilterOpened]);
   const smartFilterOpen = filterMode !== "closed";
   useEffect(() => {
     if (filterMode !== "checking") return;
@@ -291,6 +307,18 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
     <>
       <SoftwareToolbar
         searchRef={softwareSearch}
+        stats={p.loading || p.inventoryIncomplete ? undefined : p.categoryStats ?? p.checkup}
+        onShowOverview={!p.busy && !p.scan ? () => p.setCheckupOpen(true) : undefined}
+        onClearFilter={p.smartFiltered ? () => p.onCategory("all") : undefined}
+        compact={Boolean(p.scan)}
+        batchMode={batchMode}
+        onToggleBatch={!p.scan && !p.busy && !p.batching ? () => {
+          if (batchMode) p.setMulti(new Set());
+          setSelecting(!batchMode);
+        } : undefined}
+        onOpenMonitor={!p.scan && !p.busy ? p.onOpenMonitor : undefined}
+        onInspectFolder={!p.scan && !p.busy ? p.onInspectFolder : undefined}
+        onOpenRadar={!p.scan && !p.busy ? p.onOpenRadar : undefined}
         onShowInspector={!p.scan && !p.busy ? p.onShowInspector : undefined}
         onShowInventory={!p.scan && !p.busy ? p.onShowInventory : undefined}
         q={p.q}
@@ -340,7 +368,7 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
         </div>
       )}
       {p.uninstallStage !== "idle" && <UninstallStageBar stage={p.uninstallStage} />}
-      <PendingUninstallReviews rules={p.ignoreRules} busy={p.busy || Boolean(p.uninstallingKey)} onGoOrphans={p.onGoOrphans} />
+      <PendingUninstallReviews compact rules={p.ignoreRules} busy={p.busy || Boolean(p.uninstallingKey)} onGoOrphans={p.onGoOrphans} />
       {visibleReviews.length > 0 && (
         <section aria-label={L.uninstallReviewList} style={{ ...css.card, maxHeight: 224, overflowY: "auto", padding: 12, marginBottom: 10, lineHeight: 1.6 }}>
           {visibleReviews.map(review => {
@@ -467,7 +495,7 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
 
       {p.checkupOpen && (
         <CheckupPanel
-          stats={p.checkup}
+          stats={p.loading || p.inventoryIncomplete ? null : p.checkup}
           orphanScanning={p.checkupOrphanBusy}
           scanStatus={p.checkupScanStatus}
           orphanCount={p.checkupOrphanCount}
@@ -577,6 +605,7 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
               </div>
             )}
             {(!p.inventoryIncomplete || p.apps.length > 0) && <SoftwareListTable
+              batchMode={batchMode}
               returnRow={returnRow}
               focusSearch={()=>softwareSearch.current?.focus()}
               filtered={p.filtered}
@@ -616,7 +645,7 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
                 apps={p.apps} filtered={p.filtered} multi={p.multi} onRemove={p.toggleMulti}
                 blocked={p.loading || p.busy || !!p.inventoryIncomplete}
                 batching={p.batching}
-                onCancelOrClear={() => p.setMulti(new Set<string>())}
+                onCancelOrClear={() => { setSelecting(false); p.setMulti(new Set<string>()); }}
                 onStart={includeOutside=>{
                   restoreBatch.current="start";
                   p.batchCleanup(includeOutside);

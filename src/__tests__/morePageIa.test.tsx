@@ -67,25 +67,33 @@ function Toolbox({ visible = true, sidebar = false }: { visible?: boolean; sideb
   </>;
 }
 
-function mountMore() {
-  return render(<Toolbox />);
+function mountMore(records = true) {
+  const view = render(<Toolbox />);
+  if (records) fireEvent.click(screen.getByRole("button", { name: t().toolGroupRecords }));
+  return view;
 }
 
 it("groups the toolbox into the new sections and offers a search", async () => {
-  mountMore();
+  mountMore(false);
   const L = t();
   expect(screen.getByLabelText(L.moreSearchTools)).toBeTruthy();
   expect(screen.getByPlaceholderText(L.moreSearchToolsHint)).toBeTruthy();
+  const tabs = within(screen.getByRole("group", { name: L.toolboxTitle })).getAllByRole("button");
+  expect(tabs.map(button => button.textContent)).toEqual([
+    L.toolGroupApps, L.toolGroupSpace, L.toolGroupSystem, L.toolGroupDev, L.toolGroupRecords,
+  ]);
+  expect(screen.getByRole("button", {name: L.monitorInstall})).toBeTruthy();
+  expect(screen.queryByRole("button", { name: L.versionCheck })).toBeNull();
+  fireEvent.click(tabs[1]!);
+  expect(screen.getByText(L.spaceRegen)).toBeTruthy();
+  fireEvent.click(tabs[2]!);
+  expect(screen.getByText(L.firewallTitle)).toBeTruthy();
+  fireEvent.click(tabs[3]!);
+  expect(screen.getByText(L.toolboxCli)).toBeTruthy();
+  fireEvent.click(tabs[4]!);
   expect(screen.getByRole("button", { name: L.restore })).toHaveProperty("dataset", expect.objectContaining({ primary: "true" }));
   expect(screen.getByRole("button", { name: L.history })).toHaveProperty("dataset", expect.objectContaining({ quick: "true" }));
-  expect(screen.queryByRole("button", { name: L.versionCheck })).toBeNull();
-  expect(screen.getByText(L.firewallTitle)).toBeTruthy();
-  expect(screen.getAllByRole("heading", { level: 2 }).map((el) => el.textContent)).toEqual([
-    L.moreSectionSpace,
-    L.moreSectionInstallHealth,
-    L.toolboxFileTools,
-    L.moreSectionTraces,
-  ]);
+  expect(screen.getByRole("button", { name: L.versionCheck })).toBeTruthy();
 });
 
 it("returns to the tool catalog when the selected toolbox entry is clicked", async () => {
@@ -113,6 +121,7 @@ it("returns from a migration candidate to the open disk check before the toolbox
     truncated: false,
   });
   render(<Toolbox sidebar />);
+  fireEvent.click(screen.getByRole("button", { name: L.toolGroupSpace }));
   fireEvent.click(screen.getByRole("button", { name: L.diskOverviewTitle }));
   fireEvent.click(await screen.findByRole("tab", { name: L.diskOverviewTabCleanup }));
   const candidateName = `${L.triageActionMigrate}: ${path}`;
@@ -134,12 +143,12 @@ it("searching hides non-matching cards, reports the count and can be cleared", a
   const search = screen.getByLabelText(L.moreSearchTools);
   fireEvent.change(search, { target: { value: L.firewallTitle } });
   expect(screen.getByText(L.firewallTitle)).toBeTruthy();
-  expect(screen.queryByText(L.moreSectionSpace)).toBeNull();
+  expect(screen.queryByText(L.toolGroupSpace)).toBeNull();
   expect(screen.queryByText(L.restore)).toBeNull();
   expect(screen.getByRole("status").textContent).toBe(L.moreSearchResults(1));
-  // Clearing brings every section back.
+  // Clearing restores the selected category and its navigation.
   fireEvent.click(screen.getByRole("button", { name: L.moreSearchClear }));
-  expect(screen.getByText(L.moreSectionSpace)).toBeTruthy();
+  expect(screen.getByText(L.toolGroupSpace)).toBeTruthy();
   expect(screen.getByText(L.restore)).toBeTruthy();
   expect(screen.queryByRole("status")).toBeNull();
 });
@@ -178,7 +187,7 @@ it("opens a focused tool and keeps the filtered directory available", async () =
 });
 
 it.each(["history", "restore", "monitorInstall"] as const)("returns keyboard focus after leaving the %s tool", async title => {
-  mountMore();
+  mountMore(title !== "monitorInstall");
   const L = t();
   const opener = screen.getByText(L[title]).closest("button")!;
   opener.focus();

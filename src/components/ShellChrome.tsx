@@ -1,5 +1,6 @@
 import type { UpdateInfo } from "../lib/updateCheck";
 import { openUpdateDownload } from "../lib/updateCheck";
+import { ToolGlyph } from "./ToolIcons";
 import { t } from "../i18n";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import {
@@ -51,22 +52,12 @@ export function ShellStatus({
   return (
     <>
       {disk && <span title={L.disk}>{disk}</span>}
+      {admin && <span className="shell-privilege" title={L.permissionAdmin}>
+        <ToolGlyph name="shield" /><span className="remova-navigation-label">{L.permissionAdmin}</span>
+      </span>}
       {admin === false && (
-        <button
-          style={{
-            border: "none",
-            background: "transparent",
-            color: "var(--warn-ink)",
-            cursor: busy ? "default" : "pointer",
-            fontSize: 12,
-            padding: 0,
-            fontWeight: 600,
-          }}
-          disabled={busy}
-          title={L.adminChipHint}
-          onClick={onElevate}
-        >
-          {L.nonAdmin}
+        <button type="button" disabled={busy} title={L.adminChipHint} aria-label={L.nonAdmin} onClick={onElevate}>
+          <ToolGlyph name="shield" /><span className="remova-navigation-label">{L.nonAdmin}</span>
         </button>
       )}
     </>

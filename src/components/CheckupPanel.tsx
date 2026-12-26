@@ -24,7 +24,7 @@ export function CheckupPanel({
   onOrphanScan,
   onOpenOrphans,
 }: {
-  stats: CheckupStats;
+  stats: CheckupStats | null;
   /** Orphan scan spinner is independent of the analyze spinner. */
   orphanScanning: boolean;
   scanStatus?: ReactNode;
@@ -84,9 +84,9 @@ export function CheckupPanel({
         <div style={{ ...css.muted, marginTop: 6, lineHeight: 1.5 }}>{L.checkupFlowHint}</div>
         <div style={{ display: "grid", gap: 8, marginTop: 12 }}>
           {[
-            { label: L.checkupStepApps, value: String(stats.total), ok: true },
-            { label: L.checkupStepLarge, value: String(stats.large), ok: true },
-            { label: L.checkupStepRecent, value: String(stats.recent), ok: true },
+            { label: L.checkupStepApps, value: stats ? String(stats.total) : "—", ok: !!stats },
+            { label: L.checkupStepLarge, value: stats ? String(stats.large) : "—", ok: !!stats },
+            { label: L.checkupStepRecent, value: stats ? String(stats.recent) : "—", ok: !!stats },
             {
               label: L.checkupStepOrphan,
               value: orphanValue,

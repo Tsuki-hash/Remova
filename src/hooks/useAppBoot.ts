@@ -27,6 +27,7 @@ export function useAppBoot({
   onInventoryFailure,
   home,
   setDisk,
+  onDiskUsage,
   setUpdateInfo,
   busyRef,
 }: {
@@ -42,6 +43,7 @@ export function useAppBoot({
   onInventoryFailure?:()=>void;
   home?:boolean;
   setDisk: (v: string) => void;
+  onDiskUsage?: (usage: import("../lib/api").DiskUsage | null) => void;
   setUpdateInfo: (v: UpdateInfo | null) => void;
   busyRef: { current: boolean };
 }) {
@@ -55,14 +57,15 @@ export function useAppBoot({
         if (generation!==token) return;
         const drive=(d.drive || localStorage.getItem("remova_disk_drive") || "C:").slice(0,2).toUpperCase();
         localStorage.setItem("remova_disk_drive",drive);
+        onDiskUsage?.({ ...d, drive });
         setDisk(`${drive} ${d.free_gb.toFixed(1)} / ${d.total_gb.toFixed(0)} GB`);
-      } catch { if (generation===token) setDisk(""); }
+      } catch { if (generation===token) { onDiskUsage?.(null); setDisk(""); } }
     };
     const onChange=()=>void refresh();
     onChange();
     window.addEventListener("remova:disk-changed",onChange);
     return () => { ++generation; window.removeEventListener("remova:disk-changed",onChange); };
-  },[home,setDisk]);
+  },[home,setDisk,onDiskUsage]);
   useEffect(() => {
     let cancelled = false;
     const isCurrentInventory = startInventoryRequest();

@@ -20,7 +20,8 @@
   background: linear-gradient(110deg, var(--surface), var(--accent-soft));
   box-shadow: var(--shadow);
 }
-.remova-orphan-icon { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 13px; color: var(--accent-text); background: var(--accent-soft); }
+.remova-orphan-scan.home-overview.page-summary { margin-bottom: 0; padding-inline-end: 26%; }
+.remova-orphan-scan .home-stack { width: 25%; }
 .remova-orphan-toolbar { margin-bottom: 10px; }
 .remova-orphan-intro { flex: 1 1 260px; min-width: 0; }
 .remova-orphan-intro p { margin: 0 0 3px; font: 600 16px/1.45 var(--display); }

@@ -1,5 +1,5 @@
 .remova-task-home {
-  --gap: clamp(14px, 1.8vw, 24px);
+  --gap: 15px;
   max-width: 1240px;
   display: grid;
   grid-template-columns: repeat(2, minmax(0,1fr));
@@ -42,7 +42,7 @@
 }
 .remova-home-task {
   display: grid; align-items: center; gap: 16px; grid-template-columns: auto minmax(0,1fr) auto;
-  min-height: clamp(112px, 15vh, 148px); text-align: start; cursor: pointer; font: inherit;
+  min-height: clamp(104px, 14vh, 136px); text-align: start; cursor: pointer; font: inherit;
   transition: transform .16s, border-color .16s, box-shadow .16s;
 }
 .remova-home-task:not(:disabled):hover {
@@ -58,11 +58,29 @@
 }
 .remova-home-task[data-icon="drive"] { --tone: var(--ok-ink); }
 .remova-home-task[data-icon="disk"] { --tone: var(--warn-ink); }
-.remova-home-task[data-icon="orphan"] { --tone: #086f88; }
-[data-theme="dark"] .remova-home-task[data-icon="orphan"] { --tone: #6bdaf6; }
+.remova-home-task[data-icon="orphan"] { --tone: #6545c5; }
+[data-theme="dark"] .remova-home-task[data-icon="orphan"] { --tone: #c9b7ff; }
 .remova-home-task-arrow { display: flex; color: var(--muted); transition: transform .16s; }
 .remova-home-record { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
-.remova-home-record > div { min-width: 0; max-width: 100%; flex: 1; }
+.remova-home-record > div { min-width: 0; width: 100%; flex: 1; }
+.remova-home-record header { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.remova-home-record header button { padding: 0; background: transparent; font-weight: 500; }
+.home-reminder { display: flex; align-items: center; width: 100%; background: transparent; border: 0; padding: 8px 0;
+  color: var(--muted); cursor: pointer; gap: 10px; font: inherit; font-size: 12px; text-align: start; }
+.home-reminder strong { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.home-reminder + .home-reminder { border-top: 1px solid var(--border); }
+.home-reminder:hover strong { color: var(--accent-text); }
+.remova-shell .page-summary { flex: none; margin: 0 0 15px; padding: 20px 34% 20px 26px; min-height: 115px; border-radius: 15px; }
+.page-summary h2 { font-size: 20px; }
+.page-summary p { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
+.page-summary .home-stack { width: 32%; }
+.remova-shell:is([data-page=startup],[data-page=tasks],[data-page=services]) .remova-workspace { display: flex; flex-direction: column; }
+.remova-shell .remova-manage { min-height: 268px !important; }
+@media (max-height: 670px) {
+  .remova-shell .page-summary { min-height: 80px; padding-block: 12px; margin-bottom: 10px; }
+  .page-summary h2 { font-size: 17px; }
+}
+
 .remova-home-record h2 { display: flex; gap: 9px; align-items: center; font: 650 16px/1.5 var(--display); margin: 0 0 8px; }
 .remova-home-record svg { color: var(--muted); }
 .remova-home-record strong { color: var(--fg); overflow-wrap: anywhere; }

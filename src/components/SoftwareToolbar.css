@@ -1,53 +1,52 @@
-.software-toolbar, .software-filters {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
+.software-toolbar { flex-shrink: 0; margin-bottom: 8px; }
+.software-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; justify-content: end; }
+.software-filters > button {
+  display: inline-flex; justify-content: center; align-items: center; gap: 7px; height: 33px;
+  padding: 0 10px; border: 0; border-radius: 8px; cursor: pointer; background: transparent;
+  color: var(--accent-text); font: 500 13px var(--display);
 }
-.software-toolbar { flex-shrink: 0; margin-bottom: 12px; }
-.software-toolbar > button {
-  display: inline-flex;
-  justify-content: center;
-  align-items: center;
-  gap: 7px;
-  min-height: 39px;
-  padding: 0 13px;
-  border-radius: 9px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--fg);
-  font: 600 13px var(--display);
-  box-shadow: var(--shadow);
-  cursor: pointer;
+.software-filters > button:is(:hover,[aria-expanded=true]), .shell-actions .page-action[aria-pressed=true] {
+  background: var(--accent-soft); color: var(--accent-text);
 }
-.software-toolbar > button:is(:hover,[aria-expanded=true],[data-enabled]) {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--accent-text);
+.software-filters > select { font-size: 12px; }
+.remova-software-categories { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 14px; margin-bottom: 10px; }
+.remova-software-categories button {
+  --tone: var(--accent-text); display: flex; align-items: center; gap: 13px; border-radius: 14px;
+  border: 1px solid var(--border); height: clamp(64px,10.5vh,94px); color: var(--fg); text-align: start;
+  font: 550 14px var(--display); padding: 10px 18px; background: var(--surface); box-shadow: var(--shadow); cursor: pointer;
 }
-.software-toolbar > button.software-identify { background: var(--accent); border-color: transparent; color: var(--accent-ink); }
-.software-toolbar > button.software-identify:hover { filter: brightness(1.08); }
-.software-filters { flex: 1 0 100%; }
-.software-filters .remova-segmented {
-  margin-inline-end: auto;
-  background: transparent;
-  padding: 0;
-  border: none;
-  gap: 6px;
+.remova-software-categories [data-filter=recent] { --tone: var(--ok-ink); }
+.remova-software-categories [data-filter=large] { --tone: var(--warn-ink); }
+.remova-software-categories button > span {
+  flex: none; display: grid; place-items: center; width: 43px; height: 43px; border-radius: 12px;
+  background: color-mix(in srgb, var(--tone) 11%, var(--surface)); color: var(--tone);
 }
-.software-filters .remova-segmented button { min-height: 32px; border-radius: 8px; font-size: 13px; }
-.software-filters .remova-segmented [aria-pressed=true] {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent);
+.remova-software-categories strong { font: 600 20px var(--display); margin-inline-start: auto; }
+.remova-software-categories button:is(:hover,[aria-pressed=true]) {
+  border-color: color-mix(in srgb, var(--accent) 58%, var(--border)); color: var(--accent-text); filter: none;
+  background: linear-gradient(120deg,var(--surface),var(--accent-soft));
 }
-@media (max-height: 640px) {
-  .software-toolbar { gap: 6px; margin-bottom: 7px; }
-  .software-toolbar > button { min-height: 35px; }
+.remova-software-categories button[aria-pressed=true] > span { color: var(--accent-ink); background: var(--accent); }
+.software-more { position: relative; }
+.software-more summary { list-style: none; padding: 10px; cursor: pointer; color: var(--muted); letter-spacing: 2px; }
+.software-more summary:hover { color: var(--accent-text); }
+.software-more > div {
+  position: absolute; z-index: 45; right: 0; top: 100%; min-width: 196px; padding: 5px;
+  background: var(--surface-elevated); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-float);
+}
+.software-more > div button { width: 100%; justify-content: flex-start; gap: 10px; }
+.software-more > div svg { color: var(--muted); }
+.app-install-date { flex: none; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.software-inventory-list { container-type: inline-size; }
+@container (max-width: 690px) { .app-install-date { display: none; } }
+@media (max-width: 1030px), (max-height: 650px) {
+  .remova-software-categories { gap: 9px; }
+  .remova-software-categories button { height: 57px; padding-inline: 12px; gap: 9px; font-size: 13px; }
+  .remova-software-categories button > span { width: 32px; height: 32px; border-radius: 9px; }
+  .remova-software-categories strong { font-size: 16px; }
+}
+@media (max-width: 740px) {
+  .remova-software-categories button > span { display: none; }
 }
 
-/* The scan keeps search and sort available without crowding out the first results. */
-@media (max-height: 670px) {
-  .software-toolbar:has(~ .scan-actions) .remova-search-box { flex-basis: 130px; }
-  .software-toolbar:has(~ .scan-actions) .software-filters { flex: 0 1 auto; gap: 6px; }
-  .software-toolbar:has(~ .scan-actions) .remova-segmented { gap: 2px; }
-  .software-toolbar:has(~ .scan-actions) .remova-segmented button { font-size: 12px; padding-inline: 7px; }
-}
+.software-filters .filter-reset { margin-inline-end: auto; background: var(--accent-soft); }

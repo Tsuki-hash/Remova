@@ -48,10 +48,12 @@ it.each(["zh", "en"] as const)("opens the Releases page alongside the update che
       onGoSoftware={vi.fn()}
     />,
   );
+  fireEvent.click(screen.getByRole("button", { name: t().groupHelp }));
   fireEvent.click(await screen.findByRole("button", { name: t().openReleases }));
   await waitFor(() => expect(api.openPath).toHaveBeenCalledWith(RELEASES_URL));
   expect(screen.getByRole("button", { name: t().versionCheck }).hasAttribute("aria-expanded")).toBe(false);
   expect(screen.getByRole("button", { name: t().openReleases }).hasAttribute("aria-expanded")).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: t().groupGeneral }));
   expect(screen.getByRole("button", { name: t().aiSettings }).getAttribute("aria-expanded")).toBe("false");
 });
 

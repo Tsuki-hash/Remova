@@ -73,6 +73,20 @@ const panel = (scan: () => Promise<ScopedScanResult>) =>
   render(<ScopedScanPanel title={t().toolcacheTitle} hint="" appName={t().toolcacheTitle}
     scan={scan} cleanupSource="toolcache" onClose={vi.fn()} onError={vi.fn()} onLastReport={vi.fn()} />);
 
+it("requires a fresh choice after a read-only scope check, including newly eligible rows", async () => {
+  const item = toolCache("C:\\Apps\\Editor\\CachedData", "browser", 512 * 1024);
+  const blocked = { ...item, evidence: [{ code: "scope_blocked", label: "personal data check incomplete", detail: "", weight: 0 }] };
+  const scan = vi.fn().mockResolvedValueOnce(result([blocked])).mockResolvedValueOnce(result([item]));
+  panel(scan);
+  await screen.findByText(item.path);
+  fireEvent.click(screen.getByRole("button", { name: t().scopeCheckAgain }));
+  await waitFor(() => expect(scan).toHaveBeenCalledTimes(2));
+  const checkbox = (await screen.findByText(item.path)).closest("label")!.querySelector("input")!;
+  expect(checkbox.disabled).toBe(false);
+  expect(checkbox.checked).toBe(false);
+  expect(api.fullCleanup).not.toHaveBeenCalled();
+});
+
 it("keeps an unverified folder out of cleanup and names the selected cache in one concise confirmation", async () => {
   const {requestConfirmEx} = await import("../lib/confirm");
   const blocked = {...toolCache("C:\\Apps\\Blocked\\Cache", "browser"),evidence:[
@@ -88,6 +102,8 @@ it("keeps an unverified folder out of cleanup and names the selected cache in on
   fireEvent.click(screen.getByRole("button",{name:new RegExp(t().cleanup)}));
   await waitFor(()=>expect(requestConfirmEx).toHaveBeenCalledOnce());
   const opts=vi.mocked(requestConfirmEx).mock.calls[0]![0];
+  expect(opts.title).toBe(t().cacheOnlyTitle);
+  expect(opts.message).toContain(t().cacheOnly);
   expect(opts.message).toContain("Editor\\CachedData");
   expect(opts.message).toContain(formatSize(512*1024));
   expect(opts.message).not.toContain("默认不创建备份");

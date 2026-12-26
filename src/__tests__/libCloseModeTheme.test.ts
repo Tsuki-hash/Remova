@@ -129,7 +129,9 @@ describe("theme preference", () => {
     vi.restoreAllMocks();
   });
 
-  it("boots to the task home unless the software page is explicitly chosen", () => {
+  it("opens software for a new profile and honors explicit startup preferences", () => {
+    expect(loadNav()).toBe("software");
+    localStorage.setItem("remova_launch_page", "home");
     expect(loadNav()).toBe("home");
     localStorage.setItem("remova_launch_page", "software");
     expect(loadNav()).toBe("software");

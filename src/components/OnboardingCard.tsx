@@ -54,6 +54,7 @@ export function OnboardingCard({ onClose, onStart, onReturn, guide }: {
   };
   return (
     <section
+      className="first-use-guide"
       aria-label={L.onboardingTitle}
       style={{ ...css.card, padding: 16, marginBottom: 10 }}
     >
@@ -61,7 +62,7 @@ export function OnboardingCard({ onClose, onStart, onReturn, guide }: {
       <p style={{ ...css.muted, margin: "6px 0 6px" }} role={step ? "status" : undefined}>
         {step ? steps[step] : L.onboardingIntro}
       </p>
-      {!step && <ul style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 4 }}>
+      {!step && <ul>
         <li>{L.onboardingPoint1}</li>
         <li>{L.onboardingPoint2}</li>
         <li>{L.onboardingPoint3}</li>

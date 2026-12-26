@@ -49,6 +49,7 @@ it("returning to history waits for an outstanding write before showing current r
   render(<HistoryNavigation />);
   const click = (label: string) => fireEvent.click(screen.getByRole("button", { name: label }));
   const clearButton = () => screen.getByRole<HTMLButtonElement>("button", { name: L.clearHistory });
+  click(L.toolGroupRecords);
   click(L.history);
   await screen.findByText(row.app_name);
   fireEvent.click(screen.getByRole("button", { name: name => name.startsWith(L.deleteHistoryFor(row.app_name, "")) }));
@@ -56,6 +57,7 @@ it("returning to history waits for an outstanding write before showing current r
   expect(clearButton().disabled).toBe(true);
   click(L.navHome);
   click(L.navMore);
+  click(L.toolGroupRecords);
   click(L.history);
   expect(screen.queryByText(row.app_name)).toBeNull();
   expect(api.history).toHaveBeenCalledTimes(1);

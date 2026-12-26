@@ -1,4 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { PageActions } from "./PageActions";
+import { AppStack } from "./AppStack";
 import { SearchBox } from "./ui/SearchBox";
 import { ToolGlyph } from "./ToolIcons";
 import { BackButton } from "./ui/BackButton";
@@ -246,16 +248,25 @@ export function ManageListPage({
   const searchPlaceholder = tab === "startup" ? L.searchStartup : tab === "services" ? L.searchServices : L.searchTasks;
 
   return (
+    <>
+      <section className="home-overview page-summary">
+        <AppStack variant="startup" />
+        <h2>{busy ? L.loadingManage : uncertain || (progress && progress.status !== "complete") ? L.rvUnknown :
+          (tab === "startup" ? L.bootStartup : L.bootEnabled)(items.filter(item => item.enabled).length)}</h2>
+        <p>{tab === "startup" ? L.bootHint : tab === "services" ? L.svcHint : L.tasksHint}</p>
+      </section>
     <div className="remova-manage" data-tab={tab}
       style={{ ...css.card, flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
       <div className="remova-manage-toolbar">
-        <SearchBox
+        <PageActions>
+        <div className="page-search"><SearchBox
           ref={searchRef}
           aria-label={tab === "tasks" ? L.manageTaskSearch : searchPlaceholder}
           placeholder={searchPlaceholder}
           value={q}
           onChange={(e) => setQ(e.target.value)}
-        />
+        /></div>
+        </PageActions>
         <label
           style={{ fontSize: 12, color: "var(--muted)", display: "flex", gap: 6, alignItems: "center" }}
         >
@@ -454,5 +465,6 @@ export function ManageListPage({
         </>}
       </dialog>}
     </div>
+    </>
   );
 }

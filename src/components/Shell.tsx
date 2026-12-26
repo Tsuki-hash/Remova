@@ -2,11 +2,14 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { NavId } from "../lib/theme";
 import { t } from "../i18n";
 import "./Shell.css";
+import { ActionsHost } from "./PageActions";
 import { WindowControls } from "./WindowControls";
 import { ToolGlyph, type ToolIconName } from "./ToolIcons";
 
 const NAV_ICONS: Record<NavId, ToolIconName> = {
   home: "home",
+  space: "cleanup",
+  records: "history",
   software: "apps",
   startup: "startup",
   services: "services",
@@ -21,22 +24,25 @@ export function Sidebar({
   onNav,
   disabledPage,
   collapsed,
+  utilities,
 }: {
   nav: NavId;
   onNav: (n: NavId) => void;
   disabledPage?: (page: NavId) => boolean;
   collapsed: boolean;
+  utilities?: ReactNode;
 }) {
   const L = t();
+  const active = nav === "services" || nav === "tasks" ? "startup" : nav === "orphans" ? "space" : nav;
   const button = (id: NavId, label: string) => (
     <button
       type="button"
       disabled={disabledPage?.(id)}
       onClick={() => onNav(id)}
       aria-label={label}
-      aria-current={nav === id ? "page" : undefined}
+      aria-current={active === id ? "page" : undefined}
     >
-      <ToolGlyph name={NAV_ICONS[id]} size={20} filled={nav === id && (id === "software" || id === "startup" || id === "services")} />
+      <ToolGlyph name={NAV_ICONS[id]} size={18} />
       <span className="remova-navigation-label">{label}</span>
     </button>
   );
@@ -53,15 +59,12 @@ export function Sidebar({
       </div>
       {button("home", L.navHome)}
       {button("software", L.navSoftware)}
-      <div className="remova-navigation-group" role="group" aria-label={L.navSystemGroup}>
-        {!collapsed && <span className="remova-navigation-caption" aria-hidden>{L.navSystemGroup}</span>}
-        {button("startup", L.navStartup)}
-        {button("services", L.navServices)}
-        {button("tasks", L.navTasks)}
-        {button("orphans", L.navOrphans)}
-      </div>
-      <div className="remova-navigation-tools">{button("more", L.navMore)}</div>
-      <div className="remova-navigation-bottom">{button("settings", L.moreSectionHelp)}</div>
+      {button("space", L.navSpace)}
+      {button("startup", L.navBoot)}
+      <div className="remova-navigation-tools">{button("records", L.navRecords)}</div>
+      {button("more", L.navMore)}
+      {button("settings", L.moreSectionHelp)}
+      {utilities && <div className="remova-navigation-bottom">{utilities}</div>}
     </nav>
   );
 }
@@ -73,6 +76,7 @@ export function Shell({
   title,
   subtitle,
   actions,
+  utilities,
   status,
   footer,
   children,
@@ -83,18 +87,22 @@ export function Shell({
   title: string;
   subtitle?: string;
   actions?: ReactNode;
+  utilities?: ReactNode;
   status?: ReactNode;
   footer?: ReactNode;
   children: ReactNode;
 }) {
-  const maintenance = nav === "more" || nav === "settings" || nav === "tasks" || nav === "orphans";
+  const [host, setHost] = useState<HTMLDivElement | null>(null);
+  const L = t();
+  const management = nav === "startup" || nav === "services" || nav === "tasks";
+  const maintenance = nav === "space" || nav === "records" || nav === "more" || nav === "settings" || nav === "tasks" || nav === "orphans";
   return (
     <div
       className="remova-shell"
       data-page={nav}
       data-maintenance={maintenance || undefined}
     >
-      <SidebarNav nav={nav} onNav={onNav} disabledPage={disabledPage} />
+      <SidebarNav utilities={utilities} nav={nav} onNav={onNav} disabledPage={disabledPage} />
       <div className="shell-frame">
         <header className="shell-bar" data-tauri-drag-region>
           <div className="shell-title" data-tauri-drag-region>
@@ -106,11 +114,17 @@ export function Shell({
               </div>
             )}
           </div>
-          <div className="shell-actions">{actions}</div>
+          <div className="shell-actions" ref={setHost}>{actions}</div>
           <WindowControls />
         </header>
+        {management && <div className="page-tabs" role="group" aria-label={L.navSystemGroup}>
+          {([["startup", L.navStartup], ["services", L.navServices], ["tasks", L.navTasks]] as const).map(([tab, label]) =>
+            <button key={tab} type="button" disabled={disabledPage?.(tab)} aria-pressed={nav === tab} onClick={() => onNav(tab)}>
+              <ToolGlyph name={tab} size={16} />{label}
+            </button>)}
+        </div>}
         <main className="remova-workspace">
-          {children}
+          <ActionsHost.Provider value={host}>{children}</ActionsHost.Provider>
         </main>
         {footer && <footer className="shell-footer">{footer}</footer>}
       </div>
@@ -121,10 +135,10 @@ export function Shell({
 /** Responsive wrapper: collapses sidebar on narrow windows. */
 function SidebarNav(props: Omit<React.ComponentProps<typeof Sidebar>, "collapsed">) {
   const [narrow, setNarrow] = useState(
-    typeof window !== "undefined" ? window.innerWidth < 1100 : false,
+    typeof window !== "undefined" ? window.innerWidth < 960 : false,
   );
   useEffect(() => {
-    const onResize = () => setNarrow(window.innerWidth < 1100);
+    const onResize = () => setNarrow(window.innerWidth < 960);
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);

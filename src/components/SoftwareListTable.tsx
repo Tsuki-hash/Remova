@@ -21,6 +21,7 @@ export function SoftwareListTable({
   sortDesc,
   selected,
   multi,
+  batchMode = true,
   uninstallingKey,
   appKey,
   sizeOf,
@@ -47,6 +48,7 @@ export function SoftwareListTable({
   sortDesc: boolean;
   selected: InstalledApp | null;
   multi: Set<string>;
+  batchMode?: boolean;
   uninstallingKey: string | null;
   appKey: (a: InstalledApp) => string;
   sizeOf: (a: InstalledApp) => number;
@@ -78,7 +80,7 @@ export function SoftwareListTable({
   const rowVirtualizer = useVirtualizer({
     count: filtered.length,
     getScrollElement: () => listScrollRef.current,
-    estimateSize: () => 59,
+    estimateSize: () => 65,
     overscan: 12,
     getItemKey: (index) => filtered[index] ? appKey(filtered[index]) : index,
   });
@@ -186,6 +188,7 @@ export function SoftwareListTable({
         app={a}
         rowKey={key}
         selected={selectedKey === key}
+        batchMode={batchMode}
         checked={multi.has(key)}
         sizeText={a.estimated_size_kb > 0 ? formatSize(a.estimated_size_kb) : "—"}
         sizeKb={sizeOf(a)}
@@ -215,16 +218,16 @@ export function SoftwareListTable({
       )}
       <table className="software-table" style={css.table}>
         <colgroup>
-          <col style={{ width: 40 }} />
+          {batchMode && <col style={{ width: 40 }} />}
           <col />
-          <col style={{ width: 128 }} />
-          <col style={{ width: 162 }} />
+          <col style={{ width: 116 }} />
+          <col style={{ width: 138 }} />
         </colgroup>
         <thead>
           <tr>
-            <th style={css.th} title={L.colSelected}>
+            {batchMode && <th style={css.th} title={L.colSelected}>
               <Deco ch="✓" label={L.colSelected} />
-            </th>
+            </th>}
             <th
               style={{ ...css.th, cursor: "pointer" }}
               onClick={() => sortBy("name")}
@@ -261,7 +264,7 @@ export function SoftwareListTable({
           {filtered.length === 0 && !loading && (
             <tr>
               <td
-                colSpan={4}
+                colSpan={batchMode ? 4 : 3}
                 style={{ ...css.td, color: "var(--muted)", textAlign: "center" as const, padding: 28 }}
               >
                 {hasFilter ? L.emptySearch : L.emptyList}
@@ -277,7 +280,7 @@ export function SoftwareListTable({
             <>
               {virtualRows[0] && virtualRows[0].start > 0 && (
                 <tr aria-hidden style={{ height: virtualRows[0].start }}>
-                  <td colSpan={4} style={{ padding: 0, border: "none" }} />
+                  <td colSpan={batchMode ? 4 : 3} style={{ padding: 0, border: "none" }} />
                 </tr>
               )}
               {virtualRows.map((vr) => {
@@ -290,7 +293,7 @@ export function SoftwareListTable({
                 const pad = totalSize - last.end;
                 return pad > 0 ? (
                   <tr aria-hidden style={{ height: pad }}>
-                    <td colSpan={4} style={{ padding: 0, border: "none" }} />
+                    <td colSpan={batchMode ? 4 : 3} style={{ padding: 0, border: "none" }} />
                   </tr>
                 ) : null;
               })()}

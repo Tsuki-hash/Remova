@@ -1,3 +1,4 @@
+import { AppStack } from "./AppStack";
 import { ToolGlyph } from "./ToolIcons";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -100,7 +101,8 @@ function useIcons(session: string, rows: WindowChoice[], gone: ReadonlySet<strin
   return icons;
 }
 
-export function WindowInspector({ apps, onBack, onSelect, onManage }: {
+export function WindowInspector({ apps, onBack, onSelect, onManage, backLabel }: {
+  backLabel?: string;
   apps: InstalledApp[]; onManage: () => void; onBack: () => void; onSelect: (app: InstalledApp, review: boolean, current?: () => boolean) => void | Promise<unknown>;
 }) {
   const L = t();
@@ -190,12 +192,18 @@ export function WindowInspector({ apps, onBack, onSelect, onManage }: {
     <div className="inspection window-inspector" ref={dialog} role="dialog" aria-modal="true"
       aria-label={L.windowIdentify} data-viewing={viewing || undefined}>
       <header>
-        <button type="button" disabled={writing || reviewing} onClick={leave}>← {L.winBack}</button>
+        <button type="button" disabled={writing || reviewing} onClick={leave}>← {backLabel ?? L.winBack}</button>
         <strong><ToolGlyph name="target" size={21} />{L.windowIdentify}</strong>
         <button type="button" disabled={writing || reviewing || picking} onClick={() => { withdraw(); setStartup(false); setIndex(0); flow.refresh(); }}>↻ {L.refreshEvidence}</button>
       </header>
       <div className="inspection-grid">
         <aside>
+          <div className="home-overview page-summary window-prompt">
+            {!viewing && <>
+              <AppStack variant="window" />
+              <h1>{L.winIntro}</h1>
+              <p>{L.winIntroHint}</p>
+            </>}
           <button type="button" className="window-pick" disabled={writing || reviewing || !sessionId || phase === "list" || picking}
             onPointerDown={e => {
               if (e.button !== 0 || !e.isPrimary || e.pointerType !== "mouse") return;
@@ -213,8 +221,15 @@ export function WindowInspector({ apps, onBack, onSelect, onManage }: {
               <path d="M12 1v6m0 10v6M1 12h6m10 0h6"/>
             </svg>{picking ? L.winDrag : L.winPick}
           </button>
+          </div>
           <h2 ref={listHeading} tabIndex={-1}>{L.winList} · {rows.length}</h2>
-          {(!viewing && (error || busy)) && <p role="status">{error ? failure(error) : status}</p>}
+          {!viewing && <p className="window-keys">{L.winKeys}</p>}
+          {!viewing && error && <div className="inspect-note" role="alert">{failure(error)}
+            <button type="button" onClick={back}>{L.winRetry}</button>
+          </div>}
+          {!viewing && !error && busy && <div className="window-progress" role="status">{status}
+            {phase !== "opening" && phase !== "list" && <button onClick={back}>{L.cancel}</button>}
+          </div>}
           {rows.length === 0 && !busy && !error && <p>{L.winEmpty}</p>}
           <div className="window-options" role="group" aria-label={L.winList}>
             {rows.map((row,i) => <button type="button" key={row.id} ref={el => { buttons.current[i] = el; }}
@@ -235,8 +250,9 @@ export function WindowInspector({ apps, onBack, onSelect, onManage }: {
             </button>)}
           </div>
           {listing.omitted > 0 && <p>{L.winOmitted(listing.omitted)}</p>}
+          {!viewing && <details><summary>{L.windowPrivacyInfo}</summary><p>{L.winPrivacy}</p></details>}
         </aside>
-        <article>
+        {viewing && <article>
           {startup && target ? <WindowStartupPanel sessionId={sessionId} target={target}
             onBack={() => setStartup(false)} onBusy={setWriting}
             onLost={e => { setStartup(false); flow.fail(e); }}
@@ -283,7 +299,7 @@ export function WindowInspector({ apps, onBack, onSelect, onManage }: {
           </div> : null}
           </>}
           <p className="window-privacy">{L.winPrivacy}</p>
-        </article>
+        </article>}
       </div>
     </div>
   </div>, document.body);

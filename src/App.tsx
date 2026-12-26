@@ -1,4 +1,5 @@
-import { api } from "./lib/api";
+import { SearchBox } from "./components/ui/SearchBox";
+import { api, type DiskUsage } from "./lib/api";
 import { useBackupSessionRequest } from "./lib/backupSessionNavigation";
 import type { CleanupReport, FullCleanupReport, InstalledApp, InstalledAppsSnapshot } from "./types";
 import { loadLang, currentLang, t } from "./i18n";
@@ -78,6 +79,7 @@ const OrphanPage = lazy(() =>
 
 declare const __APP_VERSION__: string;
 
+const emptyInventory: InstalledApp[] = [];
 const blocksBatchControls = (page: NavId) => page !== "home" && page !== "software";
 
 export default function App() {
@@ -113,6 +115,9 @@ export default function App() {
     toggleMulti: coreToggleMulti,
     closePreviewCore: coreClosePreview,
   } = core;
+  const [drive, setDrive] = useState<DiskUsage | null>(null);
+  const [focusTools, setFocusTools] = useState(0);
+  const [filterRequested, setFilterRequested] = useState(false);
   const [showInspector, setShowInspector] = useState(false);
   const [showInventory, setShowInventory] = useState(false);
   const [orphanReport, setOrphanReport] = useState<FullCleanupReport | null>(null);
@@ -308,7 +313,7 @@ export default function App() {
   const { estimating, sizeProgress, stopSizeEstimate, sizeOf, formatAppSize } =
     useSizeEstimate(apps, loading);
 
-  const { filtered, sortBy, visibleApps } = useAppFilter({
+  const { filtered, sortBy, visibleApps, searchApps } = useAppFilter({
     apps,
     copilotList,
     deferredQ,
@@ -535,7 +540,7 @@ export default function App() {
     navigate(next);
   }, [batching, batchStarting, navigate]);
   useEffect(() => {
-    if (requestedBackup) goNav("more");
+    if (requestedBackup) { setToolRequest(null); goNav("records"); }
   }, [requestedBackup, goNav]);
 
   const {
@@ -560,6 +565,8 @@ export default function App() {
   }, [analyze]);
 
   const checkup = useCheckupStats(visibleApps, sizeOf);
+  const queryStats = useCheckupStats(searchApps === visibleApps ? emptyInventory : searchApps, sizeOf);
+  const searchStats = searchApps === visibleApps ? checkup : queryStats;
 
  // Chrome/tool actions live in useAppChrome; AI narrative in useAiScanNarrative.
   const {
@@ -632,7 +639,8 @@ export default function App() {
     },
     setDisk: core.setDisk,
     setIgnorePaths: paths => { if (!savedRules.current) coreSetIgnorePaths(paths); },
-    home: nav==="home",
+    home: nav === "home" || nav === "space",
+    onDiskUsage: setDrive,
     onInventoryFailure: ()=>setInventoryIncomplete(true),
     setUpdateInfo,
     busyRef,
@@ -758,12 +766,15 @@ export default function App() {
   }, [scanUi, coreSetSelected]);
 
   const selectNavigation = (next: NavId) => {
+    if ((batching || batchStarting.current) && blocksBatchControls(next)) return;
+    setToolRequest(null);
+    setFilterRequested(false);
     if (next !== nav) {
       goNav(next);
       return;
     }
     if (batching || batchStarting.current) return;
-    if (next === "more" || next === "settings") {
+    if (next === "more" || next === "space" || next === "records" || next === "settings") {
       morePage.current?.returnToRoot();
     } else if (next === "software" && !busyRef.current && !scanning && !getConfirm()) {
       if (scan || report) closePreview();
@@ -775,11 +786,42 @@ export default function App() {
     if (taskNavigationBlocked()) return;
     setPendingOpen(false);
     setToolRequest(request);
-    goNav("more");
+    goNav(request.tool === "history" || request.tool === "restore" ? "records"
+      : request.tool === "monitor" ? "more" : request.tool === "ai" ? "settings" : "space");
   };
   const openRadar = () => {
     if (!taskNavigationBlocked()) setRadarOpen(true);
   };
+
+  const openSoftware = (mode: "list" | "filter" | "batch", query?: string) => {
+    if (taskNavigationBlocked()) return;
+    if (scan || report) closePreview();
+    if (selected) detailOnClose();
+    if (query !== undefined) {
+      setCategory("all");
+      setQ(query);
+    }
+    setFilterRequested(mode === "filter");
+    setShowBatchSummary(mode === "batch");
+    goNav("software");
+  };
+  const openInspector = () => {
+    if (!taskNavigationBlocked() && !hasPendingNativeWrites()) setShowInspector(true);
+  };
+  useEffect(() => {
+    function findTools(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.repeat || event.isComposing || !event.ctrlKey ||
+          event.altKey || event.shiftKey || event.key.toLowerCase() !== "k") return;
+      event.preventDefault();
+      if (workspaceBusy || busyRef.current || batchStarting.current || getConfirm() ||
+          hasPendingNativeWrites() || document.querySelector('dialog[open], [aria-modal="true"]')) return;
+      setToolRequest(null);
+      setFocusTools(n => n + 1);
+      goNav("more");
+    }
+    window.addEventListener("keydown", findTools);
+    return () => window.removeEventListener("keydown", findTools);
+  }, [workspaceBusy, batchStarting, goNav]);
 
   const detailPanel = useMemo(
     () =>
@@ -942,12 +984,21 @@ export default function App() {
         disabledPage={batching ? blocksBatchControls : undefined}
         title={navTitle(nav, L)}
         subtitle={inventoryCount===undefined ? undefined : navSubtitle(nav, L, inventoryCount)}
-        status={
-          nav === "software" ? (
-            <ShellStatus disk={disk} admin={admin} busy={workspaceBusy}
-              onElevate={() => { if (!taskNavigationBlocked()) void elevate(); }} />
-          ) : null
-        }
+        actions={nav === "home" && <>
+          <button type="button" className="guide-shortcut" aria-label={L.viewGuide} title={L.viewGuide} onClick={reopenSafety}>?</button>
+          <form className="page-search" role="search" onSubmit={event => {
+            event.preventDefault();
+            const query = new FormData(event.currentTarget).get("query");
+            if (typeof query === "string") openSoftware("list", query.trim());
+          }}>
+            <SearchBox type="search" name="query" placeholder={L.search} aria-label={L.search} disabled={workspaceBusy} />
+            <button type="submit" aria-label={L.homeFind} disabled={workspaceBusy}><ToolGlyph name="arrow" /></button>
+          </form>
+          <button type="button" className="page-action" disabled={workspaceBusy} onClick={openInspector}
+            aria-label={L.homeByWindow} title={L.homeByWindow}>
+            <ToolGlyph name="target" /> <span>{L.homeByWindow}</span>
+          </button>
+        </>}
         footer={
           <ShellFooter
             updateInfo={updateInfo}
@@ -964,9 +1015,9 @@ export default function App() {
             }
             // Inside a leftover scan the list stats are noise — the scan view
             // carries its own selection/summary counts.
-            selectedCount={nav === "software" && !scan ? multi.size : undefined}
+            selectedCount={nav === "software" && !scan && multi.size ? multi.size : undefined}
             totalCount={
-              nav === "software" && !scan && inventoryCount!==undefined ? filtered.length : undefined
+              nav === "software" && !scan && inventoryCount!==undefined && filtered.length !== inventoryCount ? filtered.length : undefined
             }
             estimating={nav === "software" ? estimating : undefined}
             estimateLabel={
@@ -977,18 +1028,14 @@ export default function App() {
             monitoring={nav === "software" ? monitoring : undefined}
           />
         }
-        actions={
+        utilities={
           <>
+            <ShellStatus disk="" admin={admin} busy={workspaceBusy}
+              onElevate={() => { if (!taskNavigationBlocked()) void elevate(); }} />
             <button type="button" className="shell-shortcut" disabled={workspaceBusy} onClick={() => { if (!taskNavigationBlocked()) setPendingOpen(true); }}
               aria-haspopup="dialog" title={L.homePending} aria-label={L.homePending}>
-              <ToolGlyph name="inbox" /><span>{L.homePending}</span>
+              <ToolGlyph name="inbox" /><span className="remova-navigation-label">{L.homePending}</span>
             </button>
-            {nav === "software" && (
-              <button type="button" className="shell-shortcut" disabled={workspaceBusy}
-                onClick={openRadar} title={L.diskRadarShortcut} aria-label={L.diskRadarShortcut}>
-                <ToolGlyph name="disk" /><span>{L.diskRadarShortcut}</span>
-              </button>
-            )}
             <div className="shell-themes" role="group" aria-label={L.themeGroup}>
               {([
                 { id: "light", label: L.themeLight },
@@ -1001,8 +1048,8 @@ export default function App() {
                 </button>
               ))}
             </div>
-            <button className="shell-language" type="button" onClick={shellActions.toggleLang}>
-              <ToolGlyph name="language" size={16} />{L.langToggle}
+            <button className="shell-language" type="button" aria-label={L.langToggle} onClick={shellActions.toggleLang}>
+              <ToolGlyph name="language" size={16} /><span className="remova-navigation-label">{L.langToggle}</span>
             </button>
           </>
         }
@@ -1053,12 +1100,14 @@ export default function App() {
             ignoredNames={historyNames}
             installed={inventoryCount}
             disk={disk}
-            onSoftware={() => goNav("software")}
+            monitoring={monitoring}
+            monitorRecovery={monitorRecovery}
+            onSoftware={() => batching ? goNav("software") : openSoftware("list")}
             onSpace={() => openHomeTool({ tool: "diskoverview" })}
             onRadar={openRadar}
             onOrphans={() => goNav("orphans")}
             onHistory={() => openHomeTool({ tool: "history" })}
-            batchActive={batching} pendingBlocked={workspaceBusy} onPending={() => { if (!taskNavigationBlocked()) setPendingOpen(true); }}
+            batchActive={batching} pendingBlocked={workspaceBusy || pendingOpen} onPending={() => { if (!taskNavigationBlocked()) setPendingOpen(true); }}
           />}
           {nav === "startup" && (
             <ManageListPage tab="startup" onError={core.setError} />
@@ -1080,12 +1129,38 @@ export default function App() {
               onError={core.setError}
             />
           )}
-          {(nav === "more" || nav === "settings") && (
+          {(nav === "more" || nav === "space" || nav === "records" || nav === "settings") && (
             <MorePage
               ignoredNames={historyNames}
               ref={morePage}
               key={nav}
               settingsOnly={nav === "settings"}
+              area={nav}
+              handleBackupRequests={nav === "records"}
+              drive={drive}
+              theme={theme}
+              onTheme={setTheme}
+              onLanguage={shellActions.toggleLang}
+              admin={admin}
+              onElevate={() => { if (!taskNavigationBlocked()) void elevate(); }}
+              onPreviewLaunch={selectNavigation}
+              focusSearch={focusTools}
+              onSearchFocused={() => setFocusTools(0)}
+              onShortcut={task => {
+                if (taskNavigationBlocked()) return;
+                switch (task) {
+                  case "inspector": openInspector(); break;
+                  case "inventory": setShowInventory(true); break;
+                  case "inspect": setInspection({path: ""}); break;
+                  case "pending": setPendingOpen(true); break;
+                  case "filter": openSoftware("filter"); break;
+                  case "batch": openSoftware(batchResults.length ? "batch" : "list"); break;
+                  case "software": openSoftware("list"); break;
+                  default: selectNavigation(task);
+                }
+              }}
+              batchCount={batchResults.length}
+              onHistory={() => openHomeTool({ tool: "history" })}
               toolRequest={toolRequest}
               onToolRequestHandled={handleToolRequest}
               restore={restore}
@@ -1143,11 +1218,14 @@ export default function App() {
               <ScanProgressBar progress={scanProgress} onCancel={cancelScan} />
               <SoftwarePage
                 {...softwareProps}
-                onShowInspector={() => {
-                  // Desktop enumeration and window listing are independent. Entering
-                  // details still requires a fresh match against a loaded app.
-                  if (!taskNavigationBlocked() && !hasPendingNativeWrites()) setShowInspector(true);
-                }}
+                onShowInspector={openInspector}
+                onOpenMonitor={() => openHomeTool({ tool: "monitor" })}
+                onInspectFolder={() => { if (!taskNavigationBlocked()) setInspection({path: ""}); }}
+                onOpenRadar={openRadar}
+                categoryStats={searchStats}
+                smartFiltered={copilotList !== null}
+                openFilter={filterRequested}
+                onFilterOpened={() => setFilterRequested(false)}
                 onShowInventory={() => { if (!taskNavigationBlocked()) setShowInventory(true); }}
                 inventoryIncomplete={inventoryIncomplete}
                 refreshInventory={refreshApps}
@@ -1158,22 +1236,24 @@ export default function App() {
         </Suspense>
       </Shell>
       {showInspector && <Suspense fallback={null}>
-        <WindowInspector apps={apps} onManage={() => { setShowInspector(false); goNav("startup"); }} onBack={() => setShowInspector(false)}
+        <WindowInspector backLabel={nav === "software" ? L.winBack : L.navBack} apps={apps} onManage={() => { setShowInspector(false); goNav("startup"); }} onBack={() => setShowInspector(false)}
           onSelect={(app, review, current) => {
             if (taskNavigationBlocked()) return;
-            if (review) return startUninstall(app, undefined, () => setShowInspector(false), current);
+            if (review) return startUninstall(app, undefined, () => { setShowInspector(false); goNav("software"); }, current);
+            goNav("software");
             setShowInspector(false);
             selectApp(app);
           }} />
       </Suspense>}
       {showInventory && <Suspense fallback={null}>
-        <InventoryWorkspace apps={apps} onBack={() => setShowInventory(false)}
+        <InventoryWorkspace backLabel={nav === "software" ? L.backSoftware : L.navBack} apps={apps} onBack={() => setShowInventory(false)}
           onOrphans={() => { setShowInventory(false); goNav("orphans"); }}
-          onSelect={app => { setShowInventory(false); selectApp(app); }} />
+          onSelect={app => { if (taskNavigationBlocked()) return; setShowInventory(false); goNav("software"); selectApp(app); }} />
       </Suspense>}
       {directoryOpen && (
         <Suspense fallback={null}>
           <DirectoryWorkspace
+            fallbackLabel={nav === "software" ? L.returnSoftwareList : L.navBack}
             radar={radarOpen}
             inspection={inspection}
             apps={apps}
