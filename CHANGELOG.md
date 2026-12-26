@@ -24,6 +24,9 @@ Get-FileHash -LiteralPath '.\Remova_1.6.0_x64-setup.exe' -Algorithm SHA256
 
 ### 中文
 
+- 新用户直接进入「卸载软件」，已保存的启动页设置继续生效。可从首页按名称、发布者或窗口查找软件。批量勾选需主动开启。
+- 「清理空间」「开机启动」「操作记录」集中相关操作。按 Ctrl K 可查找全部工具。缓存复查后需手动选择，清理报告分别显示执行结果和复核状态。
+
 请从官方发布页手动下载与当前安装方式相同的包。仅为当前用户安装请选择 NSIS（EXE），为所有用户安装请选择 MSI。便携版请将 ZIP 解压到新目录。附件还包括校验清单 `SHA256SUMS.txt` 和软件物料清单 `SBOM.cdx.json`。
 
 升级前请等待卸载器退出，保存报告，并按提示完成重启。回退到 1.5.3 时请保留备份和迁移收据。旧版不会读取「软件变化」保存的清单。详见[升级与恢复指南](https://github.com/Tsuki-hash/Remova/blob/v1.6.0/RECOVERY.md)。
@@ -121,6 +124,9 @@ Get-FileHash -LiteralPath '.\Remova_1.6.0_x64-setup.exe' -Algorithm SHA256
 - 移除对指向缺失文件的隐私权限记录的扫描。请在 Windows 隐私设置中管理权限。失效文件关联检查和便携应用清单仍可使用。
 
 ### English
+
+- New profiles start on Uninstall apps. Saved startup choices are preserved. Search from Home by name, publisher or window. Enable batch selection explicitly.
+- Free up space, Startup & services and Activity group related tasks. Press Ctrl K to find tools. Rechecked caches require a fresh selection. Cleanup reports separate actions from verification.
 
 #### Download and verify
 

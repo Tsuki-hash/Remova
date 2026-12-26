@@ -54,7 +54,7 @@ Deep uninstall runs the app’s uninstaller first and scans for leftovers after 
 | **User-data red line** | Documents / Downloads / sync-conflict folders are never auto-selected |
 | **Safety Vault** | **Optional** backup before clean (unchecked by default); 7-day retention; open existing backups from report/history |
 | **Verified clean** | Post-clean checklist (paths / registry / PATH) |
-| **Orphans** | First-class page: leftovers with no install entry, grouped by origin; the last cleanup result and reasons for kept items remain available after rescanning or returning to the page |
+| **Leftovers** | Free up space lists leftovers by origin. The last cleanup result and reasons for kept items remain available after rescanning or returning to the page. |
 | **System-item details** | Startup items and services show readable names, sources and available icons. Services show run state and start type separately. Select a scheduled task to see its program, full task path and run times. |
 | AI assist (optional) | Request a scan explanation, risk brief or report summary separately. Changing language or model clears old text. Local confirmation works without waiting for a model. |
 
@@ -62,20 +62,22 @@ Deep uninstall runs the app’s uninstaller first and scans for leftovers after 
 
 ## Features
 
-### Start on the home page
+### Find a task
 
-- Choose **Uninstall an app** to open the app list. The first-run guide walks through selecting an app, reviewing leftovers and checking the report.
-- Open the system drive checkup when space runs low, use Disk Radar to find large folders, or review orphan leftovers.
-- Home shows the most recent cleanup. The pending-work button opens reboot checks, expiring backups, directory migrations and install tracking. Settings & help can open Remova directly on the app list.
+- New profiles open **Uninstall apps**. Existing startup choices are preserved. Choose a different startup page under **Settings & help → General**.
+- Home stays first in the sidebar. Search by name or publisher and press Enter, or use **Find by window**. The last cleanup and pending work are below the shortcuts.
+- **Free up space** groups storage checks, cache cleanup, leftovers and folder moves. For an unverified cache, close the app and choose **Check again**. Select items manually after this read-only scan.
+- **Startup & services** groups startup entries, services and scheduled tasks. **Activity** has history, backups, reminders and the current batch.
+- Press **Ctrl K** to find tools by current or previous names.
 
 ### Installed apps
 - Sources: HKLM64 / HKLM32 / HKCU / Microsoft Store (MSIX). Conflicting registrations remain available for review.
 - Icons come from Windows app packages, uninstall records, MSI products, or matching local shortcuts and executables.
-- In Software, preview and save one local list of desktop registrations. Compare changes and filter a new orphan scan by a previous installation folder. Sparse, nested and custom folders may be missed. Review any cleanup independently on the Orphans page.
+- Open **Uninstall apps → ••• → Software changes** to preview and save one local list of desktop registrations. Compare changes and filter a new orphan scan by a previous installation folder. Sparse, nested and custom folders may be missed. Review any cleanup independently on the Leftovers page.
 - Smart filters check your model settings when opened. Set up a model or choose **Use local filters** to search by name, publisher, size or recent installation. Filters preserve selections. Both online samples and local matches exclude apps ignored by name, publisher or location. Review or deselect apps in the batch bar. Only selected matches are included unless you explicitly choose all selected apps.
-- Compact rows can flag a missing uninstaller or a large app. The recent installation filter covers the last 30 local calendar days, including today.
+- Filter by size over 500 MB or install date. Apps without uninstallers offer **Inspect**. The recent installation filter covers the last 30 local calendar days, including today.
 - Search, sort, virtualized list; drop exe or install folder to analyze
-- Review the app names before confirming a batch uninstall. Ignoring an app name or publisher removes the matching apps from the selection.
+- Choose **Select apps** to enable checkboxes. Review the app names before confirming a batch uninstall. Ignoring an app name or publisher removes the matching apps from the selection.
 - Open Disk Radar from the app list, or drop an unfamiliar folder to check local installation records, Desktop and Start menu shortcuts, and service program paths. The result calls out sources that could not be fully checked.
 
 ### Batch tasks and personal data in the 1.6.0 preview
@@ -100,18 +102,17 @@ Deep uninstall runs the app’s uninstaller first and scans for leftovers after 
 - **Step by step.** Run the vendor uninstaller first. Once removal is verified, scan for leftovers, choose whether to back them up and confirm cleanup separately.
 - **Combined uninstall and cleanup.** If selected, Remova backs up eligible selected leftovers before launching the vendor. A failed backup stops the operation before launch. After verified removal, cleanup runs automatically on the remaining eligible selection without another prompt.
 - **Batch uninstall.** Each app follows the combined sequence. With no eligible leftovers, there is no empty backup session and the vendor may still run. Some items pause for individual review. Check unknown outcomes in the summary before considering another attempt.
-- Toolbox → Restore backup recovers successfully backed up files and settings. A cleanup backup cannot reverse vendor changes. Save important data separately. Regenerable cache tools explain their cleanup process before confirmation.
+- Activity → Restore backup recovers successfully backed up files and settings. A cleanup backup cannot reverse vendor changes. Save important data separately. Regenerable cache tools explain their cleanup process before confirmation.
 - Before restoring, review the files, registry entries and PATH scopes in the confirmation. If a registry destination is occupied, leave the backup files in place.
 - **Per-user installations (HKCU).** Save important data separately before running the vendor uninstaller in the original account without elevation. Review leftovers in the same session. Closing Remova or restarting it as administrator ends that review. An elevated process cannot resume the HKCU task, even if its registration remains.
-- **If you need a verified cleanup backup**, open **Orphans** as administrator in the same account. Run a fresh scan and check ownership before enabling backup for eligible folders found by that scan. Registered or uncertain folders may be absent. This scan cannot recover individual registry values or PATH entries from the original selection. Keep anything you cannot verify.
+- **If you need a verified cleanup backup**, open **Free up space → Leftovers** as administrator in the same account. Run a fresh scan and check ownership before enabling backup for eligible folders found by that scan. Registered or uncertain folders may be absent. This scan cannot recover individual registry values or PATH entries from the original selection. Keep anything you cannot verify.
 - The system restore point setting is independent of backup. It defaults to on and can be changed under Settings & help.
 - Shared runtimes (VC++ / .NET, …) unchecked by default  
 - Backup root: `%PROGRAMDATA%\Remova\Backup\`
 
-### Toolbox
+### All tools
 
-Restore Backup and Cleanup History are at the top. Browse the remaining tools by purpose or use search.
-- Orphans page, startup / services / scheduled tasks; broken MSI records and orphan firewall rules  
+Search or browse by category. System tools include startup entries, services, scheduled tasks, broken installs and orphan firewall rules.
 - Specialty cache cleanup keeps folders it could not verify. Close the relevant app and scan again. Check the target, estimated size and backup choice before confirming. Scan limits are shown alongside the results.
 - **Disk radar**: a read-only view of what takes the space; the overview pins each root's total ahead of size-ranked children (24 rows on the system drive, 12 elsewhere and when drilling down), unfinished directories show a `>=` floor with the entries checked, drill-down lists note “N more not shown”, and the system-drive overview states it covers the five known roots only  
 - **Space tracking**: when free space drops, save a Disk Radar baseline and rescan the same volume and scope. Compare the scan times, drive letters, and scopes to see which folders grew, then inspect their references. For a verified regenerable cache, open a fresh cleanup preview of just that folder. Nothing is selected by default. Growth is not an estimate of how much space you can free.
@@ -154,7 +155,7 @@ Requires Windows 10 / 11 (x64) and the Microsoft Edge WebView2 Runtime. The NSIS
 
 NSIS installs Remova for the current user. Run setup or the uninstaller normally when installing, upgrading, or removing Remova; administrator elevation is not needed.
 
-Run Remova as administrator to clean machine-wide apps, the machine PATH, services and firewall rules, or to restore into protected directories. Remova checks permissions for the whole firewall selection. If it detects a standard token, it offers to restart as administrator before sending any deletion request. After restarting, scan again, select the rules and confirm. The elevation button appears only on the Software page when Remova has confirmed that it is running without elevation.
+Run Remova as administrator to clean machine-wide apps, the machine PATH, services and firewall rules, or to restore into protected directories. Remova checks permissions for the whole firewall selection. If it detects a standard token, it offers to restart as administrator before sending any deletion request. After restarting, scan again, select the rules and confirm. When Remova confirms standard user privileges, request an elevated restart from the sidebar or Settings & help.
 
 Automatic restore verifies the whole RSEAL2 backup session before writing. Run Remova elevated under the account that created the backup, on the same Windows installation. Automatic file restore requires Windows 10 version 1709 or later. On earlier versions, use the paths shown in the preview to locate and copy files from the backup folder.
 
