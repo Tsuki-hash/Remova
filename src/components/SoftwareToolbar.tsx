@@ -73,6 +73,11 @@ export function SoftwareToolbar({
   const currentSort = sortOptions.findIndex(([column, descending]) => column === sortCol && descending === sortDesc);
   const menu = useRef<HTMLDetailsElement>(null);
   const [guideOpen, setGuideOpen] = useState(false);
+  const guideButton = useRef<HTMLButtonElement>(null);
+  const dismissGuide = () => {
+    setGuideOpen(false);
+    guideButton.current?.focus({ preventScroll: true });
+  };
   const guideRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -95,7 +100,10 @@ export function SoftwareToolbar({
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setGuideOpen(false);
+      if (e.key === "Escape") {
+        if (guideRef.current?.contains(document.activeElement)) dismissGuide();
+        else setGuideOpen(false);
+      }
     };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
@@ -177,6 +185,7 @@ export function SoftwareToolbar({
         <div ref={guideRef} style={{ position: "relative", flexShrink: 0 }}>
           <button
             type="button"
+            ref={guideButton}
             aria-label={L.guided}
             aria-expanded={guideOpen}
             title={L.guided}
@@ -229,7 +238,7 @@ export function SoftwareToolbar({
               <button
                 type="button"
                 style={{ ...css.btnSm, height: 26, width: "100%" }}
-                onClick={() => setGuideOpen(false)}
+                onClick={dismissGuide}
               >
                 {L.closeGuide}
               </button>

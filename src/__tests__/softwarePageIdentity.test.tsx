@@ -410,6 +410,17 @@ describe("SoftwarePage report identity", () => {
   });
 });
 
+it.each(["escape","button"])("returns focus to the software hint after dismissing it with %s",mode=>{
+  render(<SoftwarePage {...props({report:null,selected:null})}/>);
+  const opener=screen.getByRole("button",{name:t().guided});
+  fireEvent.click(opener);
+  const close=screen.getByRole("button",{name:t().closeGuide});
+  close.focus();
+  if(mode==="escape")fireEvent.keyDown(close,{key:"Escape"});
+  else fireEvent.click(close);
+  expect(document.activeElement).toBe(opener);
+});
+
 it("returns focus to the visible trigger before a menu action opens a dialog", () => {
   const open = vi.fn();
   render(<SoftwarePage {...props({ onShowInventory:open })}/>);
