@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import { appKey } from "../lib/appKey";
+import { startReportReview } from "../lib/rescanRounds";
+import type { InstalledApp } from "../types";
 import { useEffect } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -19,7 +22,9 @@ function deferred() {
   return { promise, resolve, reject };
 }
 const pending: (ReturnType<typeof deferred> & { language: string; input: ReportBriefRequest })[] = [];
-const report: FullCleanupReport = { app_name: "Fixture", dry_run: false, backup_dir: "", uninstall_ok: false,
+const recipient = { provider:"ollama", model:"demo", base_url:"http://localhost:11434/v1", allow_cloud_paths:false };
+const apps = ["Fixture", "Other", "Editor"].map(name => ({ name, registry_key:name, source:"HKLM64", publisher:"" } as InstalledApp));
+const report: FullCleanupReport = { app_name: "Fixture", app_key:appKey(apps[0]!), dry_run: false, backup_dir: "", uninstall_ok: false,
   uninstall_message: "", deleted: 1, failed: 0, skipped: 0, delayed: 0, aborted: false,
   restore_point_ok: false, restore_point_msg: "", errors: [], item_details: [] };
 type Props = { report: FullCleanupReport | CleanupReport | null; enabled: boolean; revision: number; model?:number; scan?: ScanResult | null };
@@ -29,7 +34,8 @@ let latest: ReturnType<typeof useAiScanNarrative> & ReturnType<typeof useAiPanel
 
 function Harness(props: Props) {
   const state = useAiPanelState();
-  const narrative = useAiScanNarrative({ scan: props.scan ?? null, selected: null, report: props.report,
+  const narrative = useAiScanNarrative({ scan: props.scan ?? null, apps,
+    selected: apps.find(app => app.name === props.scan?.app_name) ?? null, report: props.report, aiRecipient: recipient,
     aiEnabled: props.enabled, aiConfigVersion:props.model, aiBusy: state.aiBusy, aiReportBusy: state.aiReportBusy,
     langVer: props.revision, L: t(), setAiBusy: state.setAiBusy, setAiNotes: state.setAiNotes,
     setAiSummaryNote, setAiReportBusy: state.setAiReportBusy, setAiReportNote: state.setAiReportNote,
@@ -37,6 +43,7 @@ function Harness(props: Props) {
   useEffect(() => { latest = { ...state, ...narrative }; });
   return props.report && <ReportPanel report={props.report} aiEnabled={props.enabled}
     aiReportBusy={state.aiReportBusy} aiReportNote={state.aiReportNote}
+    aiReportError={narrative.aiReportError} aiReportAvailable={narrative.aiReportAvailable} aiRecipient={recipient}
     onDismiss={() => {}} onRegenerate={() => { void narrative.runAiReport(); }} />;
 }
 
@@ -88,6 +95,65 @@ it.each(switches)("keeps report ownership on $from to $to when the old request $
   expect(screen.queryByText("old-language result")).toBeNull();
   expect(screen.getByRole<HTMLButtonElement>("button", { name: t().aiReportSummary }).disabled).toBe(false);
   expect(pending).toHaveLength(2);
+});
+
+
+it.each(["unregistered","missing receipt","hidden"] as const)("keeps %s evidence local",async kind=>{
+  const { visibleReport } = await import("../lib/reportVisibility");
+  const target = kind === "hidden" ? apps[0]! : {
+    ...apps[0]!, source:kind === "missing receipt" ? "Monitor" : "Independent", registry_key:"",
+  };
+  const item = {...report, app_key:appKey(target)};
+  startReportReview(item, target);
+  const projected = kind === "hidden" ? visibleReport(item,apps,null,[],[target.name],[],"hidden") : item;
+  render(<Harness report={projected} enabled revision={0}/>);
+  expect(screen.queryByRole("button",{name:t().aiReportSummary})).toBeNull();
+  await act(async()=>latest.runAiReport());
+  expect(api.aiSummarizeReport).not.toHaveBeenCalled();
+});
+
+
+it("keeps summaries for verified monitoring sessions and refuses anonymous targets", async () => {
+  const monitor = { name:"Install changes", registry_key:"", publisher:"", source:"Monitor" } as InstalledApp;
+  const tracked = {...report, app_name:monitor.name, app_key:appKey(monitor), report_id:"verified"};
+  startReportReview(tracked, monitor);
+  const view = render(<Harness report={tracked} enabled revision={0}/>);
+  expect(api.aiSummarizeReport).not.toHaveBeenCalled();
+  act(() => { void latest.runAiReport(); });
+  expect(api.aiSummarizeReport).toHaveBeenCalledWith(expect.anything(),monitor,recipient,"verified");
+  await act(async () => pending[0]!.resolve("ready"));
+  const unbound = {...report, app_key:undefined};
+  view.rerender(<Harness report={unbound} enabled revision={0}/>);
+  expect(screen.getByText(t().aiReportLocalOnly)).toBeTruthy();
+  expect(screen.queryByRole("button",{name:t().aiReportSummary})).toBeNull();
+  await act(async () => latest.runAiReport());
+  expect(api.aiSummarizeReport).toHaveBeenCalledOnce();
+});
+
+
+it.each(["zh", "en"] as const)("shows the current destination and data choices before generating in %s", async lang => {
+  setLang(lang);
+  const { ScanActionsBar } = await import("../components/ScanActionsBar");
+  const L = t();
+  const scan: ScanResult = { app_name:"Editor", items:[{path:"Cache",kind:"dir",score:90,confidence:"confirmed",risk:"low",reason:"",evidence:[]}] };
+  const risk = vi.fn(), explain = vi.fn();
+  const renderBar = (allow:boolean, enabled = true) => <ScanActionsBar scan={scan} selectedPaths={new Set()}
+    scanning={false} dryRunning={false} residualFromUninstall={false} busy={false} useOfficial={false}
+    aiRecipient={enabled ? {provider:"openai",model:"demo",base_url:"https://service.example/v1",allow_cloud_paths:allow} : null}
+    aiEnabled={enabled} aiExplainCount={1} aiBusy={false} onBack={vi.fn()} onUseOfficial={vi.fn()} onDryRun={vi.fn()}
+    onCleanup={vi.fn()} onAiRisk={risk} onAiExplain={explain}/>;
+  const view = render(renderBar(false));
+  expect(screen.getByText(/service.example/)).toBeTruthy();
+  expect(screen.getByText(L.aiScopeNoPaths)).toBeTruthy();
+  expect(screen.getByText(L.aiScopeRisk(0))).toBeTruthy();
+  expect(screen.getByText(L.aiScopeExplain(1))).toBeTruthy();
+  view.rerender(renderBar(true));
+  expect(screen.getByText(L.aiScopeMasked)).toBeTruthy();
+  expect(screen.queryByText(L.aiScopeNoPaths)).toBeNull();
+  view.rerender(renderBar(false, false));
+  expect(screen.queryByText(/service.example/)).toBeNull();
+  expect(risk).not.toHaveBeenCalled();
+  expect(explain).not.toHaveBeenCalled();
 });
 
 it("keeps only the newest report across repeated language switches and same-turn manual retries", async () => {
@@ -142,7 +208,7 @@ it("ties a request to the current report and ignores completion after dismissal"
   const view = render(<Harness report={report} enabled revision={0} />);
   expect(pending).toHaveLength(0);
   act(() => { void latest.runAiReport(); });
-  const other = { ...report, app_name: "Other", deleted: 2 };
+  const other = { ...report, app_name: "Other", app_key: appKey(apps[1]!), deleted: 2 };
   view.rerender(<Harness report={other} enabled revision={0} />);
   expect(pending).toHaveLength(1);
   act(() => { void latest.runAiReport(); });
@@ -211,6 +277,7 @@ it("releases a failed current-language request and lets the report button retry"
   await act(async () => { pending[1]!.reject(new Error("current provider failed")); });
   expect(latest.aiReportBusy).toBe(false);
   expect(latest.aiReportNote).toBeNull();
+  expect(screen.getByText(t().aiReportFailed)).toBeTruthy();
   const retry = screen.getByRole<HTMLButtonElement>("button", { name: t().aiReportSummary });
   expect(retry.disabled).toBe(false);
   fireEvent.click(retry);
@@ -221,6 +288,7 @@ it("releases a failed current-language request and lets the report button retry"
   await act(async () => { pending[2]!.resolve("retried in English"); });
   expect(latest.aiReportBusy).toBe(false);
   expect(screen.getByText("retried in English")).toBeTruthy();
+  expect(screen.queryByText(t().aiReportFailed)).toBeNull();
 });
 
 it.each([true,false])("invalidates only outstanding work on model changes and re-enable (reject=%s)", async fail => {

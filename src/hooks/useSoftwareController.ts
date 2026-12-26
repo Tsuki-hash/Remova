@@ -42,6 +42,10 @@ export type SoftwareControllerInput = {
   estimating: boolean;
   scanning: boolean;
   aiEnabled: boolean;
+  aiRecipient?: import("../lib/modelTarget").NarrativeTarget | null;
+  aiReportAvailable?: boolean;
+  aiReportError?: string | null;
+  aiExplainCount?: number;
   uninstallStage: UninstallStage;
   showDetail: boolean;
   scan: ScanResult | null;
@@ -172,6 +176,10 @@ export function useSoftwareController(input: SoftwareControllerInput): SoftwareP
         estimating: input.estimating,
         scanning: input.scanning,
         aiEnabled: input.aiEnabled,
+        aiRecipient: input.aiRecipient,
+        aiReportAvailable: input.aiReportAvailable,
+        aiReportError: input.aiReportError,
+        aiExplainCount: input.aiExplainCount,
         uninstallStage: input.uninstallStage,
         showDetail: input.showDetail,
         onToggleDetail: shellActions.toggleDetail,
@@ -290,6 +298,10 @@ export function useSoftwareController(input: SoftwareControllerInput): SoftwareP
       input.runAiRisk,
       input.riskBusy,
       input.aiEnabled,
+      input.aiRecipient,
+      input.aiReportAvailable,
+      input.aiReportError,
+      input.aiExplainCount,
       input.uninstallStage,
       input.showDetail,
       input.scan,

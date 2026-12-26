@@ -20,6 +20,28 @@ fn check_target(
 }
 
 #[test]
+fn narrative_recipient_binds_the_displayed_path_preference_and_service() {
+    let mut cfg = ai::AiConfig::default();
+    cfg.enabled = true;
+    cfg.provider = "ollama".into();
+    cfg.base_url = "http://localhost:11434/v1".into();
+    cfg.model = "example".into();
+    let wire = serde_json::json!({
+        "provider":cfg.provider,"base_url":cfg.base_url,"model":cfg.model,"allow_cloud_paths":false
+    });
+    let target: NarrativeTarget = serde_json::from_value(wire.clone()).unwrap();
+    assert!(target.matches(&cfg));
+    cfg.allow_cloud_paths = true;
+    assert!(!target.matches(&cfg));
+    cfg.allow_cloud_paths = false;
+    cfg.base_url = "http://localhost:11435/v1".into();
+    assert!(!target.matches(&cfg));
+    let mut missing = wire;
+    missing.as_object_mut().unwrap().remove("allow_cloud_paths");
+    assert!(serde_json::from_value::<NarrativeTarget>(missing).is_err());
+}
+
+#[test]
 fn filter_recipient_is_bound_to_enabled_model_and_endpoint() {
     let mut cfg = ai::AiConfig::default();
     cfg.enabled = true;
@@ -95,10 +117,12 @@ fn visible_inputs(
     let rules = ignore::load_checked()?;
     ignore::require_visible_app(&rules, target)?;
     items.retain(|it| !ignore::should_skip_leftover_path(&rules, &it.path));
+    items.truncate(12);
     Ok(items)
 }
 
 fn filter_report_paths(input: &mut ai::ReportBriefInput, rules: &ignore::IgnoreList) {
+    input.top_failed.truncate(5);
     input
         .top_failed
         .retain(|path| !ignore::should_skip_leftover_path(rules, path));
@@ -186,16 +210,14 @@ fn monitor_risk(
 
 #[tauri::command]
 pub async fn ai_risk_brief(
+    recipient: NarrativeTarget,
     target: apps::InstalledApp,
     request: ai::RiskBriefInput,
     scope_revision: Option<u64>,
     selection: Option<Vec<(String, String)>>,
     locale: Option<String>,
 ) -> Result<Option<String>, String> {
-    let cfg = super::settings_io(ai::load_config).await?;
-    if !cfg.enabled {
-        return Ok(None);
-    }
+    let cfg = recipient.config().await?;
     let locale = locale.unwrap_or_default();
     tauri::async_runtime::spawn_blocking(move || {
         let request = if target.source == "Monitor" {
@@ -220,6 +242,7 @@ pub async fn ai_risk_brief(
 
 #[tauri::command]
 pub async fn ai_explain_items(
+    recipient: NarrativeTarget,
     target: apps::InstalledApp,
     app_name: String,
     publisher: String,
@@ -227,10 +250,7 @@ pub async fn ai_explain_items(
     scope_revision: Option<u64>,
     locale: Option<String>,
 ) -> Result<Vec<ai::ExplainOutput>, String> {
-    let cfg = super::settings_io(ai::load_config).await?;
-    if !cfg.enabled {
-        return Ok(vec![]);
-    }
+    let cfg = recipient.config().await?;
     let locale = locale.unwrap_or_default();
     tauri::async_runtime::spawn_blocking(move || {
         let items = visible_inputs(&target, &app_name, &publisher, scope_revision, items)?;
@@ -247,15 +267,13 @@ pub async fn ai_explain_items(
 
 #[tauri::command]
 pub async fn ai_summarize_report(
+    recipient: NarrativeTarget,
     target: apps::InstalledApp,
     request: ai::ReportBriefInput,
     report_id: Option<String>,
     locale: Option<String>,
 ) -> Result<Option<String>, String> {
-    let cfg = super::settings_io(ai::load_config).await?;
-    if !cfg.enabled {
-        return Ok(None);
-    }
+    let cfg = recipient.config().await?;
     let locale = locale.unwrap_or_default();
     tauri::async_runtime::spawn_blocking(move || {
         let mut request = if target.source == "Monitor" {
@@ -282,6 +300,29 @@ pub async fn ai_summarize_report(
     .map(Some)
     // stable code + underlying reason (see ai_risk_brief).
     .map_err(|e| format!("ai:summarize_failed::{e}"))
+}
+
+// The visible disclosure is part of the request. Never switch to a new
+// endpoint or a more permissive path preference between display and use.
+#[derive(serde::Deserialize)]
+pub struct NarrativeTarget {
+    #[serde(flatten)]
+    service: FilterTarget,
+    allow_cloud_paths: bool,
+}
+
+impl NarrativeTarget {
+    fn matches(&self, cfg: &ai::AiConfig) -> bool {
+        self.service.matches(cfg) && self.allow_cloud_paths == cfg.allow_cloud_paths
+    }
+
+    async fn config(self) -> Result<ai::AiConfig, String> {
+        let cfg = super::settings_io(ai::load_config).await?;
+        if !self.matches(&cfg) {
+            return Err("ai:recipient_changed".into());
+        }
+        Ok(cfg)
+    }
 }
 
 #[derive(serde::Deserialize)]

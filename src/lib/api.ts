@@ -337,12 +337,12 @@ export const api = {
     allowCloudPaths: boolean;
     apiKey: string | null;
   }) => invoke<AiConfigView>("save_ai_config", args),
-  aiRiskBrief: (request: RiskBriefRequest, target?: InstalledApp, monitor?: { scopeRevision?:number; selection: [string,string][] }) =>
-    invoke<string | null>("ai_risk_brief", { request, target, ...monitor, locale: currentLang() }),
-  aiExplain: (appName: string, publisher: string, items: AiExplainInput[], target?: InstalledApp, scopeRevision?: number) =>
-    invoke<AiExplainOutput[]>("ai_explain_items", { appName, publisher, items, target, scopeRevision, locale: currentLang() }),
-  aiSummarizeReport: (request: ReportBriefRequest, target?: InstalledApp, reportId?: string) =>
-    invoke<string | null>("ai_summarize_report", { request, target, reportId, locale: currentLang() }),
+  aiRiskBrief: (request: RiskBriefRequest, target: InstalledApp, recipient: import("./modelTarget").NarrativeTarget, monitor?: { scopeRevision?:number; selection: [string,string][] }) =>
+    invoke<string | null>("ai_risk_brief", { request, target, recipient, ...monitor, locale: currentLang() }),
+  aiExplain: (appName: string, publisher: string, items: AiExplainInput[], target: InstalledApp, recipient: import("./modelTarget").NarrativeTarget, scopeRevision?: number) =>
+    invoke<AiExplainOutput[]>("ai_explain_items", { appName, publisher, items, target, recipient, scopeRevision, locale: currentLang() }),
+  aiSummarizeReport: (request: ReportBriefRequest, target: InstalledApp, recipient: import("./modelTarget").NarrativeTarget, reportId?: string) =>
+    invoke<string | null>("ai_summarize_report", { request, target, recipient, reportId, locale: currentLang() }),
   aiParseIntent: (text: string, appNames: string[], target: import("./modelTarget").ModelTarget) =>
     invoke<NlIntent>("ai_parse_intent", { text, appNames, target, locale: currentLang() }),
   history: (all = false) => invoke<HistoryEntry[] | HistoryRead>("list_cleanup_history", all ? { all } : undefined),

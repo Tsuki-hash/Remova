@@ -42,6 +42,7 @@ import { useScanUiState } from "./hooks/useScanUiState";
 import { useAppCoreState } from "./hooks/useAppCoreState";
 import { useMoreRestore } from "./hooks/useMoreRestore";
 import { useAppChrome, useCheckupStats } from "./hooks/useAppChrome";
+import { narrativeTarget, type NarrativeTarget } from "./lib/modelTarget";
 import { useAiScanNarrative } from "./hooks/useAiScanNarrative";
 import { ErrorBanner } from "./components/StatusBanners";
 import { ShellStatus, ShellFooter } from "./components/ShellChrome";
@@ -257,6 +258,16 @@ export default function App() {
     setCopilotList,
     actions: aiActions,
   } = ai;
+  const [aiRecipient, setAiRecipient] = useState<NarrativeTarget | null>(null);
+  const savedModel = useRef(false);
+  const installModel = useCallback((enabled: boolean, config: import("./types").AiConfigView) => {
+    const recipient = enabled ? narrativeTarget(config) : null;
+    setAiRecipient(recipient);
+    setAiEnabled(!!recipient);
+  }, [setAiEnabled]);
+  const bootModel = useCallback((enabled: boolean, config: import("./types").AiConfigView) => {
+    if (!savedModel.current) installModel(enabled, config);
+  }, [installModel]);
   useEffect(() => {
     setAiReportNote(null);
   }, [report, setAiReportNote]);
@@ -516,6 +527,7 @@ export default function App() {
     uninstallReviewReceipt,
     useOfficial,
     aiEnabled,
+    aiRecipient,
     aiRisk,
     checkAiTarget,
     aiRevision: langVer + "/" + aiConfigVersion,
@@ -604,7 +616,8 @@ export default function App() {
     [checkupScanProgress, cancelCheckupScan],
   );
 
-  const { runAiExplain, runAiReport } = useAiScanNarrative({
+  const { runAiExplain, runAiReport, aiReportError, aiReportAvailable, aiExplainCount } = useAiScanNarrative({
+    aiRecipient,
     ignorePaths,
     aiConfigVersion,
     checkAiTarget,
@@ -632,7 +645,7 @@ export default function App() {
     setLoading: core.setLoading,
     setError: setInventoryError,
     setAdmin: core.setAdmin,
-    setAiEnabled,
+    setAiEnabled: bootModel,
     setIgnorePub: publishers => { if (!savedRules.current) coreSetIgnorePub(publishers); },
     setIgnoreName: names => {
       if (!savedRules.current) { coreSetIgnoreName(names); setHistoryRulesReady(true); }
@@ -906,6 +919,7 @@ export default function App() {
     estimating,
     scanning,
     aiEnabled,
+    aiRecipient, aiReportAvailable, aiReportError, aiExplainCount,
     uninstallStage,
     showDetail,
     scan,
@@ -931,7 +945,7 @@ export default function App() {
     error: error ?? inventoryError,
     report: report?.dry_run && previewStale ? null : report,
     aiReportBusy,
-    aiReportNote: report===rawReport ? aiReportNote : null,
+    aiReportNote: aiReportAvailable ? aiReportNote : null,
     setAiReportBusy,
     setAiReportNote,
     checkup,
@@ -1216,8 +1230,9 @@ export default function App() {
                 setInspection({ path: row?.path ?? "", measurement: row, origin, returnToRadar: true });
               }}
               onLastReport={(r) => coreSetReport(r)}
-              onAiEnabledChange={(enabled) => {
-                setAiEnabled(enabled);
+              onAiEnabledChange={(enabled, config) => {
+                savedModel.current = true;
+                installModel(enabled, config);
                 setAiConfigVersion(version => version + 1);
               }}
               onIgnoreListsChange={(lists) => {

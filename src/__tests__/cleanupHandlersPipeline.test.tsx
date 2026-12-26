@@ -43,6 +43,7 @@ vi.mock("../lib/batchEngine", () => ({
   runBatchCleanup: vi.fn(),
 }));
 
+const modelSetup = {provider:"ollama", model:"test", base_url:"http://localhost:11434/v1", allow_cloud_paths:false};
 import { useCleanupHandlers } from "../hooks/useCleanupHandlers";
 import { useAppCoreState } from "../hooks/useAppCoreState";
 import { runBatchCleanup } from "../lib/batchEngine";
@@ -213,7 +214,7 @@ describe("useCleanupHandlers confirm / force pipeline", () => {
     fullCleanup.mockClear();
     const hook = renderHook(({ paths }) => useCleanupHandlers({
       L: t(), selected, scan: currentScan, selectedPaths: paths,
-      residualFromUninstall: false, useOfficial: true, aiEnabled: stage === "ai", aiRisk: null,
+      residualFromUninstall: false, useOfficial: true, aiEnabled: stage === "ai", aiRecipient: modelSetup, aiRisk: null,
       apps: [], multi: new Set(), flow, refreshApps: async () => {}, busyRef,
     }), { initialProps: { paths: new Set([cleanupItemKey(first)]) } });
     let pending!: Promise<void>;
@@ -628,7 +629,7 @@ describe("useCleanupHandlers deep pipeline", () => {
     const setAiRisk = vi.fn();
     const hook = renderHook(({ revision, enabled }) => useCleanupHandlers({
       L:t(), selected:app(), scan:data, selectedPaths:new Set([cleanupItemKey(data.items[0]!)]),
-      residualFromUninstall:false, useOfficial:true, aiEnabled:enabled, aiRevision:revision, aiRisk:null,
+      residualFromUninstall:false, useOfficial:true, aiEnabled:enabled, aiRecipient:modelSetup, aiRevision:revision, aiRisk:null,
       apps:[], multi:new Set(), flow:{...flow,setAiRisk}, refreshApps:async () => {}, busyRef:{current:false},
     }), {initialProps:{revision:"en/0",enabled:true}});
     await act(async () => {await hook.result.current.handleCleanupConfirm();});

@@ -56,6 +56,25 @@ beforeEach(() => {
   setLang("zh");
 });
 
+
+it.each([true,false])("keeps the exact registration outcome after refresh, partial=%s",async partial=>{
+  const L = t();
+  brokenInstalls.mockResolvedValueOnce(complete([row])).mockResolvedValue(complete([]));
+  cleanupBrokenInstall.mockResolvedValue({removed:partial?["key-a"]:[],failed:["key-b"],backup_dir:"C:/vault/session"});
+  panel();
+  await screen.findByText(row.app.name);
+  fireEvent.click(action(L.brokenInstallsRemove));
+  await screen.findByText(L.brokenInstallsEmpty);
+  vi.useFakeTimers();
+  try { vi.advanceTimersByTime(8000); } finally { vi.useRealTimers(); }
+  const receipt=screen.getByRole("alert",{name:L.actionResult});
+  expect(receipt.textContent).toContain(row.app.name);
+  expect(receipt.textContent).toContain("C:/vault/session");
+  expect(receipt.textContent).toContain("key-b");
+  expect(receipt.textContent?.includes("key-a")).toBe(partial);
+  expect(cleanupBrokenInstall).toHaveBeenCalledTimes(1);
+});
+
 const panel = () =>
   render(<BrokenInstallsPanel onClose={vi.fn()} onError={vi.fn()} />);
 

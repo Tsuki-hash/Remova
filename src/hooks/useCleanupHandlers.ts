@@ -58,6 +58,7 @@ export function useCleanupHandlers({
   uninstallReviewReceipt,
   useOfficial,
   aiEnabled,
+  aiRecipient,
   aiRevision = "",
   aiRisk,
   apps,
@@ -82,6 +83,7 @@ export function useCleanupHandlers({
   uninstallReviewReceipt?: number;
   useOfficial: boolean;
   aiEnabled: boolean;
+  aiRecipient?: import("../lib/modelTarget").NarrativeTarget | null;
   aiRevision?: string;
   aiRisk?: string | null;
   apps: InstalledApp[];
@@ -359,10 +361,10 @@ export function useCleanupHandlers({
     setRiskBusy(false);
     setAiRisk(null);
     return () => { riskRequest.current = null; };
-  }, [intent, aiEnabled, aiRevision, setAiRisk, checkAiTarget]);
+  }, [intent, aiEnabled, aiRecipient, aiRevision, setAiRisk, checkAiTarget]);
 
   const runAiRisk = useCallback(async () => {
-    if (!aiEnabled || !selected || !scan || riskRequest.current || busyRef.current || currentIntent.current !== intent) return;
+    if (!aiEnabled || !aiRecipient || !selected || !scan || riskRequest.current || busyRef.current || currentIntent.current !== intent) return;
     const picked = chosenItems(scan.items, selectedPaths);
     if (!picked.length) return;
     const id = Symbol();
@@ -386,7 +388,7 @@ export function useCleanupHandlers({
             it.path.toLowerCase().includes("\\run") || it.kind.toLowerCase().includes("run"),
         ),
         hasSharedHint: picked.some((it) => it.shared),
-      }, selected, selected.source === "Monitor" ? {
+      }, selected, aiRecipient, selected.source === "Monitor" ? {
         scopeRevision: scan.scope_revision,
         selection: picked.map(item => [item.kind,item.path]),
       } : undefined);
@@ -404,7 +406,7 @@ export function useCleanupHandlers({
         setRiskBusy(false);
       }
     }
-  }, [aiEnabled, selected, scan, selectedPaths, intent, busyRef, residualFromUninstall, setAiRisk, L, checkAiTarget]);
+  }, [aiEnabled, aiRecipient, selected, scan, selectedPaths, intent, busyRef, residualFromUninstall, setAiRisk, L, checkAiTarget]);
 
   /** Confirm vault + compressed key risks (full narrative lives in scan conclusion). */
   const handleCleanupConfirm = useCallback(async () => {

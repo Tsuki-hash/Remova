@@ -83,7 +83,7 @@ const inputStyle: CSSProperties = {
 
 export function AiSettingsPanel({ onClose, onEnabledChange }: {
   onClose: () => void;
-  onEnabledChange?: (enabled: boolean) => void;
+  onEnabledChange?: (enabled: boolean, config: AiConfigView) => void;
 }) {
   const L = t();
   const [cfg, setCfg] = useState<AiConfigView>(empty);
@@ -138,7 +138,7 @@ export function AiSettingsPanel({ onClose, onEnabledChange }: {
       });
       setCfg(next);
       setStoredKeySource(next.has_api_key ? credentialSource(next.provider, next.base_url) : null);
-      onEnabledChange?.(next.ready ?? next.enabled);
+      onEnabledChange?.(next.ready ?? next.enabled, next);
       setApiKey("");
       setClearKey(false);
       toast.success(L.aiSaved);

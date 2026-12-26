@@ -16,6 +16,14 @@ export function credentialSource(provider: string, raw: string) {
   } catch { return null; }
 }
 
+
+export type NarrativeTarget = ModelTarget & Pick<AiConfigView, "allow_cloud_paths">;
+
+export function narrativeTarget(cfg: AiConfigView): NarrativeTarget | null {
+  const target = filterTarget(cfg);
+  return target && { ...target, allow_cloud_paths: cfg.allow_cloud_paths === true };
+}
+
 export function filterTarget(cfg: AiConfigView): ModelTarget | null {
   if (!cfg.enabled || !cfg.ready || !cfg.model?.trim() || !credentialSource(cfg.provider, cfg.base_url)) return null;
   return { provider: cfg.provider, base_url: cfg.base_url, model: cfg.model };

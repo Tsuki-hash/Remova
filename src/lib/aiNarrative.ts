@@ -24,8 +24,8 @@ export function buildReportAiRequest(report: FullCleanupReport | CleanupReport):
 }
 
 export async function runAiReportSummary(
-  report: FullCleanupReport | CleanupReport, target?: InstalledApp,
+  report: FullCleanupReport | CleanupReport, target: InstalledApp, recipient: import("./modelTarget").NarrativeTarget,
 ): Promise<string | null> {
   const source = projectionOf(report)?.source ?? report;
-  return api.aiSummarizeReport(buildReportAiRequest(report), target, "report_id" in source ? source.report_id : undefined);
+  return api.aiSummarizeReport(buildReportAiRequest(report), target, recipient, "report_id" in source ? source.report_id : undefined);
 }

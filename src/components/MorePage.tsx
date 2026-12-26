@@ -131,7 +131,7 @@ export function MorePage({
   onGoSoftware: () => void;
   onInspectFolder?: RadarInspectHandler;
   onLastReport?: (r: FullCleanupReport) => void;
-  onAiEnabledChange?: (enabled: boolean) => void;
+  onAiEnabledChange?: (enabled: boolean, config: import("../types").AiConfigView) => void;
   ignoredNames?: readonly string[] | null;
   onIgnoreListsChange?: (lists: IgnoreLists) => void;
 }) {

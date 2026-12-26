@@ -1,3 +1,4 @@
+import { AiScope, type NarrativeView } from "./AiScope";
 import type { ScanResult } from "../types";
 import { t, formatSize } from "../i18n";
 import { cssStyles as css } from "../styles";
@@ -14,6 +15,8 @@ export function ScanActionsBar({
   canRunOfficial = true,
   useOfficial,
   aiEnabled,
+  aiRecipient,
+  aiExplainCount = 0,
   aiBusy,
   selectedPaths,
   busy,
@@ -27,7 +30,7 @@ export function ScanActionsBar({
   riskBusy,
   onOpenSettings,
   aiNote,
-}: {
+}: NarrativeView & {
   scan: ScanResult;
   scanning: boolean;
   dryRunning: boolean;
@@ -163,14 +166,14 @@ export function ScanActionsBar({
               )}
             </div>
           </details>
-          {aiEnabled && onAiRisk && <button type="button" style={css.btnSm}
+          {aiEnabled && aiRecipient && onAiRisk && <button type="button" style={css.btnSm}
             className="scan-actions-ai" disabled={busy || riskBusy || selectedPaths.size === 0}
             onClick={onAiRisk}>{riskBusy ? L.aiRiskPending : L.generateRisk}</button>}
-          {aiEnabled ? (
+          {aiEnabled && aiRecipient ? (
             <button
               style={{ ...css.btnSm, borderColor: "transparent", color: "var(--accent-text)" }}
               className="scan-actions-ai"
-              disabled={aiBusy || scan.items.length === 0}
+              disabled={aiBusy || !aiExplainCount}
               title={L.aiSettingsHint}
               onClick={onAiExplain}
             >
@@ -189,6 +192,9 @@ export function ScanActionsBar({
             )
           )}
         </div>
+        {aiEnabled && aiRecipient && <div style={{paddingInline:16}}>
+          <AiScope recipient={aiRecipient} scan={{risk:plan.count, explain:aiExplainCount}}/>
+        </div>}
       </section>
       {aiNote && (
         <div

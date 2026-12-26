@@ -36,7 +36,7 @@ export function useAppBoot({
   setLoading: (v: boolean) => void;
   setError: (e: string | null) => void;
   setAdmin: (v: boolean) => void;
-  setAiEnabled: (v: boolean) => void;
+  setAiEnabled: (v: boolean, config: import("../types").AiConfigView) => void;
   setIgnorePub: (v: string[]) => void;
   setIgnoreName: (v: string[]) => void;
   setIgnorePaths?: (v:string[])=>void;
@@ -88,7 +88,7 @@ export function useAppBoot({
     void api
       .getAiConfig()
       .then((c) => {
-        if (!cancelled) setAiEnabled(c.ready ?? c.enabled);
+        if (!cancelled) setAiEnabled(c.ready ?? c.enabled, c);
       })
       .catch((e) => console.warn("[boot] getAiConfig", e));
     void api

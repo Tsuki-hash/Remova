@@ -65,6 +65,28 @@ it("offers end-and-retry only for images under the install root", async () => {
   await waitFor(() => expect(onRetry).toHaveBeenCalledWith([item.path]));
 });
 
+
+for (const lang of ["zh", "en"] as const) {
+  it.each(["retry", "rescan"])("describes the actual %s action before ending a process in " + lang, async action => {
+    setLang(lang);
+    const retry = vi.fn(), scan = vi.fn();
+    requestConfirmEx.mockResolvedValueOnce({ ok:false, checked:false });
+    render(<CleanupResultDetails items={[item]} lockRoot={root}
+      onRetry={action === "retry" ? retry : undefined} onRescan={scan}/>);
+    fireEvent.click(screen.getByRole("button", {name:t().lockDiagnose}));
+    fireEvent.click(await screen.findByRole("button", {name:action === "retry" ? t().lockEndRetry : t().lockEndRescan}));
+    await waitFor(() => expect(requestConfirmEx).toHaveBeenCalledOnce());
+    const message = requestConfirmEx.mock.calls[0]![0].message;
+    expect(message).toMatch(/Demo.*123/);
+    expect(message).toMatch(/未保存|unsaved/i);
+    expect(message).toMatch(action === "rescan" ? /重新扫描|rescan/i : /重试清理|retry cleanup/i);
+    if (action === "rescan") expect(message).not.toMatch(/重试|retry/i);
+    expect(endLockingProcess).not.toHaveBeenCalled();
+    expect(scan).not.toHaveBeenCalled();
+    expect(retry).not.toHaveBeenCalled();
+  });
+}
+
 it("falls back to a rescan when no direct retry handler is available", async () => {
   const onRescan = vi.fn();
   render(

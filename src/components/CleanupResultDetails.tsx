@@ -86,11 +86,18 @@ function ResultGroup({
       }));
     }
   };
-  const endAndRetry = async (itemPath: string, proc: LockingProcess, root: string | undefined) => {
-    if (!root || !proc.path || (!onRetry && !onRescan)) return;
+  const followUp = onRetry ? {
+    label: L.lockEndRetry, message: L.lockEndMessage, failure: L.lockRetryFailed,
+    run: (path: string) => onRetry([path]),
+  } : onRescan ? {
+    label: L.lockEndRescan, message: L.lockRescanMessage, failure: L.lockRescanFailed,
+    run: onRescan,
+  } : null;
+  const endAndContinue = async (itemPath: string, proc: LockingProcess, root: string | undefined) => {
+    if (!root || !proc.path || !followUp) return;
     const ok = await requestConfirmEx({
       title: L.lockEndTitle,
-      message: L.lockEndMessage(proc.name, proc.pid),
+      message: followUp.message(proc.name, proc.pid),
       confirmLabel: L.lockEndConfirm,
       danger: true,
       holdMs: 600,
@@ -118,15 +125,11 @@ function ResultGroup({
       return next;
     });
     try {
-      if (onRetry) {
-        await onRetry([itemPath]);
-      } else {
-        onRescan?.();
-      }
+      await followUp.run(itemPath);
     } catch (e) {
       setLockInfo((prev) => ({
         ...prev,
-        [itemPath]: { procs: [], error: L.lockRetryFailed(backendErrorText(formatError(e))) },
+        [itemPath]: { procs: [], error: followUp.failure(backendErrorText(formatError(e))) },
       }));
     }
   };
@@ -192,13 +195,13 @@ function ResultGroup({
                       <div key={proc.pid}>
                         {proc.name} ({proc.pid})
                         {proc.path ? <code style={{ marginLeft: 6 }}>{proc.path}</code> : null}
-                        {reason === L.reportFileBusy && (onRetry || onRescan) && imageUnderRoot(proc.path, effectiveLockRoot) && (
+                        {reason === L.reportFileBusy && followUp && imageUnderRoot(proc.path, effectiveLockRoot) && (
                           <button
                             style={{ ...css.btnGhost, height: 24, marginLeft: 6 }}
                             disabled={lock.busyPid !== undefined}
-                            onClick={() => void endAndRetry(item.path, proc, effectiveLockRoot)}
+                            onClick={() => void endAndContinue(item.path, proc, effectiveLockRoot)}
                           >
-                            {onRetry ? L.lockEndRetry : L.lockEndRescan}
+                            {followUp.label}
                           </button>
                         )}
                       </div>

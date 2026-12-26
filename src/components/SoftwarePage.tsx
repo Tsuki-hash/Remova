@@ -41,7 +41,7 @@ import { filterTarget, type ModelTarget } from "../lib/modelTarget";
 import { SoftwareListTable } from "./SoftwareListTable";
 import { BatchActionBar } from "./BatchActionBar";
 
-export type SoftwarePageProps = {
+export type SoftwarePageProps = import("./AiScope").NarrativeView & {
   categoryStats?: { total: number; recent: number; large: number };
   smartFiltered?: boolean;
   initialBatch?: boolean;
@@ -485,6 +485,8 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
           onAiExplain={p.onAiExplain}
           onAiRisk={p.onAiRisk}
           riskBusy={p.riskBusy}
+          aiRecipient={p.aiRecipient}
+          aiExplainCount={p.aiExplainCount}
           onOpenSettings={p.onOpenSettings}
           aiNote={p.aiSummaryNote}
         />
@@ -503,6 +505,9 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
           report={report}
           aiEnabled={p.aiEnabled}
           aiReportBusy={p.aiReportBusy}
+          aiRecipient={p.aiRecipient}
+          aiReportAvailable={p.aiReportAvailable}
+          aiReportError={p.aiReportError}
           aiReportNote={p.aiReportNote}
           residualScan={reportReview?.rescan}
           residualRestart={reportReview?.restart}

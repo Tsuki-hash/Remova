@@ -71,7 +71,7 @@ it("shows read failures, retries, and publishes enabled state only after success
   await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: t().aiSave }).disabled).toBe(false));
   vi.mocked(api.saveAiConfig).mockResolvedValue({ ...config, enabled: true });
   fireEvent.click(screen.getByRole("button", { name: t().aiSave }));
-  await waitFor(() => expect(onEnabledChange).toHaveBeenCalledWith(true));
+  await waitFor(() => expect(onEnabledChange).toHaveBeenCalledWith(true, { ...config, enabled:true }));
 });
 
 it("shows and removes an existing path-only ignore rule", async () => {

@@ -1,3 +1,4 @@
+import { AiScope, type NarrativeView } from "./AiScope";
 import { hasPartialRemoval } from "../lib/reportPrivacy";
 import { auditEvidence, reviewStore } from "../lib/resultReview";
 import { AppStack } from "./AppStack";
@@ -24,7 +25,7 @@ import { requestConfirmEx } from "../lib/confirm";
 import { uninstallRescanText, type UninstallRescan } from "../lib/uninstallReview";
 import type { CleanupReport, FullCleanupReport } from "../types";
 
-type Props = {
+type Props = NarrativeView & {
   report: CleanupReport | FullCleanupReport;
   aiEnabled: boolean;
   aiReportBusy: boolean;
@@ -46,6 +47,9 @@ type Props = {
 export function ReportPanel({
   report,
   aiEnabled,
+  aiRecipient,
+  aiReportAvailable,
+  aiReportError,
   aiReportBusy,
   aiReportNote,
   residualScan,
@@ -368,7 +372,7 @@ export function ReportPanel({
             {L.openBackupDir}
           </button>
         )}
-        {aiEnabled && !report.dry_run && "deleted" in report && (
+        {aiEnabled && aiRecipient && aiReportAvailable && !report.dry_run && "deleted" in report && (
           <button
             style={{ ...css.btnGhost, height: 36, alignSelf: "center" }}
             disabled={aiReportBusy}
@@ -380,6 +384,12 @@ export function ReportPanel({
           </button>
         )}
       </div>
+      {aiEnabled && !report.dry_run && "deleted" in report && (
+        aiReportAvailable && aiRecipient ? <>
+          <AiScope recipient={aiRecipient}/>
+          {aiReportError && <p role="alert" style={css.muted}>{aiReportError}</p>}
+        </> : <p role="status" style={css.muted}>{L.aiReportLocalOnly}</p>
+      )}
       {aiReportNote && (
         <div
           style={{

@@ -161,6 +161,8 @@ const demo: InstalledApp = {
   uninstall_string: "un.exe", quiet_uninstall_string: "", source: "HKLM64",
   registry_key: "demo", estimated_size_kb: 100, install_date: "", display_icon: "",
 };
+const modelSetup = { enabled:true, ready:true, provider:"ollama", model:"sample", base_url:"http://localhost:11434/v1",
+  allow_cloud_paths:false, has_api_key:false };
 const other: InstalledApp = { ...demo, name: "Other", registry_key: "other" };
 function inventory(...apps: InstalledApp[]): InstalledAppsSnapshot {
   return { apps, completeness: { status: "complete", roots_scanned: 4, failed_roots: [] } };
@@ -569,6 +571,27 @@ it("shows actionable local backup and migration reminders in the global pending 
 });
 
 describe("App orchestration", () => {
+  it.each(["ToolCache", "Installer", "Orphan"])("keeps a %s report local even with a matching display name", async source => {
+    native.showRealSoftwarePage = true;
+    await mount();
+    await nav("more");
+    act(() => more().onAiEnabledChange?.(true, modelSetup));
+    await nav("software");
+    act(() => software().setReport({...report, app_key:appKey({...demo,source, registry_key:""})}));
+    for (const viaRecords of [false,true]) {
+      if (viaRecords) {
+        await nav("more");
+        act(() => more().onOpenRecord!("report"));
+        expect(more().area).toBe("records");
+        act(() => more().onToolRequestHandled!(more().toolRequest!));
+        await nav("software");
+      }
+      expect(screen.queryByRole("button",{name:i18n.t().aiReportSummary})).toBeNull();
+      expect(screen.getByText(i18n.t().aiReportLocalOnly)).toBeTruthy();
+      act(() => software().onRegenerateAiReport());
+      expect(native.aiSummarizeReport).not.toHaveBeenCalled();
+    }
+  });
   it.each([
     ["zh", "en", "resolve"], ["zh", "en", "reject"],
     ["en", "zh", "resolve"], ["en", "zh", "reject"],
@@ -582,9 +605,12 @@ describe("App orchestration", () => {
     if (i18n.currentLang() !== from) fireEvent.click(screen.getByRole("button", { name: i18n.t().langToggle }));
     act(() => software().setReport(report));
     await nav("more");
-    act(() => more().onAiEnabledChange?.(true));
+    act(() => more().onAiEnabledChange?.(true, modelSetup));
     await nav("software");
     expect(requests).toHaveLength(0);
+    expect(screen.getByText(/localhost:11434/)).toBeTruthy();
+    expect(screen.getByText(i18n.t().aiScopeReport)).toBeTruthy();
+    expect(screen.getByText(i18n.t().aiScopeNoPaths)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: i18n.t().aiReportSummary }));
     await waitFor(() => expect(requests).toHaveLength(1));
     expect(screen.getByRole<HTMLButtonElement>("button", { name: i18n.t().aiReportBusy }).disabled).toBe(true);
@@ -707,7 +733,7 @@ describe("App orchestration", () => {
     native.requestConfirmEx.mockResolvedValue({ ok: true, checked: false });
     await mount();
     await nav("more");
-    act(() => more().onAiEnabledChange?.(true));
+    act(() => more().onAiEnabledChange?.(true, modelSetup));
     await nav("software");
     await analyzeDemo();
     native.aiSummarizeReport.mockResolvedValueOnce("Previous summary");
@@ -861,14 +887,14 @@ describe("App orchestration", () => {
     await waitFor(() => expect(software().filtered).not.toContainEqual(demo));
     await nav("more");
     act(() => {
-      more().onAiEnabledChange?.(true);
+      more().onAiEnabledChange?.(true, modelSetup);
       more().onIgnoreListsChange?.({ publishers: [], names: [] });
     });
     await nav("software");
     expect(software().aiEnabled).toBe(true);
     expect(software().filtered).toContainEqual(demo);
     await nav("more");
-    act(() => more().onAiEnabledChange?.(false));
+    act(() => more().onAiEnabledChange?.(false, {...modelSetup,enabled:false,ready:false}));
     await nav("software");
     expect(software().aiEnabled).toBe(false);
   });

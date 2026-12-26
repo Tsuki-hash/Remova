@@ -36,6 +36,23 @@ afterEach(() => {
   setLang("zh");
 });
 
+
+it("retains the Yarn refusal while fetching a fresh inventory",async()=>{
+  const L=t();
+  const item = { manager:"yarn",name:"example",version:"2",path:"C:/Yarn/example",yarn_direct:true,object_id:"fixture",size_kb:10,size_capped:false };
+  vi.mocked(api.cliGlobals).mockResolvedValue({items:[item],completeness:complete,omitted:0,notes:[]});
+  vi.mocked(api.manageYarnClassic).mockResolvedValueOnce("ready")
+    .mockRejectedValueOnce(Error("read only")).mockResolvedValueOnce("ready");
+  render(<CliGlobalsPanel onClose={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole("button",{name:L.cliYarnReview(item.name)}));
+  fireEvent.click(await screen.findByRole("button",{name:L.cliYarnBackupRemove}));
+  await waitFor(()=>expect(api.cliGlobals).toHaveBeenCalledTimes(2));
+  const receipt = screen.getByRole("alert",{name:L.actionResult});
+  expect(receipt.textContent).toContain(L.cliYarnActionFailed);
+  expect(receipt.textContent).toContain("read only");
+  expect(receipt.textContent).toContain(item.name);
+});
+
 it.each(["zh", "en"] as const)("rechecks Yarn backup ownership before offering writes in %s", async lang => {
   setLang(lang);
   const L = t();
@@ -464,6 +481,10 @@ it.each([
   const title = reason === "seal" ? L.cliNpmBackupMapTooLarge : L.backendNpmBackupFailed;
   const details = reason === "seal" ? detail : [L.backendBackupNamedStreams, detail].join("\n");
   await waitFor(() => expect(toast.error).toHaveBeenCalledWith(title, { detail: details }));
+  const receipt = screen.getByRole("alert", {name:L.actionResult});
+  expect(receipt.textContent).toContain(title);
+  expect(receipt.textContent).toContain(detail);
+  expect(receipt.textContent).toContain("rimraf");
   expect(toast.success).not.toHaveBeenCalled();
 });
 
@@ -538,4 +559,8 @@ it.each(["success", "partial", "error"] as const)("refreshes the current panel a
   } else {
     await waitFor(() => expect(screen.queryByRole("checkbox", { name: "tool" })).toBeNull());
   }
+  const receipt = screen.getByRole(outcome === "success" ? "status" : "alert", {name:t().actionResult});
+  if (outcome !== "error") expect(receipt.textContent).toContain("backup");
+  if (outcome === "partial") expect(receipt.textContent).toContain("other");
+  if (outcome === "error") expect(receipt.textContent).toContain("fixture error");
 });
