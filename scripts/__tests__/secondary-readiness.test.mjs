@@ -1,5 +1,6 @@
 import test from "node:test";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
 import assert from "node:assert/strict";
 import { inspectFilter, checkTool, finishWalk, checkFilter, tools, expectedRefusal } from "../acceptance/secondary-readiness.cjs";
 
@@ -11,6 +12,43 @@ test("a different tool or stale panel cannot satisfy a matching header", () => {
   assert.throws(()=>checkTool("全局命令行工具", {...sample,controls:false}));
   assert.equal(checkTool("全局命令行工具", sample),"ready");
 });
+
+// The local capture runner includes two secondary tabs outside the tool map.
+const runner = new URL("../../docs/verify-160/desktop-ui/shots.cjs", import.meta.url);
+if (existsSync(runner)) {
+  test("desktop capture checks the terminal outcome on every system volume tab", async () => {
+    const source = readFileSync(runner,"utf8").replaceAll("\r","");
+    const start = source.indexOf("async function show(page,key,L){");
+    const end = source.indexOf("\n}\n\n(async()=>",start);
+    assert.ok(start>=0 && end>start);
+    const labels = {navHome:"Home",navBoot:"Startup",navSpace:"Space",navMore:"More",
+      moreSearchTools:"Search",diskOverviewTitle:"System drive space overview"};
+    for(const key of ["diskoverview","diskcleanup","diskcomponents"]) {
+      for(const status of ["pending","partial","failed","complete"]) {
+        let visited;
+        function target(name) {
+          return {first(){return this},async click(){},async fill(){},async focus(){},async press(){},
+            async getAttribute(k){return k==="aria-current"?"page":"Home"},
+            async waitFor(){visited=name},getByRole:target,locator:target,getByLabel:target};
+        }
+        let inspected = 0;
+        const inspectTool = async (_, title) => {
+          assert.equal(title,labels.diskOverviewTitle);
+          if(key!=="diskoverview") assert.equal(visited,"#disk-overview-panel-"+key.slice(4));
+          inspected++;
+          if(status!=="complete") throw Error(status);
+          return "ready";
+        };
+        const show = runInNewContext(source.match(/^const tools=.*$/m)[0]+"\n"+source.slice(start,end+2)+"\nshow",
+          {inspectTool,phase:"after",launch:"home",console:{log(){}}});
+        const result = show(target("page"),key,labels);
+        if(status==="complete") await result;
+        else await assert.rejects(result,new RegExp(status));
+        assert.equal(inspected,1);
+      }
+    }
+  });
+}
 
 
 test("only complete scans can pass, including a known refusal on a separate query", () => {

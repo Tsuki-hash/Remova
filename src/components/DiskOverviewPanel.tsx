@@ -543,7 +543,7 @@ export function DiskOverviewPanel({
                 gb(system.free_gb),
               )}
               {system.total_gb > 0 && system.free_gb >= 0 && system.free_gb <= system.total_gb &&
-                <progress className="remova-scan-meter" aria-hidden max={system.total_gb} value={system.total_gb - system.free_gb} />}
+                <meter className="remova-scan-meter" aria-hidden min={0} max={system.total_gb} value={system.total_gb - system.free_gb} />}
             </div>
           )}
 

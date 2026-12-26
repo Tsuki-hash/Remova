@@ -490,6 +490,8 @@
     background: var(--accent-soft);
     overflow: hidden;
   }
+  .remova-scan-meter::-webkit-meter-bar { background: var(--accent-soft); border: none; }
+  .remova-scan-meter::-webkit-meter-optimum-value { background: var(--accent); border-radius: 999px; }
   .remova-scan-meter::-webkit-progress-bar { background: var(--accent-soft); }
   .remova-scan-meter::-webkit-progress-value { background: var(--accent); border-radius: 999px; }
   @media (forced-colors: active) {

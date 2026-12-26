@@ -9,7 +9,7 @@ import { VectorsPanel } from "../components/AuditPanels";
 import { setLang, t } from "../i18n";
 
 const native = vi.hoisted(() => ({
-  listLocalDrives:vi.fn(async()=>[]),
+  listLocalDrives:vi.fn(async(): Promise<{is_system:boolean;letter:string;total_gb:number;free_gb:number}[]>=>[]),
   junctionLedger:vi.fn(async()=>({entries:[],omitted:0,degraded_roots:[]})),
   spaceTriage:vi.fn(),
   regenerableLayouts:vi.fn(async()=>({items:[],omitted:0,unverified:0})),
@@ -91,10 +91,11 @@ it("observes actual inventory outcomes through the browser readiness collector",
 });
 
 for (const lang of ["zh","en"] as const) {
-  it("waits for every disk source in "+lang, async()=>{
+  it.each(["none","normal","partial","failed"] as const)("waits for every disk source in "+lang+" (%s)", async mode=>{
+    if (mode!=="none") native.listLocalDrives.mockResolvedValueOnce([{is_system:true,letter:"C",total_gb:512,free_gb:128}]);
     setLang(lang);
     let finish!:()=>void;
-    native.spaceTriage.mockReturnValueOnce(new Promise(resolve=>{finish=()=>resolve({entries:[],truncated:false});}));
+    native.spaceTriage.mockReturnValueOnce(new Promise((resolve,reject)=>{finish=()=>mode==="failed"?reject(Error("fixture")):resolve({entries:[],truncated:mode==="partial"});}));
     await withBrowserLayout(async inspect=>{
       await act(async()=>{render(<div className="shell-child-title"><div id="remova-more-tool-panel">
         <DiskOverviewPanel onClose={noop}/>
@@ -102,7 +103,12 @@ for (const lang of ["zh","en"] as const) {
       expect(document.querySelector("progress")?.value).toBe(3);
       await expect(inspect(t().diskOverviewTitle)).rejects.toThrow("waiting");
       await act(async()=>finish());
-      await expect(inspect(t().diskOverviewTitle)).resolves.toBe("ready");
+      if(mode==="partial"||mode==="failed"){
+        await expect(inspect(t().diskOverviewTitle)).rejects.toThrow("scan "+mode);
+      } else {
+        await expect(inspect(t().diskOverviewTitle)).resolves.toBe("ready");
+      }
+      if(mode!=="none") expect(document.querySelector(".remova-volume-overview [max]")?.getAttribute("value")).toBe("384");
     });
   });
   for (const mode of ["installer","toolcache"] as const) {
