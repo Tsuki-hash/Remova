@@ -44,6 +44,23 @@ beforeEach(() => {
   setLang("zh");
 });
 
+it("drops the last selection when refreshing the orphan list fails", async()=>{
+  const snapshot = {rules:[rule],omitted:0,completeness:{status:"complete",roots_scanned:1,failed_roots:[]}};
+  firewallOrphans.mockResolvedValueOnce(snapshot).mockRejectedValueOnce("unavailable").mockResolvedValue(snapshot);
+  panel();
+  fireEvent.click(await screen.findByRole("checkbox"));
+  const deletion=()=>screen.getByRole("button",{name:new RegExp(t().firewallDeleteSelected)});
+  expect(deletion()).toHaveProperty("disabled",false);
+  fireEvent.click(screen.getByRole("button",{name:t().manageReload}));
+  await waitFor(()=>expect(screen.queryByRole("checkbox")).toBeNull());
+  expect(deletion()).toHaveProperty("disabled",true);
+  expect(deletion().textContent).toContain("(0)");
+  fireEvent.click(deletion());
+  expect(deleteFirewallRules).not.toHaveBeenCalled();
+  fireEvent.click(screen.getAllByRole("button",{name:t().manageReload})[0]!);
+  expect(await screen.findByRole("checkbox")).toHaveProperty("checked",false);
+});
+
 const panel = () => render(<FirewallRulesPanel onClose={vi.fn()} onError={vi.fn()} />);
 
 it("lists an orphan rule with its missing program and keeps it unselected", async () => {

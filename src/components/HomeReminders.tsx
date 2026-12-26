@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { t } from "../i18n";
 import { readReviews } from "./PendingUninstallReviews";
 import { usePendingScope } from "../lib/pendingSources";
@@ -15,6 +16,7 @@ export function HomeReminders({ rules, ignoredNames, disabled, monitoring, recov
 }) {
   const L = t();
   const scope = usePendingScope(rules);
+  const hiddenNames = useMemo(() => new Set(ignoredNames?.map(name => name.trim().toLowerCase())), [ignoredNames]);
   const key = disabled || ignoredNames === null ? null : scope;
   const snapshot = useTaskSources(key, revision, disabled ? null : scope);
   const followup = useActivityRead(key, readReviews, revision);
@@ -25,8 +27,7 @@ export function HomeReminders({ rules, ignoredNames, disabled, monitoring, recov
     L.homeOpenPending]);
   if (monitoring || recovery) rows.push(["monitor", L.monitorInstall, monitoring ? L.badgeRunning : L.monitorRecoveryBadge]);
   for (const item of followup?.data ?? []) {
-    const hidden = item.hidden || ignoredNames === null || ignoredNames?.some(value =>
-      value.trim().toLowerCase() === item.name.trim().toLowerCase());
+    const hidden = item.hidden || ignoredNames === null || hiddenNames.has(item.name.trim().toLowerCase());
     rows.push(["refresh", hidden ? L.backendAppIgnored : item.name, L.homeRecheck]);
     if (rows.length >= 2) break;
   }

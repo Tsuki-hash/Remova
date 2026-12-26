@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../i18n";
 import { api, type PendingUninstallReview, type PendingUninstallReviewStatus } from "../lib/api";
 import { cssStyles as css } from "../styles";
@@ -20,7 +20,8 @@ type Props = {
 export function PendingUninstallReviews(props: Props) {
   // Clear the preceding projection synchronously, including when a reload
   // has to wait for an operation to finish. Never send rule text to the DOM.
-  return <ReminderList key={JSON.stringify(props.rules)} {...props} />;
+  const projection = useMemo(() => JSON.stringify(props.rules), [props.rules]);
+  return <ReminderList key={projection} {...props} />;
 }
 
 function ReminderList({ busy, onGoOrphans, compact, showEmpty = false, rules }: Props) {
@@ -32,6 +33,7 @@ function ReminderList({ busy, onGoOrphans, compact, showEmpty = false, rules }: 
   const [resetting, setResetting] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const scope = usePendingScope(rules);
+  const hiddenNames = useMemo(() => new Set(rules?.names.map(name => name.trim().toLowerCase())), [rules]);
   const [retry, setRetry] = useState(0);
   const operation = useRef(false);
   useEffect(() => {
@@ -124,7 +126,7 @@ function ReminderList({ busy, onGoOrphans, compact, showEmpty = false, rules }: 
       </p>}
       {rows.map(row => {
         const status = statuses[row.id];
-        const hidden = row.hidden || rules?.names.some(name => name.trim().toLowerCase() === row.name.trim().toLowerCase());
+        const hidden = row.hidden || hiddenNames.has(row.name.trim().toLowerCase());
         return <div key={row.id} style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", marginTop: 8 }}>
           <div role="status" style={{ flex: "1 1 240px", overflowWrap: "anywhere" }}>
             <strong>{hidden ? L.backendAppIgnored : [row.name, row.version].filter(Boolean).join(" · ")}</strong>

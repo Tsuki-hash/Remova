@@ -56,12 +56,15 @@ export function FirewallRulesPanel({
   const scan = useCallback(async () => {
     setBusy(true);
     setLoadError(null);
+    setSelected(new Set());
+    setOmitted(0);
+    setCompleteness({status:"unknown",roots_scanned:0,failed_roots:[]});
+    setRows(null);
     try {
       const result = await api.firewallOrphans();
       setRows(result.rules);
       setOmitted(result.omitted);
       setCompleteness(result.completeness ?? { status: "unknown", roots_scanned: 0, failed_roots: ["legacy_payload"] });
-      setSelected(new Set());
     } catch (e) {
       const msg = formatError(e);
       setLoadError(msg);

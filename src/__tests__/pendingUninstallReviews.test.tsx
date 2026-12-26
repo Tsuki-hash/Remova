@@ -36,6 +36,26 @@ it("only offers recovery for a damaged store and requires confirmation", async (
   expect(api.resetCorruptUninstallReviews).toHaveBeenCalledWith(true);
 });
 
+it("reuses the rule projection without re-reading every rule for every pending row",async()=>{
+  const readName=vi.fn(()=>"Hidden");
+  const rows=Array.from({length:12},(_,id)=>({id,name:"App"+id,version:"1"}));
+  vi.mocked(api.pendingUninstallReviews).mockResolvedValue(rows);
+  const names=Array.from({length:40},(_,i)=>"ignore"+i);
+  Object.defineProperty(names,0,{get:readName});
+  const rules={names,paths:[],publishers:[]};
+  const draw=()=> <PendingUninstallReviews busy={false} rules={rules} onGoOrphans={vi.fn()} showEmpty/>;
+  const view=render(draw());
+  await screen.findByText("App1 · 1");
+  expect(readName.mock.calls.length).toBeLessThan(10);
+  readName.mockClear();
+  view.rerender(draw());
+  expect(readName).not.toHaveBeenCalled();
+  view.rerender(<PendingUninstallReviews busy={false} rules={{...rules,names:[" App1 "]}} onGoOrphans={vi.fn()} showEmpty/>);
+  expect(screen.queryByText("App1 · 1")).toBeNull();
+  await screen.findByText("App2 · 1");
+  expect(screen.queryByText("App1 · 1")).toBeNull();
+});
+
 it("rechecks a saved reminder and removes it only when the user dismisses it", async () => {
   const L = t();
   const orphans = vi.fn();

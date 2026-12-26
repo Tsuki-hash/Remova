@@ -81,7 +81,7 @@ export function useMoreHistory(onError: (msg: string) => void, ignoredNames?: re
    * on screen until the new list arrives. Either way a newer read or write
    * makes this one's answer obsolete.
    */
-  const projection = JSON.stringify(ignoredNames);
+  const projection = useMemo(() => JSON.stringify(ignoredNames), [ignoredNames]);
   const readHistory = useCallback(async (clear: boolean, reuse = false) => {
     const sequence = ++loadSequence.current;
     if (clear) {
