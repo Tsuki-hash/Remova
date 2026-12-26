@@ -2,7 +2,8 @@ import { ToolPageHeader } from "./ToolPage";
 import { ToolEmpty } from "./MoreToolCard";
 import { confirmVendor } from "../lib/vendorReview";
 import { BackButton } from "./ui/BackButton";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { onVendorChange } from "../lib/pendingSources";
 import { panelSource, usePanelRead } from "../hooks/usePanelRead";
 import { InstalledAppIcon } from "./AppIcon";
 import { api } from "../lib/api";
@@ -50,6 +51,7 @@ export function BrokenInstallsPanel({
 }) {
   const L = t();
   const { result, setResult, setLoadError, loadError, mounted, reading, scan, afterWrite } = usePanelRead(brokenSource, onError);
+  useEffect(() => onVendorChange(() => { void scan(); }), [scan]);
   const rows = result?.items;
   const canRemove = (row: BrokenInstall) => !row.observing && !!row.cleanup?.length &&
     result?.completeness.status === "complete" && !result.completeness.failed_roots.length;
@@ -114,17 +116,18 @@ export function BrokenInstallsPanel({
       }, resultToShow !== result);
       publish(false);
       notifyUninstall(result);
-      observeVendor(candidate.app, result.operation_id, late => {
-        publish(false, late);
-        brokenSource.refresh();
-      });
+      observeVendor(candidate.app, result.operation_id, late => publish(false, late),
+        () => publish(false, {...result, message:"vendor:wait"}));
       // A new inventory is independent of the vendor outcome. Its failure
       // must not replace a restart warning or turn it into an uninstall error.
-      const next = await afterWrite();
-      if (uninstallFeedback(result).kind === "error" && !result.reboot_initiated &&
-          next?.items.some(r => sameRecord(r,row))) {
-        if (publish(true)) toast.info(t().brokenInstallsStillBroken);
-      }
+      // The write is over. Only the current inventory request owns the
+      // loading state, whichever order the two follow-up reads finish in.
+      void afterWrite()?.then(next => {
+        if (uninstallFeedback(result).kind === "error" && !result.reboot_initiated &&
+            next?.items.some(r => sameRecord(r,row)) && publish(true)) {
+          toast.info(t().brokenInstallsStillBroken);
+        }
+      });
     } catch (e) {
       show(labels => ({subject:row.app.name,message:formatError(e),error:true,
         detail:labels.brokenInstallsTarget(row.app.install_location, row.guid)}));

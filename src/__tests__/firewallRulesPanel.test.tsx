@@ -74,6 +74,19 @@ it("discards a stale rejection after an intervening write",async()=>{
   expect(firewallOrphans).toHaveBeenCalledTimes(2);
 });
 
+it("limits completeness feedback to a received firewall response",async()=>{
+  let fail!:(reason:Error)=>void;
+  firewallOrphans.mockImplementationOnce(()=>new Promise((_,reject)=>{fail=reject;}))
+    .mockResolvedValue({rules:[rule],omitted:0});
+  panel();
+  expect(screen.queryByText(t().scanCompletenessUnknown)).toBeNull();
+  await act(async()=>fail(new Error("fixture unavailable")));
+  expect(screen.queryByText(t().scanCompletenessUnknown)).toBeNull();
+  fireEvent.click(screen.getAllByRole("button",{name:t().manageReload})[0]!);
+  expect(await screen.findByText(t().scanCompletenessUnknown)).toBeTruthy();
+  expect(screen.queryByText("legacy_payload")).toBeNull();
+});
+
 it("drops the last selection when refreshing the orphan list fails", async()=>{
   const snapshot = {rules:[rule],omitted:0,completeness:{status:"complete",roots_scanned:1,failed_roots:[]}};
   firewallOrphans.mockResolvedValueOnce(snapshot).mockRejectedValueOnce("unavailable").mockResolvedValue(snapshot);

@@ -5,7 +5,8 @@ import { cssStyles as css } from "../styles";
 export function ScanCompletenessNotice({ completeness }: { completeness: ScanCompleteness }) {
   if (completeness.status === "complete") return null;
   const L = t();
-  const roots = completeness.failed_roots;
+  if (completeness.status === "unknown" && completeness.failed_roots.includes("not_scanned")) return null;
+  const roots = completeness.failed_roots.filter(root => root !== "legacy_payload" && root !== "not_scanned");
   const detail = roots.length ? (
     <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
       {roots.map((root, i) => <li key={`${root}-${i}`}>{root}</li>)}

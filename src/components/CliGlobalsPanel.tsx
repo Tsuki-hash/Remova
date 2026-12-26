@@ -421,7 +421,7 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
       {result && !result.items.some(item => manager === "all" || item.manager === manager) && (
         <ToolEmpty>{completeness.status === "complete" ? L.cliEmpty : L.scanEmptyNone}</ToolEmpty>
       )}
-      <ScanCompletenessNotice completeness={completeness} />
+      {result && !inventoryLoading && !loadError && <ScanCompletenessNotice completeness={completeness} />}
 
       {MANAGERS.map((m) => {
         const rows = result?.items.filter((i) => i.manager === m) ?? [];

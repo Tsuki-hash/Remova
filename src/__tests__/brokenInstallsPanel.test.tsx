@@ -111,6 +111,39 @@ it.each(["success","failed","reboot"])("refreshes the reopened panel on late exi
   expect(cleanupBrokenInstall).not.toHaveBeenCalled();
 });
 
+it.each([true,false])("releases the panel when the newest scan returns first (success=%s)",async ok=>{
+  const finish=observeExit();
+  let stale!:()=>void;
+  brokenInstalls.mockResolvedValueOnce(complete([row])).mockResolvedValueOnce(complete([row]))
+    .mockImplementationOnce(()=>new Promise(resolve=>{stale=()=>resolve(complete([{...row,observing:true}]));}))
+    .mockResolvedValue(complete(ok?[]:[row]));
+  panel();
+  await screen.findByText(row.app.name);
+  fireEvent.click(action(t().brokenInstallsRerun));
+  await waitFor(()=>expect(brokenInstalls).toHaveBeenCalledTimes(3));
+  await act(async()=>finish(ok));
+  expect(brokenInstalls).toHaveBeenCalledTimes(4);
+  const ready=()=>expect(screen.getByRole("button",{name:t().manageReload})).toHaveProperty("disabled",false);
+  ready();
+  if(!ok)expect(action(t().brokenInstallsRerun)).toHaveProperty("disabled",false);
+  await act(async()=>stale());
+  ready();
+  expect(screen.queryByText(t().batchMonitor)).toBeNull();
+  expect(officialUninstall).toHaveBeenCalledOnce();
+});
+
+it("refreshes an open tool when a different entry receives the vendor exit",async()=>{
+  brokenInstalls.mockResolvedValueOnce(complete([{...row,observing:true}])).mockResolvedValue(complete([]));
+  panel();
+  await screen.findByText(row.app.name);
+  expect(action(t().brokenInstallsRerun)).toHaveProperty("disabled",true);
+  inspectCleanupRequest.mockResolvedValueOnce({operation_id:75,late:{ok:true,had_command:true,message:"done"}});
+  await act(async()=>observeVendor(row.app,75,vi.fn()));
+  expect(brokenInstalls).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText(row.app.name)).toBeNull();
+  expect(officialUninstall).not.toHaveBeenCalled();
+});
+
 it("keeps the new scan busy when the earlier post-action scan finishes first",async()=>{
   const finish=observeExit();
   let stale!:()=>void, latest!:()=>void;

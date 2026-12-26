@@ -37,6 +37,15 @@ afterEach(() => {
 });
 
 
+it("limits completeness feedback to a received CLI response",async()=>{
+  vi.mocked(api.cliGlobals).mockRejectedValueOnce(new Error("fixture unavailable"));
+  render(<CliGlobalsPanel onClose={vi.fn()}/>);
+  expect(screen.queryByText(t().scanCompletenessUnknown)).toBeNull();
+  await waitFor(()=>expect(api.cliGlobals).toHaveBeenCalled());
+  expect(screen.queryByText(t().scanCompletenessUnknown)).toBeNull();
+  expect(screen.queryByText("not_scanned")).toBeNull();
+});
+
 it("retains the Yarn refusal while fetching a fresh inventory",async()=>{
   const L=t();
   const item = { manager:"yarn",name:"example",version:"2",path:"C:/Yarn/example",yarn_direct:true,object_id:"fixture",size_kb:10,size_capped:false };

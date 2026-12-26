@@ -158,7 +158,7 @@ export function FirewallRulesPanel({
           </button>
         </div>
       </ToolPageHeader>
-      <ScanCompletenessNotice completeness={completeness} />
+      {result && <ScanCompletenessNotice completeness={completeness} />}
       {lastResult && (
         <div style={{ marginTop: 10, padding: 10, border: "1px solid var(--border)", borderRadius: 8 }}>
           <CleanupResultDetails items={lastResult.failed} title={L.cleanupResultTitle} />
