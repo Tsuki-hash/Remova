@@ -1,12 +1,18 @@
 // @vitest-environment jsdom
 import { inspectTool } from "../../scripts/acceptance/secondary-readiness.cjs";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { DiskOverviewPanel } from "../components/DiskOverviewPanel";
+import { ScopedScanPanel } from "../components/ScopedScanPanel";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { BrokenInstallsPanel } from "../components/BrokenInstallsPanel";
 import { VectorsPanel } from "../components/AuditPanels";
 import { setLang, t } from "../i18n";
 
 const native = vi.hoisted(() => ({
+  listLocalDrives:vi.fn(async()=>[]),
+  junctionLedger:vi.fn(async()=>({entries:[],omitted:0,degraded_roots:[]})),
+  spaceTriage:vi.fn(),
+  regenerableLayouts:vi.fn(async()=>({items:[],omitted:0,unverified:0})),
   brokenInstalls: vi.fn(),
   installVectors: vi.fn(),
   beginAssociationScan: vi.fn(async () => 1),
@@ -47,8 +53,7 @@ it("only mounts vector rows after a family is opened", async () => {
 });
 
 
-it("observes actual inventory outcomes through the browser readiness collector",async()=>{
-  const L=t();
+async function withBrowserLayout(run: (probe:(title:string)=>Promise<string>)=>Promise<void>){
   const observer = { waitForFunction: async (fn:(selector:string)=>unknown, selector:string) => {
     const result = fn(selector);
     if (!result) throw new Error("waiting");
@@ -58,7 +63,17 @@ it("observes actual inventory outcomes through the browser readiness collector",
   const rects = vi.spyOn(HTMLElement.prototype,"getClientRects").mockReturnValue([new DOMRect(0,0,50,20)] as unknown as DOMRectList);
   const oldText = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "innerText");
   Object.defineProperty(HTMLElement.prototype,"innerText",{configurable:true,get(){return this.textContent;}});
-  try {
+  try { await run(title=>inspectTool(observer,title)); }
+  finally {
+    rects.mockRestore();
+    if (oldText) Object.defineProperty(HTMLElement.prototype,"innerText",oldText);
+    else Reflect.deleteProperty(HTMLElement.prototype, "innerText");
+  }
+}
+
+it("observes actual inventory outcomes through the browser readiness collector",async()=>{
+  const L=t();
+  await withBrowserLayout(async inspect=>{
     for (const status of ["complete","failed","partial","cancelled","unknown"] as const) {
       native.installVectors.mockResolvedValueOnce({items:[],omitted:0,
         completeness:{status,roots_scanned:1,failed_roots:status==="complete"?[]:["fixture"]}});
@@ -67,17 +82,46 @@ it("observes actual inventory outcomes through the browser readiness collector",
       </div></div>);
       const refresh=screen.getByRole("button",{name:L.manageReload});
       await waitFor(()=>expect(refresh.hasAttribute("disabled")).toBe(false));
-      const result=inspectTool(observer,L.vectorsTitle);
+      const result=inspect(L.vectorsTitle);
       if(status==="complete") await expect(result).resolves.toBe("ready");
       else await expect(result).rejects.toThrow(status);
       ui.unmount();
     }
-  } finally {
-    rects.mockRestore();
-    if (oldText) Object.defineProperty(HTMLElement.prototype,"innerText",oldText);
-    else Reflect.deleteProperty(HTMLElement.prototype, "innerText");
-  }
+  });
 });
+
+for (const lang of ["zh","en"] as const) {
+  it("waits for every disk source in "+lang, async()=>{
+    setLang(lang);
+    let finish!:()=>void;
+    native.spaceTriage.mockReturnValueOnce(new Promise(resolve=>{finish=()=>resolve({entries:[],truncated:false});}));
+    await withBrowserLayout(async inspect=>{
+      await act(async()=>{render(<div className="shell-child-title"><div id="remova-more-tool-panel">
+        <DiskOverviewPanel onClose={noop}/>
+      </div></div>);});
+      expect(document.querySelector("progress")?.value).toBe(3);
+      await expect(inspect(t().diskOverviewTitle)).rejects.toThrow("waiting");
+      await act(async()=>finish());
+      await expect(inspect(t().diskOverviewTitle)).resolves.toBe("ready");
+    });
+  });
+  for (const mode of ["installer","toolcache"] as const) {
+    it.each(["complete","unreadable","omitted","empty shells"])("checks "+lang+" "+mode+" scan %s",async reason=>{
+      setLang(lang);
+      const title=mode==="installer"?t().installerTitle:t().toolcacheTitle;
+      const scan=async()=>({items:[],omitted:reason==="omitted"?2:0,
+        degraded:reason==="unreadable"?["unavailable"]:reason==="empty shells"?["empty_shells_skipped:3"]:[]});
+      await withBrowserLayout(async inspect=>{
+        await act(async()=>{render(<div className="shell-child-title"><div id="remova-more-tool-panel">
+          <ScopedScanPanel title={title} hint="" scan={scan} cleanupSource={mode}
+            appName="test" onClose={noop} onLastReport={noop} onError={noop}/>
+        </div></div>);});
+        if(reason==="complete"||reason==="empty shells") await expect(inspect(title)).resolves.toBe("ready");
+        else await expect(inspect(title)).rejects.toThrow("partial");
+      });
+    });
+  }
+}
 
 it.each(["zh", "en"] as const)("paginates large family lists without rescanning (%s)", async language => {
   setLang(language);

@@ -38,7 +38,8 @@ const english = {
   "Ignore rules": ["忽略规则", "Hide matches with ignore rules"],
   "Model settings": ["模型设置", "Choose a model service"],
 };
-const inventories = new Set(["损坏的安装记录","孤立网络规则","系统痕迹与便携应用","同名安装清单","MSI 一致性诊断","全局命令行工具","工具链审计"]);
+const inventories = new Set(["专项缓存清理","安装包与更新缓存","系统盘空间体检","可再生缓存","磁盘雷达",
+  "损坏的安装记录","孤立网络规则","系统痕迹与便携应用","同名安装清单","MSI 一致性诊断","全局命令行工具","工具链审计"]);
 function spec(name) {
   const localized = english[name];
   const key = localized?.[0] ?? name;
@@ -89,7 +90,7 @@ function settled(selector) {
   );
   const pending = status === "pending" ||
     /加载中…|正在检查 |正在统计磁盘占用|正在核对这个目录|Loading…|Checking (?:Yarn backup status|this folder)|Measuring disk usage…/.test(root.innerText) ||
-    [...root.querySelectorAll('[aria-busy="true"],[role=progressbar],[title="正在统计磁盘占用…"]')].some(visible);
+    [...root.querySelectorAll('[aria-busy="true"],progress,[role=progressbar],[title="正在统计磁盘占用…"]')].some(visible);
   const controls = [...root.querySelectorAll(selector)].some(visible);
   if (pending || (!controls && !alerts.length && !incomplete)) return false;
   return { title:heading[0].innerText.trim(), content:titles[0].innerText.trim(), controls, alerts, pending, status, incomplete };

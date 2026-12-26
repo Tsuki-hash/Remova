@@ -237,6 +237,11 @@ export function DiskOverviewPanel({
   const failed = scans.filter(scan => scan.error);
   const pending = scans.filter(scan => scan.pending);
   const cleanupPending = (!cacheOnly && triageScan.pending) || regenScan.pending;
+  const incomplete = unverified > 0 || regenScan.data?.omitted || junction?.omitted ||
+    junction?.degraded_roots.length || triage?.truncated || triage?.anchor_budget_exhausted;
+  const scanState = pending.length || regenBusy || dismBusy || dismChecking ? "pending"
+    : failed.length || dismError ? "failed" : scans.some(scan => !scan.data) ? "unknown"
+    : incomplete ? "partial" : "complete";
 
   const receiveDism = useCallback(async (request?: Promise<ComponentStoreAnalysis>) => {
     const id = nextDism();
@@ -421,7 +426,7 @@ export function DiskOverviewPanel({
   } as const;
 
   return (
-    <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }} aria-label={cacheOnly ? L.regenTitle : L.diskOverviewTitle}>
+    <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }} aria-label={cacheOnly ? L.regenTitle : L.diskOverviewTitle} data-scan-state={scanState}>
       {focused ? <>
         <code style={{ overflowWrap: "anywhere" }}>{focusCachePath}</code>
         <p className="remova-tool-note">{L.diskRadarCachePreview}</p>

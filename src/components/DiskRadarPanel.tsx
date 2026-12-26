@@ -149,7 +149,10 @@ export function DiskRadarPanel({
   const capacityKb = (gb: number) => Math.round((gb * 1e9) / 1024);
 
   return (
-    <div style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }}>
+    <div style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }}
+      data-scan-state={busy ? "pending" : progress?.status === "cancelled" ? "cancelled"
+        : scanError || progress?.status === "failed" ? "failed" : rows === null ? "unknown"
+        : partial?.omitted || partial?.capped || rows.some(row => row.capped) ? "partial" : "complete"}>
       <ToolPageHeader tool="diskradar" title={L.diskRadarTitle}
         headline={L.introRadar(crumbs.at(-1)?.name ?? (drive ? drive + ":" : ""))}
         hint={L.introRadarHint} art="drive"

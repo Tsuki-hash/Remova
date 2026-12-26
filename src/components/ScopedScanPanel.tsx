@@ -65,6 +65,10 @@ function useSettledText(text: string, delay = 400) {
   return settled;
 }
 
+function incompleteScope(omitted: number, degraded: string[]) {
+  return omitted > 0 || degraded.some(root => !/^empty_shells_skipped:\d+$/.test(root));
+}
+
 /** Shared panel for installer / toolcache scoped scans (same trust model as orphans). */
 export function ScopedScanPanel({
   title,
@@ -89,7 +93,8 @@ export function ScopedScanPanel({
   const channel = channelFor(cleanupSource);
   const [items, setItems] = useState<CleanupItem[] | null>(null);
   /** a failed scan must not leave the list saying "measuring" forever. */
-  const [scanError, setScanError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<"cancelled" | "failed" | null>(null);
+  const scanError = failure === "cancelled" ? L.scanCancelledIncomplete : failure ? L.scanFailedIncomplete : null;
   const [omitted, setOmitted] = useState(0);
   const [degraded, setDegraded] = useState<string[]>([]);
   const [busy, setBusy] = useState<boolean>(false);
@@ -144,7 +149,7 @@ export function ScopedScanPanel({
     setBusy(true);
     setItems(null);
     setManualChoice(recheck);
-    setScanError(null);
+    setFailure(null);
     setLastScanCount(null);
     setSelected(new Set());
     setOmitted(0);
@@ -172,7 +177,7 @@ export function ScopedScanPanel({
       setSelected(new Set());
       // a degraded or capped scan must not read as a complete one —
       // the toast was the only part a screen reader actually announced.
-      const partial = found.degraded.some(root => !root.startsWith("empty_shells_skipped:"));
+      const partial = incompleteScope(found.omitted, found.degraded);
       const text = partial ? L.scanCompleteIncomplete(found.items.length) : L.scanComplete(found.items.length);
       const full = found.omitted > 0 ? `${text} · ${L.scanOmitted(found.omitted)}` : text;
       if (!quiet && (found.items.length === 0 || partial || found.omitted > 0)) toast.info(full, { channel });
@@ -182,19 +187,19 @@ export function ScopedScanPanel({
     } catch (e) {
       if (!isCurrentScanRound(round)) return;
       if (scanCancelled(e)) {
-        setScanError(L.scanCancelledIncomplete);
+        setFailure("cancelled");
         if (!quiet) toast.info(L.scanCancelledIncomplete, { channel });
         return;
       }
       const msg = formatError(e, "analyze");
-      setScanError(L.scanFailedIncomplete);
+      setFailure("failed");
       onError(msg);
       toast.error(msg, { channel: quiet ? `${channel}-refresh` : channel });
     } finally {
       if (isCurrentScanRound(round)) setBusy(false);
     }
   }, [scan, runReadOnly, L, onError, channel, nextScanRound, isCurrentScanRound,
-      setBusy, setManualChoice, setItems, setScanError, setLastScanCount, setSelected, setOmitted, setDegraded, setResult]);
+      setBusy, setManualChoice, setItems, setFailure, setLastScanCount, setSelected, setOmitted, setDegraded, setResult]);
 
   useEffect(() => {
     void runScan();
@@ -357,7 +362,10 @@ export function ScopedScanPanel({
   };
 
   return (
-    <section className="scope-results" style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }}>
+    <section className="scope-results"
+      data-scan-state={busy || retryBusy ? "pending" : failure ?? (items === null ? "unknown"
+        : incompleteScope(omitted, degraded) ? "partial" : "complete")}
+      style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }}>
       <ToolPageHeader tool={cleanupSource === "installer" ? "installers" : "toolcache"}
         title={title} back={<BackButton onClick={onClose} />} art="cache"
         headline={cleanupSource === "installer" ? L.spaceInstallerHint : L.spaceCacheHint}
