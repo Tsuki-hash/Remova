@@ -9,7 +9,7 @@ export function ScanCompletenessNotice({ completeness }: { completeness: ScanCom
   const roots = completeness.failed_roots.filter(root => root !== "legacy_payload" && root !== "not_scanned");
   const detail = roots.length ? (
     <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
-      {roots.map((root, i) => <li key={`${root}-${i}`}>{root}</li>)}
+      {roots.map((root, i) => <li key={`${root}-${i}`}>{root === "inventory:rules" ? L.inventoryRules : root}</li>)}
     </ul>
   ) : null;
   const text = completeness.status === "cancelled"

@@ -11,7 +11,7 @@ import type { IgnoreSuggestion } from "../types";
 export function IgnoreSuggestBar({
   suggestions,
   expected,
-  onApplied,
+  onApplied: publishRules,
   onDismiss,
 }: {
   suggestions: IgnoreSuggestion[];
@@ -59,9 +59,26 @@ export function IgnoreSuggestBar({
           setPending(true);
           void (async () => {
             try {
-              const ig = await orderedIgnoreRequest(() => api.applyIgnoreSuggestions(suggestions, expected));
-              onApplied(ig.publishers || [], ig.names || [], ig.paths || []);
-              toast.success(L.ignoreSuggestDone);
+              // Refresh the snapshot in the same queue slot. A later edit
+              // must not be overwritten by this read. Never retry a write.
+              const result = await orderedIgnoreRequest(async () => {
+                try {
+                  const rules = await api.applyIgnoreSuggestions(suggestions, expected);
+                  return { saved: true, rules };
+                } catch (error) {
+                  if ((error instanceof Error ? error.message : error) !== "ignore:changed") throw error;
+                  const rules = await api.loadIgnore().catch(() => null);
+                  return { saved: false, rules };
+                }
+              });
+              if (!result.rules) {
+                toast.error(L.ignoreReloadFailed);
+                return;
+              }
+              const { publishers, names, paths } = result.rules;
+              publishRules(publishers ?? [], names ?? [], paths ?? []);
+              if (result.saved) toast.success(L.ignoreSuggestDone);
+              else toast.error(L.ignoreSuggestionsChanged);
             } catch (e) {
               toast.error(formatError(e));
             } finally {
