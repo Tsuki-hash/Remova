@@ -16,7 +16,8 @@ function normalize(raw: string) {
       if (parts.length > floor && parts.at(-1) !== "..") { parts.pop(); continue; }
       if (floor) continue;
     }
-    parts.push(part);
+    const value = part === ".." ? part : part.replace(/[. ]+$/,"");
+    if (value) parts.push(value);
   }
   return (unc && parts.length ? "\\\\" : "") + parts.join("\\");
 }

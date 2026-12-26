@@ -417,7 +417,12 @@ fn comparison_key(raw: &str) -> String {
                 parts.pop();
             }
             ".." if floor > 0 => (),
-            value => parts.push(value),
+            value => {
+                let value = value.trim_end_matches([' ', '.']);
+                if !value.is_empty() {
+                    parts.push(value);
+                }
+            }
         }
     }
     let mut key = parts.join("\\");
@@ -427,25 +432,59 @@ fn comparison_key(raw: &str) -> String {
     key
 }
 
-fn long_key(key: &str) -> Option<String> {
+// A failed lookup cannot prove a short component names a different
+// directory. Keep the lexical spelling as evidence in addition to a verified
+// name, but do not treat an inaccessible alias as an unrelated application.
+fn resolved_key(key: &str) -> Option<String> {
     #[cfg(windows)]
     if key.contains('~') && key.as_bytes().get(1) == Some(&b':') {
         return crate::fsutil::expand_short_prefix(std::path::Path::new(key))
-            .map(|full| comparison_key(&full))
-            .filter(|full| full != key);
+            .map(|full| comparison_key(&full));
     }
-    None
+    Some(key.to_owned())
 }
 
-/// Keep the original spelling for presentation and execution. Only use this
-/// value for registration comparisons and local read-only location probes.
-pub(crate) fn location_key(raw: &str) -> String {
+/// For read-only comparisons only, never for execution or deletion.
+pub(crate) fn try_location_key(raw: &str) -> Option<String> {
     let expanded = crate::regops::expand_env_string(raw);
     let key = comparison_key(&expanded);
-    long_key(&key).unwrap_or(key)
+    if key.is_empty() || key.contains('%') {
+        return None;
+    }
+    resolved_key(&key)
 }
 
-fn match_keys(path: &str) -> impl Iterator<Item = String> {
+pub(crate) fn location_key(raw: &str) -> String {
+    try_location_key(raw).unwrap_or_else(|| comparison_key(raw))
+}
+
+struct MatchKey {
+    text: String,
+    uncertain: bool,
+}
+
+impl MatchKey {
+    fn covers(&self, target: &Self) -> bool {
+        if !self.uncertain && !target.uncertain {
+            return target
+                .text
+                .strip_prefix(&self.text)
+                .is_some_and(|tail| tail.is_empty() || tail.starts_with('\\'));
+        }
+        // Match only in the protected direction. Compare every known
+        // component even when a lookup failed on an earlier segment.
+        let mut below = target.text.split('\\');
+        self.text.split('\\').all(|rule| {
+            below.next().is_some_and(|value| {
+                rule == value
+                    || (self.uncertain && rule.contains('~'))
+                    || (target.uncertain && value.contains('~'))
+            })
+        })
+    }
+}
+
+fn match_keys(path: &str) -> impl Iterator<Item = MatchKey> {
     let expanded = path
         .matches('%')
         .nth(1)
@@ -455,10 +494,26 @@ fn match_keys(path: &str) -> impl Iterator<Item = String> {
     std::iter::once(comparison_key(path))
         .chain(expanded.map(|value| comparison_key(&value)))
         .filter(|key| !key.is_empty())
-        .flat_map(|key| {
-            let alias = long_key(&key);
-            std::iter::once(key).chain(alias)
+        .flat_map(|text| {
+            let alias = if text.contains('~') && text.as_bytes().get(1) == Some(&b':') {
+                resolved_key(&text)
+            } else {
+                return [
+                    Some(MatchKey {
+                        text,
+                        uncertain: false,
+                    }),
+                    None,
+                ];
+            };
+            let uncertain = alias.is_none();
+            let alternative = alias.filter(|value| value != &text).map(|text| MatchKey {
+                text,
+                uncertain: false,
+            });
+            [Some(MatchKey { text, uncertain }), alternative]
         })
+        .flatten()
 }
 
 pub fn is_path_ignored(list: &IgnoreList, path: &str) -> bool {
@@ -469,10 +524,7 @@ pub fn is_path_ignored(list: &IgnoreList, path: &str) -> bool {
         list.paths
             .iter()
             .flat_map(|rule| match_keys(rule))
-            .any(|prefix| {
-                key.strip_prefix(&prefix)
-                    .is_some_and(|tail| tail.is_empty() || tail.starts_with('\\'))
-            })
+            .any(|prefix| prefix.covers(&key))
     })
 }
 
@@ -864,6 +916,31 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner())
             .is_none();
         assert!(cached, "an edit must drop the cached read");
+    }
+
+    #[test]
+    fn uncertain_short_prefix_never_proves_an_unrelated_installation() {
+        let rules = |path: &str| IgnoreList {
+            paths: vec![path.into()],
+            ..Default::default()
+        };
+        let long = r"C:\UncreatedVisibilityFixture\Shared Components";
+        let short = r"C:\UncreatedVisibilityFixture\SHARED~1";
+        assert!(is_path_ignored(&rules(long), &format!(r"{short}\Tool")));
+        assert!(is_path_ignored(&rules(short), long));
+        assert!(!is_path_ignored(
+            &rules(short),
+            r"C:\Other\Shared Components"
+        ));
+        assert!(!is_path_ignored(
+            &rules(short),
+            r"D:\UncreatedVisibilityFixture\Shared Components"
+        ));
+        assert!(!is_path_ignored(&rules(&format!(r"{short}\Tool")), long));
+        assert!(is_path_ignored(
+            &rules(long),
+            r"C:\UncreatedVisibilityFixture\Shared Components.\Tool"
+        ));
     }
 
     #[test]

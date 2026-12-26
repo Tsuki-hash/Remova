@@ -1884,47 +1884,68 @@ fn handoff_rechecks_rules_after_short_name_registration() {
             .unwrap()
             .to_string_lossy()
     );
-    let mut counts = vec![];
-    for (path, rule) in [
-        (short.clone(), full.clone()),
-        (full.clone(), short.clone()),
-        (format!(r"{nested}\not-created"), full.clone()),
-        (format!(r"{full}\child"), short.clone()),
-        (format!("{full}Other"), short.clone()),
-        (full.clone(), format!(r"{short}\child")),
-    ] {
-        let file = root.join("rules.json");
-        crate::ignore::with_test_ignore_path(file, || {
-            crate::ignore::save(&Default::default()).unwrap();
-            let app = crate::apps::InstalledApp {
-                name: "Fixture".into(),
-                version: "1".into(),
-                source: "HKCU".into(),
-                registry_key: r"HKCU\Fixture".into(),
-                install_location: path,
-                uninstall_string: "fixture.exe".into(),
-                quiet_uninstall_string: String::new(),
-                publisher: String::new(),
-                display_icon: String::new(),
-                estimated_size_kb: 0,
-                install_date: String::new(),
-            };
-            let row = app.clone();
-            let _source = inventory_test_support::use_source(move || {
-                crate::ignore::save(&crate::ignore::IgnoreList {
-                    paths: vec![rule.clone()],
-                    ..Default::default()
-                })
-                .unwrap();
-                (
-                    vec![row.clone()],
-                    crate::scan_contract::ScanCompleteness::complete(),
-                )
-            });
-            counts.push(usize::from(verify_handoff(&app, &app, None, None).is_ok()));
-        })
-    }
-    assert_eq!(counts, [0, 0, 0, 0, 1, 1]);
+    use std::os::windows::fs::OpenOptionsExt;
+    let check = |occupied: bool| {
+        let _held = occupied.then(|| {
+            std::fs::OpenOptions::new()
+                .access_mode(0x81)
+                .share_mode(0)
+                .custom_flags(0x02200000)
+                .open(&long)
+                .unwrap()
+        });
+        let mut counts = vec![];
+        for (path, rule) in [
+            (short.clone(), full.clone()),
+            (full.clone(), short.clone()),
+            (format!(r"{nested}\not-created"), full.clone()),
+            (format!(r"{full}\child"), short.clone()),
+            (format!("{full}Other"), short.clone()),
+            (full.clone(), format!(r"{short}\child")),
+            (short.clone(), String::new()),
+        ] {
+            let file = root.join("rules.json");
+            crate::ignore::with_test_ignore_path(file, || {
+                crate::ignore::save(&Default::default()).unwrap();
+                let app = crate::apps::InstalledApp {
+                    name: "Fixture".into(),
+                    version: "1".into(),
+                    source: "HKCU".into(),
+                    registry_key: r"HKCU\Fixture".into(),
+                    install_location: path,
+                    uninstall_string: "fixture.exe".into(),
+                    quiet_uninstall_string: String::new(),
+                    publisher: String::new(),
+                    display_icon: String::new(),
+                    estimated_size_kb: 0,
+                    install_date: String::new(),
+                };
+                let row = app.clone();
+                let _source = inventory_test_support::use_source(move || {
+                    crate::ignore::save(&crate::ignore::IgnoreList {
+                        paths: if rule.is_empty() {
+                            vec![]
+                        } else {
+                            vec![rule.clone()]
+                        },
+                        ..Default::default()
+                    })
+                    .unwrap();
+                    (
+                        vec![row.clone()],
+                        crate::scan_contract::ScanCompleteness::complete(),
+                    )
+                });
+                counts.push(usize::from(verify_handoff(&app, &app, None, None).is_ok()));
+            })
+        }
+        eprintln!("verified dispatch counters while occupied={occupied}: {counts:?}");
+        assert_eq!(counts, [0, 0, 0, 0, 1, 1, 1]);
+    };
+    check(false);
+    check(true);
+    assert_eq!(crate::fsutil::local_directory_id(&long).unwrap(), id);
+    check(false);
 }
 
 #[test]

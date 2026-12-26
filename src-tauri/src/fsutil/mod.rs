@@ -1880,33 +1880,24 @@ pub(crate) fn expand_short_prefix(path: &Path) -> Option<String> {
         part.file_name()
             .is_some_and(|name| name.to_string_lossy().contains('~'))
     })?;
+    // A comparison needs attributes, not list access. Do not conflict
+    // with an open application or relax the no-reparse traversal check.
     let mut pins = Vec::new();
-    let mut spelling = None;
     for part in last_short.ancestors().collect::<Vec<_>>().into_iter().rev() {
         let pin = if let Some(parent) = pins.last() {
-            let Ok(child) = open_relative(parent, part.file_name()?, 0x81, false) else {
-                break;
-            };
-            child
+            open_relative_with_share(parent, part.file_name()?, 0x80, 7, false).ok()?
         } else {
             pin_scan_component(part).ok()?
         };
-        if part
-            .file_name()
-            .is_some_and(|name| name.to_string_lossy().contains('~'))
-        {
-            if let Ok(full) = normalized_handle_path(pin.handle) {
-                spelling = Some(
-                    Path::new(&full)
-                        .join(path.strip_prefix(part).ok()?)
-                        .to_string_lossy()
-                        .into_owned(),
-                );
-            }
-        }
         pins.push(pin);
     }
-    spelling
+    let full = normalized_handle_path(pins.last()?.handle).ok()?;
+    Some(
+        Path::new(&full)
+            .join(path.strip_prefix(last_short).ok()?)
+            .to_string_lossy()
+            .into_owned(),
+    )
 }
 
 /// long (expanded) form of an existing path — `GetLongPathNameW`
