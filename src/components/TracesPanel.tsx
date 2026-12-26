@@ -65,7 +65,8 @@ export function TracesPanel({ onClose }: { onClose: () => void }) {
   return (
     <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }} aria-label={L.tracesTitle}
       data-scan-state={busy ? "pending" : candidates.error || associations.error ? "failed"
-        : portable?.incomplete ? "partial" : shellAssoc?.completeness.status ?? "unknown"}>
+        : shellAssoc?.completeness.status === "failed" ? "failed"
+        : portable?.incomplete || portable?.omitted || shellAssoc?.omitted ? "partial" : shellAssoc?.completeness.status ?? "unknown"}>
       <ToolPageHeader tool="traces" title={L.tracesTitle} titleRef={heading}
         headline={L.introTraces}
         hint={L.introTracesHint} art="cache"
@@ -99,7 +100,7 @@ export function TracesPanel({ onClose }: { onClose: () => void }) {
           <div style={{ fontWeight: 600, marginTop: 12 }}>{L.tracesPortable}</div>
           <div style={{ ...css.muted, fontSize: 12, margin: "4px 0 6px" }}>{L.tracesPortableHint}</div>
           {portable.candidates.length === 0 ? (
-            <p style={css.muted}>{portable.incomplete ? L.scanEmptyNone : L.tracesPortableEmpty}</p>
+            !portable.incomplete && !portable.omitted && <p style={css.muted}>{L.tracesPortableEmpty}</p>
           ) : (
             <div style={{ border: "1px solid var(--border)", borderRadius: 8, maxHeight: 180, overflow: "auto" }}>
               {portable.candidates.map((c) => (
@@ -175,24 +176,20 @@ export function TracesPanel({ onClose }: { onClose: () => void }) {
         </details>
       )}
 
-      {shellAssoc && (
-        <ScanCompletenessNotice completeness={shellAssoc.completeness} />
-      )}
+      {shellAssoc && <ScanCompletenessNotice completeness={shellAssoc.completeness} />}
+      {!!shellAssoc?.omitted && <p role="status" style={css.muted}>{L.shellAssocOmitted(shellAssoc.omitted)}</p>}
 
       <details className="remova-tool-disclosure">
         <summary>{L.tracesTechSummary}</summary>
         <div style={{ ...css.muted, fontSize: 12, marginTop: 4 }}>
 
-  {shellAssoc && shellAssoc.omitted > 0 && (
-    <div style={{ ...css.muted, fontSize: 12 }}>{L.orphanOmitted(shellAssoc.omitted)}</div>
-  )}
   {shellAssoc && shellAssoc.orphans.length > 0 && (
     <div role="note" style={{ marginTop: 10, borderTop: "1px solid var(--border)", paddingTop: 8 }}>
       <div style={{ fontWeight: 600 }}>{L.shellAssocTitle}</div>
       <div style={{ fontSize: 12, margin: "4px 0 6px" }}>{L.shellAssocHint}</div>
       <div style={{ border: "1px solid var(--border)", borderRadius: 8, maxHeight: 180, overflow: "auto" }}>
         {shellAssoc.orphans.map((o) => (
-          <div key={o.class + "|" + o.exe_path} style={{ display: "flex", gap: 8, padding: "6px 8px", borderBottom: "1px solid var(--border)", fontSize: 12, alignItems: "center" }}>
+          <div key={o.class + "|" + o.key + "|" + o.exe_path} style={{ display: "flex", gap: 8, padding: "6px 8px", borderBottom: "1px solid var(--border)", fontSize: 12, alignItems: "center" }}>
             <LocalItemIcon path={o.exe_path} />
             <span style={{ ...css.mono, fontSize: 11, flexShrink: 0 }}>{o.class}</span>
             <span className="ell" style={{ ...css.mono, fontSize: 11, flex: 1 }} title={o.exe_path}>{o.exe_path}</span>

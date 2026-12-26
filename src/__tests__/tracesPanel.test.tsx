@@ -29,6 +29,17 @@ afterEach(() => {
   toast.clear();
 });
 
+it.each(["zh","en"] as const)("checks recovery of a partial traces view %s",async lang=>{
+  setLang(lang);
+  native.portableCandidates.mockResolvedValueOnce({candidates:[],omitted:0,incomplete:true});
+  native.shellAssocOrphans.mockResolvedValueOnce({orphans:[{key:"test",class:"compat_store",exe_path:"missing.exe"}],omitted:1,completeness:{status:"complete",roots_scanned:3,failed_roots:[]}});
+  render(<TracesPanel onClose={vi.fn()}/>);
+  await screen.findByText(t().scanIncompleteNotice);
+  const wrong=[t().scanEmptyNone,t().orphanOmitted(1)].filter(x=>!!screen.queryByText(x));
+  expect(screen.getByText(t().shellAssocOmitted(1)).closest("details")).toBeNull();
+  expect(wrong).toEqual([]);
+});
+
 describe("TracesPanel", () => {
   it.each(["zh", "en"] as const)("keeps association failures and partial results visible and clears them on refresh in %s", async language => {
     setLang(language);

@@ -88,7 +88,8 @@ export function ToolchainPanel({ onClose }: { onClose: () => void }) {
       }} />}
       {loadError && <div role="alert" style={{ color: "var(--danger-text)", margin: "6px 0" }}>{loadError}</div>}
       {result && !result.vswhere_available && (
-        <div style={{ ...css.muted, fontSize: 12, margin: "6px 0" }}>{L.toolchainVswhereMissing}</div>
+        <div style={{ ...css.muted, fontSize: 12, margin: "6px 0" }}>{result.notes?.includes("vswhere_missing") ? L.toolchainVswhereMissing
+          : result.notes?.includes("vswhere_timeout") ? L.toolchainTimedOut : L.toolchainReadFailed}</div>
       )}
       {result && result.instances.length === 0 && result.vswhere_available && (
         <p style={css.muted}>{L.toolchainNoInstances}</p>

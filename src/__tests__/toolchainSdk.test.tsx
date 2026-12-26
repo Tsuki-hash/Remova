@@ -21,6 +21,16 @@ beforeEach(() => {
   setLang("zh");
 });
 
+it.each(["vswhere_timeout","vswhere_failed","vswhere_exit:2","vswhere_parse:invalid","vswhere_missing"])("checks recovery of a failed toolchain probe %s",async code=>{
+  auditToolchains.mockResolvedValueOnce({vswhere_available:false,instances:[],sdks:[],package_cache_kb:0,package_cache_capped:false,notes:[code],completeness:{status:"partial",roots_scanned:0,failed_roots:["vswhere"]}});
+  render(<ToolchainPanel onClose={vi.fn()}/>);
+  await screen.findByText(t().scanCompletenessPartial);
+  if(code!=="vswhere_missing"){
+    expect(screen.getByText(code==="vswhere_timeout"?t().toolchainTimedOut:t().toolchainReadFailed)).toBeTruthy();
+  }
+  expect(!!screen.queryByText(t().toolchainVswhereMissing)).toBe(code==="vswhere_missing");
+});
+
 it("shows SDK probe results returned by the backend", async () => {
   auditToolchains.mockResolvedValue({
     vswhere_available: true,
