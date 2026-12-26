@@ -9,6 +9,7 @@ import { LocalItemIcon } from "./AppIcon";
 import { OrphanOriginGroups } from "./OrphanOriginGroups";
 import {
   bucketItem,
+  canSelectCleanup,
   groupByOrigin,
   isKeepItem,
   isSuggestItem,
@@ -289,23 +290,24 @@ export function ScanLeftoversView({
       return hidden ? [heading] : [heading, ...items.map(item => ({ item }))];
     });
   }, [matchingItems, collapsedSafe, collapsedKeep]);
+  const selectable = useMemo(() => displayItems.filter(canSelectCleanup), [displayItems]);
   const { selectedCount, hiddenSelected, visibleSelected, allVisibleSelected } = useMemo(() => {
-    const selected = scan.items.filter(item => selectedPaths.has(cleanupItemKey(item))).length;
-    const visible = displayItems.filter(item => selectedPaths.has(cleanupItemKey(item))).length;
+    const selected = scan.items.filter(item => canSelectCleanup(item) && selectedPaths.has(cleanupItemKey(item))).length;
+    const visible = selectable.filter(item => selectedPaths.has(cleanupItemKey(item))).length;
     return {
       selectedCount: selected,
       hiddenSelected: selected - visible,
       visibleSelected: visible,
-      allVisibleSelected: displayItems.length > 0 && visible === displayItems.length,
+      allVisibleSelected: selectable.length > 0 && visible === selectable.length,
     };
-  }, [scan.items, displayItems, selectedPaths]);
+  }, [scan.items, selectable, selectedPaths]);
   const leftoverSummary = useMemo(() => summarizeLeftovers(scan.items), [scan.items]);
   const selectAllRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (selectAllRef.current) selectAllRef.current.indeterminate = visibleSelected > 0 && !allVisibleSelected;
   }, [visibleSelected, allVisibleSelected]);
   const selectVisible = () => {
-    if (!scanning && displayItems.length) onSelectVisible?.(displayItems.map(cleanupItemKey), !allVisibleSelected);
+    if (!scanning && selectable.length) onSelectVisible?.(selectable.map(cleanupItemKey), !allVisibleSelected);
   };
   const filterLabel = useMemo(() => {
     if (!kindFilter) return null;
@@ -385,7 +387,7 @@ export function ScanLeftoversView({
       />
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", padding: "8px 14px", fontSize: 12 }}>
         <span style={{ ...css.muted, flex: "1 1 160px" }}>{L.scanSelectionScope(displayItems.length, selectedCount, hiddenSelected)}</span>
-        {onSelectVisible && <button style={{ ...css.btnGhost, height: 28 }} disabled={scanning || displayItems.length === 0}
+        {onSelectVisible && <button style={{ ...css.btnGhost, height: 28 }} disabled={scanning || selectable.length === 0}
           title={L.selectVisibleHint} onClick={selectVisible}>{allVisibleSelected ? L.deselectVisible : L.selectVisible}</button>}
         <button style={{ ...css.btnGhost, height: 28 }} disabled={scanning} aria-pressed={onlySelected}
           title={L.onlySelectedHint} onClick={() => setOnlySelected(value => !value)}>{L.onlySelected}</button>
@@ -441,7 +443,7 @@ export function ScanLeftoversView({
         >
           {onSelectVisible ? <label style={{ display: "flex", padding: "4px 0", cursor: "pointer" }} title={L.selectVisibleHint}>
             <input ref={selectAllRef} type="checkbox" aria-label={L.selectVisible} checked={allVisibleSelected}
-              disabled={scanning || displayItems.length === 0} onChange={selectVisible} />
+              disabled={scanning || selectable.length === 0} onChange={selectVisible} />
           </label> : <Deco ch="✓" />}
           <span>{L.colLocation}</span>
           <span>{L.colSource}</span>
@@ -479,8 +481,8 @@ export function ScanLeftoversView({
                   {it ? <LeftoverRow
                     language={currentLang()}
                     it={it}
-                    checked={selectedPaths.has(cleanupItemKey(it))}
-                    disabled={scanning}
+                    checked={canSelectCleanup(it) && selectedPaths.has(cleanupItemKey(it))}
+                    disabled={scanning || !canSelectCleanup(it)}
                     note={aiNotes[it.path]}
                     onTogglePath={onTogglePath}
                     evidenceExpanded={evidence === cleanupItemKey(it)}

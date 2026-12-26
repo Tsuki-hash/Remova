@@ -7,7 +7,7 @@ import { ScanLeftoversView } from "../components/ScanLeftoversView";
 import { setLang, t } from "../i18n";
 import type { CleanupItem, InstalledApp } from "../types";
 vi.mock("@tanstack/react-virtual", () => ({ useVirtualizer: ({ count }: { count: number }) => ({
-  getVirtualItems: () => Array.from({ length: count }, (_, index) => ({ index, start: index * 72 })),
+  getVirtualItems: () => Array.from({ length: count }, (_, index) => ({ key: index, index, start: index * 72 })),
   getTotalSize: () => count * 72, measureElement: vi.fn(),
 }) }));
 afterEach(() => { cleanup(); setLang("zh"); });
@@ -15,6 +15,25 @@ const item = (path: string, kind: "file" | "registry", bucket: string): CleanupI
   score: 90, confidence: "confirmed", risk: "low", reason: "", evidence: [] });
 const items = [item("C:\\App\\one", "file", "programFiles"), item("HKCU\\Software\\sample", "registry", "registry")];
 const app = { name: "sample", install_location: "C:\\App" } as InstalledApp;
+
+it("excludes protected rows even when bulk selecting the visible results", () => {
+  const toggle = vi.fn(), select = vi.fn();
+  const protectedItems = [{shared:true},{service_bound:true},{user_data:true},
+    {evidence:[{code:"scope_blocked",label:"Changed",weight:0,detail:""}]}]
+    .map((extra,i)=>({...items[0]!,path:"protected-"+i,...extra}));
+  render(<ScanLeftoversView scan={{app_name:"sample",items:[...items,...protectedItems]}} scanning={false}
+    selectedPaths={new Set()} evidence={null} aiNotes={{}} orphanLabel="orphans" onEvidence={() => {}}
+    onTogglePath={toggle} onSelectVisible={select} filterApp={app} />);
+  fireEvent.click(screen.getByRole("button",{name:`${t().bucketKeep} · 4`}));
+  fireEvent.click(screen.getByRole("button",{name:t().selectVisible}));
+  expect(select).toHaveBeenCalledWith(items.map(cleanupItemKey),true);
+  for(const row of protectedItems) {
+    const box=screen.getByRole<HTMLInputElement>("checkbox",{name:row.path});
+    expect(box.disabled).toBe(true);
+    fireEvent.click(screen.getByText(row.path));
+  }
+  expect(toggle).not.toHaveBeenCalled();
+});
 
 it.each(["zh", "en"] as const)("selects the whole filtered result and preserves hidden selections in %s", lang => {
   setLang(lang);

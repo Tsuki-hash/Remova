@@ -1,3 +1,4 @@
+import { canSelectCleanup } from "./decision";
 import type { Strings } from "../i18n";
 import type { CleanupItem } from "../types";
 
@@ -23,9 +24,13 @@ export function cleanupItemKey(item: Pick<CleanupItem, "kind" | "path"> & { reas
   return `${item.kind}\0${item.path}`;
 }
 
+export function chosenItems(items: CleanupItem[], selected: Set<string>) {
+  return items.filter(item => canSelectCleanup(item) && selected.has(cleanupItemKey(item)));
+}
+
 /** Pure estimate behind the scan action bar's size/attention numbers. */
 export function summarizeCleanupPlan(items: CleanupItem[], selected: Set<string>) {
-  const picked = items.filter(item => selected.has(cleanupItemKey(item)));
+  const picked = chosenItems(items, selected);
   return { count: picked.length, ...summarizeScanTotal(picked),
     review: picked.filter(item => item.risk !== "low" || item.confidence !== "confirmed"
       || item.shared || item.user_data || item.user_library).length,

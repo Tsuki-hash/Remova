@@ -27,7 +27,7 @@ import type { CleanupItem, FullCleanupReport, InstalledApp } from "../types";
 import { ScanCompletenessNotice } from "./ScanCompletenessNotice";
 import { loadRestorePointPref } from "../lib/restorePointPref";
 import { compareConvergence, type ConvergenceRound } from "../lib/residueConvergence";
-import { cleanupItemKey, summarizeCleanupPlan } from "../lib/cleanupPlan";
+import { chosenItems, cleanupItemKey, summarizeCleanupPlan } from "../lib/cleanupPlan";
 import { normalizeOrphanScan } from "../lib/scopedScan";
 import "./OrphanPage.css";
 
@@ -160,7 +160,8 @@ export function OrphanPage({
   const cleanSelected = async () => {
     if (!cleanupAllowed || !items || selected.size === 0 || busy) return;
     const round = nextScanRound();
-    const picked = items.filter((it) => selected.has(cleanupItemKey(it)));
+    const picked = chosenItems(items, selected);
+    if (!picked.length) return;
     const riskNote = formatRiskNote(buildCleanupRiskBits(picked, L), L.riskNoteTitle);
     const { ok, checked } = await requestConfirmEx({
       title: L.cleanup,

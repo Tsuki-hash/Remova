@@ -19,6 +19,7 @@ import { useRequestSeq } from "../hooks/useRequestSeq";
 import {
   buildCleanupRiskBits,
   scopeBlock,
+  canSelectCleanup,
   defaultSelectable,
   formatRiskNote,
   leftoverReasonLine,
@@ -26,7 +27,7 @@ import {
   riskTierLabel,
   summarizeLeftovers,
 } from "../lib/decision";
-import { cleanupItemKey, summarizeCleanupPlan, summarizeScanTotal } from "../lib/cleanupPlan";
+import { chosenItems, cleanupItemKey, summarizeCleanupPlan, summarizeScanTotal } from "../lib/cleanupPlan";
 import { degradedText } from "../lib/degradedText";
 import { groupScannedItems, normalizeScopedScan } from "../lib/scopedScan";
 import type { CleanupItem, FullCleanupReport, InstalledApp, ScopedScanResult } from "../types";
@@ -279,7 +280,8 @@ export function ScopedScanPanel({
   const cleanSelected = async () => {
     if (!items || selected.size === 0 || busy) return;
     const round = nextScanRound();
-    const picked = items.filter((it) => selected.has(cleanupItemKey(it)));
+    const picked = chosenItems(items, selected);
+    if (!picked.length) return;
     const riskNote = formatRiskNote(buildCleanupRiskBits(picked, L), L.riskNoteTitle);
     const target = picked.length === 1 ? picked[0]!.path.split(/[\\/]/).filter(Boolean).slice(-2).join("\\") : "";
     const size = plan.knownKb > 0
@@ -301,7 +303,7 @@ export function ScopedScanPanel({
 
   const retryFailed = async (paths: string[]) => {
     const byPath = new Map(submitted.current.map((it) => [it.path, it]));
-    const picked = paths.map((path) => byPath.get(path)).filter((it): it is CleanupItem => !!it);
+    const picked = paths.map((path) => byPath.get(path)).filter((it): it is CleanupItem => !!it && canSelectCleanup(it));
     if (picked.length === 0) {
       toast.info(L.cleanupRetryNothing, { channel });
       return;
@@ -464,8 +466,8 @@ export function ScopedScanPanel({
           >
             <input
               type="checkbox"
-              disabled={busy || Boolean(scopeBlock(row.item) || row.item.user_data || row.item.service_bound)}
-              checked={selected.has(cleanupItemKey(row.item))}
+              disabled={busy || !canSelectCleanup(row.item)}
+              checked={canSelectCleanup(row.item) && selected.has(cleanupItemKey(row.item))}
               onChange={(e) => {
                 setSelected((prev) => {
                   const n = new Set(prev);
@@ -482,7 +484,7 @@ export function ScopedScanPanel({
               </div>
               <div style={{ ...css.muted, fontSize: 11 }}>
                 {cleanupSource === "installer" && <span>{L.lastModified} {modifiedTime(row.item, L.unknownField)} · </span>}
-                {!scopeBlock(row.item) && reasonLine(row.item)}
+                {!scopeBlock(row.item) && (canSelectCleanup(row.item) ? reasonLine(row.item) : leftoverReasonLine(row.item, L))}
                 {scopeBlock(row.item) ? backendText(scopeBlock(row.item)!, "scan") : row.item.reason ? ` · ${backendText(row.item.reason, "scan")}` : ""}
                 {row.item.size_kb != null
                   ? ` · ${row.item.size_capped ? "≥ " : ""}${formatSize(row.item.size_kb)}`

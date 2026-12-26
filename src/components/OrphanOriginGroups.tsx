@@ -3,7 +3,7 @@ import { useId, useState } from "react";
 import { t, formatSize } from "../i18n";
 import { cssStyles as css } from "../styles";
 import type { OriginGroup } from "../lib/decision";
-import { bucketItem, defaultSelectable } from "../lib/decision";
+import { bucketItem, canSelectCleanup, defaultSelectable, leftoverReasonLine, scopeBlock } from "../lib/decision";
 import { evidenceText } from "../lib/evidenceText";
 import type { CleanupItem } from "../types";
 import { ToolGlyph } from "./ToolIcons";
@@ -14,6 +14,7 @@ function rowDecision(it: CleanupItem, L: ReturnType<typeof t>) {
   if (bucket === "keep") {
     const reasons = [
       it.evidence.some((evidence) => evidence.code === "orphan_recent") && L.orphanSkipRecent,
+      scopeBlock(it) && leftoverReasonLine(it, L),
       it.shared && L.orphanSkipShared,
       it.service_bound && L.orphanSkipService,
       it.user_data && L.orphanSkipUserData,
@@ -92,14 +93,14 @@ export function OrphanOriginGroups({
                         alignItems: "flex-start",
                         flex: 1,
                         minWidth: 0,
-                        cursor: onToggle ? "pointer" : undefined,
+                        cursor: onToggle && canSelectCleanup(it) ? "pointer" : undefined,
                         color: "var(--muted)",
                       }}
                     >
                       <input
                         type="checkbox"
-                        checked={selectedPaths.has(cleanupItemKey(it))}
-                        disabled={!onToggle}
+                        checked={canSelectCleanup(it) && selectedPaths.has(cleanupItemKey(it))}
+                        disabled={!onToggle || !canSelectCleanup(it)}
                         onChange={() => onToggle?.(cleanupItemKey(it))}
                         aria-label={it.path}
                         aria-describedby={descriptionId}

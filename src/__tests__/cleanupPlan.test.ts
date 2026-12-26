@@ -12,11 +12,17 @@ it("estimates only selected file roots without double counting children or regis
     .toEqual({ count: 4, knownKb: 105, unknown: 0, review: 0, registry: 1, path: 0 });
 });
 
-it("keeps zero size distinct from missing or invalid sizes and flags user/shared data", () => {
+it("counts all measured files but only includes eligible items in the selected plan", () => {
   const items = [item("zero", "file", 0), item("unknown", "dir"), item("invalid", "file", NaN),
     { ...item("shared", "file", 1), shared: true }, { ...item("user", "file", 2), user_library: true }];
   const plan = summarizeCleanupPlan(items, new Set([...items.map(cleanupItemKey), "stale-selection"]));
-  expect(plan).toMatchObject({ count: 5, knownKb: 3, unknown: 2, review: 2 });
+  expect(summarizeScanTotal(items)).toMatchObject({ knownKb: 3, unknown: 2 });
+  expect(plan).toMatchObject({ count: 4, knownKb: 2, unknown: 2, review: 1 });
+  // Deliberate review is allowed for library entries. A hard shared flag
+  // excludes the item even if it was present in a stale selection.
+  items[3] = { ...items[3]!, shared: false, risk: "medium" };
+  expect(summarizeCleanupPlan(items, new Set(items.map(cleanupItemKey))))
+    .toMatchObject({ count: 5, knownKb: 3, unknown: 2, review: 2 });
 });
 
 // the panel header shows what the scan found in total, because the biggest

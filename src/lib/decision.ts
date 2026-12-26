@@ -162,8 +162,14 @@ export function bucketItem(it: CleanupItem): "safe" | "suggest" | "keep" {
 }
 
 /** Keep bucket predicate (high risk / shared / user data) — single source for UI filters. */
+// High risk can require deliberate review. A native keep rule can never
+// be overridden by manual selection or by a group action.
+export function canSelectCleanup(it: CleanupItem): boolean {
+  return !it.shared && !it.service_bound && !it.user_data && !scopeBlock(it);
+}
+
 export function isKeepItem(it: CleanupItem): boolean {
-  return it.risk === "high" || Boolean(it.shared) || Boolean(it.service_bound) || Boolean(it.user_data) || Boolean(scopeBlock(it));
+  return it.risk === "high" || !canSelectCleanup(it);
 }
 
 export type RiskTier = "low" | "medium" | "high";
@@ -227,10 +233,7 @@ export function defaultSelectable(it: CleanupItem): boolean {
   return (
     it.confidence === "confirmed" &&
     it.risk === "low" &&
-    !it.shared &&
-    !it.service_bound &&
-    !it.user_data &&
-    !scopeBlock(it) &&
+    canSelectCleanup(it) &&
     !it.user_library
   );
 }
@@ -272,6 +275,8 @@ export function leftoverReasonLine(
     reasonUserLibrary: string;
   },
 ): string {
+  const blocked = scopeBlock(it);
+  if (blocked) return backendText(blocked, "scan");
   if (it.reason === "personal data check incomplete" && L.reviewUnknown) return L.reviewUnknown;
   if (it.user_data) return L.reasonUserData;
   if (it.user_library) return L.reasonUserLibrary;

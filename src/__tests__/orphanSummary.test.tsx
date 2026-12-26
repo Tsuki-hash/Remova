@@ -176,6 +176,11 @@ it.each(["zh", "en"] as const)("explains default skips in the summary and on the
   for (const [item, reason] of skipped) {
     const checkbox = screen.getByRole<HTMLInputElement>("checkbox", { name: item.path });
     expect(checkbox.checked).toBe(false);
+    expect(checkbox.disabled).toBe(Boolean(item.service_bound || item.user_data || item.shared));
+    if (checkbox.disabled) {
+      fireEvent.click(checkbox.closest("label")!);
+      expect(checkbox.checked).toBe(false);
+    }
     const description = checkbox.getAttribute("aria-describedby")!;
     expect(document.getElementById(description)?.textContent).toBe(`${L.orphanSkip} ${reason}`);
   }
