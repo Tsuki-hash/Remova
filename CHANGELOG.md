@@ -84,9 +84,10 @@ Get-FileHash -LiteralPath '.\Remova_1.6.0_x64-setup.exe' -Algorithm SHA256
 - 清理同一目录时，复制和删除都会持续核对文件归属。若其他软件或服务中途接管，剩余内容会保留。已有文件被删除时，报告会提示部分失败和容量未核实。
 - 连续处理多个目录时，安装登记未变就复用已核对的安装清单。发现变化会重新读取，减少大批量任务的等待。
 - 联合卸载超时后，当前报告会跟进厂商程序的最终结果。清理会停止，核实卸载后可重新扫描并确认。
-- 忽略规则识别带引号、环境变量和可核对的短目录名。旧报告、复查队列和 MSI 诊断会隐藏匹配的软件名。
+- 忽略规则识别带引号、环境变量和可核对的短目录名。目录被占用时仍核对忽略范围。扫描、批次、旧报告、复查队列和安装诊断会隐藏匹配的软件名。
 - MSI 只读诊断保留无名称和仅含维护命令的登记。同一产品的安装位置冲突时，仅该产品的位置无法确认。
 - 重新打开损坏安装记录或防火墙规则列表时，已关闭页面的读取结果不会覆盖当前状态。卸载器退出后，打开的损坏安装记录会刷新。
+- 厂商卸载成功后取消残留清理，报告分别显示两步结果。目录反查会核对变量和短名登记。命令行工具刷新失败时不再显示旧清单。
 - 后续卸载请求被拒时，先前的复查入口仍可使用。待重启的卸载会提示重启。网络规则和命令行工具在收到结果后才显示完整性提示。
 - 单项和联合卸载会在启动厂商程序前再次核对安装记录。桌面软件或商店应用即使在同一天重装了相同版本，也需要重新确认。
 - 软件改名或迁址后，如果当前 MSI 卸载命令仍指向原产品码，旧位置复查会保留关联，不再把它当作已消失的安装。
@@ -209,9 +210,10 @@ Updates require a manual download. Before upgrading, let any uninstaller finish,
 #### Fixed
 
 - If a combined uninstall times out, cleanup stops. Keep Remova open for the final result. Once removal is verified, scan again and confirm the selection.
-- Ignore rules recognize quotes, environment variables and verified short folder names. Existing reports, follow-up lists and MSI diagnostics hide matching app names.
+- Ignore rules recognize quotes, environment variables and verified short folder names. Folder checks stay active while a directory is busy. Scans, batches, existing reports, follow-up lists and installation diagnostics hide matching app names.
 - Read-only MSI checks include unnamed and maintenance-only registrations. A location conflict affects only the product in question.
 - Reopening broken install records or firewall rules discards stale results. The open records list refreshes when the uninstaller exits.
+- If you cancel cleanup after a successful uninstall, the report shows both outcomes. Folder lookups check registrations with variables and short names. A failed CLI refresh clears the old list.
 - A rejected request preserves an earlier uninstall review. Pending restarts are shown separately. Firewall and CLI tools wait for the scan result before reporting incomplete data.
 - Cleanup respects installation and service references through directory junctions. Uninstall checks distinguish whole products from patches, features and repairs and verify ownership of different uninstall programs.
 - Reports retain the latest rescan after details are hidden. Batch preflight stays cancellable, failed cancellation requests can be retried, and closing the window checks again for active work.

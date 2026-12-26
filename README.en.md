@@ -88,7 +88,7 @@ Deep uninstall runs the app’s uninstaller first and scans for leftovers after 
 - Reopen a batch summary during the same session to continue only items that never started. Retry confirmed failures separately. Check any pending result before trying the app again.
 - If a folder may contain conversations or keys, or cannot be fully checked, the batch leaves that app for individual review. Remova keeps protected folders and their parents. The vendor uninstaller may still delete personal data. If you have only one copy, cancel and export your data first.
 - A requested backup must succeed before cleanup proceeds. You can continue without a backup, which leaves no recovery copy. If a report flags partial removal, rescan and check your backup. If the original folder still exists, copy missing files to a new empty folder.
-- Ignore rules hide matching app names and versions in restart reminders. Audit exports and optional AI summaries withhold unverified locations even when full paths are enabled.
+- Ignore rules hide matching apps in scans, batches and installation diagnostics. Restart reminders also hide their names and versions. Audit exports and optional AI summaries withhold unverified locations even when full paths are enabled.
 - The report separates completed operations from subsequent checks. After eight deletions, six items might be confirmed absent, one still present and one inaccessible. Rechecking is read-only.
 
 ### Deep uninstall flow
