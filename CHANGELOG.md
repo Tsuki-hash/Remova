@@ -88,7 +88,8 @@ Get-FileHash -LiteralPath '.\Remova_1.6.0_x64-setup.exe' -Algorithm SHA256
 - 连续修改忽略规则时，首页和历史按保存顺序更新。重读成功后清除对应的错误提示。
 - 卸载后复查会核对不同路径写法。其他软件使用相同目录时会保留文件。
 - 批量重试只处理已核实的目标。暂时无法核实可稍后再试，复核已失效则停止重试。摘要保留跳过原因，隐藏已忽略项的旧报告。
-- 关闭忽略设置会跳过尚未开始的读取。保存上一款软件的建议不会清空当前软件的建议。
+- 从本次批量重试或继续处理中移除一项，稍后仍可重新核对并确认。
+- 关闭忽略设置会跳过尚未开始的读取。忽略建议按当前可见的共享目录刷新，区分近名目录。保存时规则有变化会提示重新分析。
 - 隐藏软件名称后，报告仍会区分取消官方卸载、取消清理和重启。缺失的短目录名不会影响对已核实上级的判断。
 - 同名清单和 MSI 诊断在无法读取规则时提示重试。目录反查覆盖本地路径前缀，普通长文件夹名里的波浪号会按原名核对。
 - 忽略规则识别带引号、环境变量和可核对的短目录名。目录被占用时仍核对忽略范围。扫描、批次、旧报告、复查队列和安装诊断会隐藏匹配的软件名。
@@ -221,7 +222,8 @@ Updates require a manual download. Before upgrading, let any uninstaller finish,
 - Home and History apply ignore changes in order. Reloading the rules clears the corresponding read error.
 - Follow-up checks recognize alternate folder spellings and keep files when another app uses the same folder.
 - Batch retries process verified items only. You can retry a temporary check failure. Expired reviews stop offering retries. Summaries explain skipped items and hide earlier reports for ignored apps.
-- Closing ignore settings skips reads that have not started. Saving suggestions for one app keeps the next app's suggestions intact.
+- Leave an item out when retrying or resuming a batch and review it again later.
+- Closing ignore settings skips reads that have not started. Ignore suggestions follow visible shared folders and distinguish similar names. If rules change before saving, Remova asks you to analyze again.
 - Reports distinguish a cancelled uninstall, cancelled cleanup and a restart even when app names are hidden. A missing short folder name no longer affects verified parent folders.
 - The installation list and MSI diagnostics prompt you to retry unreadable rules. Folder lookups handle local path prefixes and literal tildes in long names.
 - Ignore rules recognize quotes, environment variables and verified short folder names. Folder checks stay active while a directory is busy. Scans, batches, existing reports, follow-up lists and installation diagnostics hide matching app names.
