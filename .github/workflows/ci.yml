@@ -162,6 +162,12 @@ jobs:
       - name: check versions
         run: npm run check-versions
 
+      - name: check current unsigned release notes
+        shell: pwsh
+        run: |
+          $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
+          ./scripts/extract-release-notes.ps1 -Tag "v$version" -Commit "$env:GITHUB_SHA" -Unsigned -CheckDownloadNotes
+
       - name: check commands
         run: npm run check-commands
 

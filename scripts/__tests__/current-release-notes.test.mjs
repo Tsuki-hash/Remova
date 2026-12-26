@@ -1,0 +1,42 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = fileURLToPath(new URL("../../", import.meta.url));
+const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+
+// Run the real extractor in an isolated output directory, including on CI.
+// A successful extraction of a historical example says nothing about today's release body.
+test("the current unsigned release opens with the required verification steps", t => {
+  const work = mkdtempSync(join(tmpdir(), "remova-notes-"));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  mkdirSync(join(work, "scripts"));
+  for (const name of ["extract-release-notes.ps1", "release-notes-policy.ps1"]) {
+    copyFileSync(join(root, "scripts", name), join(work, "scripts", name));
+  }
+  const source = readFileSync(join(root, "CHANGELOG.md"), "utf8");
+  const run = text => {
+    writeFileSync(join(work, "CHANGELOG.md"), text);
+    const result = spawnSync("pwsh", ["-NoProfile", "-NonInteractive", "-File",
+      join(work, "scripts", "extract-release-notes.ps1"), "-Tag", "v" + version,
+      "-CheckDownloadNotes", "-Unsigned"], { cwd: work, encoding: "utf8" });
+    assert.ifError(result.error);
+    return result;
+  };
+  const extracted = run(source);
+  assert.equal(extracted.status, 0, extracted.stderr);
+  const body = readFileSync(join(work, ".release-notes", "v" + version + ".md"), "utf8");
+  assert.ok(body.startsWith("## Remova " + version));
+  assert.ok(body.includes("Remova_" + version + "_x64-setup.exe"));
+  assert.match(body, /SHA256SUMS\.txt/);
+  const heading = source.split(/\r?\n/).find(line =>
+    line.startsWith("## [" + version + "]") || line.startsWith("## [v" + version + "]"));
+  assert.ok(heading);
+  const blocked = run(source.replace(heading, heading + "\n\n- Feature list before verification"));
+  assert.notEqual(blocked.status, 0);
+  assert.match(blocked.stderr, /Release notes must start/);
+});
