@@ -112,7 +112,7 @@ function Read-Host([string]$Prompt) {
     }
 }
 function Get-AcceptanceLaunchObservation($Path, $Version, $ExpectedSha256) {
-    if ($env:TEST_ACCEPTANCE_UNREADY) { throw 'The process did not show the enabled Software navigation button.' }
+    if ($env:TEST_ACCEPTANCE_UNREADY) { throw 'The process did not show both enabled navigation buttons for its version.' }
     @{ path = $Path; version = $Version; sha256 = $ExpectedSha256; pid = 4321; uia_ready = $true }
 }
 `);
@@ -150,7 +150,7 @@ function Get-AcceptanceLaunchObservation($Path, $Version, $ExpectedSha256) {
     assert.equal(report.passed, passed);
     assert.equal(report.candidate_commit, commit);
     assert.equal(report.schema_version, 2);
-    if (mode === "no-ui") assert.match(report.error, /enabled Software navigation/);
+    if (mode === "no-ui") assert.match(report.error, /both enabled navigation buttons for its version/);
     if (passed) {
       assert.equal(report.checks.length, suite === "client" ? 35 : 24);
       assert.equal(report.artifacts.nsis.sha256, sha(names[0]));

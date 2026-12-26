@@ -26,7 +26,7 @@ export function hasReadyNavigation(nodes = []) {
   return false;
 }
 
-async function hasSoftwareButton(endpoint) {
+async function hasCurrentNavigation(endpoint) {
   const socket = new WebSocket(endpoint);
   try {
     return await new Promise((resolve, reject) => {
@@ -64,8 +64,8 @@ async function observeNavigation([profile, startTime]) {
               endpoint.port !== port || !endpoint.pathname.startsWith("/devtools/page/")) continue;
           endpoint.hostname = "127.0.0.1";
           observed = "the Remova document is available";
-          if (await hasSoftwareButton(endpoint)) {
-            console.log("Remova rendered its enabled Apps and Tools navigation buttons.");
+          if (await hasCurrentNavigation(endpoint)) {
+            console.log("Remova rendered its enabled Uninstall apps and All tools navigation buttons.");
             return;
           }
         }

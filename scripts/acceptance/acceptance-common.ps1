@@ -192,7 +192,7 @@ function Get-AcceptanceLaunchObservation([string]$Path, [string]$Version, [strin
         }
         $process = Start-Process -FilePath $path -PassThru
         try {
-            if (-not (Wait-RemovaUiReady $process)) { throw 'The process did not show the enabled Software navigation button.' }
+            if (-not (Wait-RemovaUiReady $process)) { throw 'The process did not show both enabled navigation buttons for its version.' }
             $actualPath = $process.MainModule.FileName
             if ($process.HasExited -or $actualPath -ine $path) { throw 'The running process did not match the selected executable.' }
             $observation = [ordered]@{
@@ -245,32 +245,43 @@ function Get-RemovaNavigationLabels([string]$ProductVersion) {
 }
 
 # A blank or failed WebView can reach input idle. Require two visible controls.
-function Wait-RemovaUiReady([Diagnostics.Process]$Process, [int]$TimeoutMs = 30000) {
+function Get-RemovaUiSnapshot([Diagnostics.Process]$Process) {
+    if ($Process.MainWindowHandle -eq [IntPtr]::Zero -or !$Process.WaitForInputIdle(100)) { return }
     Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
     $element = [System.Windows.Automation.AutomationElement]
-    $button = [System.Windows.Automation.PropertyCondition]::new(
-        $element::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
-    $enabled = [System.Windows.Automation.PropertyCondition]::new($element::IsEnabledProperty, $true)
-    $visible = [System.Windows.Automation.PropertyCondition]::new($element::IsOffscreenProperty, $false)
-    $filters = foreach ($caption in @('卸载软件', '全部工具', 'Uninstall apps', 'All tools')) {
-        $name = [System.Windows.Automation.PropertyCondition]::new($element::NameProperty, $caption)
-        [System.Windows.Automation.AndCondition]::new(
-            [System.Windows.Automation.Condition[]]@($button, $enabled, $visible, $name))
+    try {
+        $version = $Process.MainModule.FileVersionInfo.ProductVersion
+        $root = $element::FromHandle($Process.MainWindowHandle)
+        if (!$root) { return }
+        $filters = foreach ($caption in (Get-RemovaNavigationLabels $version)) {
+            [System.Windows.Automation.PropertyCondition]::new($element::NameProperty, $caption)
+        }
+        $captionFilter = [System.Windows.Automation.OrCondition]::new([System.Windows.Automation.Condition[]]$filters)
+        $button = [System.Windows.Automation.PropertyCondition]::new(
+            $element::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
+        $filter = [System.Windows.Automation.AndCondition]::new($button, $captionFilter)
+        $controls = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $filter)
+        $buttons = foreach ($control in $controls) { $control.Current }
+        @{ Version = $version; Buttons = $buttons }
+    } catch [System.Windows.Automation.ElementNotAvailableException] {
+        # WebView can replace the accessible tree during startup.
+        return
     }
+}
+
+function Wait-RemovaUiReady([Diagnostics.Process]$Process, [int]$TimeoutMs = 30000) {
     $timer = [Diagnostics.Stopwatch]::StartNew()
     while ($timer.ElapsedMilliseconds -lt $TimeoutMs) {
         $Process.Refresh()
         if ($Process.HasExited) { return $false }
-        if ($Process.MainWindowHandle -ne [IntPtr]::Zero -and $Process.WaitForInputIdle(100)) {
-            try {
-                $root = $element::FromHandle($Process.MainWindowHandle)
-                $scope = [System.Windows.Automation.TreeScope]::Descendants
-                if ($root -and (($root.FindFirst($scope, $filters[0]) -and $root.FindFirst($scope, $filters[1])) -or
-                    ($root.FindFirst($scope, $filters[2]) -and $root.FindFirst($scope, $filters[3])))) {
-                    return $timer.ElapsedMilliseconds -lt $TimeoutMs -and -not $Process.HasExited
+        $snapshot = Get-RemovaUiSnapshot $Process
+        if ($snapshot) {
+            $labels = Get-RemovaNavigationLabels $snapshot.Version
+            $shown = @($snapshot.Buttons | Where-Object { $_.IsEnabled -and !$_.IsOffscreen } | ForEach-Object { $_.Name })
+            foreach ($index in 0, 2) {
+                if ($shown -ccontains $labels[$index] -and $shown -ccontains $labels[$index + 1]) {
+                    return $timer.ElapsedMilliseconds -lt $TimeoutMs -and !$Process.HasExited
                 }
-            } catch [System.Windows.Automation.ElementNotAvailableException] {
-                # The WebView can replace its accessible tree during startup.
             }
         }
         Start-Sleep -Milliseconds 25

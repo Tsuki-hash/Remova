@@ -19,6 +19,38 @@ test("the installation matrix recognizes previous versions without accepting old
   ]);
 });
 
+test("the real launch wait uses the executable version and both visible enabled controls", t => {
+  const probe = spawnSync("pwsh", ["-NoProfile", "-NonInteractive", "-Command", `
+    $ErrorActionPreference = 'Stop'
+    . ./acceptance-common.ps1
+    # Only replace the OS read. Exercise the real timeout and matching code.
+    function Get-RemovaUiSnapshot($Process) { $script:snapshot }
+    $proc = Get-Process -Id $PID
+    foreach ($v in @('1.4.0','1.5.3.0','1.6.0')) {
+      $labels = Get-RemovaNavigationLabels $v
+      foreach ($i in 0,2) {
+        $first = @{Name=$labels[$i]; IsEnabled=$true; IsOffscreen=$false}
+        $last = @{Name=$labels[$i+1]; IsEnabled=$true; IsOffscreen=$false}
+        $script:snapshot = @{Version=$v; Buttons=@($first,$last)}
+        if (!(Wait-RemovaUiReady $proc 300)) { throw "missed $v language $i" }
+        foreach ($invalid in 'disabled','hidden','missing','blank','wrongVersion','mixedLanguages') {
+          $script:snapshot = @{Version=$v; Buttons=@($first.Clone(),$last.Clone())}
+          switch ($invalid) {
+            disabled { $snapshot.Buttons[1].IsEnabled=$false }
+            hidden { $snapshot.Buttons[0].IsOffscreen=$true }
+            missing { $snapshot.Buttons=@($first) }
+            mixedLanguages { $snapshot.Buttons[1].Name=$labels[3-$i] }
+            blank { $snapshot.Buttons=@() }
+            wrongVersion { $snapshot.Version=if($v -eq '1.6.0'){'1.5.3'}else{'1.6.0'} }
+          }
+          if (Wait-RemovaUiReady $proc 60) { throw "accepted $invalid $v" }
+        }
+      }
+    }`], { cwd: new URL("../acceptance/", import.meta.url), encoding: "utf8" });
+  if (probe.error?.code === "ENOENT") return t.skip("PowerShell unavailable");
+  assert.equal(probe.status, 0, probe.stderr);
+});
+
 for (const lang of ["zh", "en"]) {
   const dict = readFileSync(new URL("../../src/i18n/" + lang + ".ts", import.meta.url), "utf8");
   const label = key => dict.match(new RegExp("    " + key + ': "([^"]+)"'))[1];

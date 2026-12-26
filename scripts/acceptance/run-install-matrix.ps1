@@ -63,7 +63,7 @@ function Assert-MatrixInstall([string]$Step, [string]$Directory, [string]$Versio
         $actualSha = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
         Assert-MatrixResult "$Step-exe-sha256" ($actualSha -ieq $ExpectedExeSha) "exe=$actualSha; expected=$ExpectedExeSha"
     }
-    Assert-MatrixResult "$Step-launches" (Test-MatrixAppLaunch $exe) 'The installed application exposes its Software navigation button.'
+    Assert-MatrixResult "$Step-launches" (Test-MatrixAppLaunch $exe) 'The installed application exposes both navigation buttons for its version.'
 }
 
 function Assert-MatrixFixtures([string]$Step, $Baseline) {

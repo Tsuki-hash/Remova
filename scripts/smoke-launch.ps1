@@ -1,4 +1,4 @@
-# The release executable must render its enabled Software navigation button.
+# The release executable must render both enabled navigation buttons for its version.
 param(
     [string]$ExePath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'src-tauri/target/release/remova.exe'),
     [ValidateRange(100, 60000)][int]$TimeoutMs = 30000
@@ -17,7 +17,7 @@ try {
     $proc = Start-Process -FilePath $exe -PassThru
     try {
         if (-not (Wait-RemovaUiReady $proc $TimeoutMs)) {
-            throw 'Launch smoke failed: the process did not show the enabled Software navigation button.'
+            throw 'Launch smoke failed: the process did not show both enabled navigation buttons for its version.'
         }
         if ($proc.HasExited -or $proc.MainModule.FileName -ine $exe) {
             throw 'Launch smoke failed: the running process did not match the selected executable.'
