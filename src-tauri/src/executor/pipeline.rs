@@ -387,6 +387,27 @@ fn owner_for(
     }
 }
 
+struct WriteReview<'a> {
+    trees: &'a crate::protection::Trees,
+    rules: Option<crate::ignore::WriteRules>,
+}
+
+impl WriteReview<'_> {
+    fn hold(&self) -> Result<std::sync::MutexGuard<'static, ()>, &'static str> {
+        self.rules.as_ref().ok_or("inventory:rules")?.hold()
+    }
+}
+
+#[cfg(test)]
+fn current_review(trees: &crate::protection::Trees) -> WriteReview<'_> {
+    WriteReview {
+        trees,
+        rules: crate::ignore::load_checked()
+            .ok()
+            .map(crate::ignore::WriteRules::new),
+    }
+}
+
 /// Delete only items the gate allowed.
 ///
 /// Takes the pre-computed allowed set rather than gating again: the gate's answer
@@ -400,7 +421,7 @@ fn delete_planned_items_with_native(
     specialty: Option<(crate::scan_allow::AllowScope, Option<u64>)>,
     scan: Option<&crate::scan_allow::AppFileSnapshot>,
     owner: RemovalOwner<'_>,
-    reviewed: &crate::protection::Trees,
+    reviewed: WriteReview<'_>,
 ) -> DeleteOutcome {
     let mut path_results = None;
     let mut live = LiveOwnership::new(
@@ -427,8 +448,11 @@ fn delete_planned_items_with_native(
         &mut |item| {
             let path = Path::new(&item.path);
             let mut check = live.for_tree(&item.path);
-            let verify_ownership = || check().map_err(FilesystemDeleteError::Refused);
-            let expected = reviewed.get(&item.path);
+            let verify_ownership = || {
+                check().map_err(FilesystemDeleteError::Refused)?;
+                reviewed.hold().map_err(FilesystemDeleteError::Refused)
+            };
+            let expected = reviewed.trees.get(&item.path);
             let scoped_id = specialty
                 .map(|(scope, revision)| crate::scan_allow::scoped_file_id(scope, revision, path))
                 .transpose()
@@ -490,6 +514,10 @@ fn delete_planned_items_with_native(
         // The Windows reboot queue stores paths and cannot revalidate identity.
         &mut |_| false,
         &mut |path| {
+            let _rules = match reviewed.hold() {
+                Ok(guard) => guard,
+                Err(reason) => return RegistryDelete::Kept(reason.into()),
+            };
             delete_registry_target(
                 path,
                 |path| {
@@ -512,6 +540,22 @@ fn delete_planned_items_with_native(
         },
         &mut |item| {
             let selected = crate::scanner::path_scope(item);
+            // A receipt applies all authorized PATH edits together. Already
+            // committed results must still be reported after a later rule edit.
+            let _rules = if path_results.is_none() {
+                match reviewed.hold() {
+                    Ok(guard) => Some(guard),
+                    Err(reason) => {
+                        return crate::regops::BackedPathResult {
+                            kept: true,
+                            errors: vec![reason.into()],
+                            ..Default::default()
+                        }
+                    }
+                }
+            } else {
+                None
+            };
             if let Some(receipt) = receipt {
                 let mut result = path_results
                     .get_or_insert_with(|| receipt.scrub_paths(items))
@@ -1544,7 +1588,7 @@ fn run_full_cleanup_with_preflight(
             }
         }
     }
-    revalidate::before_delete(
+    let rules = revalidate::before_delete(
         app,
         source,
         &mut plan,
@@ -1575,7 +1619,10 @@ fn run_full_cleanup_with_preflight(
             .map(|scope| (scope, opts.scope_revision)),
         scan,
         owner_for(app, source, vendor && uninstall_ok),
-        &plan.trees,
+        WriteReview {
+            trees: &plan.trees,
+            rules,
+        },
     );
     // An empty parent is deletable only as a separately authorized directory.
     // It goes through the identical pinned-tree path and gets its own report row.
@@ -1797,7 +1844,7 @@ mod tests {
             None,
             Some(&scan),
             RemovalOwner::Registered(None),
-            &Default::default(),
+            current_review(&Default::default()),
         );
         drop(handle);
         assert_eq!((out.deleted, out.failed, out.delayed), (0, 1, 0));
@@ -2420,7 +2467,7 @@ mod tests {
             None,
             None,
             RemovalOwner::Registered(None),
-            &Default::default(),
+            current_review(&Default::default()),
         );
         assert_eq!(calls, 1);
         assert_eq!((native.deleted, native.failed, native.skipped), (1, 0, 0));
@@ -3284,6 +3331,215 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn a_rule_edit_also_preserves_later_roots_registry_and_path() {
+        use crate::regops::path_mock;
+        let _guard = crate::scan_allow::test_lock();
+        let _path = path_mock::lock_mock();
+        let root = crate::test_support::TempDir::new("policy-sequence");
+        let prefs = crate::test_support::TempDir::new("policy-storage");
+        let paths = [root.join("first.txt"), root.join("second.txt")];
+        let files = paths.each_ref().map(|p| {
+            std::fs::write(p, b"content").unwrap();
+            let mut i = crate::scan_allow::tests::cleanup_item(p.to_str().unwrap());
+            i.kind = ItemKind::File;
+            i
+        });
+        let target = r"C:\FixtureTools\Editor\bin";
+        path_mock::install(target, target);
+        let mut entry = crate::scan_allow::tests::cleanup_item(target);
+        entry.kind = ItemKind::Path;
+        let mut registry = crate::scan_allow::tests::cleanup_item(r"HKCU\Fixture\Editor");
+        registry.kind = ItemKind::Registry;
+        let _rows = crate::apps::inventory_test_support::use_source(|| {
+            (
+                Vec::new(),
+                crate::scan_contract::ScanCompleteness::complete(),
+            )
+        });
+        crate::ignore::with_test_ignore_path(prefs.join("rules.json"), || {
+            crate::ignore::save(&Default::default()).unwrap();
+            let items = [files[0].clone(), files[1].clone(), registry, entry];
+            let review = crate::protection::Trees::new();
+            let mut calls = 0;
+            let result = crate::fsutil::with_delete_observer(
+                |_, done| {
+                    if done {
+                        crate::ignore::add_name("Editor").unwrap();
+                    }
+                },
+                || {
+                    delete_planned_items_with_native(
+                        &items,
+                        &mut |_, _| {
+                            calls += 1;
+                            Some((true, "test receiver".into()))
+                        },
+                        None,
+                        None,
+                        None,
+                        RemovalOwner::Registered(None),
+                        current_review(&review),
+                    )
+                },
+            );
+            assert_eq!(calls, 0);
+            assert!(!paths[0].exists());
+            assert_eq!(std::fs::read(&paths[1]).unwrap(), b"content");
+            assert_eq!(path_mock::get("User"), target);
+            assert_eq!(path_mock::get("Machine"), target);
+            assert_eq!(result.deleted, 1);
+            assert!(result.details.iter().skip(1).all(|d| d.status != "deleted"));
+        });
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn saving_ignore_rules_stops_remaining_cleanup_members() {
+        let _backup_lock = crate::backup::lock_backup_env();
+        let _allow = crate::scan_allow::test_lock();
+        let fixture = crate::test_support::TempDir::new("guarded-parent");
+        let _env = crate::test_support::EnvVar::set("REMOVA_BACKUP_DIR", fixture.join("Backup"));
+        let _store = crate::path_seal::TestStore::new(fixture.join("seals"));
+        let install = fixture.subdir("FixtureEditor");
+        let app = crate::apps::InstalledApp {
+            name: "FixtureEditor".into(),
+            install_location: install.to_string_lossy().into_owned(),
+            source: "HKLM64".into(),
+            registry_key: "fixture-protected-parent".into(),
+            version: "1".into(),
+            publisher: "FixturePublisher".into(),
+            uninstall_string: String::new(),
+            quiet_uninstall_string: String::new(),
+            estimated_size_kb: 0,
+            install_date: String::new(),
+            display_icon: String::new(),
+        };
+        let live = std::sync::Arc::new(std::sync::Mutex::new(vec![app.clone()]));
+        let initial = live.clone();
+        let _rows = crate::apps::inventory_test_support::use_source(move || {
+            (
+                initial.lock().unwrap().clone(),
+                crate::scan_contract::ScanCompleteness::complete(),
+            )
+        });
+        let key = crate::apps::app_key(&app);
+        let settings = crate::test_support::TempDir::new("preferences");
+        crate::ignore::with_test_ignore_path(settings.join("ignore.json"), || {
+            for backup in [false, true] {
+                for timing in ["none", "before", "name", "publisher", "path", "unreadable"] {
+                    crate::ignore::save(&Default::default()).unwrap();
+                    let cache = install.join(format!("Cache-{backup}-{timing}"));
+                    std::fs::create_dir(&cache).unwrap();
+                    for name in ["a.tmp", "b.tmp", "c.tmp"] {
+                        std::fs::write(cache.join(name), name).unwrap();
+                    }
+                    let mut items = [crate::scan_allow::tests::cleanup_item(
+                        cache.to_str().unwrap(),
+                    )];
+                    let revision = crate::scan_allow::remember_app(&app, &mut items);
+                    let scan =
+                        crate::scan_allow::resolve_app_files(&key, revision, &items).unwrap();
+                    let options = FullCleanupOptions {
+                        batch_stamp: None,
+                        vendor_review: None,
+                        dry_run: false,
+                        skip_official_uninstall: true,
+                        backup_enabled: backup,
+                        restore_point: false,
+                        cleanup_source: Some("force".into()),
+                        scope_revision: revision,
+                        uninstall_review: None,
+                    };
+                    let label = app.name.clone();
+                    if timing == "before" {
+                        crate::ignore::add_name(&label).unwrap();
+                    }
+                    let counter = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+                    let count = counter.clone();
+                    let publisher = app.publisher.clone();
+                    let folder = cache.display().to_string();
+                    let config = settings.join("ignore.json");
+                    let report = crate::fsutil::with_delete_observer(
+                        move |path, done| {
+                            if done {
+                                count.borrow_mut().push(path.to_owned());
+                                if count.borrow().len() == 1 {
+                                    match timing {
+                                        "name" => {
+                                            crate::ignore::add_name(&label).unwrap();
+                                        }
+                                        "publisher" => {
+                                            crate::ignore::add_publisher(&publisher).unwrap();
+                                        }
+                                        "path" => {
+                                            crate::ignore::save(&crate::ignore::IgnoreList {
+                                                paths: vec![folder.clone()],
+                                                ..Default::default()
+                                            })
+                                            .unwrap();
+                                        }
+                                        "unreadable" => {
+                                            std::fs::write(&config, b"malformed").unwrap()
+                                        }
+                                        _ => (),
+                                    }
+                                }
+                            }
+                        },
+                        || run_full_cleanup_for_scan(&app, &items, &options, Some(&scan)),
+                    );
+                    let removed = counter.borrow();
+                    let expect_count = match timing {
+                        "none" => 4,
+                        "before" => 0,
+                        _ => 1,
+                    };
+                    assert_eq!(
+                        removed.len(),
+                        expect_count,
+                        "{timing}, backup {backup}: {removed:?}"
+                    );
+                    for name in ["a.tmp", "b.tmp", "c.tmp"] {
+                        let path = cache.join(name);
+                        if removed.contains(&path) {
+                            assert!(!path.exists());
+                        } else {
+                            assert_eq!(std::fs::read_to_string(path).unwrap(), name);
+                        }
+                    }
+                    assert_eq!(report.deleted, u32::from(timing == "none"));
+                    if expect_count == 1 {
+                        assert!(cache.is_dir());
+                        assert_eq!(report.failed, 1);
+                        assert!(report.item_details.iter().any(|d| matches!(
+                            d.disposition,
+                            Some(super::super::Disposition::Partial)
+                        )));
+                    }
+                    crate::ignore::save(&Default::default()).unwrap();
+                    if backup && timing != "before" {
+                        assert!(report.backup_verified);
+                        let session = std::path::Path::new(&report.backup_dir);
+                        crate::path_seal::verified_seal(session).unwrap();
+                        // Restore into a free destination, keeping the partial
+                        // tree available for byte-for-byte comparison.
+                        if cache.exists() {
+                            std::fs::rename(&cache, cache.with_extension("remaining")).unwrap();
+                        }
+                        crate::restore::restore_session(session).unwrap();
+                        for name in ["a.tmp", "b.tmp", "c.tmp"] {
+                            assert_eq!(std::fs::read_to_string(cache.join(name)).unwrap(), name);
+                        }
+                    } else {
+                        assert!(report.backup_dir.is_empty());
+                    }
+                }
+            }
+        });
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn a_protected_descendant_blocks_the_parent_plan_but_not_a_separate_cache() {
         let _backup_lock = crate::backup::lock_backup_env();
         let _allow = crate::scan_allow::test_lock();
@@ -3972,7 +4228,7 @@ mod tests {
             None,
             None,
             RemovalOwner::Registered(None),
-            &Default::default(),
+            current_review(&Default::default()),
         );
         assert_eq!(
             (outcome.deleted, outcome.failed, outcome.skipped),
@@ -4020,7 +4276,7 @@ mod tests {
             None,
             None,
             RemovalOwner::Registered(None),
-            &Default::default(),
+            current_review(&Default::default()),
         );
         assert_eq!(
             (
@@ -4140,7 +4396,7 @@ mod protected_children {
                     None,
                     Some(&snap),
                     RemovalOwner::Registered(Some(&app)),
-                    &reviewed,
+                    current_review(&reviewed),
                 );
                 assert_eq!(
                     (out.deleted, out.skipped, out.failed),

@@ -78,6 +78,32 @@ pub fn load_checked() -> Result<IgnoreList, String> {
     read_ignore_file(&ignore_path())
 }
 
+/// Only a policy already used for admission can authorize a subsequent write.
+/// Keep the lock through the disposition (or registry/PATH mutation), never
+/// across the full tree. A successful edit then precedes the next decision.
+pub(crate) struct WriteRules {
+    path: PathBuf,
+    expected: IgnoreList,
+}
+
+impl WriteRules {
+    pub(crate) fn new(expected: IgnoreList) -> Self {
+        Self {
+            path: ignore_path(),
+            expected,
+        }
+    }
+
+    pub(crate) fn hold(&self) -> Result<std::sync::MutexGuard<'static, ()>, &'static str> {
+        let guard = FILE_LOCK.lock().map_err(|_| "inventory:rules")?;
+        let current = read_ignore_file(&self.path).map_err(|_| "inventory:rules")?;
+        if current != self.expected {
+            return Err("inventory:rules");
+        }
+        Ok(guard)
+    }
+}
+
 fn read_ignore_file(p: &std::path::Path) -> Result<IgnoreList, String> {
     let s = match std::fs::read_to_string(p) {
         Ok(s) => s,

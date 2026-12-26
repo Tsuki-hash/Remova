@@ -100,9 +100,9 @@ pub(super) fn before_delete(
     plan: &mut CleanupPlan,
     after_vendor: bool,
     receipt: Option<u64>,
-) {
+) -> Option<crate::ignore::WriteRules> {
     if plan.allowed.is_empty() {
-        return;
+        return None;
     }
     let policy = current_policy(app, source, &mut plan.allowed);
     let present = after_vendor.then(|| refreshed(app, receipt));
@@ -194,6 +194,7 @@ pub(super) fn before_delete(
             false
         });
     }
+    policy.ok().map(crate::ignore::WriteRules::new)
 }
 
 #[cfg(test)]

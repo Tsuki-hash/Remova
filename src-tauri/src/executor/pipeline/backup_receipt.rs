@@ -195,13 +195,13 @@ impl BackupReceipt {
     }
 
     #[cfg(windows)]
-    pub(super) fn delete(
+    pub(super) fn delete<G>(
         &self,
         path: &Path,
         scanned_id: Option<(u32, u64)>,
         directory: bool,
         reviewed: Option<&crate::protection::tree::Tree>,
-        before_remove: impl FnMut() -> Result<(), FilesystemDeleteError>,
+        before_remove: impl FnMut() -> Result<G, FilesystemDeleteError>,
     ) -> Result<(), FilesystemDeleteError> {
         let unverified = FilesystemDeleteError::Unverified;
         let source = path
@@ -242,13 +242,13 @@ impl BackupReceipt {
     }
 
     #[cfg(not(windows))]
-    pub(super) fn delete(
+    pub(super) fn delete<G>(
         &self,
         _: &Path,
         _: Option<(u32, u64)>,
         _: bool,
         _: Option<&crate::protection::tree::Tree>,
-        _: impl FnOnce() -> Result<(), FilesystemDeleteError>,
+        _: impl FnOnce() -> Result<G, FilesystemDeleteError>,
     ) -> Result<(), FilesystemDeleteError> {
         Err(FilesystemDeleteError::Unverified(
             "backup verification requires Windows".into(),

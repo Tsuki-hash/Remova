@@ -1959,6 +1959,7 @@ pub(crate) fn remove_regenerable_contents(
         ));
     }
     let limit = crate::path_seal::MAX_PAYLOAD_NODES;
+    let policy = crate::ignore::WriteRules::new(rules.clone());
     let mut first_error = None;
     for name in relative_names_with_limit(root, limit)? {
         if crate::executor::cleanup_cancelled() {
@@ -1978,14 +1979,13 @@ pub(crate) fn remove_regenerable_contents(
                 .to_str()
                 .ok_or_else(|| std::io::Error::other("invalid cache name"))?;
             let check = || {
-                if crate::executor::cleanup_cancelled()
-                    || crate::ignore::load_checked().map_err(std::io::Error::other)? != *rules
-                {
-                    return Err(std::io::Error::other("inventory:rules"));
+                if crate::executor::cleanup_cancelled() {
+                    return Err(std::io::Error::other("cleanup cancelled"));
                 }
-                protected.verify(target).map_err(std::io::Error::other)
+                protected.verify(target).map_err(std::io::Error::other)?;
+                policy.hold().map_err(std::io::Error::other)
             };
-            check()?;
+            drop(check()?);
             let tree = PinnedLocalDeleteTree::collect_pinned_root(
                 &child_path,
                 child,
@@ -2688,9 +2688,9 @@ impl PinnedLocalDeleteTree {
         self.remove_objects(false, true, || Ok(()))
     }
 
-    pub(crate) fn remove_scanned_checked<E: From<std::io::Error>>(
+    pub(crate) fn remove_scanned_checked<E: From<std::io::Error>, G>(
         self,
-        check: impl FnMut() -> Result<(), E>,
+        check: impl FnMut() -> Result<G, E>,
     ) -> Result<(), E> {
         self.remove_objects(false, true, check)
     }
@@ -2699,9 +2699,9 @@ impl PinnedLocalDeleteTree {
         self.remove_backed_up_checked(|| Ok(()))
     }
 
-    pub(crate) fn remove_backed_up_checked<E: From<std::io::Error>>(
+    pub(crate) fn remove_backed_up_checked<E: From<std::io::Error>, G>(
         self,
-        before_remove: impl FnMut() -> Result<(), E>,
+        before_remove: impl FnMut() -> Result<G, E>,
     ) -> Result<(), E> {
         #[cfg(windows)]
         for (_, _, pin) in &self.objects {
@@ -2710,11 +2710,11 @@ impl PinnedLocalDeleteTree {
         self.remove_objects(true, true, before_remove)
     }
 
-    fn remove_objects<E: From<std::io::Error>>(
+    fn remove_objects<E: From<std::io::Error>, G>(
         mut self,
         verify_streams: bool,
         ignore_readonly: bool,
-        mut check: impl FnMut() -> Result<(), E>,
+        mut check: impl FnMut() -> Result<G, E>,
     ) -> Result<(), E> {
         #[cfg(not(windows))]
         let _ = (verify_streams, ignore_readonly);
@@ -2731,7 +2731,7 @@ impl PinnedLocalDeleteTree {
             });
             #[cfg(windows)]
             {
-                let remove = (|| -> Result<(), E> {
+                let remove = (|| -> Result<G, E> {
                     if verify_streams && crate::executor::cleanup_cancelled() {
                         return Err(std::io::Error::new(
                             std::io::ErrorKind::Interrupted,
@@ -2740,8 +2740,11 @@ impl PinnedLocalDeleteTree {
                         .into());
                     }
                     let readonly = ignore_readonly && pin_metadata(&pin)?.permissions().readonly();
-                    check()?;
+                    let approval = check()?;
                     set_file_disposition(&pin, true, readonly)?;
+                    // Validation may read the rules itself. Release the first
+                    // guard, then revalidate and protect the actual close.
+                    drop(approval);
                     if verify_streams {
                         // A writer may have opened a different stream despite the
                         // default stream's sharing mode. Recheck with deletion
@@ -2752,23 +2755,28 @@ impl PinnedLocalDeleteTree {
                             return Err(error.into());
                         }
                     }
-                    if let Err(error) = check() {
-                        set_file_disposition(&pin, false, readonly)
-                            .map_err(|_| E::from(std::io::Error::other(RemovalInterrupted)))?;
-                        return Err(error);
+                    match check() {
+                        Ok(guard) => Ok(guard),
+                        Err(error) => {
+                            set_file_disposition(&pin, false, readonly)
+                                .map_err(|_| E::from(std::io::Error::other(RemovalInterrupted)))?;
+                            Err(error)
+                        }
                     }
-                    Ok(())
                 })();
                 // Every error path after a close is a partial operation,
                 // including I/O errors, stream checks and cancellation.
-                if let Err(error) = remove {
-                    return if self.objects.len() + 1 < initial {
-                        Err(E::from(std::io::Error::other(RemovalInterrupted)))
+                let approval = remove.map_err(|error| {
+                    if self.objects.len() + 1 < initial {
+                        E::from(std::io::Error::other(RemovalInterrupted))
                     } else {
-                        Err(error)
-                    };
-                }
+                        error
+                    }
+                })?;
+                drop(pin);
+                drop(approval);
             }
+            #[cfg(not(windows))]
             drop(pin);
             #[cfg(test)]
             DELETE_OBSERVER.with_borrow_mut(|observer| {
