@@ -39,7 +39,7 @@ pub(crate) enum InspectionOutcome {
     Cancelled { checked: Vec<Source> },
 }
 
-// Compare recorded paths without resolving aliases or opening the targets.
+// Only compare absolute local evidence. Do not rewrite the displayed registration.
 fn key(path: &str) -> Option<String> {
     let raw = path.trim().trim_matches('"').replace('/', "\\");
     let (drive, rest) = raw.split_at_checked(3)?;
@@ -54,7 +54,8 @@ fn key(path: &str) -> Option<String> {
             return None;
         }
     }
-    fsutil::path_key(Path::new(&raw))
+    let key = fsutil::path_key(Path::new(&raw))?;
+    crate::ignore::try_location_key(&key)
 }
 
 fn contains(root: &str, value: &str) -> bool {
@@ -143,14 +144,12 @@ pub(crate) fn for_window(
     {
         return Err("folder:unavailable".into());
     }
-    let mut result = inspect_sources(&root, &mut Vec::new(), &[Source::Service, Source::Shortcut])?;
-    let count = result.references.len();
-    result.references.retain(|r| {
-        !crate::ignore::is_app_ignored(rules, &r.name, "", &r.target)
-            && !crate::ignore::should_skip_leftover_path(rules, &r.location)
-    });
-    result.omitted += count - result.references.len();
-    Ok(result)
+    inspect_sources_scoped(
+        &root,
+        &mut Vec::new(),
+        &[Source::Service, Source::Shortcut],
+        Some(rules),
+    )
 }
 
 fn inspect(path: &str, checked: &mut Vec<Source>) -> Result<FolderReferences, String> {
@@ -171,6 +170,16 @@ fn inspect_sources(
     checked: &mut Vec<Source>,
     sources: &[Source],
 ) -> Result<FolderReferences, String> {
+    let rules = crate::ignore::load_checked().ok();
+    inspect_sources_scoped(root, checked, sources, rules.as_ref())
+}
+
+fn inspect_sources_scoped(
+    root: &str,
+    checked: &mut Vec<Source>,
+    sources: &[Source],
+    rules: Option<&crate::ignore::IgnoreList>,
+) -> Result<FolderReferences, String> {
     let mut references = Vec::new();
     let mut incomplete = Vec::new();
     let mut omitted = 0;
@@ -180,26 +189,41 @@ fn inspect_sources(
             return Err("scan:cancelled".into());
         }
         let mut count = 0;
-        let mut add = |name, location, target: String, app_source| {
-            let Some(target_key) = key(&target) else {
-                return;
+        let mut resolved = rules.is_some();
+        let mut add =
+            |name: String, location: String, target: String, app_source, publisher: &str| {
+                let expanded = regops::expand_env_string(&target);
+                let Some(target_key) = key(&expanded) else {
+                    if !target.trim().is_empty()
+                        && (expanded.contains('%') || expanded.contains('~'))
+                    {
+                        resolved = false;
+                    }
+                    return;
+                };
+                let related = contains(root, &target_key)
+                    || matches!(source, Source::Installation) && contains(&target_key, root);
+                if !related {
+                    return;
+                }
+                if rules.is_none_or(|list| {
+                    crate::ignore::is_app_ignored(list, &name, publisher, &target)
+                        || crate::ignore::is_path_ignored(list, &location)
+                }) {
+                    omitted += 1;
+                    return;
+                }
+                count += 1;
+                if count <= MAX_PER_SOURCE {
+                    references.push(Reference {
+                        source,
+                        name,
+                        location,
+                        target,
+                        app_source,
+                    });
+                }
             };
-            let related = contains(root, &target_key)
-                || matches!(source, Source::Installation) && contains(&target_key, root);
-            if !related {
-                return;
-            }
-            count += 1;
-            if count <= MAX_PER_SOURCE {
-                references.push(Reference {
-                    source,
-                    name,
-                    location,
-                    target,
-                    app_source,
-                });
-            }
-        };
         let complete = match source {
             Source::Installation => {
                 let (registrations, completeness) = apps::scan_install_registrations();
@@ -221,15 +245,16 @@ fn inspect_sources(
                         app.registry_key,
                         app.install_location,
                         Some(app.source),
+                        &app.publisher,
                     );
                 }
                 completeness.status == crate::scan_contract::ScanStatus::Complete
             }
-            Source::Service => services(&mut add),
-            Source::Shortcut => shortcuts(&mut add),
+            Source::Service => services(&mut |n, l, t, s| add(n, l, t, s, "")),
+            Source::Shortcut => shortcuts(&mut |n, l, t, s| add(n, l, t, s, "")),
         };
         omitted += count.saturating_sub(MAX_PER_SOURCE);
-        if complete {
+        if complete && resolved {
             checked.push(source);
         } else {
             incomplete.push(source);
@@ -438,10 +463,11 @@ mod tests {
                 .iter()
                 .any(|a| a.registry_key == alternate.registry_key));
             let mut checked = Vec::new();
-            let result = inspect_sources(
+            let result = inspect_sources_scoped(
                 &key(r"d:\apps").unwrap(),
                 &mut checked,
                 &[Source::Installation],
+                Some(&crate::ignore::IgnoreList::default()),
             )
             .unwrap();
             let result = serde_json::to_value(result).unwrap();
@@ -455,6 +481,77 @@ mod tests {
                 assert!(checked.is_empty());
             }
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn registration_references_resolve_aliases_and_hide_private_rows() {
+        let _guard = crate::test_support::EnvLock::new();
+        let root = crate::test_support::TempDir::new("reference-alias");
+        let dir = root.join("Alias Installation Fixture");
+        std::fs::create_dir(&dir).unwrap();
+        let _env = crate::test_support::EnvVar::set("REMOVA_REFERENCE_ROOT", root.as_os_str());
+        let full = dir.display().to_string();
+        let short = fsutil::short_path_form(&dir).unwrap_or_else(|| full.clone());
+        let var = r#""%REMOVA_REFERENCE_ROOT%\Alias Installation Fixture""#.to_string();
+        let file = root.join("rules.json");
+        let read = |query: &str, location: &str| {
+            let app = apps::InstalledApp {
+                name: "Private App".into(),
+                version: "1".into(),
+                publisher: "Private Company".into(),
+                install_location: location.into(),
+                uninstall_string: "fixture.exe".into(),
+                quiet_uninstall_string: String::new(),
+                source: "HKCU".into(),
+                registry_key: r"HKCU\PrivateKey".into(),
+                estimated_size_kb: 0,
+                install_date: String::new(),
+                display_icon: String::new(),
+            };
+            let _inventory = apps::inventory_test_support::use_source(move || {
+                (
+                    vec![app.clone()],
+                    crate::scan_contract::ScanCompleteness::complete(),
+                )
+            });
+            inspect_sources(&key(query).unwrap(), &mut vec![], &[Source::Installation]).unwrap()
+        };
+        crate::ignore::with_test_ignore_path(file.clone(), || {
+            crate::ignore::save(&Default::default()).unwrap();
+            for (query, loc) in [
+                (&full, &full),
+                (&full, &var),
+                (&short, &full),
+                (&full, &short),
+            ] {
+                let result = read(query, loc);
+                assert_eq!(result.references.len(), 1, "{loc}");
+                assert_eq!(&result.references[0].target, loc);
+                assert!(result.incomplete.is_empty());
+            }
+            assert!(read(&full, &format!("{full}Other")).references.is_empty());
+            assert!(!read(&full, r"%REMOVA_MISSING_REFERENCE_VAR%\Unverified")
+                .incomplete
+                .is_empty());
+            for mode in ["name", "path", "publisher", "unreadable"] {
+                let mut rules = crate::ignore::IgnoreList::default();
+                match mode {
+                    "name" => rules.names.push("Private App".into()),
+                    "path" => rules.paths.push(full.clone()),
+                    "publisher" => rules.publishers.push("Private Company".into()),
+                    _ => (),
+                }
+                crate::ignore::save(&rules).unwrap();
+                if mode == "unreadable" {
+                    std::fs::write(&file, b"{").unwrap();
+                }
+                let result = read(&full, &var);
+                assert!(result.references.is_empty());
+                assert_eq!(result.omitted, 1);
+                assert!(!serde_json::to_string(&result).unwrap().contains("Private"));
+            }
+        });
     }
 
     #[test]

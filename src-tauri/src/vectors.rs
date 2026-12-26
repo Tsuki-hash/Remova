@@ -81,8 +81,35 @@ pub fn group_families(apps: &[InstalledApp]) -> Vec<ProductFamily> {
 
 pub fn scan_install_vectors() -> crate::scan_contract::InventoryScan<ProductFamily> {
     let (apps, completeness) = crate::apps::scan_installed_inventory_with_completeness();
+    // Group before projection. Neither a hidden installation nor an
+    // unreadable rules file may turn multiple installations into one.
+    let rules = crate::ignore::load_checked().ok();
+    let hidden: std::collections::HashSet<_> = apps
+        .iter()
+        .filter(|app| {
+            rules
+                .as_ref()
+                .is_none_or(|list| crate::ignore::require_visible_app(list, app).is_err())
+        })
+        .map(vector_id_of)
+        .collect();
+    let mut items = group_families(&apps);
+    for (index, group) in items.iter_mut().enumerate() {
+        for (n, row) in group.vectors.iter_mut().enumerate() {
+            if hidden.contains(&row.vector_id) {
+                row.name.clear();
+                row.version.clear();
+                row.install_location.clear();
+                row.registry_key.clear();
+                row.vector_id = format!("hidden-{index}-{n}");
+            }
+        }
+        if group.vectors.iter().all(|v| v.name.is_empty()) {
+            group.family.clear();
+        }
+    }
     crate::scan_contract::InventoryScan {
-        items: group_families(&apps),
+        items,
         completeness,
     }
 }
@@ -125,6 +152,75 @@ mod tests {
             install_date: String::new(),
             display_icon: String::new(),
         }
+    }
+
+    #[test]
+    fn vectors_keep_shared_evidence_without_revealing_ignored_identities() {
+        let temp = crate::test_support::TempDir::new("private-vectors");
+        let file = temp.join("rules.json");
+        crate::ignore::with_test_ignore_path(file.clone(), || {
+            let mut hidden = app(
+                "HiddenFamily",
+                "HKCU",
+                "private-registration",
+                "1",
+                r"C:\Fixture\Private",
+            );
+            hidden.publisher = "Private Company".into();
+            let mut sibling = hidden.clone();
+            sibling.name = "Visible".into();
+            sibling.registry_key = "private-sibling".into();
+            let public = app(
+                "Visible",
+                "HKLM64",
+                "ordinary-key",
+                "2",
+                r"C:\Fixture\Public",
+            );
+            let _inventory = crate::apps::inventory_test_support::use_source(move || {
+                (
+                    vec![public.clone(), sibling.clone(), hidden.clone()],
+                    crate::scan_contract::ScanCompleteness::complete(),
+                )
+            });
+            for mode in ["plain", "path", "publisher", "name", "unreadable"] {
+                let mut rules = crate::ignore::IgnoreList::default();
+                match mode {
+                    "name" => rules.names.push("HiddenFamily".into()),
+                    "path" => rules.paths.push(r"C:\Fixture\Private".into()),
+                    "publisher" => rules.publishers.push("Private Company".into()),
+                    _ => (),
+                }
+                crate::ignore::save(&rules).unwrap();
+                if mode == "unreadable" {
+                    std::fs::write(&file, b"{").unwrap();
+                }
+                let scan = scan_install_vectors();
+                assert_eq!(scan.items.len(), 2);
+                assert_eq!(
+                    scan.items
+                        .iter()
+                        .map(|item| item.vectors.len())
+                        .sum::<usize>(),
+                    3
+                );
+                let data = serde_json::to_string(&scan.items).unwrap().to_lowercase();
+                assert_eq!(data.contains("hiddenfamily"), mode == "plain", "{mode}");
+                assert_eq!(
+                    data.contains("private-registration"),
+                    mode == "plain",
+                    "{mode}"
+                );
+                assert_eq!(
+                    data.contains("ordinary-key"),
+                    mode != "unreadable",
+                    "{mode}"
+                );
+                if matches!(mode, "path" | "publisher" | "unreadable") {
+                    assert!(!data.contains("private"), "{mode}");
+                }
+            }
+        });
     }
 
     #[test]

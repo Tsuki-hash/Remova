@@ -25,7 +25,7 @@ function VectorFamily({ family }: { family: ProductFamily }) {
     <details style={{ marginTop: 6, borderTop: "1px solid var(--border)", paddingTop: 6 }}
       onToggle={event => setOpen(event.currentTarget.open)}>
       <summary style={{ cursor: "pointer", fontWeight: 600 }}>
-        {family.family}{" "}
+        {family.family || L.backendAppIgnored}{" "}
         <span style={css.muted}>{L.vectorsVectorCount(family.vectors.length)}</span>
       </summary>
       {open && family.vectors.map((v) => (
@@ -45,7 +45,7 @@ function VectorFamily({ family }: { family: ProductFamily }) {
           <span style={{ ...css.mono, flexShrink: 0 }}>{v.source}</span>
           <span>{v.version}</span>
           <span className="ell" style={{ ...css.muted, flex: 1, minWidth: 120 }} title={v.install_location}>
-            {v.install_location || L.vectorsNoLocation}
+            {v.name ? v.install_location || L.vectorsNoLocation : L.backendAppIgnored}
           </span>
           {v.estimated_size_kb > 0 && (
             <span style={{ ...css.mono, color: "var(--muted)" }}>{formatSize(v.estimated_size_kb)}</span>
@@ -121,7 +121,7 @@ export function VectorsPanel({ onClose }: { onClose: () => void }) {
         </nav>
       )}
       {families?.slice(page * FAMILIES_PER_PAGE, (page + 1) * FAMILIES_PER_PAGE).map(family => (
-        <VectorFamily key={family.family} family={family} />
+        <VectorFamily key={family.family || family.vectors[0]?.vector_id} family={family} />
       ))}
     </section>
   );
