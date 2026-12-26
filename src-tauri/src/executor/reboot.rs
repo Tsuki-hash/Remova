@@ -148,22 +148,29 @@ enum StateLoad {
     Loaded(PendingState),
 }
 
+const STATE_LIMIT: usize = 1024 * 1024;
+
 fn load_state_from(path: &Path) -> StateLoad {
-    match std::fs::read(path) {
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return StateLoad::Missing,
+        Err(_) => return StateLoad::Corrupt,
+    };
+    match crate::fsutil::read_record(file, STATE_LIMIT) {
         Ok(bytes) => match serde_json::from_slice(&bytes) {
             Ok(state) => StateLoad::Loaded(state),
             Err(_) => StateLoad::Corrupt,
         },
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => StateLoad::Missing,
         Err(_) => StateLoad::Corrupt,
     }
 }
 
 fn save_state_to(path: &Path, state: &PendingState) -> std::io::Result<()> {
+    let bytes = serde_json::to_vec(state).map_err(std::io::Error::other)?;
+    crate::fsutil::check_record_size(bytes.len(), STATE_LIMIT)?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let bytes = serde_json::to_vec(state).map_err(std::io::Error::other)?;
     crate::fsutil::write_bytes_atomic(path, &bytes)
 }
 
@@ -431,7 +438,7 @@ enum Recovery {
 }
 
 fn recover_record(path: &Path, boot: Option<&str>, uptime: u64) -> std::io::Result<Recovery> {
-    use std::io::{Error, Read};
+    use std::io::Error;
     if !path.try_exists()? {
         return Ok(Recovery::Unchanged(HydrateAction::NoGate));
     }
@@ -446,8 +453,10 @@ fn recover_record(path: &Path, boot: Option<&str>, uptime: u64) -> std::io::Resu
             .and_then(|v| v.to_str())
             .ok_or_else(|| Error::other("invalid state name"))?,
     )?;
-    let mut bytes = Vec::new();
-    crate::fsutil::clone_pinned_regular_file(&file)?.read_to_end(&mut bytes)?;
+    let bytes = crate::fsutil::read_record(
+        crate::fsutil::clone_pinned_regular_file(&file)?,
+        STATE_LIMIT,
+    )?;
     if let Ok(state) = serde_json::from_slice(&bytes) {
         let action = hydrate_action(StateLoad::Loaded(state), boot, Some(uptime));
         if !matches!(action, HydrateAction::BlockGate) {
@@ -537,6 +546,37 @@ mod tests {
         LOCK.get_or_init(|| Mutex::new(()))
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[test]
+    fn reboot_record_budget_keeps_unreadable_gates_closed_and_original_bytes_intact() {
+        let root = crate::test_support::TempDir::new("bounded-restart");
+        let path = root.join("reboot-pending.json");
+        assert_eq!(load_state_from(&path), StateLoad::Missing);
+        let state = PendingState {
+            app_keys: vec!["one".into()],
+            ..Default::default()
+        };
+        let mut raw = serde_json::to_vec(&state).unwrap();
+        let limit = 1024 * 1024;
+        raw.resize(limit, b' ');
+        std::fs::write(&path, &raw).unwrap();
+        assert_eq!(load_state_from(&path), StateLoad::Loaded(state));
+        assert!(save_state_to(
+            &path,
+            &PendingState {
+                app_keys: vec!["x".repeat(limit)],
+                ..Default::default()
+            }
+        )
+        .is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), raw);
+        raw.push(b' ');
+        std::fs::write(&path, &raw).unwrap();
+        assert_eq!(load_state_from(&path), StateLoad::Corrupt);
+        assert!(recover_record(&path, None, 0).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), raw);
+        assert!(!path.with_extension("json.corrupt").exists());
     }
 
     #[test]

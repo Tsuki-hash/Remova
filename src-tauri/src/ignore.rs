@@ -104,13 +104,17 @@ impl WriteRules {
     }
 }
 
+const IGNORE_LIMIT: usize = 8 * 1024 * 1024;
+
 fn read_ignore_file(p: &std::path::Path) -> Result<IgnoreList, String> {
-    let s = match std::fs::read_to_string(p) {
-        Ok(s) => s,
+    let file = match std::fs::File::open(p) {
+        Ok(file) => file,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(IgnoreList::default()),
         Err(e) => return Err(format!("exec:ignore_read_failed::{e}")),
     };
-    serde_json::from_str(&s).map_err(|e| format!("exec:ignore_read_failed::{e}"))
+    let bytes = crate::fsutil::read_record(file, IGNORE_LIMIT)
+        .map_err(|e| format!("exec:ignore_read_failed::{e}"))?;
+    serde_json::from_slice(&bytes).map_err(|e| format!("exec:ignore_read_failed::{e}"))
 }
 
 pub fn save(list: &IgnoreList) -> Result<(), String> {
@@ -128,11 +132,12 @@ fn save_unlocked(list: &IgnoreList) -> Result<(), String> {
 }
 
 fn write_ignore_file(p: &std::path::Path, list: &IgnoreList) -> Result<(), String> {
+    let s = serde_json::to_string_pretty(list).map_err(|e| e.to_string())?;
+    crate::fsutil::check_record_size(s.len(), IGNORE_LIMIT).map_err(|e| e.to_string())?;
     crate::fsutil::ensure_no_reparse_ancestors(p).map_err(|e| e.to_string())?;
     if let Some(dir) = p.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    let s = serde_json::to_string_pretty(list).map_err(|e| e.to_string())?;
     crate::fsutil::write_bytes_atomic(p, s.as_bytes()).map_err(|e| e.to_string())
 }
 
@@ -396,6 +401,31 @@ pub fn apply_suggestions(items: &[IgnoreSuggestion]) -> Result<IgnoreList, Strin
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ignore_record_budget_checks_both_read_and_write_transactions() {
+        let root = crate::test_support::TempDir::new("bounded-ignore");
+        let path = root.join("ignore.json");
+        let limit = 8 * 1024 * 1024;
+        super::with_test_ignore_path(path.clone(), || {
+            assert_eq!(super::load_checked().unwrap(), super::IgnoreList::default());
+            let mut raw = br#"{"names":["keep"]}"#.to_vec();
+            raw.resize(limit, b' ');
+            std::fs::write(&path, &raw).unwrap();
+            assert_eq!(super::load_checked().unwrap().names, ["keep"]);
+            assert!(super::save(&super::IgnoreList {
+                names: vec!["x".repeat(limit)],
+                ..Default::default()
+            })
+            .is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), raw);
+            raw.push(b' ');
+            std::fs::write(&path, &raw).unwrap();
+            assert!(super::load_checked().is_err());
+            assert!(super::add_name("another").is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), raw);
+        });
+    }
+
     #[test]
     fn checked_ignore_updates_preserve_corrupt_original_bytes() {
         let p = std::env::temp_dir().join(format!(

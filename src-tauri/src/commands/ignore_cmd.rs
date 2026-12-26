@@ -3,33 +3,33 @@
 use crate::ignore;
 
 #[tauri::command]
-pub fn load_ignore() -> Result<ignore::IgnoreList, String> {
-    ignore::load_checked()
+pub async fn load_ignore() -> Result<ignore::IgnoreList, String> {
+    super::settings_io(ignore::load_checked).await
 }
 
 #[tauri::command]
-pub fn ignore_publisher(name: String) -> Result<ignore::IgnoreList, String> {
-    ignore::add_publisher(&name)
+pub async fn ignore_publisher(name: String) -> Result<ignore::IgnoreList, String> {
+    super::settings_io(move || ignore::add_publisher(&name)).await
 }
 
 #[tauri::command]
-pub fn ignore_app_name(name: String) -> Result<ignore::IgnoreList, String> {
-    ignore::add_name(&name)
+pub async fn ignore_app_name(name: String) -> Result<ignore::IgnoreList, String> {
+    super::settings_io(move || ignore::add_name(&name)).await
 }
 
 #[tauri::command]
-pub fn unignore_publisher(name: String) -> Result<ignore::IgnoreList, String> {
-    ignore::remove_publisher(&name)
+pub async fn unignore_publisher(name: String) -> Result<ignore::IgnoreList, String> {
+    super::settings_io(move || ignore::remove_publisher(&name)).await
 }
 
 #[tauri::command]
-pub fn unignore_app_name(name: String) -> Result<ignore::IgnoreList, String> {
-    ignore::remove_name(&name)
+pub async fn unignore_app_name(name: String) -> Result<ignore::IgnoreList, String> {
+    super::settings_io(move || ignore::remove_name(&name)).await
 }
 
 #[tauri::command]
-pub fn unignore_path(path: String) -> Result<ignore::IgnoreList, String> {
-    ignore::remove_path(&path)
+pub async fn unignore_path(path: String) -> Result<ignore::IgnoreList, String> {
+    super::settings_io(move || ignore::remove_path(&path)).await
 }
 
 /// Rule-based ignore suggestions from leftover paths (shared runtimes).
@@ -42,32 +42,32 @@ pub fn suggest_ignore_rules(
 }
 
 #[tauri::command]
-pub fn apply_ignore_suggestions(
+pub async fn apply_ignore_suggestions(
     suggestions: Vec<ignore::IgnoreSuggestion>,
 ) -> Result<ignore::IgnoreList, String> {
-    ignore::apply_suggestions(&suggestions)
+    super::settings_io(move || ignore::apply_suggestions(&suggestions)).await
 }
 
 #[cfg(test)]
 mod tests {
-    // Command-layer boundary coverage.
+    use tauri::async_runtime::block_on;
 
     #[test]
     fn ignore_publisher_rejects_blank_name() {
         // Empty / whitespace publisher must never become an ignore rule.
-        assert!(super::ignore_publisher("   ".to_string()).is_err());
-        assert!(super::ignore_publisher("".to_string()).is_err());
+        assert!(block_on(super::ignore_publisher("   ".to_string())).is_err());
+        assert!(block_on(super::ignore_publisher("".to_string())).is_err());
     }
 
     #[test]
     fn ignore_app_name_rejects_blank_name() {
-        assert!(super::ignore_app_name("".to_string()).is_err());
-        assert!(super::ignore_app_name("\t".to_string()).is_err());
+        assert!(block_on(super::ignore_app_name("".to_string())).is_err());
+        assert!(block_on(super::ignore_app_name("\t".to_string())).is_err());
     }
 
     #[test]
     fn ignore_rejects_control_and_oversized_names() {
-        assert!(super::ignore_app_name("bad\nname".to_string()).is_err());
-        assert!(super::ignore_publisher("x".repeat(300)).is_err());
+        assert!(block_on(super::ignore_app_name("bad\nname".to_string())).is_err());
+        assert!(block_on(super::ignore_publisher("x".repeat(300))).is_err());
     }
 }

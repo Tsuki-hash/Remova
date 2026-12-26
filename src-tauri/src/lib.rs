@@ -2169,8 +2169,8 @@ fn cancel_cleanup(operation_id: u32) -> bool {
 }
 
 #[tauri::command]
-fn reboot_gate_status() -> String {
-    executor::reboot::gate_status().as_str().into()
+async fn reboot_gate_status() -> Result<String, String> {
+    commands::settings_io(|| Ok(executor::reboot::gate_status().as_str().into())).await
 }
 
 #[tauri::command]
@@ -2205,13 +2205,14 @@ async fn reset_corrupt_uninstall_reviews(approved: bool) -> Result<bool, String>
 }
 
 #[tauri::command]
-fn clear_corrupt_reboot_gate() -> Result<bool, String> {
-    match executor::reboot::clear_corrupt_gate() {
+async fn clear_corrupt_reboot_gate() -> Result<bool, String> {
+    commands::settings_io(|| match executor::reboot::clear_corrupt_gate() {
         executor::reboot::ClearCorruptGate::Archived => Ok(true),
         executor::reboot::ClearCorruptGate::Cleared => Ok(false),
         executor::reboot::ClearCorruptGate::NotCorrupt => Err("reboot:gate_not_corrupt".into()),
         executor::reboot::ClearCorruptGate::RenameFailed => Err("reboot:gate_rename_failed".into()),
-    }
+    })
+    .await
 }
 
 /// Rebuild the tray menu when the UI language changes. The tray is created

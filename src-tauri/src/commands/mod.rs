@@ -4,6 +4,16 @@
 //! module. Anything that needs the process-wide statics in `lib.rs` (size-estimate cancellation,
 //! pending right-click analyze) deliberately stayed there.
 
+/// Keep file access and lock contention off the UI thread and async workers.
+/// The closure owns the entire transaction including any guarded writeback.
+pub(crate) async fn settings_io<T: Send + 'static>(
+    action: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(action)
+        .await
+        .map_err(|_| "settings:unavailable".to_string())?
+}
+
 pub mod ai_cmd;
 pub mod backup_cmd;
 pub mod history_cmd;

@@ -25,14 +25,14 @@ struct SaveAiConfigArgs {
 
 fn save_ai_config_from_wire(body: Value) -> Result<Value, String> {
     let args: SaveAiConfigArgs = serde_json::from_value(body).map_err(|e| e.to_string())?;
-    let view = crate::commands::ai_cmd::save_ai_config(
+    let view = tauri::async_runtime::block_on(crate::commands::ai_cmd::save_ai_config(
         args.enabled,
         args.provider,
         args.base_url,
         args.model,
         args.allow_cloud_paths,
         args.api_key,
-    )?;
+    ))?;
     serde_json::to_value(view).map_err(|e| e.to_string())
 }
 

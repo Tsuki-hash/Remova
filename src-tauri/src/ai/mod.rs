@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::io::{self, Read};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -257,20 +257,19 @@ fn open_config_file(p: &Path) -> io::Result<std::fs::File> {
     }
 }
 
+const CONFIG_LIMIT: usize = 1024 * 1024;
+
 fn load_config_file(p: &Path) -> Result<AiConfig, String> {
-    let mut file = match open_config_file(p) {
+    let file = match open_config_file(p) {
         Ok(file) => file,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(AiConfig::default()),
         Err(e) => return Err(format!("ai:config_read_failed::{e}")),
     };
-    let mut s = zeroize::Zeroizing::new(String::new());
-    file.read_to_string(&mut s)
+    // read_record consumes the guarded handle before any migration write.
+    let bytes = crate::fsutil::read_record(file, CONFIG_LIMIT)
         .map_err(|e| format!("ai:config_read_failed::{e}"))?;
-    // The read handle denies replacement until closed. Migration uses the
-    // same guarded writer as an explicit settings change.
-    drop(file);
     let mut c: AiConfig =
-        serde_json::from_str(&s).map_err(|e| format!("ai:config_read_failed::{e}"))?;
+        serde_json::from_slice(&bytes).map_err(|e| format!("ai:config_read_failed::{e}"))?;
     let redact_endpoint = unsafe_endpoint(&c.base_url).is_some();
     if redact_endpoint {
         c.base_url.zeroize();
@@ -327,6 +326,7 @@ fn load_config_file(p: &Path) -> Result<AiConfig, String> {
 /// for the complete read/migrate/update transaction.
 fn write_config_file(p: &Path, s: &str) -> Result<(), String> {
     let write = || -> io::Result<()> {
+        crate::fsutil::check_record_size(s.len(), CONFIG_LIMIT)?;
         let parent = p
             .parent()
             .ok_or_else(|| io::Error::other("AI settings path has no parent"))?;

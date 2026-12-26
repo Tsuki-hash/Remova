@@ -255,6 +255,57 @@ fn credential_rebinding_is_persisted_and_reloads_without_the_old_key() {
 }
 
 #[test]
+fn reading_model_settings_yields_while_the_transaction_is_locked() {
+    use std::future::Future;
+    use std::sync::mpsc::channel;
+    use std::task::{Context, Waker};
+    use std::time::Duration;
+    let _guard = crate::test_support::EnvLock::new();
+    let root = crate::test_support::TempDir::new("model-contention");
+    let _env = crate::test_support::EnvVar::set("REMOVA_AI_CONFIG_DIR", root.path());
+    let mut config = AiConfig::default();
+    config.model.push_str("-local-record");
+    let expected = config.model.clone();
+    save_config_file(&root.join("ai-config.json"), &config).unwrap();
+    let (ready, locked) = channel();
+    let (release, done) = channel();
+    let writer = std::thread::spawn(move || {
+        let _lock = CONFIG_REVISION.lock().unwrap_or_else(|e| e.into_inner());
+        ready.send(()).unwrap();
+        let _ = done.recv_timeout(Duration::from_secs(5));
+    });
+    locked.recv().unwrap();
+    let config = tauri::async_runtime::block_on(async {
+        let mut read = Box::pin(crate::commands::ai_cmd::get_ai_config());
+        let first = read.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+        release.send(()).unwrap();
+        assert!(first.is_pending());
+        read.await.unwrap()
+    });
+    writer.join().unwrap();
+    assert_eq!(config.model, expected);
+}
+
+#[test]
+fn model_record_budget_never_replaces_a_large_config_with_defaults() {
+    let root = crate::test_support::TempDir::new("bounded-model");
+    let path = root.join("ai-config.json");
+    let limit = 1024 * 1024;
+    save_config_file(&path, &AiConfig::default()).unwrap();
+    let mut raw = std::fs::read(&path).unwrap();
+    raw.resize(limit, b' ');
+    std::fs::write(&path, &raw).unwrap();
+    assert!(load_config_file(&path).is_ok());
+    assert!(update_config_file(&path, |c| c.model = "x".repeat(limit)).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), raw);
+    raw.push(b' ');
+    std::fs::write(&path, &raw).unwrap();
+    assert!(load_config_file(&path).is_err());
+    assert!(update_config_file(&path, |_| panic!("unreadable settings")).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), raw);
+}
+
+#[test]
 fn checked_config_transactions_preserve_unreadable_or_corrupt_originals() {
     let p = std::env::temp_dir().join(format!(
         "remova-config-{}-{}",

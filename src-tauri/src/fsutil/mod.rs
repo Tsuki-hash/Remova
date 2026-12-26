@@ -2,6 +2,32 @@
 
 use std::path::{Path, PathBuf};
 
+pub(crate) fn check_record_size(size: usize, limit: usize) -> std::io::Result<()> {
+    if size > limit {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "record exceeds size limit",
+        ));
+    }
+    Ok(())
+}
+
+/// Check the open handle, then cap the read even if the file grows. Never
+/// parse a valid prefix while ignoring additional bytes. Records may contain
+/// credentials, so clear the buffer on every return path.
+pub(crate) fn read_record(
+    file: std::fs::File,
+    limit: usize,
+) -> std::io::Result<zeroize::Zeroizing<Vec<u8>>> {
+    use std::io::Read;
+    let size = usize::try_from(file.metadata()?.len()).unwrap_or(usize::MAX);
+    check_record_size(size, limit)?;
+    let mut bytes = zeroize::Zeroizing::new(Vec::with_capacity(size.saturating_add(1)));
+    file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
+    check_record_size(bytes.len(), limit)?;
+    Ok(bytes)
+}
+
 #[cfg(windows)]
 mod streams;
 #[cfg(windows)]

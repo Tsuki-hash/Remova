@@ -108,15 +108,15 @@ fn filter_report_paths(input: &mut ai::ReportBriefInput, rules: &ignore::IgnoreL
 }
 
 #[tauri::command]
-pub fn get_ai_config() -> Result<ai::AiConfigView, String> {
-    Ok(ai::AiConfigView::from(&ai::load_config()?))
+pub async fn get_ai_config() -> Result<ai::AiConfigView, String> {
+    super::settings_io(|| Ok(ai::AiConfigView::from(&ai::load_config()?))).await
 }
 
 /// Save AI settings. An omitted key keeps the stored key only when the
 /// provider and normalized endpoint remain the same. Changing either source
 /// requires a new key or an explicit empty value to clear it.
 #[tauri::command]
-pub fn save_ai_config(
+pub async fn save_ai_config(
     enabled: bool,
     provider: String,
     base_url: String,
@@ -126,14 +126,17 @@ pub fn save_ai_config(
 ) -> Result<ai::AiConfigView, String> {
     let api_key = api_key.map(zeroize::Zeroizing::new);
     ai::validate_setting_endpoint(&base_url)?;
-    ai::update_config(move |c| {
-        ai::replace_credential(c, &provider, &base_url, api_key);
-        c.enabled = enabled;
-        c.provider = provider;
-        c.base_url = base_url;
-        c.model = model;
-        c.allow_cloud_paths = allow_cloud_paths;
+    super::settings_io(move || {
+        ai::update_config(move |c| {
+            ai::replace_credential(c, &provider, &base_url, api_key);
+            c.enabled = enabled;
+            c.provider = provider;
+            c.base_url = base_url;
+            c.model = model;
+            c.allow_cloud_paths = allow_cloud_paths;
+        })
     })
+    .await
 }
 
 /// The monitoring label is synthetic. Rebuild the summary solely from the
@@ -189,7 +192,7 @@ pub async fn ai_risk_brief(
     selection: Option<Vec<(String, String)>>,
     locale: Option<String>,
 ) -> Result<Option<String>, String> {
-    let cfg = ai::load_config()?;
+    let cfg = super::settings_io(ai::load_config).await?;
     if !cfg.enabled {
         return Ok(None);
     }
@@ -224,7 +227,7 @@ pub async fn ai_explain_items(
     scope_revision: Option<u64>,
     locale: Option<String>,
 ) -> Result<Vec<ai::ExplainOutput>, String> {
-    let cfg = ai::load_config()?;
+    let cfg = super::settings_io(ai::load_config).await?;
     if !cfg.enabled {
         return Ok(vec![]);
     }
@@ -249,7 +252,7 @@ pub async fn ai_summarize_report(
     report_id: Option<String>,
     locale: Option<String>,
 ) -> Result<Option<String>, String> {
-    let cfg = ai::load_config()?;
+    let cfg = super::settings_io(ai::load_config).await?;
     if !cfg.enabled {
         return Ok(None);
     }
@@ -304,7 +307,7 @@ pub(crate) async fn ai_parse_intent(
     target: FilterTarget,
     locale: Option<String>,
 ) -> Result<ai::NlIntent, String> {
-    let cfg = ai::load_config()?;
+    let cfg = super::settings_io(ai::load_config).await?;
     if !cfg.enabled {
         return Err("ai:parse_intent_failed::ai disabled".into());
     }
