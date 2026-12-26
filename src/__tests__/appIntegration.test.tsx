@@ -446,6 +446,65 @@ it.each(["startup","changed","hidden","read-failed","other-error","queued"])("re
   }
 });
 
+it.each(["zh","en"] as const)("reports unavailable orphan rules once and recovers in %s",async lang=>{
+ native.showRealOrphanPage=true;
+ const path="D:\\Test\\Synthetic";
+ native.orphanScan.mockReset().mockResolvedValueOnce({
+   items:[],omitted:0,cleanup_allowed:false,completeness:{status:"failed",roots_scanned:0,failed_roots:["inventory:rules"]},
+ }).mockResolvedValue({items:[{...scan.items[0]!,path}],omitted:0,cleanup_allowed:true,scope_revision:77,completeness:{status:"complete",roots_scanned:1,failed_roots:[]}});
+ await mount();
+ if (i18n.currentLang()!==lang) fireEvent.click(screen.getByRole("button",{name:i18n.t().langToggle}));
+ await nav("orphans");
+ const L=i18n.t();
+ await screen.findByText(L.inventoryRules);
+ const shown=[L.inventoryRules,L.orphanReadOnly,L.scanCompletenessFailed,L.scanEmptyNone,L.orphanScanEmpty].filter(t=>screen.queryByText(t));
+ expect(screen.queryByRole("checkbox",{name:path})).toBeNull();
+ expect(screen.queryByRole("button",{name:L.cleanup+" (1)"})).toBeNull();
+ fireEvent.click(screen.getByRole("button",{name:L.orphanScan}));
+ await screen.findByRole("checkbox",{name:path});
+ expect(screen.queryByText(L.inventoryRules)).toBeNull();
+ expect(native.fullCleanup).not.toHaveBeenCalled();
+ expect(shown).toEqual([L.inventoryRules]);
+ expect(shown).not.toContain(L.orphanReadOnly);
+});
+
+it.each([0,1])("checks clipped orphan results in checkup %i",async count=>{
+  native.showRealSoftwarePage=true;
+  native.orphanScan.mockReset().mockResolvedValue({
+    items:scan.items.slice(0,count),omitted:4,cleanup_allowed:true,
+    completeness:{status:"complete",failed_roots:[],roots_scanned:3}});
+  await mount();
+  const L=i18n.t();
+  act(()=>software().setCheckupOpen(true));
+  const panel=within(screen.getByRole("dialog",{name:L.checkupTitle}));
+  fireEvent.click(panel.getByRole("button",{name:L.checkupRunOrphan}));
+  await waitFor(()=>expect(software().checkupOrphanCount).toBe(count));
+  const row=panel.getByText(L.checkupStepOrphan).parentElement?.textContent;
+  expect(panel.getByText(L.orphanOmitted(4))).toBeTruthy();
+  expect(row).not.toContain("✓");
+  expect(panel.queryByText(L.checkupOrphanFound(count))).toBeNull();
+});
+it.each([0,1])("checks clipped orphan results in repeated scans %i",async count=>{
+  native.showRealOrphanPage=true;
+  native.orphanScan.mockReset().mockResolvedValue({
+    items:scan.items.slice(0,count),omitted:4,cleanup_allowed:true,scope_revision:77,
+    completeness:{status:"complete",failed_roots:[],roots_scanned:3}});
+  await mount();
+  await nav("orphans");
+  const L=i18n.t();
+  await screen.findByText(L.orphanOmitted(4));
+  const scanButton=screen.getByRole("button",{name:L.orphanScan});
+  await act(async()=>{fireEvent.click(scanButton);});
+  await screen.findByText(L.orphanOmitted(4));
+  expect(native.orphanScan).toHaveBeenCalledTimes(2);
+  const {getToasts}=await import("../lib/toast");
+  expect(screen.queryAllByText(L.orphanConverged)).toHaveLength(0);
+  expect(screen.queryAllByText(L.orphanScanEmpty)).toHaveLength(0);
+  expect(getToasts().map(x=>x.message)).not.toContain(L.orphanScanEmpty);
+  expect(native.fullCleanup).not.toHaveBeenCalled();
+  if(count) expect(screen.getByRole("checkbox",{name:scan.items[0]!.path})).toHaveProperty("disabled",false);
+});
+
 it.each(["zh","en"] as const)("explains why orphan results are unavailable in %s",async lang=>{
   i18n.setLang(lang);
   const {ScanCompletenessNotice}=await import("../components/ScanCompletenessNotice");

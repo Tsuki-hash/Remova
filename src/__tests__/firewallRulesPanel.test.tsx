@@ -44,6 +44,22 @@ beforeEach(() => {
   setLang("zh");
 });
 
+it("marks capped results without errors as partial", async()=>{
+  firewallOrphans.mockResolvedValueOnce({rules:[rule], omitted:5, completeness:{status:"complete",roots_scanned:1,failed_roots:[]}});
+  const view=render(<FirewallRulesPanel onClose={vi.fn()} onError={vi.fn()}/>);
+  expect(await screen.findByText(t().firewallOmitted(5))).toBeTruthy();
+  expect(view.container.querySelector("[data-scan-state]")?.getAttribute("data-scan-state")).toBe("partial");
+  expect(screen.queryByText(t().firewallEmpty)).toBeNull();
+});
+
+it.each(["failed","partial","cancelled"] as const)("avoids claiming empty inventory for %s", async status=>{
+  firewallOrphans.mockResolvedValueOnce({rules:[], omitted:0, completeness:{status,roots_scanned:0,failed_roots:["unreadable"]}});
+  render(<FirewallRulesPanel onClose={vi.fn()} onError={vi.fn()}/>);
+  expect(await screen.findByText("unreadable")).toBeTruthy();
+  expect(screen.queryByText(t().scanEmptyNone)).toBeNull();
+  expect(screen.queryByText(t().firewallEmpty)).toBeNull();
+});
+
 it("shares an outstanding initial scan and reports its error only to a live panel",async()=>{
   let reject!:(reason:string)=>void;
   const pending=new Promise((_,fail)=>{reject=fail;});

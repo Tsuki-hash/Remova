@@ -290,6 +290,22 @@ it("holds a single measurement while a newer inventory request is pending", asyn
   expect(button.getAttribute("aria-disabled")).toBe("false");
 });
 
+it("marks capped results without errors as partial", async()=>{
+  vi.mocked(api.cliGlobals).mockResolvedValueOnce({items:[],notes:[], omitted:5, completeness:{status:"complete",roots_scanned:1,failed_roots:[]}});
+  const view=render(<CliGlobalsPanel onClose={vi.fn()}/>);
+  expect(await screen.findByText(t().scanOmitted(5))).toBeTruthy();
+  expect(view.container.querySelector("[data-scan-state]")?.getAttribute("data-scan-state")).toBe("partial");
+  expect(screen.queryByText(t().cliEmpty)).toBeNull();
+});
+
+it.each(["failed","partial","cancelled"] as const)("avoids claiming empty inventory for %s", async status=>{
+  vi.mocked(api.cliGlobals).mockResolvedValueOnce({items:[],notes:[], omitted:0, completeness:{status,roots_scanned:0,failed_roots:["unreadable"]}});
+  render(<CliGlobalsPanel onClose={vi.fn()}/>);
+  expect(await screen.findByText("unreadable")).toBeTruthy();
+  expect(screen.queryByText(t().scanEmptyNone)).toBeNull();
+  expect(screen.queryByText(t().cliEmpty)).toBeNull();
+});
+
 it("shows the empty state and offers the missing locations on demand", async () => {
   vi.mocked(api.cliGlobals).mockResolvedValue({ items: [], omitted: 0, notes: ["npm", "pnpm", "yarn"], completeness: { status: "complete", roots_scanned: 3, failed_roots: [] } });
   render(<CliGlobalsPanel onClose={vi.fn()} />);
