@@ -98,6 +98,7 @@ Deep uninstall runs the app’s uninstaller first and scans for leftovers after 
 4. **Report** deleted/kept/pending-reboot sizes + progress + Safety Vault note + verify checklist; rescan the app or run a read-only deep registry check  
 
 ### Clean & backup
+- **Force clean leftovers** starts a scan with nothing selected. Review the items before confirming. It skips the vendor uninstaller and can leave the app unusable.
 - Use Check cleanup plan to preview the operation. To make a backup, select Create backup before confirming cleanup. The option starts off.
 - Select folders and PATH entries separately, even when they show the same path. Check the cleanup plan again after changing the selection. If a specialty cleanup target changes, scan again and confirm the selection.
 - **Step by step.** Run the vendor uninstaller first. Once removal is verified, scan for leftovers, choose whether to back them up and confirm cleanup separately.
