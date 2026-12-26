@@ -174,7 +174,9 @@ Get-ItemProperty "HKCU:\$uninstall\*", "HKLM:\$uninstall\*" -ErrorAction Silentl
 
 ### 5.8 重启后仍被损坏的重启保护记录阻断
 
-按本节开头的版本表打开「修复安装」（**Repair installs**）。若看到「重启保护记录已损坏」（**The restart-protection record is damaged**），先确认 Windows 已完成待处理的重启，再点「修复并解除阻断」（**Repair and unblock**）。Remova 会先独占重读 `%LOCALAPPDATA%\Remova\reboot-pending.json`，按当前状态处理。
+**1.5.3** 使用固定的 `reboot-pending.json.corrupt` 归档名。遇到同名文件、记录超过 1 MiB 或读取异常时，请先保留原件和已有归档，暂停操作并转人工支持。旧版没有新版的大小限制和编号归档机制。
+
+**1.6.0** 按本节开头的版本表打开「修复安装」（**Repair installs**）。若看到「重启保护记录已损坏」（**The restart-protection record is damaged**），先确认 Windows 已完成待处理的重启，再点「修复并解除阻断」（**Repair and unblock**）。Remova 会先独占重读 `%LOCALAPPDATA%\Remova\reboot-pending.json`，按当前状态处理。
 
 - 记录有效且仍待重启时，清理继续受保护。请完成 Windows 重启，勿手动删除记录。
 - 文件已不存在或记录已过期时，解除阻断，不会新增归档。

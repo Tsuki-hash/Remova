@@ -69,6 +69,13 @@ if (existsSync(file("docs/USER-GUIDE.md"))) {
   });
 }
 
+test("restart recovery keeps earlier fixed archive names distinct from current behavior",()=>{
+  const text=read("RECOVERY.md").split("### 5.8 ")[1].split("## 6. ")[0];
+  const older=text.split("\n").find(line=>line.includes("1.5.3")&&line.includes(".corrupt"));
+  assert.ok(older?.includes("同名")&&older.includes("人工")&&older.includes("1 MiB"));
+  assert.ok(text.includes("1.6.0")&&text.includes("独占重读")&&text.includes("`.1`"));
+});
+
 test("privacy and restart recovery distinguish independent requests and oversized records", () => {
   const privacy=read("CONFIGURATION.md").split("## 2.")[0];
   assert.ok(!privacy.includes("完全不发送任何请求"));
