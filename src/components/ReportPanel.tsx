@@ -17,7 +17,8 @@ import { CleanupResultDetails } from "./CleanupResultDetails";
 import { DeepRegistryCheck } from "./DeepRegistryCheck";
 import { backupPresent, projectionOf, recoveryFor, reviewSource } from "../lib/reportVisibility";
 import { requestBackupSession } from "../lib/backupSessionNavigation";
-import { backendText } from "../lib/backendText";
+import { uninstallStatus } from "../lib/reportPrivacy";
+import { backendText, uninstallNeedsRestart } from "../lib/backendText";
 import { cleanupAbortText, cleanupReportNextStep, hasHistorySaveWarning, type CleanupDetailOutcome } from "../lib/cleanupFeedback";
 import { downloadAudit } from "../lib/exportAuditReport";
 import { reviewSessionFor, reviewVerdictFor } from "../lib/rescanRounds";
@@ -163,6 +164,14 @@ export function ReportPanel({
     ? backupDir.split(/[\\/]/).filter(Boolean).at(-1) : undefined);
   const planned = report.dry_run ? ("deleted_planned" in report ? report.deleted_planned : report.deleted) : null;
   const result = !report.dry_run && "deleted" in report ? report : null;
+  // The vendor and the remainder of cleanup have independent outcomes.
+  // A late exit can also be the entire abort message. Announce it once.
+  const vendor = result && uninstallStatus(result);
+  const restarting = result && (result.reboot_pending || residualRestart || residualScan?.phase === "reboot" ||
+    vendor === "reboot_initiated" || vendor === "reboot_required" || uninstallNeedsRestart(result.uninstall_message ?? ""));
+  const completed = result && !restarting && (vendor === "ok" || (!result.aborted && residualScan));
+  const abortMessage = result?.aborted && (result.uninstall_message || result.errors.length)
+    ? cleanupAbortText(result,L) : "";
   const nextStep = result && cleanupReportNextStep(result, L);
   const sizes = result && reportSizes(result);
   const detailsRef = useRef<HTMLDetailsElement>(null);
@@ -228,15 +237,15 @@ export function ReportPanel({
       )}
       {result?.reboot_gate_persisted === false && <p role="alert">{L.rebootGateNotPersisted}</p>}
       {result?.review_record_failed && <p role="alert">{L.pendingReviewSaveFailed}</p>}
-      {result?.aborted && (result.uninstall_message || result.errors.length > 0) && (
+      {abortMessage && !(completed && abortMessage === L.uninstallOk) && (
         <div role="status" style={{ marginTop: 8, color: "var(--warn-ink)" }}>
-          {cleanupAbortText(result, L)}
+          {abortMessage}
         </div>
       )}
-      {result && !result.aborted && !residualRestart && (result.uninstall_ok || residualScan) && (
+      {result && completed && (
         <div role="status" style={{ marginTop: 8, lineHeight: 1.6 }}>
           <strong>{L.uninstallOk}</strong>
-          <div style={{ color: "var(--muted)" }}>{uninstallRescanText(L, residualScan, true)}</div>
+          {!result.aborted && <div style={{ color: "var(--muted)" }}>{uninstallRescanText(L, residualScan, true)}</div>}
         </div>
       )}
       {hasHistorySaveWarning(report) && (
