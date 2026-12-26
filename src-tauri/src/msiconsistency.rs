@@ -58,7 +58,11 @@ pub fn reconcile(
         installer_keys.iter().cloned().collect(),
     ));
     let db = validate_codes(Collected::complete(msi_db.iter().cloned().collect()));
-    reconcile_views(&group_records(uninstall), &installer, &db)
+    reconcile_views(
+        &group_records(uninstall, crate::inventory::normalized),
+        &installer,
+        &db,
+    )
 }
 
 /// A view may contain positive observations without proving absence of any
@@ -120,14 +124,19 @@ fn validate_codes(mut view: Collected<String>) -> Collected<String> {
 }
 
 struct UninstallView {
+    membership_known: bool,
     // None records a positive membership with conflicting metadata.
     records: std::collections::HashMap<String, Option<UninstallRecord>>,
     failures: Vec<String>,
 }
 
-fn group_records(view: Collected<UninstallRecord>) -> UninstallView {
+fn group_records(
+    view: Collected<UninstallRecord>,
+    location_key: impl Fn(&str) -> String,
+) -> UninstallView {
     use std::collections::hash_map::Entry;
     let mut records = std::collections::HashMap::new();
+    let membership_known = view.known();
     let mut failures = view.failures;
     for row in view.rows {
         match records.entry(row.0.clone()) {
@@ -138,8 +147,7 @@ fn group_records(view: Collected<UninstallRecord>) -> UninstallView {
                 if let Some(old) = slot.get_mut() {
                     if old.1 != row.1
                         || old.3 != row.3
-                        || crate::inventory::normalized(&old.2)
-                            != crate::inventory::normalized(&row.2)
+                        || location_key(&old.2) != location_key(&row.2)
                     {
                         slot.insert(None);
                         failures.push("conflicting_product_registration".into());
@@ -150,7 +158,11 @@ fn group_records(view: Collected<UninstallRecord>) -> UninstallView {
             }
         }
     }
-    UninstallView { records, failures }
+    UninstallView {
+        records,
+        failures,
+        membership_known,
+    }
 }
 
 fn reconcile_views(
@@ -176,7 +188,7 @@ fn reconcile_views(
             // independent positive observation, not absence from another view.
             let location_exists = record.and_then(|r| r.3);
             let unknown_membership = entry.is_some_and(Option::is_none)
-                || (!has_uninstall_record && !uninstall.failures.is_empty())
+                || (!has_uninstall_record && !uninstall.membership_known)
                 || (!has_installer_key && !installer.known())
                 || (!in_msi_db && !db.known());
             let class = if unknown_membership {
@@ -321,6 +333,7 @@ fn uninstall_records(
     apps: Collected<crate::apps::InstalledApp>,
     mut exists: impl FnMut(&str) -> Option<bool>,
     corroborated: impl Fn(&str) -> bool,
+    mut observe: impl FnMut(&str, &crate::apps::InstalledApp),
 ) -> Collected<UninstallRecord> {
     let mut failures = apps.failures;
     let rows = apps
@@ -351,7 +364,14 @@ fn uninstall_records(
             };
             code.map(|code| {
                 let code = code.to_ascii_uppercase();
-                let location_exists = exists(app.install_location.trim());
+                observe(&code, &app);
+                let location = crate::regops::expand_env_string(&app.install_location);
+                let location = location.trim().trim_matches('"').trim();
+                let location_exists = if location.is_empty() || location.contains('%') {
+                    None
+                } else {
+                    exists(location)
+                };
                 (code, app.name, app.install_location, location_exists)
             })
         })
@@ -361,7 +381,24 @@ fn uninstall_records(
 
 /// Every test injection enters at the real collection boundary, before tuple
 /// decoding, GUID normalization, completeness propagation and reconciliation.
+#[cfg(test)]
 fn collect_report(
+    inventory: impl FnOnce() -> Collected<crate::apps::InstalledApp>,
+    snapshot: impl FnMut(&str) -> Result<(Vec<String>, Vec<String>), String>,
+    database: impl FnOnce() -> Result<Vec<String>, String>,
+    exists: impl FnMut(&str) -> Option<bool>,
+) -> MsiConsistencyReport {
+    collect_scoped(
+        Some(&crate::ignore::IgnoreList::default()),
+        inventory,
+        snapshot,
+        database,
+        exists,
+    )
+}
+
+fn collect_scoped(
+    rules: Option<&crate::ignore::IgnoreList>,
     inventory: impl FnOnce() -> Collected<crate::apps::InstalledApp>,
     snapshot: impl FnMut(&str) -> Result<(Vec<String>, Vec<String>), String>,
     database: impl FnOnce() -> Result<Vec<String>, String>,
@@ -377,7 +414,20 @@ fn collect_report(
         .chain(db.rows.iter())
         .map(String::as_str)
         .collect();
-    let uninstall = group_records(uninstall_records(apps, exists, |id| known.contains(id)));
+    // Never remove evidence before reconciliation. A hidden registration
+    // still counts, including when a second view disagrees on the location.
+    let mut hidden = HashSet::new();
+    let records = uninstall_records(
+        apps,
+        exists,
+        |id| known.contains(id),
+        |code, app| {
+            if rules.is_none_or(|list| crate::ignore::require_visible_app(list, app).is_err()) {
+                hidden.insert(code.to_owned());
+            }
+        },
+    );
+    let uninstall = group_records(records, crate::ignore::location_key);
     for (label, failures) in [
         ("uninstall", &uninstall.failures),
         ("installer_keys", &installer.failures),
@@ -399,6 +449,12 @@ fn collect_report(
         return report;
     }
     report.products = reconcile_views(&uninstall, &installer, &db);
+    for product in &mut report.products {
+        if hidden.contains(&product.product_code) {
+            product.display_name.clear();
+            product.install_location.clear();
+        }
+    }
     report
 }
 
@@ -428,7 +484,8 @@ pub fn scan_msi_consistency() -> MsiConsistencyReport {
             ..Default::default()
         };
     }
-    let mut report = collect_report(
+    let mut report = collect_scoped(
+        crate::ignore::load_checked().ok().as_ref(),
         || uninstall_inventory(crate::apps::scan_install_registrations()),
         crate::regscan::snapshot_names,
         msi_db_products,

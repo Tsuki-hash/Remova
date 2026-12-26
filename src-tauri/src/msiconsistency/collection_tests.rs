@@ -81,6 +81,143 @@ fn conflicting_product_locations_are_order_independent() {
 }
 
 #[test]
+fn a_local_conflict_cannot_obscure_an_independent_product() {
+    let a = app(&format!("msiexec /x{GUID}"));
+    let mut b = a.clone();
+    b.install_location = "second-location".into();
+    for (root_failed, db_only, expected) in [
+        (false, false, "key_only"),
+        (false, true, "db_only"),
+        (true, true, "inconclusive"),
+        (true, false, "inconclusive"),
+    ] {
+        for records in [vec![a.clone(), b.clone()], vec![b.clone(), a.clone()]] {
+            let report = collect_report(
+                || Collected {
+                    rows: records,
+                    failures: if root_failed {
+                        vec!["unavailable".into()]
+                    } else {
+                        vec![]
+                    },
+                },
+                |_| {
+                    Ok((
+                        if db_only {
+                            vec![PACKED.into()]
+                        } else {
+                            vec![PACKED.into(), OTHER_PACKED.into()]
+                        },
+                        vec![],
+                    ))
+                },
+                || {
+                    Ok(if db_only {
+                        vec![GUID.into(), OTHER.into()]
+                    } else {
+                        vec![GUID.into()]
+                    })
+                },
+                |_| Some(true),
+            );
+            assert_eq!(
+                report.completeness.status,
+                crate::scan_contract::ScanStatus::Partial
+            );
+            let class = |id: &str| {
+                report
+                    .products
+                    .iter()
+                    .find(|p| p.product_code == id)
+                    .unwrap()
+                    .class
+                    .clone()
+            };
+            assert_eq!(class(GUID), "inconclusive");
+            assert_eq!(class(OTHER), expected);
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn diagnostic_location_uses_the_expanded_path_without_changing_the_registration() {
+    let _guard = crate::test_support::EnvLock::new();
+    let root = crate::test_support::TempDir::new("msi-location");
+    let _var = crate::test_support::EnvVar::set("REMOVA_DIAG_ROOT", root.as_os_str());
+    let mut a = app(&format!("msiexec /x{GUID}"));
+    a.install_location = r#""%REMOVA_DIAG_ROOT%\absent""#.into();
+    let mut b = a.clone();
+    b.install_location = root.join("absent").display().to_string();
+    let check = |rows| {
+        collect_report(
+            || Collected::complete(rows),
+            snapshot,
+            database,
+            |location| {
+                if location.contains('%') || location.is_empty() {
+                    return None;
+                }
+                std::path::Path::new(location).try_exists().ok()
+            },
+        )
+    };
+    for rows in [
+        vec![a.clone()],
+        vec![a.clone(), b.clone()],
+        vec![b, a.clone()],
+    ] {
+        let r = check(rows);
+        assert_eq!(r.products[0].location_exists, Some(false));
+        assert_eq!(r.products[0].class, "missing_location");
+        assert!(r.completeness.failed_roots.is_empty());
+    }
+    assert!(a.install_location.contains("%REMOVA_DIAG_ROOT%"));
+    a.install_location = "%REMOVA_DIAG_ROOT%".into();
+    assert_eq!(
+        check(vec![a.clone()]).products[0].location_exists,
+        Some(true)
+    );
+    a.install_location = "%REMOVA_UNSET_DIAGNOSTIC%".into();
+    assert_eq!(check(vec![a]).products[0].location_exists, None);
+}
+
+#[test]
+fn diagnostic_visibility_preserves_three_way_facts() {
+    let tmp = crate::test_support::TempDir::new("msi-rules");
+    let file = tmp.join("ignore.json");
+    crate::ignore::with_test_ignore_path(file.clone(), || {
+        let mut row = app(&format!("msiexec /x{GUID}"));
+        row.publisher = "Fixture company".into();
+        for mode in ["normal", "name", "publisher", "path", "unreadable"] {
+            let mut rules = crate::ignore::IgnoreList::default();
+            match mode {
+                "name" => rules.names.push(row.name.clone()),
+                "publisher" => rules.publishers.push(row.publisher.clone()),
+                "path" => rules.paths.push(row.install_location.clone()),
+                _ => {}
+            }
+            crate::ignore::save(&rules).unwrap();
+            if mode == "unreadable" {
+                std::fs::write(&file, b"{").unwrap();
+            }
+            let report = collect_scoped(
+                crate::ignore::load_checked().ok().as_ref(),
+                || Collected::complete(vec![row.clone()]),
+                snapshot,
+                database,
+                |_| Some(true),
+            );
+            let p = &report.products[0];
+            assert!(p.has_uninstall_record && p.has_installer_key && p.in_msi_db);
+            assert_eq!(p.class, "consistent");
+            assert_eq!(p.display_name.is_empty(), mode != "normal", "{mode}");
+            assert_eq!(p.install_location.is_empty(), mode != "normal", "{mode}");
+        }
+    });
+}
+
+#[test]
 fn maintenance_and_removal_are_reconciled_together() {
     for reversed in [true, false] {
         let mut target = app(&format!("msiexec /x{GUID} /qn"));
@@ -372,7 +509,12 @@ fn uninstall_command_identity_is_exact_not_an_embedded_brace_group() {
     }
     let mut quiet = app("");
     quiet.quiet_uninstall_string = format!("msiexec /x{GUID}");
-    let records = uninstall_records(Collected::complete(vec![quiet]), |_| None, |_| false);
+    let records = uninstall_records(
+        Collected::complete(vec![quiet]),
+        |_| None,
+        |_| false,
+        |_, _| {},
+    );
     assert_eq!(records.rows[0].0, GUID);
 }
 
