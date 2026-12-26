@@ -1,4 +1,5 @@
-import { ToolTitle, ToolEmpty } from "./MoreToolCard";
+import { ToolPageHeader } from "./ToolPage";
+import { ToolEmpty } from "./MoreToolCard";
 import { BackButton } from "./ui/BackButton";
 import { useCallback, useEffect, useId, useState } from "react";
 import { api } from "../lib/api";
@@ -140,8 +141,10 @@ export function FirewallRulesPanel({
 
   return (
     <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }}>
-      <div className="remova-tool-heading">
-        <ToolTitle tool="firewall">{L.firewallTitle}</ToolTitle>
+      <ToolPageHeader tool="firewall" title={L.firewallTitle}
+        headline={L.introFirewall}
+        hint={<span id={hintId}>{L.firewallHint}</span>} art="report"
+        back={<BackButton onClick={onClose} />}>
         <div className="remova-tool-actions">
           <button style={{ ...css.btnGhost, height: 30 }} disabled={busy || removing} onClick={() => void scan()}>
             {L.manageReload}
@@ -174,10 +177,8 @@ export function FirewallRulesPanel({
           >
             {L.firewallDeleteSelected} ({selected.size})
           </button>
-          <BackButton onClick={onClose} />
         </div>
-      </div>
-      <p id={hintId} className="remova-tool-note">{L.firewallHint}</p>
+      </ToolPageHeader>
       <ScanCompletenessNotice completeness={completeness} />
       {lastResult && (
         <div style={{ marginTop: 10, padding: 10, border: "1px solid var(--border)", borderRadius: 8 }}>

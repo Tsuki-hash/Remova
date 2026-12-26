@@ -1,4 +1,5 @@
-import { ToolTitle, ToolEmpty } from "./MoreToolCard";
+import { ToolPageHeader } from "./ToolPage";
+import { ToolEmpty } from "./MoreToolCard";
 import { confirmVendor } from "../lib/vendorReview";
 import { BackButton } from "./ui/BackButton";
 import { useCallback, useEffect, useState } from "react";
@@ -165,15 +166,16 @@ export function BrokenInstallsPanel({
 
   return (
     <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }}>
-      <div className="remova-tool-heading">
-        <ToolTitle tool="broken">{L.brokenInstallsTitle}</ToolTitle>
+      <ToolPageHeader tool="broken" title={L.brokenInstallsTitle}
+        headline={L.introBroken}
+        hint={L.introBrokenHint} art="report"
+        back={<BackButton onClick={onClose} />}>
         <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
           <button style={{ ...css.btnGhost, height: 30 }} disabled={busy} onClick={() => void scan()}>
             {L.manageReload}
           </button>
-          <BackButton onClick={onClose} />
         </div>
-      </div>
+      </ToolPageHeader>
       {result && <ScanCompletenessNotice completeness={result.completeness} />}
       {loadError ? (
         <div role="alert" style={{ ...css.muted, padding: "10px 0", color: "var(--danger)" }}>
@@ -187,22 +189,13 @@ export function BrokenInstallsPanel({
       ) : rows.length === 0 ? (
         result.completeness.status === "complete" && <ToolEmpty>{L.brokenInstallsEmpty}</ToolEmpty>
       ) : (
-        <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 10 }}>
+        <div className="tool-results">
           {rows.map((row) => (
             <div
-              key={recordKey(row)}
-              style={{
-                display: "flex",
-                gap: 10,
-                alignItems: "center",
-                padding: "8px 10px",
-                borderRadius: 8,
-                border: "1px solid var(--border)",
-                background: "var(--surface-2)",
-              }}
+              key={recordKey(row)} className="tool-record"
             >
               <InstalledAppIcon app={row.app} />
-              <div style={{ minWidth: 0, flex: 1 }}>
+              <div className="tool-record-text">
                 <div style={{ fontWeight: 600 }}>{row.app.name}</div>
                 <div style={{ ...css.muted, fontSize: 11.5 }}>
                   {L.brokenInstallsMissingDir}:{" "}

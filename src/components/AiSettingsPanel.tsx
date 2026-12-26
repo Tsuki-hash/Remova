@@ -1,4 +1,4 @@
-import { ToolTitle } from "./MoreToolCard";
+import { ToolPageHeader } from "./ToolPage";
 import { BackButton } from "./ui/BackButton";
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { api } from "../lib/api";
@@ -172,10 +172,10 @@ export function AiSettingsPanel({ onClose, onEnabledChange }: {
         overflow: "hidden",
       }}
     >
-      <div className="remova-tool-heading" style={{ padding: "12px 18px", marginBottom: 0 }}>
-        <ToolTitle tool="ai">{L.aiSettings}</ToolTitle>
-        <BackButton onClick={onClose} />
-      </div>
+      <ToolPageHeader tool="ai" title={L.aiSettings}
+        headline={L.introModel}
+        hint={L.introModelHint} art="model"
+        back={<BackButton onClick={onClose} />} />
 
       {!loaded && <div style={{ padding: "14px 16px" }} role={loadError ? "alert" : "status"}>
         {loadError ?? L.loadingGeneric}
@@ -183,7 +183,7 @@ export function AiSettingsPanel({ onClose, onEnabledChange }: {
           setLoadError(null); setLoadAttempt(n => n + 1);
         }}>{L.aiConfigRetry}</button>}
       </div>}
-      <fieldset disabled={!loaded || busy} style={{ margin: 0, minWidth: 0, border: 0,
+      <fieldset className="model-settings" disabled={!loaded || busy} style={{ margin: 0, minWidth: 0, border: 0,
         padding: "16px 18px 18px", display: "flex", flexDirection: "column", gap: 16 }}>
         <div
           style={{
@@ -245,7 +245,7 @@ export function AiSettingsPanel({ onClose, onEnabledChange }: {
           </div>
         </div>
 
-        <div style={{ display: "grid", gridTemplateColumns: "1.4fr 1fr", gap: 12 }}>
+        <div className="model-fields">
           <div style={{ minWidth: 0 }}>
             <Label htmlFor="ai-base-url">{L.aiBaseUrl}</Label>
             <input
@@ -315,7 +315,7 @@ export function AiSettingsPanel({ onClose, onEnabledChange }: {
           </label>}
         </div>
 
-        <label
+        <label className="model-privacy"
           style={{
             display: "flex",
             gap: 10,
@@ -340,8 +340,8 @@ export function AiSettingsPanel({ onClose, onEnabledChange }: {
         </label>
 
         <div style={{ display: "flex", gap: 8, alignItems: "center", justifyContent: "space-between" }}>
-          <span style={css.muted}>
-            {cfg.provider} · {cfg.model || "—"}
+          <span style={{ ...css.muted, overflowWrap: "anywhere" }}>
+            {L.introPrivacy} · {draftSource?.split("|").at(-1) ?? L.rvUnknown} · {cfg.model || "—"}
           </span>
           <button style={css.btn} disabled={!loaded || busy} onClick={() => void save()}>
             {busy ? "…" : L.aiSave}

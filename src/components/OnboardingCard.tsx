@@ -58,7 +58,7 @@ export function OnboardingCard({ onClose, onStart, onReturn, guide }: {
       aria-label={L.onboardingTitle}
       style={{ ...css.card, padding: 16, marginBottom: 10 }}
     >
-      <strong className="remova-guide-title"><ToolGlyph name="shield" size={21} />{step ? L.guideTitle : L.onboardingTitle}</strong>
+      <strong className="remova-guide-title"><ToolGlyph name="shield" size={21} />{step ? L.guideTitle : L.introGuide}</strong>
       <p style={{ ...css.muted, margin: "6px 0 6px" }} role={step ? "status" : undefined}>
         {step ? steps[step] : L.onboardingIntro}
       </p>

@@ -129,6 +129,22 @@ function mockLoads() {
   });
 }
 
+it("opens regenerable caches alone without collecting other volumes or selecting anything", async () => {
+  mockLoads();
+  render(<DiskOverviewPanel initialCleanup onClose={vi.fn()} />);
+  const choice = await screen.findByRole("checkbox", { name: "C:\\Windows\\Temp" });
+  expect(choice).toHaveProperty("checked", false);
+  expect(api.listLocalDrives).not.toHaveBeenCalled();
+  expect(api.spaceTriage).not.toHaveBeenCalled();
+  expect(api.junctionLedger).not.toHaveBeenCalled();
+  expect(screen.queryByRole("tab")).toBeNull();
+  fireEvent.click(choice);
+  fireEvent.click(screen.getByRole("button", { name: t().manageReload }));
+  await waitFor(() => expect(api.regenerableLayouts).toHaveBeenCalledTimes(2));
+  expect(await screen.findByRole("checkbox", { name: "C:\\Windows\\Temp" })).toHaveProperty("checked", false);
+  expect(api.deleteRegenerableLayouts).not.toHaveBeenCalled();
+});
+
 it("renders the volume shape, dead junctions and degraded roots", async () => {
   mockLoads();
   render(<DiskOverviewPanel onClose={vi.fn()} />);

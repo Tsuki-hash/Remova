@@ -77,13 +77,15 @@ export function BatchSummaryPanel({
     // details mentioned by the vendor, so show only independent facts here.
     return paths.length && (row.report || row.previous) ? { ...row, detail: "" } : row;
   }), [results, rules, label]);
+  const totals = new Map<BatchStatus, number>();
+  for (const row of display) totals.set(row.status, (totals.get(row.status) ?? 0) + 1);
   const skipLabels = {
     cancelled: L.batchSkippedCancelled,
     protected: L.batchSkippedBlocked,
     "no-leftovers": L.batchSkippedNone,
   };
   return (
-    <div ref={summaryRef} style={{ ...css.card, marginBottom: 12, padding: 12, fontSize: 13 }}>
+    <div ref={summaryRef} className="batch-results" style={{ ...css.card, marginBottom: 12, padding: 12, fontSize: 13 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", marginBottom: 8 }}>
         <strong>{L.batchSummary}</strong>
         {actions && actions.ids.length > 1 && (
@@ -91,15 +93,12 @@ export function BatchSummaryPanel({
             {actions.ids.map(id => <option key={id} value={id}>{L.batchSummary} #{id}</option>)}
           </select>
         )}
-        <span style={css.muted}>
-          {L.batchOk} {results.filter((r) => r.status === "ok").length} · {L.batchFailed}{" "}
-          {results.filter((r) => r.status === "failed").length} · {L.batchReboot}{" "}
-          {results.filter((r) => r.status === "reboot").length} · {L.batchSkipped}{" "}
-          {results.filter((r) => r.status === "skipped").length} · {L.batchNotRun}{" "}
-          {results.filter((r) => r.status === "not_run").length} · {L.batchReview} {results.filter(r => r.status === "review").length}
-          {" · "}{L.batchUnknown} {results.filter(r => r.status === "unknown").length}
-          {results.some(r => r.status === "running") && <> · {L.batchRunningItem} {results.filter(r => r.status === "running").length}</>}
-        </span>
+        <div className="batch-totals">
+          {([["ok", L.batchOk], ["not_run", L.batchNotRun], ["failed", L.batchFailed],
+            ["unknown", L.batchUnknown], ["review", L.batchReview], ["reboot", L.batchReboot],
+            ["skipped", L.batchSkipped], ["running", L.batchRunningItem]] as const).map(([status, title]) =>
+            totals.has(status) && <span key={status} data-status={status}>{title} {totals.get(status)}</span>)}
+        </div>
         <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
           {actions && display.some(r => eligible(r, "resume")) && (
             <button style={{ ...css.btnGhost, height: 32 }} data-attempt="resume" onClick={() => { onAttempt?.("resume"); actions.resume(); }}>{L.batchResume}</button>
@@ -114,7 +113,7 @@ export function BatchSummaryPanel({
           </button>
         </div>
       </div>
-      <div style={{ maxHeight: 180, overflow: "auto" }}>
+      <div className="batch-entries">
         {display.map((r, i) => (
           <div key={r.number ?? r.key} style={{ overflowWrap: "anywhere", padding: "7px 0", borderBottom: "1px solid var(--border)" }}>
             <span

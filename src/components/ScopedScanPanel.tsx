@@ -1,5 +1,5 @@
-import { ToolTitle, ToolEmpty } from "./MoreToolCard";
-import { AppStack } from "./AppStack";
+import { ToolEmpty } from "./MoreToolCard";
+import { ToolPageHeader } from "./ToolPage";
 import { ResultReview } from "./ResultReview";
 import { BackButton } from "./ui/BackButton";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -349,25 +349,14 @@ export function ScopedScanPanel({
 
   return (
     <section className="scope-results" style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }}>
-      <div className="home-overview page-summary">
-        <AppStack variant="cache" />
-        <div className="remova-tool-heading">
-        <ToolTitle tool={cleanupSource === "installer" ? "installers" : "toolcache"}>{title}</ToolTitle>
-        {!busy && lastScanCount !== null && (
-          <span style={css.muted}>
-            {`${L.orphanJustScanned} · ${lastScanCount}`}
-          </span>
-        )}
-        <div className="remova-tool-actions">
-          <button style={{ ...css.btnGhost, height: 30 }} disabled={busy} onClick={() => void runScan()}>
-            {L.scanStart}
-          </button>
-          <BackButton onClick={onClose} />
-        </div>
-      </div>
-        {hint && <p>{hint}</p>}
-        {summaryText && <p>{summaryText}</p>}
-      </div>
+      <ToolPageHeader tool={cleanupSource === "installer" ? "installers" : "toolcache"}
+        title={title} back={<BackButton onClick={onClose} />} art="cache"
+        headline={cleanupSource === "installer" ? L.spaceInstallerHint : L.spaceCacheHint}
+        hint={summaryText || hint}>
+        {!busy && lastScanCount !== null && <span style={css.muted}>{L.orphanJustScanned} · {lastScanCount}</span>}
+        {hint && summaryText && <details className="tool-scope"><summary>{L.introScope}</summary>{hint}</details>}
+        <button style={css.btnGhost} disabled={busy} onClick={() => void runScan()}>{L.scanStart}</button>
+      </ToolPageHeader>
       <div className="remova-tool-selection">
         {manualChoice && items && <span style={css.muted}>{L.scopeCheckNext}</span>}
         <div className="remova-tool-actions">

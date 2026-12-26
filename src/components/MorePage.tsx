@@ -1,5 +1,7 @@
 import { currentLang, t } from "../i18n";
-import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
+import { ReportPanel } from "./ReportPanel";
+import { ActiveTool, TaskIntro } from "./ToolPage";
 import { useBackupSessionRequest, clearBackupSessionRequest } from "../lib/backupSessionNavigation";
 import { HistoryPanel } from "./HistoryPanel";
 import { RestorePanel } from "./RestorePanel";
@@ -35,6 +37,8 @@ import type { useMoreRestore } from "../hooks/useMoreRestore";
 import { useMoreTools } from "../hooks/useMoreTools";
 import { loadNav, saveLaunchPage, type LaunchPage } from "../lib/theme";
 
+declare const __APP_VERSION__: string;
+
 export type MorePageHandle = { returnToRoot: () => void };
 // A native repair can outlive the current toolbox mount.
 let repairingGate: Promise<boolean> | undefined;
@@ -43,13 +47,15 @@ function repairGate() {
   return repairingGate;
 }
 
-export type ToolboxRequest = { tool: "ai" | "diskoverview" | "history" | "restore" | "monitor" | "migrate"; migration?: { source: string; target: string } };
+type RecordTool = "history" | "restore" | "pending" | "report";
+export type ToolboxRequest = { tool: "ai" | "diskoverview" | RecordTool | "monitor" | "migrate"; migration?: { source: string; target: string } };
 
 export function MorePage({
   ref,
   settingsOnly = false,
   area = settingsOnly ? "settings" : "more",
   handleBackupRequests = true,
+  pendingContent, batchContent,
   drive, onHistory, onShortcut, focusSearch, onSearchFocused,
   theme, onTheme, onLanguage, admin, onElevate, onPreviewLaunch, batchCount,
   restore: rest,
@@ -71,7 +77,7 @@ export function MorePage({
   onExportReport,
   onError,
   onCheckUpdate,
-  onReopenOnboarding,
+  onReopenOnboarding, onStartGuide, onOpenRecord,
   onGoSoftware,
   onInspectFolder,
   onLastReport,
@@ -82,6 +88,8 @@ export function MorePage({
   ref?: Ref<MorePageHandle>;
   settingsOnly?: boolean;
   handleBackupRequests?: boolean;
+  pendingContent?: ReactNode;
+  batchContent?: (onDismiss: () => void) => ReactNode;
   area?: "more" | "settings" | "records" | "space";
   drive?: DiskUsage | null;
   onHistory?: () => void;
@@ -115,6 +123,8 @@ export function MorePage({
   onError: (msg: string) => void;
   onCheckUpdate: () => void;
   onReopenOnboarding?: () => void;
+  onStartGuide?: () => void;
+  onOpenRecord?: (tool: RecordTool) => void;
   onGoSoftware: () => void;
   onInspectFolder?: RadarInspectHandler;
   onLastReport?: (r: FullCleanupReport) => void;
@@ -131,7 +141,7 @@ export function MorePage({
   const [checkingGate,setCheckingGate] = useState(false);
   const gateRead = useRef(0);
   const repairing = useRef(false);
-  const [settingsTab, setSettingsTab] = useState<"general" | "cleanup" | "help">("general");
+  const [settingsTab, setSettingsTab] = useState<"general" | "cleanup" | "help" | "guide">("general");
   const [launchPage, setLaunchPage] = useState(loadNav);
   // A triage row can hand its path straight to the migration tool; opening
   // the card directly starts from a clean form instead.
@@ -193,6 +203,9 @@ export function MorePage({
     void loadRestore(requestedBackup.name).finally(() => clearBackupSessionRequest(requestedBackup.id));
   }, [settingsOnly, spaceOnly, handleBackupRequests, requestedBackup, loadRestore, openFromTrigger, restoreBusy, restoreLoading]);
   const openTool = tools.openTool;
+  // Migration retains the previous view for Back. A fresh tool selection
+  // always owns its own scope, including when opened from the expanded catalog.
+  const diskView = openTool === "migrate" ? migrateFromOverview : openTool;
   const handledTool = useRef<ToolboxRequest | null>(null);
   const { loadHistory, closeHistory, historyMutating } = hist;
   const closeRestore = rest.closeRestore;
@@ -216,11 +229,11 @@ export function MorePage({
   }, [settingsOnly, toolRequest, openTool, restoreBusy, historyMutating, closeRestore,
     closeHistory, openFromTrigger, loadHistory, loadRestore, onToolRequestHandled]);
   useEffect(() => {
-    if (records && !openTool && !requestedBackup && !toolRequest && !historyMutating) {
+    if (records && (!openTool || (openTool === "report" && !lastReport)) && !requestedBackup && !toolRequest && !historyMutating) {
       openFromTrigger("history", { opener: null });
       void loadHistory();
     }
-  }, [records, openTool, toolRequest, requestedBackup, historyMutating, openFromTrigger, loadHistory]);
+  }, [records, openTool, toolRequest, requestedBackup, historyMutating, openFromTrigger, loadHistory, lastReport]);
   const setPreviewVisible = rest.setPreviewVisible;
   useEffect(() => {
     if (openTool !== "restore") return;
@@ -466,7 +479,9 @@ export function MorePage({
 
   const renderTool = (item: ToolItem) => <ToolCard key={item.id} item={item} active={openTool === item.id} quick />;
   const busy = restoreBusy || historyMutating;
-  const showRecords = (next: "history" | "restore" | "batch") => {
+  const backupLink = { id: "restore", title: L.restore, desc: L.restoreHint, directAction: true,
+    action: () => onOpenRecord?.("restore") } satisfies ToolItem;
+  const showRecords = (next: RecordTool | "batch") => {
     if (busy || getConfirm() || next === openTool) return;
     if (openTool === "restore") rest.closeRestore();
     if (openTool === "history") hist.closeHistory();
@@ -478,12 +493,12 @@ export function MorePage({
   return (
     <div className="remova-toolbox">
       {records && <div className="page-tabs hub-tabs" role="group" aria-label={L.navRecords}>
-        {([["history", L.history], ["restore", L.restore], ["batch", L.batchHistory]] as const).map(([id, label]) =>
+        {([["history", L.history], ["restore", L.restore], ["pending", L.homePending], ["batch", L.batchHistory]] as const).map(([id, label]) =>
           <button key={id} type="button" disabled={busy} aria-pressed={openTool === id} onClick={() => showRecords(id)}>
-            <ToolGlyph name={id === "batch" ? "task-multiple" : id} size={16} />{label}
+            <ToolGlyph name={id === "batch" ? "task-multiple" : id === "pending" ? "inbox" : id} size={16} />{label}
           </button>)}
-        <button type="button" disabled={busy} onClick={() => onShortcut?.("pending")}><ToolGlyph name="inbox" />{L.homePending}</button>
-        {lastReport && <button type="button" disabled={busy} onClick={onExportReport}>{L.exportReport}</button>}
+        {lastReport && <button type="button" disabled={busy} aria-pressed={openTool === "report"}
+          onClick={() => showRecords("report")}><ToolGlyph name="report" size={16} />{L.sessionReport}</button>}
       </div>}
       <div
         ref={panelRef}
@@ -493,10 +508,18 @@ export function MorePage({
         tabIndex={-1}
         style={{ outline: "none" }}
       >
-      {openTool === "batch" && <div className="remova-settings-card">
-        {batchCount ? <button type="button" style={css.btnGhost} onClick={() => onShortcut?.("batch")}>
-          {L.batchOpen} · {batchCount}</button> : L.batchEmpty}
-      </div>}
+      <ActiveTool.Provider value={openTool === "regen" ? "diskoverview" : openTool}>
+      {openTool === "pending" && pendingContent}
+      {openTool === "batch" && <>
+        <TaskIntro title={batchCount ? L.introBatch : L.batchEmpty} hint={L.introBatchHint} art="apps" />
+        {batchCount && batchContent ? batchContent(() => showRecords("history")) :
+          <button type="button" style={css.btnGhost} onClick={() => onShortcut?.("batch")}>{L.batchSelectApps}</button>}
+      </>}
+      {openTool === "report" && lastReport && <>
+        <ReportPanel report={lastReport} aiEnabled={false} aiReportBusy={false} aiReportNote={null}
+          allowElevatedRestart={false} onDismiss={() => showRecords("history")} onRegenerate={() => {}} />
+        <button type="button" disabled={busy} style={css.btnGhost} onClick={onExportReport}>{L.exportReport}</button>
+      </>}
       {openTool === "history" && (
         <HistoryPanel
           primary={records}
@@ -581,14 +604,14 @@ export function MorePage({
       {openTool === "firewall" && (
         <FirewallRulesPanel onClose={returnToRoot} onError={onError} />
       )}
-      {(openTool === "diskoverview" || openTool === "regen" || (openTool === "migrate" && migrateFromOverview)) && (
+      {(diskView === "diskoverview" || diskView === "regen") && (
         <div hidden={openTool === "migrate"}>
-          <DiskOverviewPanel key={migrateFromOverview ?? openTool} initialCleanup={(migrateFromOverview ?? openTool) === "regen"}
+          <DiskOverviewPanel key={diskView} initialCleanup={diskView === "regen"}
             onClose={returnToRoot}
             onMigrate={(path) => {
               setMigrateSeed(path);
               setMigrateTarget("");
-              setMigrateFromOverview(openTool === "regen" ? "regen" : "diskoverview");
+              setMigrateFromOverview(diskView);
               setMigrateExplicit(true);
               tools.setOpenTool("migrate");
             }}
@@ -625,6 +648,7 @@ export function MorePage({
           onClose={returnToRoot}
         />
       )}
+      </ActiveTool.Provider>
       </div>
       {hasMonitorDiff && !showMonitorPanel && (
         <div className="remova-tool-pending">
@@ -670,14 +694,29 @@ export function MorePage({
       </details>}
       {settingsOnly && <div hidden={Boolean(openTool)} className="preference-page">
         <div className="page-tabs hub-tabs" role="group" aria-label={L.moreSectionHelp}>
-          {([["general", L.groupGeneral, "settings"], ["cleanup", L.groupPolicies, "cleanup"], ["help", L.groupHelp, "feedback"]] as const)
+          {([["general", L.groupGeneral, "settings"], ["cleanup", L.groupPolicies, "cleanup"], ["help", L.groupHelp, "feedback"], ["guide", L.viewGuide, "report"]] as const)
             .map(([id, label, icon]) => <button key={id} type="button" aria-pressed={settingsTab === id} onClick={() => setSettingsTab(id)}>
               <ToolGlyph name={icon} size={16} />{label}
             </button>)}
-          <button type="button" onClick={onReopenOnboarding}><ToolGlyph name="report" size={16} />{L.viewGuide}</button>
         </div>
-        {settingsTab === "help" && <div className="task-cards">{help.filter(item => item.id !== "ai").map(renderTool)}</div>}
-        {settingsTab === "cleanup" && <div className="remova-settings-card">
+        {settingsTab === "guide" && <>
+          <TaskIntro title={L.guideTitle} hint={L.guideChoose} art="apps">
+            <button type="button" style={{ ...css.btn, marginTop: 12 }} onClick={onStartGuide}>{L.guideStart}</button>
+          </TaskIntro>
+          <div className="task-cards">
+            {renderTool({ id: "inspector", title: L.windowIdentify, desc: L.toolsWindowHint, directAction: true, action: () => onShortcut?.("inspector") })}
+            {renderTool({ id: "inventory", title: L.inventoryTitle, desc: L.appsChangesHint, directAction: true, action: () => onShortcut?.("inventory") })}
+            {renderTool(backupLink)}
+            {renderTool({ id: "orphan", title: L.navOrphans, desc: L.homeLooseEndsHint, directAction: true, action: () => onShortcut?.("orphans") })}
+          </div>
+        </>}
+        {settingsTab === "help" && <>
+          <TaskIntro title={L.helpVersion(__APP_VERSION__)} hint={L.versionCheckHint} art="report" />
+          <div className="task-cards">{help.filter(item => item.id !== "ai").map(renderTool)}</div>
+        </>}
+        {settingsTab === "cleanup" && <>
+          <TaskIntro title={L.cleanupDefaults} hint={L.cleanupDefaultsHint} art="cache" />
+          <div className="remova-settings-card">
             <Section title={L.cleanupPreferences} icon="cleanup">
               {([
                 ["rescan", L.rescanAfterUninstall, L.rescanAfterUninstallHint, tools.rescanOn, tools.toggleRescan],
@@ -700,7 +739,17 @@ export function MorePage({
                 </label>
               ))}
             </Section>
-          </div>}
+          </div>
+          <h2>{L.relatedRecords}</h2>
+          <div className="task-cards">
+            {fileTools.filter(item => item.id === "ignore").map(renderTool)}
+            {renderTool(backupLink)}
+            {renderTool({ id: "pending", title: L.homePending, desc: L.introPendingHint, directAction: true, action: () => onOpenRecord?.("pending") })}
+            {renderTool(lastReport
+              ? { id: "report", title: L.sessionReport, desc: L.exportReportHint, directAction: true, action: () => onOpenRecord?.("report") }
+              : { id: "history", title: L.history, desc: L.homeRecentCleanup, directAction: true, action: () => onOpenRecord?.("history") })}
+          </div>
+        </>}
         {settingsTab === "general" && <>
           <h2>{L.appearance}</h2>
           <div className="theme-previews" role="group" aria-label={L.themeGroup}>

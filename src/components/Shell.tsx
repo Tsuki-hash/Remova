@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { NavId } from "../lib/theme";
 import { t } from "../i18n";
 import "./Shell.css";
-import { ActionsHost } from "./PageActions";
+import { ActionsHost, HeadingHost } from "./PageActions";
 import { WindowControls } from "./WindowControls";
 import { ToolGlyph, type ToolIconName } from "./ToolIcons";
 
@@ -92,6 +92,7 @@ export function Shell({
   footer?: ReactNode;
   children: ReactNode;
 }) {
+  const [heading, setHeading] = useState<HTMLDivElement | null>(null);
   const [host, setHost] = useState<HTMLDivElement | null>(null);
   const L = t();
   const management = nav === "startup" || nav === "services" || nav === "tasks";
@@ -105,6 +106,7 @@ export function Shell({
       <SidebarNav utilities={utilities} nav={nav} onNav={onNav} disabledPage={disabledPage} />
       <div className="shell-frame">
         <header className="shell-bar" data-tauri-drag-region>
+          <div className="shell-child-title" ref={setHeading} data-tauri-drag-region />
           <div className="shell-title" data-tauri-drag-region>
             <h1 data-tauri-drag-region>{title}</h1>
             {(subtitle || status) && (
@@ -124,7 +126,9 @@ export function Shell({
             </button>)}
         </div>}
         <main className="remova-workspace">
-          <ActionsHost.Provider value={host}>{children}</ActionsHost.Provider>
+          <HeadingHost.Provider value={heading}>
+            <ActionsHost.Provider value={host}>{children}</ActionsHost.Provider>
+          </HeadingHost.Provider>
         </main>
         {footer && <footer className="shell-footer">{footer}</footer>}
       </div>

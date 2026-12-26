@@ -177,7 +177,7 @@ it("reports a cutover IPC rejection and refreshes the state afterwards", async (
   const L = t();
   type();
   await waitFor(() => {
-    const step = screen.getByRole("list", { name: L.migrateTitle }).querySelector('[aria-current="step"]');
+    const step = screen.getByRole("list", { name: L.introSteps }).querySelector('[aria-current="step"]');
     if (!step || !step.textContent?.includes(L.stepCutover)) {
       throw new Error("cutover step must become current");
     }
@@ -210,7 +210,7 @@ it("gates destructive phases on the derived state and confirms cutover", async (
   // The status probe is debounced (300 ms) — poll for the stepper's current
   // step (copy done -> cutover is next) instead of a sync query.
   await waitFor(() => {
-    const step = screen.getByRole("list", { name: L.migrateTitle }).querySelector('[aria-current="step"]');
+    const step = screen.getByRole("list", { name: L.introSteps }).querySelector('[aria-current="step"]');
     if (!step || !step.textContent?.includes(L.stepCutover)) {
       throw new Error("cutover step must become current after the copy");
     }
@@ -509,7 +509,7 @@ it("drops a stale status answer that arrives after a newer one", async () => {
   await waitFor(() => expect(api.migrateStatus).toHaveBeenCalledTimes(2), { timeout: 3000 });
   await waitFor(() => {
     const step = screen
-      .getByRole("list", { name: L.migrateTitle })
+      .getByRole("list", { name: L.introSteps })
       .querySelector('[aria-current="step"]');
     // In the cutover state the next action — the finish — is the current step.
     if (!step || !step.textContent?.includes(L.stepFinish)) {
@@ -520,7 +520,7 @@ it("drops a stale status answer that arrives after a newer one", async () => {
   releaseStale("copied");
   await waitFor(() => {
     const step = screen
-      .getByRole("list", { name: L.migrateTitle })
+      .getByRole("list", { name: L.introSteps })
       .querySelector('[aria-current="step"]');
     if (!step || !step.textContent?.includes(L.stepFinish)) {
       throw new Error("a stale answer must not overwrite the newest state");

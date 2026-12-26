@@ -1,4 +1,4 @@
-import { ToolTitle } from "./MoreToolCard";
+import { ToolPageHeader } from "./ToolPage";
 import { BackButton } from "./ui/BackButton";
 import { useEffect, useRef, useState } from "react";
 import { LocalItemIcon } from "./AppIcon";
@@ -150,8 +150,10 @@ export function DiskRadarPanel({
 
   return (
     <div style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }}>
-      <div className="remova-tool-heading">
-        <ToolTitle tool="diskradar">{L.diskRadarTitle}</ToolTitle>
+      <ToolPageHeader tool="diskradar" title={L.diskRadarTitle}
+        headline={L.introRadar(crumbs.at(-1)?.name ?? (drive ? drive + ":" : ""))}
+        hint={L.introRadarHint} art="drive"
+        back={onClose && <BackButton onClick={onClose} />}>
         <div style={{ marginLeft: "auto", display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           {onInspect && (
             <button type="button" style={css.btnGhost} onClick={event => onInspect(undefined, event.currentTarget)}>
@@ -207,9 +209,8 @@ export function DiskRadarPanel({
           >
             {L.manageReload}
           </button>
-          {onClose && <BackButton onClick={onClose} />}
         </div>
-      </div>
+      </ToolPageHeader>
       {scanError && <p role="alert" className="folder-reference-incomplete">{scanError}</p>}
       {openError && <p role="alert" className="folder-reference-incomplete">{openError}</p>}
       <ScanProgressBar
@@ -261,15 +262,14 @@ export function DiskRadarPanel({
         }
         keyOf={(r) => r.path}
         renderItem={(r, index) => (
-          <div
+          <div className="radar-entry" data-tone={index % 4}
             style={{
               display: "flex",
               gap: 10,
               alignItems: "center",
-              padding: "8px 10px",
-              borderRadius: 8,
-              border: "1px solid var(--border)",
-              background: "var(--surface-2)",
+              padding: "10px 8px",
+              borderBottom: "1px solid var(--border)",
+              background: r.aggregate ? "var(--surface-2)" : "var(--surface)",
             }}
           >
             <LocalItemIcon path={r.path} kind="dir" />

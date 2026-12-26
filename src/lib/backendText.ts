@@ -87,6 +87,8 @@ export function backendText(raw: string, context: "cleanup" | "scan" = "cleanup"
     "PATH scope could not be verified against backup; kept": L.backendPathScopeKept,
     "PATH entry removed in backed-up scope; unverified scopes kept": L.backendPathPartlyRemoved,
     "reparse point": L.backendReparse,
+    // NtCreateFile can reject a redirected component before metadata is available.
+    "relative open NTSTATUS c000050b": L.backendReparse,
     "SRSetRestorePointW failed": L.restorePointFail, "not windows": L.backendUnsupported,
   };
   if (Object.hasOwn(exact, raw)) return exact[raw]!;

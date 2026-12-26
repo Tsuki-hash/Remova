@@ -10,6 +10,7 @@ import { useOnboarding } from "./hooks/useOnboarding";
 import { navSubtitle, navTitle } from "./lib/appNav";
 import { ToolGlyph } from "./components/ToolIcons";
 import { Shell } from "./components/Shell";
+import { BatchSummaryPanel } from "./components/BatchPanels";
 import { BatchProgress } from "./components/BatchProgress";
 import { TaskHome } from "./components/TaskHome";
 import { PendingTasks } from "./components/PendingTasks";
@@ -118,6 +119,7 @@ export default function App() {
   const [drive, setDrive] = useState<DiskUsage | null>(null);
   const [focusTools, setFocusTools] = useState(0);
   const [filterRequested, setFilterRequested] = useState(false);
+  const [batchRequested, setBatchRequested] = useState(false);
   const [showInspector, setShowInspector] = useState(false);
   const [showInventory, setShowInventory] = useState(false);
   const [orphanReport, setOrphanReport] = useState<FullCleanupReport | null>(null);
@@ -769,6 +771,7 @@ export default function App() {
     if ((batching || batchStarting.current) && blocksBatchControls(next)) return;
     setToolRequest(null);
     setFilterRequested(false);
+    setBatchRequested(false);
     if (next !== nav) {
       goNav(next);
       return;
@@ -786,7 +789,7 @@ export default function App() {
     if (taskNavigationBlocked()) return;
     setPendingOpen(false);
     setToolRequest(request);
-    goNav(request.tool === "history" || request.tool === "restore" ? "records"
+    goNav(["history", "restore", "pending", "report"].includes(request.tool) ? "records"
       : request.tool === "monitor" ? "more" : request.tool === "ai" ? "settings" : "space");
   };
   const openRadar = () => {
@@ -802,7 +805,16 @@ export default function App() {
       setQ(query);
     }
     setFilterRequested(mode === "filter");
+    setBatchRequested(mode === "batch" && !batchResults.length);
     setShowBatchSummary(mode === "batch");
+    goNav("software");
+  };
+  const startGuide = () => {
+    if (taskNavigationBlocked()) return;
+    if (scan || report) closePreview();
+    if (selected) detailOnClose();
+    if (!onboardingOpen) reopenSafety();
+    setFirstUninstallGuide(true);
     goNav("software");
   };
   const openInspector = () => {
@@ -1069,13 +1081,7 @@ export default function App() {
           <div ref={safetyRef}>
             <OnboardingCard
               onClose={() => { setFirstUninstallGuide(false); dismissOnboarding(); }}
-              onStart={() => {
-                if (taskNavigationBlocked()) return;
-                if (scan || report) closePreview();
-                if (selected) detailOnClose();
-                setFirstUninstallGuide(true);
-                goNav("software");
-              }}
+              onStart={startGuide}
               onReturn={() => goNav("software")}
               guide={{
                 active: firstUninstallGuide, onSoftware: nav === "software", busy: workspaceBusy,
@@ -1154,12 +1160,23 @@ export default function App() {
                   case "inspect": setInspection({path: ""}); break;
                   case "pending": setPendingOpen(true); break;
                   case "filter": openSoftware("filter"); break;
-                  case "batch": openSoftware(batchResults.length ? "batch" : "list"); break;
+                  case "batch": openSoftware("batch"); break;
                   case "software": openSoftware("list"); break;
                   default: selectNavigation(task);
                 }
               }}
               batchCount={batchResults.length}
+              pendingContent={<PendingTasks inline rules={ignoreRules} busy={workspaceBusy}
+                monitoring={monitoring} monitorRecovery={monitorRecovery}
+                onClose={() => setPendingOpen(false)} onOpenTool={openHomeTool} onGoOrphans={() => goNav("orphans")} />}
+              batchContent={onDismiss => !batching && <BatchSummaryPanel
+                results={batchResults} rules={ignoreRules} actions={batchActions}
+                onAttempt={() => { setShowBatchSummary(true); goNav("software"); }}
+                launch={(app, onDispatch) => startUninstall(app, onDispatch, () => {
+                  setShowBatchSummary(true);
+                  goNav("software");
+                })}
+                onRetryFailed={retryFailedBatch} onDismiss={onDismiss} />}
               onHistory={() => openHomeTool({ tool: "history" })}
               toolRequest={toolRequest}
               onToolRequestHandled={handleToolRequest}
@@ -1188,6 +1205,8 @@ export default function App() {
               onError={core.setError}
               onCheckUpdate={() => void checkUpdate()}
               onReopenOnboarding={reopenSafety}
+              onStartGuide={startGuide}
+              onOpenRecord={tool => openHomeTool({ tool })}
               onGoSoftware={() => goNav("software")}
               onInspectFolder={(row, opener, origin) => {
                 if (busyRef.current || scanning) return;
@@ -1224,6 +1243,7 @@ export default function App() {
                 onOpenRadar={openRadar}
                 categoryStats={searchStats}
                 smartFiltered={copilotList !== null}
+                initialBatch={batchRequested}
                 openFilter={filterRequested}
                 onFilterOpened={() => setFilterRequested(false)}
                 onShowInventory={() => { if (!taskNavigationBlocked()) setShowInventory(true); }}

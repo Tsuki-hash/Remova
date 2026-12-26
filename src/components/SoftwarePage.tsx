@@ -43,6 +43,7 @@ import { BatchActionBar } from "./BatchActionBar";
 export type SoftwarePageProps = {
   categoryStats?: { total: number; recent: number; large: number };
   smartFiltered?: boolean;
+  initialBatch?: boolean;
   openFilter?: boolean;
   onFilterOpened?: () => void;
   onOpenMonitor?: () => void;
@@ -170,7 +171,7 @@ export type SoftwarePageProps = {
 export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
   const L = t();
   const [filterMode, setFilterMode] = useState<"closed" | "checking" | "setup" | "error" | "model" | "local">("closed");
-  const [selecting, setSelecting] = useState(false);
+  const [selecting, setSelecting] = useState(Boolean(p.initialBatch));
   const batchMode = selecting || p.multi.size > 0;
   const { openFilter, onFilterOpened } = p;
   useEffect(() => {

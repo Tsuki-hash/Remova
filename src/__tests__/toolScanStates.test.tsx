@@ -26,10 +26,12 @@ it.each(["zh", "en"] as const)("failed toolchain refresh clears old results and 
   core.auditToolchains.mockResolvedValueOnce(inventory).mockRejectedValueOnce(new Error("fixture audit unavailable"))
     .mockResolvedValueOnce({ ...inventory, sdks: [] });
   render(<ToolchainPanel onClose={noop} />);
-  const sdk = await screen.findByText(/dotnet: 8\.0\.100/);
+  const sdk = await screen.findByText("dotnet");
+  expect(sdk.nextElementSibling?.textContent).toBe("8.0.100");
   fireEvent.click(screen.getByRole("button", { name: t().manageReload }));
   expect((await screen.findByRole("alert")).textContent).toContain("fixture audit unavailable");
   expect(document.body.contains(sdk)).toBe(false);
+  expect(screen.queryByText("8.0.100")).toBeNull();
   expect(screen.queryByText(t().toolchainNoInstances)).toBeNull();
   expect(screen.queryByRole("note")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: t().manageReload }));

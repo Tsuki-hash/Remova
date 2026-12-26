@@ -232,7 +232,10 @@ it("unstarted row D sent for separate review: after timeout it must have read-on
   await act(async () => fireEvent.click(screen.getByText(t().batchRefresh)));
   expect(props().ops.batchResults[1]?.status).toBe("ok");
   redraw();
-  expect(screen.getByText(new RegExp(t().batchUnknown + " 0"))).toBeTruthy();
+  expect(screen.queryByText(new RegExp(t().batchUnknown + " [0-9]+"))).toBeNull();
+  const resolved = props().ops.batchResults.filter(r => r.status === "ok").length;
+  expect(screen.getByText(t().batchOk + " " + resolved)).toBeTruthy();
+  expect(screen.queryByText(t().batchRefresh)).toBeNull();
   expect(calls.filter((x) => x.startsWith("single"))).toHaveLength(1);
 });
 it("paused C sent for separate review: prior paused request cannot resolve later timeout", async () => {

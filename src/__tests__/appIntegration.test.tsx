@@ -569,11 +569,13 @@ describe("App orchestration", () => {
   it("reopens the safety card on More instead of only setting hidden state", async () => {
     await mount();
     await nav("more");
-    expect(screen.queryByText(i18n.t().onboardingTitle)).toBeNull();
+    expect(screen.queryByRole("region", { name: i18n.t().onboardingTitle })).toBeNull();
     act(() => more().onReopenOnboarding?.());
-    expect(screen.getByText(i18n.t().onboardingTitle)).toBeTruthy();
+    const guide = screen.getByRole("region", { name: i18n.t().onboardingTitle });
+    expect(within(guide).getByText(i18n.t().introGuide)).toBeTruthy();
+    expect(within(guide).getByText(i18n.t().onboardingPoint2)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: i18n.t().onboardingDismiss }));
-    expect(screen.queryByText(i18n.t().onboardingTitle)).toBeNull();
+    expect(screen.queryByRole("region", { name: i18n.t().onboardingTitle })).toBeNull();
   });
 
   it("clears old report notes and rejects verification belonging to another report", async () => {

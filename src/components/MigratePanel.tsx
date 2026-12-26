@@ -1,4 +1,4 @@
-import { ToolTitle } from "./MoreToolCard";
+import { ToolPageHeader } from "./ToolPage";
 import { BackButton } from "./ui/BackButton";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api } from "../lib/api";
@@ -426,31 +426,21 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
 
   return (
     <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }} aria-label={L.migrateTitle}>
-      <div className="remova-tool-heading">
-        <ToolTitle tool="migrate" ref={title} tabIndex={-1}>{L.toolboxMigrate}</ToolTitle>
-        <BackButton onClick={onClose} style={{ marginLeft: "auto" }} />
-      </div>
+      <ToolPageHeader tool="migrate" title={L.toolboxMigrate} titleRef={title}
+        headline={recoveryPending || cleanupPending || copyPending || state === "inconsistent" ? L.introMoveRecover
+          : state === "copied" ? L.introMoveVerified : state === "cutover" ? L.introMoved
+          : state === "finished" ? L.introMoveFinished : L.introMove}
+        hint={state === "finished" || recoveryPending || cleanupPending || state === "inconsistent" ? undefined
+          : !hasPaths ? L.introMoveHint : L.migrateNote} art="cache"
+        back={<BackButton onClick={onClose} />} />
 
-      <label style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 6 }}>
-        <span style={{ ...css.muted, fontSize: 12, minWidth: 96 }}>{L.migrateSource}</span>
-        <input style={{ ...css.input, height: 30 }} value={source} disabled={busy || waiting}
-          onChange={(e) => editPath(setSource, e.target.value)}
-          placeholder={"C:\\Users\\me\\AppData\\Local\\SomeApp"} />
-      </label>
-      <label style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 6 }}>
-        <span style={{ ...css.muted, fontSize: 12, minWidth: 96 }}>{L.migrateTarget}</span>
-        <input style={{ ...css.input, height: 30 }} value={target} disabled={busy || waiting}
-          onChange={(e) => editPath(setTarget, e.target.value)}
-          placeholder={"D:\\Moved\\SomeApp"} />
-      </label>
-
-      {state !== null && !recoveryPending && (() => {
+      {(!hasPaths || state !== null) && !recoveryPending && state !== "inconsistent" && (() => {
         const steps = [L.stepPlan, L.stepCopy, L.stepCutover, L.stepFinish];
         // The current step is the action the user takes NEXT: after a copy
         // the cutover is next; after a cutover the finish is next.
         const idx = shownOperation?.phase === "planning" ? 0 : shownOperation?.phase === "copying" || copyPending ? 1 : state === "cutover" || cleanupPending ? 3 : state === "copied" ? 2 : state === "finished" ? 4 : 0;
         return (
-          <ol aria-label={L.migrateTitle} style={{ display: "flex", gap: 6, flexWrap: "wrap", listStyle: "none", margin: "8px 0", padding: 0 }}>
+          <ol aria-label={L.introSteps} className="move-steps">
             {steps.map((label, i) => {
               const done = i < idx;
               const current = i === idx;
@@ -458,20 +448,9 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
                 <li
                   key={label}
                   aria-current={current ? "step" : undefined}
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 6,
-                    fontSize: 12,
-                    padding: "3px 10px",
-                    borderRadius: 999,
-                    border: current ? "1px solid var(--accent)" : "1px solid var(--border)",
-                    color: done ? "var(--ok-ink)" : current ? "var(--accent-text)" : "var(--muted)",
-                    fontWeight: current ? 650 : 500,
-                    background: current ? "var(--accent-soft)" : "transparent",
-                  }}
+                  data-complete={done || undefined}
                 >
-                  {done ? "\u2713 " : ""}{i + 1}. {label}
+                  <span aria-hidden>{done ? "✓" : i + 1}</span>{label}
                 </li>
               );
             })}
@@ -479,6 +458,20 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
         );
       })()}
 
+      <div className="move-fields" role="group" aria-label={L.introDirectories}>
+      <label>
+        <span style={{ ...css.muted, fontSize: 12, minWidth: 96 }}>{L.migrateSource}</span>
+        <input style={{ ...css.input, height: 40 }} value={source} disabled={busy || waiting}
+          onChange={(e) => editPath(setSource, e.target.value)}
+          placeholder={"C:\\Users\\me\\AppData\\Local\\SomeApp"} />
+      </label>
+      <label>
+        <span style={{ ...css.muted, fontSize: 12, minWidth: 96 }}>{L.migrateTarget}</span>
+        <input style={{ ...css.input, height: 40 }} value={target} disabled={busy || waiting}
+          onChange={(e) => editPath(setTarget, e.target.value)}
+          placeholder={"D:\\Moved\\SomeApp"} />
+      </label>
+      </div>
       {hasPaths && state === null && !busy && (
         statusFailed
           ? <div role="alert">
@@ -576,11 +569,18 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
         </div>
       )}
 
-      {plan && (
+      {plan?.ok && state !== "finished" && <div className="tool-data">
+        <div><span>{L.introSize}</span><strong>{plan.source_kb_capped ? "≥ " : ""}{formatSize(plan.source_kb)}</strong></div>
+        <div><span>{L.introFree}</span><strong>{formatSize(plan.target_free_kb)}</strong></div>
+        {state !== "cleanup_pending" && state !== "inconsistent" && !recoveryPending && <div>
+          <span>{L.introMoveSource}</span><strong>{L.introMoveKeep}</strong>
+        </div>}
+      </div>}
+      {plan && state !== "finished" && (
         <div style={{ marginTop: 10, borderTop: "1px solid var(--border)", paddingTop: 8 }}>
           {plan.ok ? (
             <div role={operation?.phase === "copying" ? undefined : "status"}>
-              {L.migratePlanOk(formatSize(plan.source_kb), String(plan.file_count), formatSize(plan.target_free_kb))}
+              {L.migratePlanOk(plan.file_count)}
               {plan.root_permissions_pending && (
                 <div style={{ ...css.muted, fontSize: 12, marginTop: 2 }}>{L.migrateRootPermissionsPending}</div>
               )}
@@ -599,7 +599,6 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
         </div>
       )}
 
-      <p className="remova-tool-note" style={{ marginTop: 10 }}>{L.migrateNote}</p>
     </section>
   );
 }

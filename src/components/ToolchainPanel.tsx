@@ -1,4 +1,4 @@
-import { ToolTitle } from "./MoreToolCard";
+import { ToolPageHeader } from "./ToolPage";
 import { useRequestSeq } from "../hooks/useRequestSeq";
 import { BackButton } from "./ui/BackButton";
 import { useCallback, useEffect, useState } from "react";
@@ -70,16 +70,17 @@ export function ToolchainPanel({ onClose }: { onClose: () => void }) {
 
   return (
     <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }} aria-label={L.toolchainTitle}>
-      <div className="remova-tool-heading">
-        <ToolTitle tool="toolaudit">{L.toolchainTitle}</ToolTitle>
+      <ToolPageHeader tool="toolaudit" title={L.toolchainTitle}
+        headline={L.introToolchain}
+        hint={L.introToolchainHint} art="terminal"
+        back={<BackButton onClick={onClose} />}>
         <span style={css.muted}>{L.toolReadOnly}</span>
         <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
           <button style={{ ...css.btnGhost, height: 28 }} disabled={busy} onClick={() => void scan()}>
             {busy ? L.loadingGeneric : L.manageReload}
           </button>
-          <BackButton onClick={onClose} />
         </div>
-      </div>
+      </ToolPageHeader>
       {busy && <p role="status" style={css.muted}>{L.loadingGeneric}</p>}
       {result && <ScanCompletenessNotice completeness={result.completeness ?? {
         status: "unknown", roots_scanned: 0, failed_roots: [],
@@ -92,12 +93,13 @@ export function ToolchainPanel({ onClose }: { onClose: () => void }) {
         <p style={css.muted}>{L.toolchainNoInstances}</p>
       )}
       {result && (result.sdks?.length ?? 0) > 0 && (
-        <div style={{ margin: "8px 0" }}>
-          <div style={{ fontSize: 12, fontWeight: 600 }}>{L.toolchainSdks}</div>
-          <div style={{ ...css.muted, fontSize: 12 }}>
+        <div className="tool-sheet">
+          <strong>{L.toolchainSdks}</strong>
+          <span style={css.muted}> · {L.introProgress} {result.sdks?.length}</span>
+          <div className="tool-data">
             {(result.sdks ?? []).map((sdk) => (
-              <div key={sdk.tool} className="ell" title={sdk.detail || undefined}>
-                {sdk.tool}: {sdk.present ? sdk.detail || L.toolchainSdkPresent : L.toolchainSdkAbsent}
+              <div key={sdk.tool} title={sdk.detail || undefined}>
+                <span>{sdk.tool}</span><strong>{sdk.present ? sdk.detail || L.toolchainSdkPresent : L.toolchainSdkAbsent}</strong>
               </div>
             ))}
           </div>
@@ -136,7 +138,7 @@ export function ToolchainPanel({ onClose }: { onClose: () => void }) {
           </div>
         ))}
 
-      <details className="remova-tool-disclosure">
+      <details className="tool-sheet">
         <summary>{L.toolchainConsumers}</summary>
         <p className="remova-tool-note">{L.toolchainConsumersHint}</p>
         <textarea

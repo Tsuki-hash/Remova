@@ -1,3 +1,4 @@
+import { TaskIntro } from "./ToolPage";
 import { ToolGlyph } from "./ToolIcons";
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -32,7 +33,8 @@ export async function readPendingTasks(): Promise<TaskSnapshot> {
   };
 }
 
-export function PendingTasks({ busy, monitoring, monitorRecovery, onClose, onOpenTool, onGoOrphans, rules }: {
+export function PendingTasks({ inline = false, busy, monitoring, monitorRecovery, onClose, onOpenTool, onGoOrphans, rules }: {
+  inline?: boolean;
   rules?: import("../lib/api").IgnoreLists;
   busy: boolean;
   monitoring: boolean;
@@ -47,7 +49,7 @@ export function PendingTasks({ busy, monitoring, monitorRecovery, onClose, onOpe
   const [snapshot, setSnapshot] = useState<TaskSnapshot | null>(null);
   const [generation, setGeneration] = useState(0);
   const [loading, setLoading] = useState(true);
-  useDialogFocus(true, dialogRef, dialogLayer.overview, onClose);
+  useDialogFocus(!inline, dialogRef, dialogLayer.overview, onClose);
   useEffect(() => {
     let current = true;
     void readPendingTasks().then(data => {
@@ -68,13 +70,7 @@ export function PendingTasks({ busy, monitoring, monitorRecovery, onClose, onOpe
   };
   const backupCount = snapshot?.backupCount ?? 0;
   const trackPending = monitoring || monitorRecovery !== null;
-  return createPortal(
-    <div className="remova-inbox-backdrop" style={{ zIndex: dialogLayer.overview }}>
-      <div ref={dialogRef} className="remova-inbox" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
-        <header className="remova-inbox-heading">
-          <h2 id={titleId}><ToolGlyph name="inbox" size={24} />{L.homePending}</h2>
-          <button type="button" style={css.btnGhost} onClick={onClose}>{L.pendingClose}</button>
-        </header>
+  const content = <>
         <PendingUninstallReviews key={generation} rules={rules} busy={busy} onGoOrphans={onGoOrphans} showEmpty />
         {trackPending && (
           <div className="remova-inbox-item">
@@ -104,6 +100,19 @@ export function PendingTasks({ busy, monitoring, monitorRecovery, onClose, onOpe
           setLoading(true);
           setGeneration(value => value + 1);
         }}>{L.pendingRefresh}</button>
+  </>;
+  if (inline) return <>
+    <TaskIntro title={L.introPending} hint={L.introPendingHint} art="report" />
+    <section className="remova-settings-card inline-tasks" aria-label={L.homePending}>{content}</section>
+  </>;
+  return createPortal(
+    <div className="remova-inbox-backdrop" style={{ zIndex: dialogLayer.overview }}>
+      <div ref={dialogRef} className="remova-inbox" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
+        <header className="remova-inbox-heading">
+          <h2 id={titleId}><ToolGlyph name="inbox" size={24} />{L.homePending}</h2>
+          <button type="button" style={css.btnGhost} onClick={onClose}>{L.pendingClose}</button>
+        </header>
+        {content}
       </div>
     </div>,
     document.body,

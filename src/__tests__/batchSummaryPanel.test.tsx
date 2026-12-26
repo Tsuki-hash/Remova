@@ -38,10 +38,11 @@ describe("BatchSummaryPanel", () => {
     const { container } = render(
       <BatchSummaryPanel results={results()} onRetryFailed={vi.fn()} onDismiss={vi.fn()} />,
     );
-    // The summary line reads: ok N · failed N · reboot N · skipped N. One real
-    // failure and one pending-reboot row must be reported as 1 and 1 — the
-    // reboot row must not be absorbed into the failure count.
-    const summary = container.querySelector("span")?.textContent ?? "";
+    const totals = container.querySelector(".batch-totals")!;
+    const summary = totals.textContent ?? "";
+    expect(totals.querySelector('[data-status="failed"]')?.textContent).toBe("失败 1");
+    expect(totals.querySelector('[data-status="reboot"]')?.textContent).toBe("待重启 1");
+    expect(totals.children).toHaveLength(4);
     expect(summary).toContain("失败 1");
     expect(summary).toContain("待重启 1");
     expect(summary).not.toContain("失败 2");

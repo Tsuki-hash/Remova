@@ -1,7 +1,7 @@
 import { useId } from "react";
 
 /** Decorative exploded view of the app grid on the home surface. */
-export function AppStack({ variant = "apps" }: { variant?: "apps" | "drive" | "startup" | "report" | "window" | "cache" }) {
+export function AppStack({ variant = "apps" }: { variant?: "apps" | "drive" | "startup" | "report" | "window" | "cache" | "terminal" | "model" }) {
   const id = useId();
   return (
     <svg className="home-stack" viewBox="0 0 380 170" fill="none" aria-hidden="true">
@@ -38,7 +38,7 @@ export function AppStack({ variant = "apps" }: { variant?: "apps" | "drive" | "s
         <use href={"#" + id + "-stack-plane"} y="10" fill={`url(#${id}-stack-tray)`} stroke="#e6f6ff" />
         <use href={"#" + id + "-stack-plane"} y="4" fill="#75a9f9" />
         <use href={"#" + id + "-stack-plane"} fill={`url(#${id}-stack-top)`} stroke="white" />
-        {variant === "window" || variant === "cache" ? <>
+        {variant === "window" || variant === "cache" || variant === "terminal" || variant === "model" ? <>
           {variant === "cache" ? <g>
             <path d="M-48 8v-57q0-6 6-6h24l10 9h45q6 0 6 6V8Z" fill="#235ed2" />
             <rect x="-45" y="-42" width="84" height="47" rx="5" fill="white" />
@@ -47,8 +47,12 @@ export function AppStack({ variant = "apps" }: { variant?: "apps" | "drive" | "s
             <rect x="-58" y="-58" width="112" height="73" rx="9" fill={`url(#${id}-stack-top)`} stroke="#83beff" />
             <path d="M-46-48h1m6 0h1m6 0h1" stroke="#4192ff" strokeWidth="4" strokeLinecap="round" />
             <rect x="-52" y="-39" width="100" height="48" rx="5" fill={`url(#${id}-stack-app)`} />
-            <circle cx="-2" cy="-15" r="13" stroke="white" strokeWidth="3" />
-            <path d="M-2-33v11m0 14V3m-18-18h11m14 0h11" stroke="white" strokeWidth="3" />
+            {variant === "terminal" ? <path d="m-23-26 12 11-12 11m18 0h21" stroke="white" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
+              : variant === "model" ? <path d="m-5-34 5 14 15 5-15 5L-5 5l-5-15-15-5 15-5zM21-34v12m-6-6h12" stroke="white" strokeWidth="3" strokeLinejoin="round" />
+              : <>
+                <circle cx="-2" cy="-15" r="13" stroke="white" strokeWidth="3" />
+                <path d="M-2-33v11m0 14V3m-18-18h11m14 0h11" stroke="white" strokeWidth="3" />
+              </>}
           </g>}
           <circle cx="44" cy="-7" r="19" fill={`url(#${id}-stack-lift)`} stroke="white" />
           <path d="m36-7 6 6 10-11" stroke="white" strokeWidth="3" />

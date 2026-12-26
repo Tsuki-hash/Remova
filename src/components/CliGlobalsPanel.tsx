@@ -1,4 +1,5 @@
-import { ToolTitle, ToolEmpty } from "./MoreToolCard";
+import { ToolPageHeader } from "./ToolPage";
+import { ToolEmpty } from "./MoreToolCard";
 import { BackButton } from "./ui/BackButton";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api } from "../lib/api";
@@ -79,6 +80,9 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
     failed_roots: ["not_scanned"],
   });
   const [sel, setSel] = useState<Set<string>>(new Set());
+  const [manager, setManager] = useState<"all" | typeof MANAGERS[number]>("all");
+  const showNpm = manager === "all" || manager === "npm";
+  const showYarn = manager === "all" || manager === "yarn";
   const [busy, setBusy] = useState(false);
   const [measuring, setMeasuring] = useState<string | null>(null);
   const [inventoryLoading, setInventoryLoading] = useState(true);
@@ -143,7 +147,13 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
     setInventoryLoading(true);
     setMeasurementNotice("");
     setSel(new Set());
-    if (checkYarn) setYarnChecking(true);
+    if (checkYarn) {
+      // A previous receipt is not proof that restore or discard is still available.
+      // A successful write already returned a fresh state when checkYarn is false.
+      setYarnState(null);
+      setYarnError(null);
+      setYarnChecking(true);
+    }
     await Promise.all([
       scanInventory(api.cliGlobals, data => data.items.length).then(data => {
         if (!isCurrent(request)) return;
@@ -251,7 +261,7 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
   const showYarnInstructions = !inventoryLoading && !packageAction && !yarnChecking && !yarnError && !loadError
     && (yarnState === "ready" || yarnState === "unavailable");
   const changeYarn = async (action: Parameters<typeof api.manageYarnClassic>[0], title: string, message: string, opener: HTMLButtonElement) => {
-    if (busy || activePackageAction) return;
+    if (busy || activePackageAction || yarnChecking || yarnError || !yarnState) return;
     let acquired = false;
     setBusy(true);
     try {
@@ -292,7 +302,7 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
     const packages = npmRows.flatMap(item => item.object_id && sel.has(packageIdentity(item))
       ? [{ name: item.name, path: item.path, object_id: item.object_id }]
       : []);
-    if (!packages.length || !canSelectNpm) return;
+    if (!showNpm || !packages.length || !canSelectNpm) return;
     const request = inventoryRequest.current;
     let acquired = false;
     setBusy(true);
@@ -343,10 +353,23 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
 
   return (
     <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }} aria-label={L.cliTitle}>
-      <div className="remova-tool-heading">
-        <ToolTitle tool="cliglobals" ref={heading} tabIndex={-1}>{L.cliTitle}</ToolTitle>
-        <BackButton onClick={onClose} style={{ marginLeft: "auto" }} />
+      <ToolPageHeader tool="cliglobals" title={L.cliTitle} titleRef={heading}
+        headline={L.introCli}
+        hint={L.introCliHint} art="terminal"
+        back={<BackButton onClick={onClose} />} />
+      <div className="tool-switches" role="group" aria-label={L.cliTitle}>
+        {(["all", ...MANAGERS] as const).map(id => {
+          const name = id === "all" ? L.introCliAll : id === "yarn" ? "Yarn Classic" : id;
+          return <button key={id} type="button" aria-label={name} aria-pressed={manager === id}
+            disabled={busy || !!packageAction || measuring !== null} onClick={() => setManager(id)}>
+            {name}<small>{result ? result.items.filter(item => id === "all" || item.manager === id).length : "—"}</small>
+          </button>;
+        })}
+        {!loadError && !yarnError && <button type="button" disabled={inventoryLoading || busy || !!packageAction || yarnChecking || measuring !== null}
+          style={{ marginInlineStart: "auto" }} onClick={() => void reload()}>{L.manageReload}</button>}
       </div>
+      {!showNpm && sel.size > 0 && <p className="remova-tool-note">{L.introOnlyNpm}</p>}
+      {manager === "pnpm" && <p className="remova-tool-note">{L.cliPnpmRemoveHint}</p>}
 
       {loadError && (
         <div role="alert" style={{ color: "var(--danger-text)", marginBottom: 8 }}>
@@ -360,7 +383,9 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
       {packageAction && <p role="status" style={css.muted}>{L.cliYarnInProgress(packageAction)}</p>}
       {yarnError && <p role="alert" style={css.muted}>{L.cliYarnStatusFailed} {yarnError}</p>}
       {(loadError || yarnError) && (
-        <button type="button" style={css.btnGhost} disabled={busy} onClick={() => void reload()}>{L.manageReload}</button>
+        <button type="button" style={css.btnGhost}
+          disabled={inventoryLoading || busy || !!packageAction || yarnChecking || measuring !== null}
+          onClick={() => void reload()}>{L.manageReload}</button>
       )}
 
       {!result && !loadError && (
@@ -369,16 +394,16 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
         </p>
       )}
 
-      {result && result.items.length === 0 && (
+      {result && !result.items.some(item => manager === "all" || item.manager === manager) && (
         <ToolEmpty>{completeness.status === "complete" ? L.cliEmpty : L.scanEmptyNone}</ToolEmpty>
       )}
       <ScanCompletenessNotice completeness={completeness} />
 
       {MANAGERS.map((m) => {
         const rows = result?.items.filter((i) => i.manager === m) ?? [];
-        if (!rows.length || !result) return null;
+        if (!rows.length || !result || (manager !== "all" && manager !== m)) return null;
         return (
-          <div key={m} style={{ marginTop: 8 }}>
+          <div key={m} className="cli-manager" style={{ marginTop: 8 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <strong style={{ fontSize: 12 }}>{m}</strong>
               <span style={{ ...css.muted, fontSize: 12 }}>
@@ -452,7 +477,7 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
         );
       })}
 
-      {yarnPackage && yarnCommand && (
+      {showYarn && yarnPackage && yarnCommand && (
         <section ref={yarnReview} aria-label={L.cliYarnReview(yarnPackage.name)} tabIndex={-1} style={{ marginTop: 12 }}>
           {showYarnInstructions && <>
             <p style={css.muted}>{L.cliYarnInstructions}</p>
@@ -482,7 +507,7 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
         </section>
       )}
 
-      {npmRows.length > 0 && (
+      {showNpm && npmRows.length > 0 && (
         <div style={{ display: "flex", gap: 8, marginTop: 8, alignItems: "center" }}>
           <span style={{ ...css.muted, fontSize: 12, flex: 1 }}>{L.cliNote}</span>
           <button
@@ -545,7 +570,7 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
           <div className="remova-tool-note">
             {result.items.some((item) => item.manager === "pnpm") && <div>
               <p>{L.cliShimNote}</p>
-              <p>{L.cliPnpmRemoveHint}</p>
+              {manager !== "pnpm" && <p>{L.cliPnpmRemoveHint}</p>}
             </div>}
             {result.notes.map((m) => <div key={m}>{L.cliNoRoot(m)}</div>)}
           </div>

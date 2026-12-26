@@ -1,4 +1,5 @@
-import { ToolTitle, ToolEmpty } from "./MoreToolCard";
+import { ToolPageHeader } from "./ToolPage";
+import { ToolEmpty } from "./MoreToolCard";
 import { BackButton } from "./ui/BackButton";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../lib/api";
@@ -90,13 +91,14 @@ export function VectorsPanel({ onClose }: { onClose: () => void }) {
 
   return (
     <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }} aria-label={L.vectorsTitle}>
-      <div className="remova-tool-heading">
-        <ToolTitle tool="vectors">{L.vectorsTitle}</ToolTitle>
+      <ToolPageHeader tool="vectors" title={L.vectorsTitle}
+        headline={L.introVectors}
+        hint={L.introVectorsHint} art="apps"
+        back={<BackButton onClick={onClose} />}>
         <span style={css.muted}>{L.toolReadOnly}</span>
         <button type="button" style={{ ...css.btnGhost, marginLeft: "auto" }}
           disabled={!result && !loadError} onClick={() => void load()}>{L.manageReload}</button>
-        <BackButton onClick={onClose} />
-      </div>
+      </ToolPageHeader>
 
       {loadError && (
         <div role="alert" style={{ color: "var(--danger-text)", marginBottom: 8 }}>{loadError}</div>
@@ -196,16 +198,17 @@ export function MsiPanel({ onClose }: { onClose: () => void }) {
 
   return (
     <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }} aria-label={L.msiTitle}>
-      <div className="remova-tool-heading">
-        <ToolTitle tool="msi">{L.msiTitle}</ToolTitle>
+      <ToolPageHeader tool="msi" title={L.msiTitle}
+        headline={L.introMsi}
+        hint={L.introMsiHint} art="report"
+        back={<BackButton onClick={onClose} />}>
         <span style={css.muted}>{L.toolReadOnly}</span>
         <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
           <button style={{ ...css.btnGhost, height: 28 }} disabled={loading} onClick={() => void scan()}>
             {loading ? L.loadingGeneric : L.manageReload}
           </button>
-          <BackButton onClick={onClose} />
         </div>
-      </div>
+      </ToolPageHeader>
       {loading && <p role="status" style={css.muted}>{L.loadingGeneric}</p>}
       {loadError && (
         <div role="alert" style={{ color: "var(--danger-text)", marginBottom: 8 }}>

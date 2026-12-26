@@ -1,4 +1,4 @@
-import { ToolTitle } from "./MoreToolCard";
+import { ToolPageHeader } from "./ToolPage";
 import { BackButton } from "./ui/BackButton";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../lib/api";
@@ -202,10 +202,11 @@ export function DiskOverviewPanel({
 }) {
   const L = t();
   const focused = focusCachePath !== undefined;
-  const [tab, setTab] = useState<OverviewTab>(focused || initialCleanup ? "cleanup" : "overview");
-  const volumeScan = useDiskScan(focused ? null : scanVolumes);
-  const junctionScan = useDiskScan(focused ? null : scanJunctions);
-  const triageScan = useDiskScan(focused ? null : scanDirectories);
+  const cacheOnly = focused || Boolean(initialCleanup);
+  const [tab, setTab] = useState<OverviewTab>(cacheOnly ? "cleanup" : "overview");
+  const volumeScan = useDiskScan(cacheOnly ? null : scanVolumes);
+  const junctionScan = useDiskScan(cacheOnly ? null : scanJunctions);
+  const triageScan = useDiskScan(cacheOnly ? null : scanDirectories);
   const regenScan = useRegenerableScan(focusCachePath);
   const drives = volumeScan.data;
   const junction = junctionScan.data;
@@ -221,7 +222,7 @@ export function DiskOverviewPanel({
   const { next: nextDism, isCurrent: isCurrentDism, invalidate: invalidateDism } = useRequestSeq();
 
   const cacheScan = { ...regenScan, label: L.diskOverviewStepCaches };
-  const scans = focused ? [cacheScan] : [
+  const scans = cacheOnly ? [cacheScan] : [
     { ...volumeScan, label: L.diskOverviewStepVolume },
     { ...junctionScan, label: L.diskOverviewStepJunctions },
     { ...triageScan, label: L.diskOverviewStepDirectories },
@@ -229,7 +230,7 @@ export function DiskOverviewPanel({
   ];
   const failed = scans.filter(scan => scan.error);
   const pending = scans.filter(scan => scan.pending);
-  const cleanupPending = triageScan.pending || regenScan.pending;
+  const cleanupPending = (!cacheOnly && triageScan.pending) || regenScan.pending;
 
   const receiveDism = useCallback(async (request?: Promise<ComponentStoreAnalysis>) => {
     const id = nextDism();
@@ -279,11 +280,11 @@ export function DiskOverviewPanel({
   }, [isCurrentDism, nextDism]);
 
   useEffect(() => {
-    if (focused) return;
+    if (cacheOnly) return;
     const pendingRequest = scanComponentStore.pending();
     if (pendingRequest) void receiveDism(pendingRequest);
     return invalidateDism;
-  }, [focused, invalidateDism, receiveDism]);
+  }, [cacheOnly, invalidateDism, receiveDism]);
 
   const runDism = () => {
     if (dismChecking || dismBusy) return;
@@ -312,7 +313,7 @@ export function DiskOverviewPanel({
 
   // Merge the triage rows with their cache cleanup gates, keeping cache
   // layouts even when the triage scan did not list them.
-  const triageEntries = triage?.entries ?? [];
+  const triageEntries = cacheOnly ? [] : triage?.entries ?? [];
   const rows: CleanupRow[] = [
     ...triageEntries.map((e: TriageEntry) => ({
       path: e.path,
@@ -402,14 +403,17 @@ export function DiskOverviewPanel({
   } as const;
 
   return (
-    <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }} aria-label={focused ? L.regenTitle : L.diskOverviewTitle}>
+    <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }} aria-label={cacheOnly ? L.regenTitle : L.diskOverviewTitle}>
       {focused ? <>
         <code style={{ overflowWrap: "anywhere" }}>{focusCachePath}</code>
         <p className="remova-tool-note">{L.diskRadarCachePreview}</p>
-      </> : <div className="remova-tool-heading">
-        <ToolTitle tool="diskoverview">{L.diskOverviewTitle}</ToolTitle>
-        <BackButton onClick={onClose} style={{ marginLeft: "auto" }} />
-      </div>}
+      </> : <ToolPageHeader tool="diskoverview" title={cacheOnly ? L.spaceRegen : L.diskOverviewTitle}
+        headline={cacheOnly ? L.introRegen : L.introDisk}
+        hint={cacheOnly ? L.introRegenHint : L.diskOverviewHint} art="drive"
+        back={<BackButton onClick={onClose} />}>
+        {cacheOnly && <button type="button" style={css.btnGhost} disabled={regenBusy || regenScan.pending}
+          onClick={() => { setRegenSel(new Set()); void regenScan.reload(); }}>{L.manageReload}</button>}
+      </ToolPageHeader>}
 
       {pending.length > 0 && (
         <div style={{ padding: "8px 10px", borderRadius: 8, background: "var(--surface-2)", marginBottom: 8 }}>
@@ -433,7 +437,7 @@ export function DiskOverviewPanel({
         </div>
       )}
 
-      {!focused && (knownLinks || brokenLinks > 0 || actionableCount > 0) && (
+      {!cacheOnly && (knownLinks || brokenLinks > 0 || actionableCount > 0) && (
         <ul className="remova-disk-health" aria-label={L.diskOverviewTitle}>
           {(knownLinks || brokenLinks > 0) && <li>
             <strong data-action={brokenLinks > 0 || undefined}>
@@ -448,7 +452,7 @@ export function DiskOverviewPanel({
         </ul>
       )}
 
-      {!focused && <div
+      {!cacheOnly && <div
         role="tablist"
         aria-label={L.diskOverviewTitle}
         onKeyDown={(e) => {
@@ -589,9 +593,9 @@ export function DiskOverviewPanel({
       )}
 
       {tab === "cleanup" && (
-        <div id={focused ? undefined : "disk-overview-panel-cleanup"} role={focused ? undefined : "tabpanel"}
-          aria-labelledby={focused ? undefined : "disk-overview-tab-cleanup"}>
-          {rows.length > 0 && <p className="remova-tool-note">{focused ? L.regenHint : L.triageHint}</p>}
+        <div id={cacheOnly ? undefined : "disk-overview-panel-cleanup"} role={cacheOnly ? undefined : "tabpanel"}
+          aria-labelledby={cacheOnly ? undefined : "disk-overview-tab-cleanup"}>
+          {rows.length > 0 && !initialCleanup && <p className="remova-tool-note">{focused ? L.regenHint : L.triageHint}</p>}
           {triage?.anchor_budget_exhausted && (
             <p role="status" style={css.muted}>{L.triageAnchorBudgetExhausted}</p>
           )}
@@ -640,7 +644,7 @@ export function DiskOverviewPanel({
                           type="checkbox"
                           aria-label={row.path}
                           checked={regenSel.has(row.regen.path)}
-                          disabled={!row.regen.deletable}
+                          disabled={regenBusy || regenScan.pending || !row.regen.deletable}
                           onChange={() => toggleRegen(row.regen!.path)}
                           style={{ margin: 0, justifySelf: "center" }}
                         />
@@ -667,9 +671,9 @@ export function DiskOverviewPanel({
                           whiteSpace: "nowrap",
                         }}
                       >
-                        {sizeKb === null ? "—" : focused && row.regen?.size_capped
+                        {sizeKb === null ? "—" : row.regen?.size_capped
                           ? L.diskRadarCacheSizeFloor(sizeKb === 0 ? "0 KB" : formatSize(sizeKb))
-                          : focused && sizeKb === 0 ? "0 KB" : formatSize(sizeKb)}
+                          : sizeKb === 0 ? "0 KB" : formatSize(sizeKb)}
                       </span>
                       <div
                         style={{

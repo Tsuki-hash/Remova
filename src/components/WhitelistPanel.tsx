@@ -1,4 +1,5 @@
-import { ToolTitle, ToolEmpty } from "./MoreToolCard";
+import { ToolPageHeader } from "./ToolPage";
+import { ToolEmpty } from "./MoreToolCard";
 import { BackButton } from "./ui/BackButton";
 import { useEffect, useRef, useState } from "react";
 import { t } from "../i18n";
@@ -22,6 +23,8 @@ export function WhitelistPanel({
   const L = t();
   const [lists, setLists] = useState<IgnoreLists | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [filter, setFilter] = useState("");
+  const [kind, setKind] = useState<"all" | "publisher" | "name" | "path">("all");
   const [retry, setRetry] = useState(0);
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
@@ -65,6 +68,8 @@ export function WhitelistPanel({
     ...(lists?.paths ?? []).map((value) => ({ kind: "path" as const, value })),
   ];
 
+  const query = filter.trim().toLowerCase();
+  const visible = rows.filter(row => (kind === "all" || row.kind === kind) && row.value.toLowerCase().includes(query));
   return (
     <div
       style={{
@@ -74,8 +79,10 @@ export function WhitelistPanel({
         fontSize: 13,
       }}
     >
-      <div className="remova-tool-heading">
-        <ToolTitle tool="ignore">{L.appWhitelist}</ToolTitle>
+      <ToolPageHeader tool="ignore" title={L.appWhitelist}
+        headline={L.introIgnore}
+        hint={L.introIgnoreHint} art="report"
+        back={<BackButton onClick={onClose} />}>
         {onIgnorePublisher && (
           <button
             style={{ ...css.btnSm, height: 28 }}
@@ -85,9 +92,18 @@ export function WhitelistPanel({
             {L.ignorePub}
           </button>
         )}
-        <BackButton onClick={onClose} />
-      </div>
-      {rows.length > 0 && <p className="remova-tool-note">{L.whitelistRestoreHint}</p>}
+      </ToolPageHeader>
+      {lists && (rows.length > 0 || query || kind !== "all") && <>
+        <div className="tool-switches" role="group" aria-label={L.introFilterRules}>
+          {([["all", L.introCliAll], ["name", L.ignoreApp], ["publisher", L.ignorePub], ["path", L.ignorePath]] as const)
+            .map(([key, label]) => <button type="button" key={key} aria-pressed={kind === key}
+              onClick={() => setKind(key)}>{label}<small>{rows.filter(row => key === "all" || row.kind === key).length}</small></button>)}
+          <input type="search" value={filter} onChange={event => setFilter(event.target.value)}
+            aria-label={L.introFilterRules} placeholder={L.introFilterRules}
+            style={{ ...css.input, width: "min(100%,260px)", marginInlineStart: "auto" }} />
+        </div>
+        <p className="remova-tool-note">{L.whitelistRestoreHint}</p>
+      </>}
       {lists === null ? (
         loadError ? <div role="alert">
           <div style={{ color: "var(--danger-text)", marginBottom: 8 }}>{loadError}</div>
@@ -97,7 +113,8 @@ export function WhitelistPanel({
         <ToolEmpty>{L.whitelistEmpty}</ToolEmpty>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-          {rows.map((r) => (
+          {!visible.length && <ToolEmpty>{L.emptySearch}</ToolEmpty>}
+          {visible.map((r) => (
             <div
               key={`${r.kind}:${r.value}`}
               style={{
@@ -112,7 +129,7 @@ export function WhitelistPanel({
               <span style={{ ...css.muted, fontSize: 11, minWidth: 56 }}>
                 {{ publisher: L.ignorePub, name: L.ignoreApp, path: L.ignorePath }[r.kind]}
               </span>
-              <span style={{ flex: 1, minWidth: 0 }} className="ell" title={r.value}>
+              <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere", userSelect: "text" }} title={r.value}>
                 {r.value}
               </span>
               <button

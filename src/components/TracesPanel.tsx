@@ -1,4 +1,4 @@
-import { ToolTitle } from "./MoreToolCard";
+import { ToolPageHeader } from "./ToolPage";
 import { BackButton } from "./ui/BackButton";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
@@ -64,15 +64,16 @@ export function TracesPanel({ onClose }: { onClose: () => void }) {
 
   return (
     <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }} aria-label={L.tracesTitle}>
-      <div className="remova-tool-heading">
-        <ToolTitle tool="traces" ref={heading} tabIndex={-1}>{L.tracesTitle}</ToolTitle>
+      <ToolPageHeader tool="traces" title={L.tracesTitle} titleRef={heading}
+        headline={L.introTraces}
+        hint={L.introTracesHint} art="cache"
+        back={<BackButton onClick={onClose} />}>
         <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
           <button style={{ ...css.btnGhost, height: 28 }} disabled={busy} onClick={() => void scan()}>
             {busy ? L.loadingGeneric : L.manageReload}
           </button>
-          <BackButton onClick={onClose} />
         </div>
-      </div>
+      </ToolPageHeader>
 
       <p className="remova-tool-note">{L.tracesIntro}{" "}
         <button type="button" onClick={openPrivacySettings} style={css.btnGhost}>{L.openPrivacySettings}</button>

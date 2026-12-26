@@ -1,3 +1,4 @@
+import { TaskIntro } from "./ToolPage";
 import { ToolGlyph } from "./ToolIcons";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -208,6 +209,7 @@ function FolderReferencePanel({
   };
   return (
     <div className="folder-references">
+      <TaskIntro title={L.introFolder} hint={L.folderInspectScope} art="cache" />
       <form className="folder-reference-form" onSubmit={event => {
         event.preventDefault();
         const next = input.trim();
@@ -224,7 +226,6 @@ function FolderReferencePanel({
         </button>
         <button type="submit" style={css.btn} disabled={running && input.trim() === path}>{L.folderInspectRun}</button>
       </form>
-      <p className="folder-reference-note">{L.folderInspectScope}</p>
       {origin === "growth" && <p className="folder-reference-note">{L.diskRadarGrowthReferences}</p>}
       {pickerFailed && <p role="alert">{L.folderInspectPickerFailed}</p>}
       {path && (

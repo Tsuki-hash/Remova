@@ -1,4 +1,4 @@
-import { ToolTitle } from "./MoreToolCard";
+import { ToolPageHeader } from "./ToolPage";
 import { BackButton } from "./ui/BackButton";
 import { InstallTrialHistory } from "./InstallTrialHistory";
 import { t } from "../i18n";
@@ -36,8 +36,10 @@ export function MonitorPanel({
   const truncated = (result?.files_truncated ?? 0) + (result?.reg_truncated ?? 0);
   return (
     <div style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }}>
-      <header className="remova-tool-heading">
-        <ToolTitle tool="monitor">{L.monitorInstall}</ToolTitle>
+      <ToolPageHeader tool="monitor" title={L.monitorInstall}
+        headline={result ? L.introCompare : monitoring ? L.badgeRunning : recovery ? L.monitorRecoveryBadge : L.introMonitor}
+        hint={newSession ? L.introMonitorHint : undefined} art="report"
+        back={onClose && <BackButton onClick={onClose} />}>
         <div className="remova-tool-actions">
           {!newSession && !result && recovery !== "unavailable" && onToggle && (
             <button type="button" style={css.btn} disabled={stopping}
@@ -58,18 +60,17 @@ export function MonitorPanel({
               {onClose ? L.monitorClearResult : L.batchDismiss}
             </button>
           )}
-          {onClose && <BackButton onClick={onClose} />}
         </div>
-      </header>
+      </ToolPageHeader>
       {newSession && onToggle && (
-        <form style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "end", marginTop: 12 }}
+        <form className="monitor-trial"
           onSubmit={event => {
             event.preventDefault();
             const name = new FormData(event.currentTarget).get("trialName");
             if (!stopping && typeof name === "string") onToggle(name.trim() || undefined);
           }}>
           <label style={{ display: "grid", gap: 6, flex: "1 1 200px", maxWidth: 360 }}>
-            {L.trialName}
+            <strong>{L.trialName}</strong>
             <input name="trialName" style={{ ...css.input, minWidth: 0 }} maxLength={120} readOnly={stopping} />
           </label>
           <button type="submit" style={css.btn} disabled={stopping}>{L.monitorStartAction}</button>

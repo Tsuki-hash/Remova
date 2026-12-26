@@ -36,8 +36,8 @@ it("shows SDK probe results returned by the backend", async () => {
   });
   render(<ToolchainPanel onClose={vi.fn()} />);
   await screen.findByText(t().toolchainSdks);
-  expect(screen.getByText(/dotnet: 8\.0\.100/)).toBeTruthy();
-  expect(screen.getByText(new RegExp(`java: ${t().toolchainSdkAbsent}`))).toBeTruthy();
+  expect(screen.getByText("dotnet").nextElementSibling?.textContent).toBe("8.0.100");
+  expect(screen.getByText("java").nextElementSibling?.textContent).toBe(t().toolchainSdkAbsent);
 });
 
 it("an older payload without sdks renders no SDK block", async () => {

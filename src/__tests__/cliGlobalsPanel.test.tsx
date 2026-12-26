@@ -36,6 +36,52 @@ afterEach(() => {
   setLang("zh");
 });
 
+it.each(["zh", "en"] as const)("rechecks Yarn backup ownership before offering writes in %s", async lang => {
+  setLang(lang);
+  const L = t();
+  const status = vi.mocked(api.manageYarnClassic);
+  let rejectRead!: (reason: Error) => void;
+  status.mockResolvedValueOnce("backup")
+    .mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectRead = reject; }))
+    .mockResolvedValueOnce("recovery");
+  vi.mocked(api.cliGlobals).mockResolvedValue({ items: [], omitted: 0, notes: [], completeness: complete });
+  render(<CliGlobalsPanel onClose={vi.fn()} />);
+  expect(await screen.findByRole("button", { name: L.cliYarnDiscard })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: L.manageReload }));
+  await waitFor(() => expect(status).toHaveBeenCalledTimes(2));
+  expect(screen.queryByRole("button", { name: L.cliYarnDiscard })).toBeNull();
+  await act(async () => rejectRead(new Error("relative open NTSTATUS c000050b")));
+  const error = await screen.findByRole("alert");
+  expect(error.textContent).toContain(L.backendReparse);
+  expect(error.textContent).not.toContain("NTSTATUS");
+  expect(screen.queryByRole("button", { name: L.restore })).toBeNull();
+  expect(screen.queryByRole("button", { name: L.cliYarnDiscard })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: L.manageReload }));
+  expect(await screen.findByRole("button", { name: L.restore })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: L.cliYarnDiscard })).toBeNull();
+  expect(status.mock.calls.map(([action]) => action.kind)).toEqual(["status", "status", "status"]);
+  expect(requestConfirmEx).not.toHaveBeenCalled();
+});
+
+it("keeps hidden npm selections out of the pnpm command view", async () => {
+  vi.mocked(api.cliGlobals).mockResolvedValue({
+    items: [
+      { manager: "npm", name: "one", path: "C:\\npm\\node_modules\\one", version: "1", object_id: "1", size_kb: 4, size_capped: false },
+      { manager: "pnpm", name: "two", path: "C:\\pnpm\\two.cmd", version: null, size_kb: 0, size_capped: false },
+    ],
+    notes: [], omitted: 0, completeness: complete,
+  });
+  render(<CliGlobalsPanel onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("checkbox", { name: "one" }));
+  fireEvent.click(screen.getByRole("button", { name: "pnpm" }));
+  expect(screen.queryByRole("checkbox", { name: "one" })).toBeNull();
+  expect(screen.queryByRole("button", { name: t().cliRemove })).toBeNull();
+  expect(screen.getByText("two")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "npm" }));
+  expect(screen.getByRole("checkbox", { name: "one" })).toHaveProperty("checked", true);
+  expect(api.removeNpmGlobals).not.toHaveBeenCalled();
+});
+
 it("groups the inventory by manager and opens the root folder", async () => {
   vi.mocked(api.cliGlobals).mockResolvedValue({
     items: [
