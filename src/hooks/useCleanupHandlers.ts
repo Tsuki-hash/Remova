@@ -593,7 +593,7 @@ export function useCleanupHandlers({
         if (activeBatch.current !== control) return;
         setSessions(all => {
           const latest = all.find(x => x.id === id)?.rows ?? ledger;
-          const rows = mergeAttempt(applyExclusions(latest,excluded,attempt), queue, results, attempt).map(row => {
+          const rows = mergeAttempt(applyExclusions(latest,excluded,attempt,intent), queue, results, attempt).map(row => {
             const operationId = row.app && ids.get(installIdentity(row.app));
             const stamp = row.app && stamps.get(installIdentity(row.app));
             const next = stamp ? { ...row, stamp } : row;

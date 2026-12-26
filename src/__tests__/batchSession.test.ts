@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { BatchItemResult } from "../components/BatchPanels";
 import type { InstalledApp, FullCleanupReport } from "../types";
 import { appKey } from "../lib/appKey";
-import { candidates, checkedList, confirmAttempt, mergeAttempt, observation } from "../lib/batchSession";
+import { applyExclusions, candidates, checkedList, confirmAttempt, mergeAttempt, observation } from "../lib/batchSession";
 import { api } from "../lib/api";
 import * as confirm from "../lib/confirm";
 
@@ -17,6 +17,17 @@ const initial = apps.map((app,i) => row(app, (["ok","failed","not_run","not_run"
 const state = { account:"same", rules:"v1", stamps:["1","2"], states:["ready","changed"] as ("ready"|"changed")[] };
 const ids = (list: {app:InstalledApp}[]) => list.map(x=>x.app.registry_key);
 describe("session batches", () => {
+  it("preserves a deferred continuation but enforces actual preflight results", () => {
+    const [a,b,c] = apps as [InstalledApp,InstalledApp,InstalledApp];
+    const rows = [row(a,"not_run"),row(b,"not_run"),row(c,"not_run")];
+    const held = applyExclusions(rows,[
+      {app:a,reason:"excluded"}, {app:b,reason:"ignored"}, {app:c,reason:"changed"},
+    ],2,"resume");
+    expect(ids(candidates(held,"resume"))).toEqual(["A"]);
+    expect(held[0]).toEqual(rows[0]);
+    expect(held.slice(1).map(x=>x.readOnly)).toEqual([true,true]);
+    expect(candidates(held,"retry")).toEqual([]);
+  });
   it.each([
     ["cleanup cancelled",true,0,"skipped","cancelled"],
     ["backup failed for 1 item(s); aborted",true,0,"failed",undefined],

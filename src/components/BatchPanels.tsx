@@ -12,7 +12,7 @@ import { t } from "../i18n";
 import { cssStyles as css } from "../styles";
 
 export type BatchStatus = "ok" | "failed" | "skipped" | "reboot" | "not_run" | "review" | "unknown" | "running";
-type SkipReason = "cancelled" | "protected" | "no-leftovers";
+type SkipReason = "cancelled" | "protected" | "excluded" | "no-leftovers";
 export type BatchOutcome = {detail: string} & (
   { status: "skipped"; skipReason: SkipReason } |
   { status: Exclude<BatchStatus, "skipped"> }
@@ -88,6 +88,7 @@ export function BatchSummaryPanel({
   const skipLabels = {
     cancelled: L.batchSkippedCancelled,
     protected: L.batchSkippedBlocked,
+    excluded: L.batchExcluded,
     "no-leftovers": L.batchSkippedNone,
   };
   return (

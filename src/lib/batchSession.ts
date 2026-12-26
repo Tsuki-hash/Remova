@@ -71,12 +71,18 @@ export function restrictionText(reason: BatchRestriction) {
 
 /** The decision belongs to a specific installation. Keep its identity
  * attached to both reports for visibility checks, even on skipped rows. */
-export function applyExclusions(rows: BatchItemResult[], excluded: Exclusion[], attempt?: number) {
+export function applyExclusions(rows: BatchItemResult[], excluded: Exclusion[], attempt?: number, intent: Intent = "new") {
   if (!excluded.length) return rows;
   const byApp = new Map(excluded.map(x=>[installIdentity(x.app),x.reason]));
   return rows.map((row): BatchItemResult => {
     const reason = row.app && byApp.get(installIdentity(row.app));
     if (!reason || (attempt !== undefined && (row.attempt ?? 0) > attempt)) return row;
+    // Removing one item edits only this queue. A child attempt must not
+    // consume the earlier receipt or change an unstarted row's eligibility.
+    if (reason === "excluded") {
+      if (intent !== "new") return row;
+      return {...row,status:"skipped",skipReason:"excluded",detail:"",attempt};
+    }
     const update = {restriction:reason, detail:restrictionText(reason), attempt:attempt ?? row.attempt};
     if (reason === "unverified" && row.uninstallReview !== undefined) return {...row,...update};
     return {...row,...update,status:"skipped",skipReason:"protected",
