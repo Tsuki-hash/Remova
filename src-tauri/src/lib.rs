@@ -1677,16 +1677,12 @@ async fn scan_broken_installs() -> Result<scan_contract::InventoryScan<apps::Bro
 /// Remove a broken record after exporting its keys to a Safety Vault session.
 #[tauri::command]
 async fn cleanup_broken_install(
-    app_name: String,
-    registry_key: String,
-    guid: String,
+    record: apps::BrokenInstall,
 ) -> Result<apps::BrokenCleanupReport, String> {
     let elevated = is_elevated()?;
-    tauri::async_runtime::spawn_blocking(move || {
-        apps::cleanup_broken_install(&app_name, &registry_key, &guid, elevated)
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || apps::cleanup_broken_install(&record, elevated))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Orphan firewall rules whose executable is gone (read-only).

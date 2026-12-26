@@ -842,6 +842,8 @@ export const dict: EnDict = {
     brokenInstallsRerunConfirm: (name: string, target = "") =>
       `Run the uninstaller for "${name}" again?${target ? `\n\n${target}` : ""}\n\nThe uninstaller may start silently, without the Windows installer confirmation dialog. The install directory is checked again for still being missing before anything runs.`,
     brokenInstallsRerunStale: "The latest scan could not confirm this record; the install directory may be back. Rescan before acting.",
+    brokenOwnerUnverified: "Ownership could not be verified. The record was kept.",
+    brokenBackupChanged: "The backup or source changed. Remaining records were kept.",
     brokenInstallsRemove: "Remove broken record",
     brokenInstallsRemoveConfirm: (name: string, target = "") =>
       `Remove the uninstall record for "${name}"?${target ? `\n\n${target}` : ""}\n\nIts registry keys are exported to a safety backup first.`,

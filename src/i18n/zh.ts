@@ -845,6 +845,8 @@ export const dict = {
     brokenInstallsRerunConfirm: (name: string, target = "") =>
       `重新运行「${name}」的卸载器？${target ? `\n\n${target}` : ""}\n\n卸载器可能静默开始卸载，不会再弹出 Windows 安装程序的确认界面。确认前会重新核对安装目录是否仍然缺失。`,
     brokenInstallsRerunStale: "最新扫描未能确认该记录，安装目录可能已恢复。请重新扫描后再操作。",
+    brokenOwnerUnverified: "无法核实这条记录的归属，已保留。",
+    brokenBackupChanged: "备份或原记录已变化，剩余记录已保留。",
     brokenInstallsRemove: "删除损坏记录",
     brokenInstallsRemoveConfirm: (name: string, target = "") =>
       `删除「${name}」的卸载记录？${target ? `\n\n${target}` : ""}\n\n会先把相关注册表键导出到安全备份，再删除记录。`,

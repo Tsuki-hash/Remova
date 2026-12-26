@@ -1195,6 +1195,19 @@ pub(crate) fn looks_system_update(name: &str) -> bool {
 #[cfg(windows)]
 use crate::fsutil::{to_wide, wstring_from_reg_data};
 
+mod broken;
+#[cfg(test)]
+use broken::cleanup_broken_with;
+pub use broken::{cleanup_broken_install, scan_broken_installs};
+#[cfg(test)]
+mod broken_cases;
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct BrokenKey {
+    pub path: String,
+    pub stamp: String,
+}
+
 /// An MSI product whose Uninstall record still exists while its install
 /// directory is gone — Programs & Features can no longer uninstall it.
 /// Detection is read-only; record cleanup is a separate, backed-up action.
@@ -1205,22 +1218,13 @@ pub struct BrokenInstall {
     pub guid: String,
     /// Stable code the UI localises (`broken_install_missing_dir`).
     pub reason: String,
+    #[serde(default)]
+    pub cleanup: Option<Vec<BrokenKey>>,
+    #[serde(default)]
+    pub observing: bool,
 }
 
 pub const BROKEN_INSTALL_MISSING_DIR: &str = "broken_install_missing_dir";
-
-/// Scan the installed inventory for broken MSI uninstall records.
-pub fn scan_broken_installs() -> crate::scan_contract::InventoryScan<BrokenInstall> {
-    let (installed, completeness) = scan_installed_inventory_with_completeness();
-    crate::scan_contract::InventoryScan {
-        items: scan_broken_installs_from(&installed),
-        completeness,
-    }
-}
-
-fn scan_broken_installs_from(apps: &[InstalledApp]) -> Vec<BrokenInstall> {
-    apps.iter().filter_map(broken_install_from).collect()
-}
 
 fn broken_install_from(app: &InstalledApp) -> Option<BrokenInstall> {
     let cmd = if !app.uninstall_string.trim().is_empty() {
@@ -1254,6 +1258,8 @@ fn broken_install_from(app: &InstalledApp) -> Option<BrokenInstall> {
         app: app.clone(),
         guid,
         reason: BROKEN_INSTALL_MISSING_DIR.into(),
+        cleanup: None,
+        observing: false,
     })
 }
 
@@ -1293,65 +1299,6 @@ pub struct BrokenCleanupReport {
     pub backup_dir: String,
 }
 
-/// Remove a broken MSI record after exporting every key to a Safety Vault
-/// session. The record is re-scanned here, so the webview cannot point this at
-/// an arbitrary product; the packed installer keys are matched by the exact
-/// ProductCode derived from the `/x{GUID}` command.
-pub fn cleanup_broken_install(
-    app_name: &str,
-    registry_key: &str,
-    guid: &str,
-    elevated: bool,
-) -> Result<BrokenCleanupReport, String> {
-    let _guard = crate::executor::CLEANUP_LOCK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    crate::executor::begin_cleanup_control();
-    if crate::executor::reboot::any_pending() {
-        return Err(crate::executor::reboot::PENDING_MESSAGE.to_string());
-    }
-    let target = scan_broken_installs()
-        .items
-        .into_iter()
-        .find(|b| broken_record_matches(b, app_name, registry_key, guid))
-        .ok_or_else(|| "broken install record no longer present".to_string())?;
-
-    let mut keys = vec![target.app.registry_key.clone()];
-    keys.extend(find_installer_product_keys(&target.guid));
-    keys.sort();
-    keys.dedup();
-    if !elevated
-        && keys
-            .iter()
-            .any(|k| k.to_ascii_uppercase().starts_with("HKLM"))
-    {
-        return Err("administrator privileges are required for machine-wide records".into());
-    }
-
-    let session = crate::backup::create_session(&target.app.name)
-        .map_err(|e| format!("backup session failed: {e}"))?;
-    let items: Vec<crate::scanner::CleanupItem> = keys.iter().map(|k| registry_item(k)).collect();
-    let (_ok, fail, errors) = crate::backup::backup_items(&items, &session);
-    if fail > 0 {
-        return Err(format!("backup failed; record kept: {}", errors.join("; ")));
-    }
-
-    let mut removed = Vec::new();
-    let mut failed = Vec::new();
-    for key in &keys {
-        match crate::regops::delete_key(key) {
-            Ok(true) => removed.push(key.clone()),
-            Ok(false) => failed.push(format!("{key}: already absent")),
-            Err(e) => failed.push(format!("{key}: {e}")),
-        }
-    }
-    Ok(BrokenCleanupReport {
-        removed,
-        failed,
-        backup_dir: session.to_string_lossy().into_owned(),
-    })
-}
-
 fn broken_record_matches(
     record: &BrokenInstall,
     app_name: &str,
@@ -1361,25 +1308,6 @@ fn broken_record_matches(
     record.app.registry_key.eq_ignore_ascii_case(registry_key)
         && record.guid.eq_ignore_ascii_case(guid)
         && record.app.name.eq_ignore_ascii_case(app_name)
-}
-
-/// Packed product keys (`Classes\Installer\Products\<32 hex>`) for the exact
-/// product code from the uninstall command. Matching by ProductName alone could
-/// delete an unrelated MSI product that happens to share the display name.
-fn find_installer_product_keys(guid: &str) -> Vec<String> {
-    let Some(packed) = packed_product_code(guid) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for alias in ["HKLM64", "HKLM32"] {
-        let root = format!(r"{alias}\SOFTWARE\Classes\Installer\Products");
-        for sub in crate::regscan::list_subkeys(&root) {
-            if sub.eq_ignore_ascii_case(&packed) {
-                out.push(format!(r"{root}\{sub}"));
-            }
-        }
-    }
-    out
 }
 
 /// Windows Installer's compressed ProductCode form used as the
@@ -1666,6 +1594,8 @@ mod tests {
             app: sample_app("Broken", r"C:\Missing", &format!("MsiExec.exe /X{guid}")),
             guid: guid.into(),
             reason: BROKEN_INSTALL_MISSING_DIR.into(),
+            cleanup: None,
+            observing: false,
         };
         assert!(broken_record_matches(&record, "broken", "k", guid));
         assert!(!broken_record_matches(&record, "Other", "k", guid));
@@ -1682,13 +1612,14 @@ mod tests {
     fn a_pending_reboot_blocks_broken_record_cleanup_before_any_scan() {
         crate::executor::reboot::reset_for_test();
         crate::executor::reboot::mark_pending("source\u{0}key\u{0}App");
-        let err = cleanup_broken_install(
-            "Broken",
-            "key",
-            "{11111111-1111-1111-1111-111111111111}",
-            true,
-        )
-        .unwrap_err();
+        let record = BrokenInstall {
+            app: sample_app("Broken", r"C:\Missing", ""),
+            guid: "{11111111-1111-1111-1111-111111111111}".into(),
+            reason: BROKEN_INSTALL_MISSING_DIR.into(),
+            cleanup: None,
+            observing: false,
+        };
+        let err = cleanup_broken_install(&record, true).unwrap_err();
         assert_eq!(err, crate::executor::reboot::PENDING_MESSAGE);
         crate::executor::reboot::reset_for_test();
     }

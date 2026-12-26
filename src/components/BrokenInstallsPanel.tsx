@@ -23,7 +23,10 @@ import { ScanCompletenessNotice } from "./ScanCompletenessNotice";
  * share a product code, so neither alone names the record the user chose. */
 const results = actionResults();
 const recordKey = (row: BrokenInstall) => `${appKey(row.app)}\0${row.guid}`;
-const sameRecord = (a: BrokenInstall, b: BrokenInstall) => recordKey(a) === recordKey(b);
+const sameRecord = (a: BrokenInstall, b: BrokenInstall) =>
+  recordKey(a) === recordKey(b) && a.app.version === b.app.version &&
+  a.app.install_location === b.app.install_location && a.app.publisher === b.app.publisher &&
+  a.app.install_date === b.app.install_date;
 
 /**
  * M1 (SOP §9.7): an MSI product whose install directory was deleted by hand
@@ -40,6 +43,8 @@ export function BrokenInstallsPanel({
   const L = t();
   const [result, setResult] = useState<InventoryScan<BrokenInstall> | null>(null);
   const rows = result?.items;
+  const canRemove = (row: BrokenInstall) => !row.observing && !!row.cleanup?.length &&
+    result?.completeness.status === "complete" && !result.completeness.failed_roots.length;
   // A failed load must end the loading state and stay visible. Reporting only
   // through the parent left the panel on "loading" forever.
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -68,7 +73,7 @@ export function BrokenInstallsPanel({
   }, [scan]);
 
   const rerun = async (row: BrokenInstall) => {
-    if (busy || !rows) return;
+    if (busy || row.observing || !rows) return;
     // The rows on screen may predate a restore of the install directory, and
     // the MSI path runs with /qn — no Windows confirmation appears afterwards.
     // State the app and the silent start, then re-check the record itself.
@@ -82,6 +87,7 @@ export function BrokenInstallsPanel({
       danger: true,
     });
     if (!ok || busy) return;
+    const show = results.begin();
     setRunning(recordKey(row));
     setBusy(true);
     try {
@@ -93,8 +99,9 @@ export function BrokenInstallsPanel({
       // carry it, and handing that one the confirmed action would run an
       // uninstaller the user never chose. Only the record still listed once.
       const confirmed = latest.items.filter((r) => sameRecord(r, row));
-      if (confirmed.length !== 1) {
-        results.show(labels => ({subject:row.app.name, message:labels.brokenInstallsRerunStale, error:true,
+      if (latest.completeness.status !== "complete" || latest.completeness.failed_roots.length ||
+          confirmed.length !== 1 || confirmed[0]?.observing) {
+        show(labels => ({subject:row.app.name, message:labels.brokenInstallsRerunStale, error:true,
           detail:labels.brokenInstallsTarget(row.app.install_location, row.guid)}));
         toast.info(L.brokenInstallsRerunStale);
         return;
@@ -102,7 +109,7 @@ export function BrokenInstallsPanel({
       const review = await confirmVendor(confirmed[0]!.app, false);
       if (!review) return;
       const result = await api.officialUninstall(confirmed[0]!.app, review);
-      const publish = (remains: boolean) => results.show(labels => {
+      const publish = (remains: boolean) => show(labels => {
         const outcome = uninstallFeedback(result);
         const summary = outcome.kind === "success" ? labels.brokenInstallsRerunOk :
           outcome.detail ? labels.brokenInstallsFailed(outcome.detail) : outcome.message;
@@ -122,11 +129,10 @@ export function BrokenInstallsPanel({
       const next = await scan();
       if (uninstallFeedback(result).kind === "error" && !result.reboot_initiated &&
           next?.items.some(r => sameRecord(r,row))) {
-        publish(true);
-        toast.info(t().brokenInstallsStillBroken);
+        if (publish(true)) toast.info(t().brokenInstallsStillBroken);
       }
     } catch (e) {
-      results.show(labels => ({subject:row.app.name,message:formatError(e),error:true,
+      show(labels => ({subject:row.app.name,message:formatError(e),error:true,
         detail:labels.brokenInstallsTarget(row.app.install_location, row.guid)}));
       onError(formatError(e));
       // The rows are now older than the last failed read; drop them so no
@@ -140,26 +146,35 @@ export function BrokenInstallsPanel({
   };
 
   const remove = async (row: BrokenInstall) => {
-    if (busy) return;
+    if (busy || !canRemove(row)) return;
     const { ok } = await requestConfirmEx({
       title: L.brokenInstallsRemove,
       message: L.brokenInstallsRemoveConfirm(
         row.app.name,
         L.brokenInstallsTarget(row.app.install_location, row.guid),
       ),
+      targets: row.cleanup?.map(key => key.path),
+      targetContext: [row.app.source,row.app.version].filter(Boolean).join(" · "),
       confirmLabel: L.brokenInstallsRemove,
       danger: true,
     });
     if (!ok) return;
+    const show = results.begin();
     setRunning(recordKey(row));
     setBusy(true);
     try {
-      const report = await api.cleanupBrokenInstall(
-        row.app.name,
-        row.app.registry_key,
-        row.guid,
-      );
-      results.show(labels => ({subject:row.app.name, report, detail:labels.brokenInstallsTarget(row.app.install_location,row.guid)}));
+      const report = await api.cleanupBrokenInstall(row);
+      show(labels => ({
+        subject: row.app.name,
+        report: {
+          ...report,
+          failed: report.failed.map(line => line.replace(
+            /: (broken:[a-z_]+|inventory:rules|broken install record no longer present)$/,
+            (_, reason: string) => " · " + formatError(reason),
+          )),
+        },
+        detail: labels.brokenInstallsTarget(row.app.install_location, row.guid),
+      }));
       if (report.failed.length > 0) {
         toast.error(L.brokenInstallsRemovePartial(report.failed.length), {
           detail: report.backup_dir,
@@ -169,11 +184,9 @@ export function BrokenInstallsPanel({
       }
       await scan();
     } catch (e) {
-      // Broken MSI records keep packed installer data under HKLM even for
-      // per-user installs, so the backend refuses a non-elevated removal whole.
       // Match the raw refusal — formatError would already localize it away.
       const raw = typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
-      results.show(labels => ({ subject:row.app.name, error:true,
+      show(labels => ({ subject:row.app.name, error:true,
         message:needsAdminRights(raw) ? labels.brokenInstallsNeedAdmin : labels.brokenInstallsRemoveFailed(backendErrorText(formatError(e))),
         detail:labels.brokenInstallsTarget(row.app.install_location,row.guid) }));
       if (needsAdminRights(raw)) {
@@ -228,15 +241,17 @@ export function BrokenInstallsPanel({
                 </div>
                 <details className="remova-tool-row-detail">
                   <summary>{L.brokenInstallsGuid}</summary>
-                  <span>{row.guid}</span>
+                  <span>{row.guid} · {row.app.source} · {row.app.version}</span>
                 </details>
+                {row.observing ? <span role="status">{L.batchMonitor}</span> :
+                  !canRemove(row) && <span style={css.muted}>{L.brokenOwnerUnverified}</span>}
               </div>
               <div className="remova-tool-actions">
                 {/* The visible label is the action; the accessible name also
                     says which record, for same-named products. */}
                 <button
                   style={{ ...css.btn, height: 28, fontSize: 12, opacity: busy ? 0.5 : 1 }}
-                  disabled={busy}
+                  disabled={busy || row.observing}
                   aria-label={L.brokenInstallsActionFor(L.brokenInstallsRerun, row.app.name, row.app.install_location, row.guid)}
                   onClick={() => void rerun(row)}
                 >
@@ -244,7 +259,7 @@ export function BrokenInstallsPanel({
                 </button>
                 <button
                   style={{ ...css.btnGhost, height: 28, color: "var(--danger-text)" }}
-                  disabled={busy}
+                  disabled={busy || !canRemove(row)}
                   aria-label={L.brokenInstallsActionFor(L.brokenInstallsRemove, row.app.name, row.app.install_location, row.guid)}
                   onClick={() => void remove(row)}
                 >

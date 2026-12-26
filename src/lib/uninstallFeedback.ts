@@ -13,6 +13,9 @@ export function uninstallFeedback(result: OfficialUninstallResult): Feedback {
       ? { kind: "error", message: L.backendRebootGateNotPersisted }
       : { kind: "info", message: L.backendRebootInitiated };
   }
+  if (result.message.startsWith("vendor:")) {
+    return { kind:"info", message:backendText(result.message), ttl:7000 };
+  }
   if (!result.had_command) return { kind:"info", message:L.uninstallNoCmd };
   if (uninstallNeedsRestart(result.message) || result.message.startsWith("uninstall registration ") ||
       result.message === "system reboot pending; uninstall skipped") {

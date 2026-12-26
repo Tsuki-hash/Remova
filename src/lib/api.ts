@@ -246,8 +246,8 @@ export const api = {
   /** broken MSI install records (read-only). */
   brokenInstalls: () => invoke<BrokenInstallInventory>("scan_broken_installs"),
   /** export then remove a broken record (server re-verifies the record). */
-  cleanupBrokenInstall: (appName: string, registryKey: string, guid: string) =>
-    invoke<BrokenCleanupReport>("cleanup_broken_install", { appName, registryKey, guid }),
+  cleanupBrokenInstall: (record: BrokenInstall) =>
+    invoke<BrokenCleanupReport>("cleanup_broken_install", { record }),
   /** orphan firewall rules (read-only). */
   firewallOrphans: () => invoke<FirewallScanResult>("scan_firewall_orphans"),
   /** Disk-space overview: junction ledger under known roots (read-only). */

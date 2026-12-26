@@ -24,11 +24,23 @@ export function actionResults() {
       if (!listeners.size) current = null;
     };
   };
+  let generation = 0;
   const show = (result: Content | null) => {
+    if (result === null) generation++;
     current = result;
     listeners.forEach(listener => listener());
   };
-  return { subscribe, show, read: () => current };
+  // The result and any later recheck belong to one confirmed operation.
+  // A newer operation or explicit dismissal supersedes both.
+  const begin = () => {
+    const id = ++generation;
+    return (result: Content) => {
+      if (id !== generation) return false;
+      show(result);
+      return true;
+    };
+  };
+  return { subscribe, show, begin, read: () => current };
 }
 
 export function ActionResult({ source }: { source: ReturnType<typeof actionResults> }) {

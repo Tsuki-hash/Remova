@@ -248,6 +248,16 @@ pub(crate) fn registered(app: &InstalledApp) -> Result<Option<String>, ()> {
 }
 
 fn unique_context(id: &str, app: &InstalledApp) -> bool {
+    context_matches(id, app, false)
+}
+
+/// Orphan registration cleanup must also work when Installer explicitly
+/// confirms absence. Failure to enumerate is never evidence of absence.
+pub(crate) fn record_context(id: &str, app: &InstalledApp) -> bool {
+    context_matches(id, app, true)
+}
+
+fn context_matches(id: &str, app: &InstalledApp, record_only: bool) -> bool {
     use windows::core::{PCWSTR, PWSTR};
     use windows::Win32::System::ApplicationInstallationAndServicing::{
         MsiEnumProductsExW, MsiGetProductInfoExW, INSTALLPROPERTY_INSTALLLOCATION,
@@ -269,7 +279,11 @@ fn unique_context(id: &str, app: &InstalledApp) -> bool {
             None,
         )
     };
-    if query(0, &mut found, &mut scope) != 0 {
+    let first_result = query(0, &mut found, &mut scope);
+    if record_only && first_result == windows::Win32::Foundation::ERROR_NO_MORE_ITEMS.0 {
+        return true;
+    }
+    if first_result != 0 {
         return false;
     }
     let first = scope;
@@ -289,13 +303,13 @@ fn unique_context(id: &str, app: &InstalledApp) -> bool {
     if !matches {
         return false;
     }
-    if app
+    let guid_key = app
         .registry_key
         .rsplit('\\')
         .next()
         .and_then(code)
-        .is_some()
-    {
+        .is_some();
+    if guid_key && !record_only {
         return true;
     }
     // A vendor-named key is not an independent product identity. Require
@@ -316,6 +330,19 @@ fn unique_context(id: &str, app: &InstalledApp) -> bool {
         (result == 0 && n > 0 && n < buf.len() as u32)
             .then(|| String::from_utf16_lossy(&buf[..n as usize]))
     };
+    if record_only {
+        // A product with its own, different installation must be retained.
+        // A genuinely missing location has no directory handle to compare.
+        let location = property(INSTALLPROPERTY_INSTALLLOCATION);
+        let expected =
+            crate::regops::expand_env_string(app.install_location.trim().trim_matches('"'));
+        return location.as_deref().map_or(guid_key, |path| {
+            crate::inventory::normalized(path) == crate::inventory::normalized(&expected)
+        }) && (app.version.is_empty()
+            || property(INSTALLPROPERTY_VERSIONSTRING)
+                .as_ref()
+                .map_or(guid_key, |version| version == &app.version));
+    }
     let Some(location) = property(INSTALLPROPERTY_INSTALLLOCATION) else {
         return false;
     };
@@ -697,16 +724,21 @@ pub(crate) fn verify(app: &InstalledApp, rows: Option<&[InstalledApp]>) -> Resul
             {
                 return false;
             }
-            code(row.registry_key.rsplit('\\').next().unwrap_or_default()).as_ref() == Some(&id)
-                || [&row.uninstall_string, &row.quiet_uninstall_string]
-                    .into_iter()
-                    .filter_map(|s| parse(s))
-                    .any(|v| v.codes.contains(&id))
+            claims_product(row, &id)
         })
     {
         return Err(());
     }
     unique_context(&id, app).then_some(()).ok_or(())
+}
+
+/// Consult both actions even on a row which cannot itself be launched.
+pub(crate) fn claims_product(row: &InstalledApp, id: &str) -> bool {
+    code(row.registry_key.rsplit('\\').next().unwrap_or_default()).as_deref() == Some(id)
+        || [&row.uninstall_string, &row.quiet_uninstall_string]
+            .into_iter()
+            .filter_map(|s| parse(s))
+            .any(|p| p.codes.iter().any(|c| c == id))
 }
 /// `CommandLineToArgvW`-compatible splitting: honours doubled quotes (`""` → one
 /// literal quote) and backslash-before-quote escapes (`\"`), which a naive quote toggle dropped.

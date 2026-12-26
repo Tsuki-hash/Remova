@@ -170,6 +170,8 @@ export function backendText(raw: string, context: "cleanup" | "scan" = "cleanup"
   if (raw.includes("process image is outside the install directory")) return L.lockOutsideRoot;
   if (raw.includes("path is not from the latest cleanup")) return L.lockTargetStale;
   if (raw.includes("firewall rule is no longer an orphan")) return L.firewallRuleStale;
+  if (raw === "broken:unverified") return L.brokenOwnerUnverified;
+  if (raw === "broken:backup_changed") return L.brokenBackupChanged;
   if (raw.includes("broken install record no longer present")) return L.brokenInstallsGone;
   if (raw.startsWith("backup failed for ")) return L.backendBackupFailed;
   if (raw.startsWith("restore point seq=")) return L.restorePointOk;

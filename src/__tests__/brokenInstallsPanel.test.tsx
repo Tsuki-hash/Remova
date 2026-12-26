@@ -3,7 +3,7 @@
 // action is re-running the vendor uninstaller, followed by a rescan.
 import { uninstallFeedback } from "../lib/uninstallFeedback";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { BrokenInstallsPanel } from "../components/BrokenInstallsPanel";
 import { setLang, t } from "../i18n";
 import type { BrokenInstall } from "../types";
@@ -15,6 +15,7 @@ const complete = (items: BrokenInstall[]) => ({
 const row: BrokenInstall = {
   guid: "{11111111-1111-1111-1111-111111111111}",
   reason: "broken_install_missing_dir",
+  cleanup: [{path:"HKLM64\\Products\\ProductA",stamp:"70000000000000001"},{path:"broken-app",stamp:"2"}],
   app: {
     name: "Broken App",
     version: "1.2.3",
@@ -56,6 +57,59 @@ beforeEach(() => {
   vi.clearAllMocks();
   setLang("zh");
 });
+
+it.each(["missing","partial","observing"] as const)("refuses an unavailable removal scope (%s)", async reason => {
+  const status = complete([{...row, cleanup:reason==="missing"?null:row.cleanup, observing:reason==="observing"}]);
+  if(reason==="partial") status.completeness.status="partial";
+  brokenInstalls.mockResolvedValue(status);
+  panel();
+  await screen.findByText(row.app.name);
+  expect((action(t().brokenInstallsRemove) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(action(t().brokenInstallsRemove));
+  expect(requestConfirmEx).not.toHaveBeenCalled();
+  expect(cleanupBrokenInstall).not.toHaveBeenCalled();
+  if(reason==="observing") expect((action(t().brokenInstallsRerun) as HTMLButtonElement).disabled).toBe(true);
+});
+
+for(const lang of ["zh","en"] as const){
+  it.each(["vendor:timeout","vendor:wait"])("distinguishes observation "+lang+" %s",async message=>{
+    setLang(lang);
+    brokenInstalls.mockResolvedValue(complete([row]));
+    officialUninstall.mockResolvedValue({ok:false,had_command:true,message});
+    panel();
+    await screen.findByText(row.app.name);
+    fireEvent.click(action(t().brokenInstallsRerun));
+    await waitFor(()=>expect(brokenInstalls).toHaveBeenCalledTimes(3));
+    const outcome=screen.getByLabelText(t().actionResult);
+    expect(outcome.getAttribute("role")).toBe("status");
+    expect(outcome.textContent).toContain(message==="vendor:timeout"?t().batchMonitor:t().batchUnclear);
+    expect(outcome.textContent).not.toContain(t().brokenInstallsStillBroken);
+    expect(outcome.textContent).not.toContain(t().actionRecheck);
+    expect(officialUninstall).toHaveBeenCalledOnce();
+  });
+
+  it("a late scan never replaces a later restart warning or revives a dismissed receipt "+lang,async()=>{
+    setLang(lang);
+    let release!:(response:ReturnType<typeof complete>)=>void;
+    const next={...twin,app:{...twin.app,name:"Beta"}};
+    brokenInstalls.mockResolvedValueOnce(complete([row])).mockResolvedValueOnce(complete([row]))
+      .mockImplementationOnce(()=>new Promise(resolve=>{release=resolve;})).mockResolvedValue(complete([next]));
+    officialUninstall.mockResolvedValueOnce({ok:false,had_command:true,message:"1603"})
+      .mockResolvedValueOnce({ok:true,had_command:true,message:"done",reboot_initiated:true,reboot_gate_persisted:false});
+    const first=panel();
+    await screen.findByText(row.app.name);
+    fireEvent.click(action(t().brokenInstallsRerun));
+    await waitFor(()=>expect(brokenInstalls).toHaveBeenCalledTimes(3));
+    first.unmount();
+    panel();
+    await screen.findByText(next.app.name);
+    fireEvent.click(action(t().brokenInstallsRerun,next));
+    await waitFor(()=>expect(screen.getByLabelText(t().actionResult).textContent).toContain(t().backendRebootGateNotPersisted));
+    await act(async()=>{release(complete([row]));});
+    expect(screen.getByLabelText(t().actionResult).textContent).toContain(t().backendRebootGateNotPersisted);
+    expect(officialUninstall).toHaveBeenCalledTimes(2);
+  });
+}
 
 
 it.each([
@@ -255,12 +309,9 @@ it("removes a broken record only after confirmation and reports the backup", asy
   await screen.findByText("Broken App");
   fireEvent.click(action(t().brokenInstallsRemove));
   await waitFor(() =>
-    expect(cleanupBrokenInstall).toHaveBeenCalledWith(
-      row.app.name,
-      row.app.registry_key,
-      row.guid,
-    ),
+    expect(cleanupBrokenInstall).toHaveBeenCalledWith(row),
   );
+  expect(requestConfirmEx).toHaveBeenCalledWith(expect.objectContaining({targets:row.cleanup!.map(key=>key.path)}));
   await waitFor(() => expect(toast.success).toHaveBeenCalled());
   await waitFor(() => expect(brokenInstalls).toHaveBeenCalledTimes(2));
 });
@@ -316,6 +367,7 @@ it("reports other removal failures without the elevation prompt", async () => {
 // action buttons and both confirmations named only that shared name.
 const twin: BrokenInstall = {
   ...row,
+  cleanup: [{path:"broken-app-twin",stamp:"3"}],
   guid: "{22222222-2222-2222-2222-222222222222}",
   app: {
     ...row.app,
@@ -365,7 +417,7 @@ it("submits only the record whose action was chosen", async () => {
   await screen.findByText(twin.app.install_location);
   fireEvent.click(action(t().brokenInstallsRemove, twin));
   await waitFor(() => expect(cleanupBrokenInstall).toHaveBeenCalledTimes(1));
-  expect(cleanupBrokenInstall).toHaveBeenCalledWith(twin.app.name, twin.app.registry_key, twin.guid);
+  expect(cleanupBrokenInstall).toHaveBeenCalledWith(twin);
 });
 
 // The product code alone is not the record: another registration can carry
@@ -375,6 +427,10 @@ const sameCode = (app: Partial<typeof row.app>): BrokenInstall => ({ ...row, app
 it.each([
   ["a registration from another source", sameCode({ source: "HKCU", registry_key: "broken-app-user" })],
   ["a registration under another key", sameCode({ registry_key: "broken-app-elsewhere" })],
+  ["a replacement version", sameCode({ version:"12" })],
+  ["a different missing location", sameCode({ install_location:"C:/Other" })],
+  ["a different publisher", sameCode({ publisher:"Other" })],
+  ["a newer installation", sameCode({ install_date:"2026-12-20" })],
   ["the same registration twice", "duplicate"],
 ] as const)("does not hand a confirmed re-run to %s that shares the product code", async (_case, other) => {
   const { toast } = await import("../lib/toast");
