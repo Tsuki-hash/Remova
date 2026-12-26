@@ -24,12 +24,17 @@ export function uninstallReviewFromResult(
 ): UninstallReview | undefined {
   const needsRestart = !reboot && uninstallNeedsRestart(message);
   if (!ok && !needsRestart) return undefined;
+  const outcome = rescanFailure(message);
+  const terminal = outcome.phase === "installed" || outcome.phase === "expired";
+  const usable = receipt !== undefined && ok && !needsRestart && !reboot && !terminal;
+  const rescan: UninstallRescan = reboot ? {phase:"reboot"}
+    : terminal || outcome.phase === "unverified" ? outcome
+    : usable || needsRestart ? {phase:"not_started"} : {phase:"expired"};
   return {
     app,
-    ...(receipt !== undefined && ok && !needsRestart && !reboot && { receipt }),
+    ...(usable && { receipt }),
     ...(needsRestart && { restart: ok ? "required" : "before_verification" }),
-    rescan: reboot ? { phase: "reboot" } : message === "uninstall review could not verify installation"
-      ? { phase: "unverified" } : { phase: "not_started" },
+    rescan,
   };
 }
 
