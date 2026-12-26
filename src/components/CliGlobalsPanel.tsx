@@ -144,6 +144,12 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
 
   const reload = useCallback(async (checkYarn = true, review?: { item: CliGlobalItem; opener: HTMLButtonElement }) => {
     const request = next();
+    const releaseReviewFocus = (selection: typeof selectedYarn.current) => {
+      if (!selection) return;
+      const opener = review?.item === selection && review.opener;
+      if ((opener && opener.ownerDocument.activeElement === opener) ||
+          yarnReview.current?.contains(document.activeElement)) heading.current?.focus({ preventScroll: true });
+    };
     inventoryRequest.current = request;
     invalidateMeasure();
     setInventoryLoading(true);
@@ -164,18 +170,14 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
         setResult(data);
         const selection = selectedYarn.current;
         const refreshed = selection && data.items.find(item => item.yarn_direct && packageIdentity(item) === packageIdentity(selection));
-        if (!refreshed && review && selection === review.item
-          && review.opener.ownerDocument.activeElement === review.opener) {
-          heading.current?.focus({ preventScroll: true });
-        } else if (!refreshed && selection && yarnReview.current?.contains(document.activeElement)) {
-          heading.current?.focus({ preventScroll: true });
-        }
+        if (!refreshed) releaseReviewFocus(selection);
         selectedYarn.current = refreshed ?? null;
         setYarnPackage(refreshed ?? null);
       }, error => {
         if (!isCurrent(request)) return;
         // Keep the independent action receipt and Yarn status, never a
         // previous inventory or package selection after a failed refresh.
+        releaseReviewFocus(selectedYarn.current);
         setResult(null);
         selectedYarn.current = null;
         setYarnPackage(null);

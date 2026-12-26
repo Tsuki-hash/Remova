@@ -321,7 +321,7 @@ it("shows a Yarn Classic uninstall command only for a verified direct package", 
   expect(api.removeNpmGlobals).not.toHaveBeenCalled();
 });
 
-it.each([false, true])("keeps focus during Yarn refresh and handles a missing package (moved: %s)", async moved => {
+it.each([[false,false],[true,false],[false,true],[true,true]])("keeps focus during Yarn refresh after removal or failure (moved: %s, failed: %s)", async (moved,failed) => {
   const L = t();
   const installed = {
     items: [{ manager: "yarn", name: "tool", yarn_direct: true, object_id: "yarn-fixture", version: "1", path: "C:\\Yarn\\node_modules\\tool", size_kb: 1, size_capped: false }],
@@ -329,7 +329,7 @@ it.each([false, true])("keeps focus during Yarn refresh and handles a missing pa
   };
   let finish!: (payload: typeof installed) => void;
   vi.mocked(api.cliGlobals).mockResolvedValueOnce(installed)
-    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    .mockImplementationOnce(() => new Promise((resolve,reject) => { finish = items => failed ? reject(new Error('fixture read failed')) : resolve(items); }));
   render(<CliGlobalsPanel onClose={vi.fn()} />);
   fireEvent.click(await screen.findByRole("button", { name: L.cliYarnReview("tool") }));
   const refresh = screen.getByRole("button", { name: L.cliRefreshPackages });
