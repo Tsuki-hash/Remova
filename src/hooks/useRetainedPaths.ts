@@ -76,7 +76,12 @@ export function useNativePathRules(saved: string[] | undefined, subjects: string
   }, [query, onError]);
   const current = query && resolved?.query === query ? resolved : undefined;
   return {
-    paths: useMemo(() => query ? paths.concat(current?.hidden ?? query.candidates) : paths, [query,paths,current]),
+    paths: useMemo(() => {
+      if (!query) return paths;
+      const projection = paths.concat(current?.hidden ?? query.candidates);
+      Object.freeze(projection);
+      return projection;
+    }, [query,paths,current]),
     pending: !!query && !current,
     failed: !!current?.failed,
   };

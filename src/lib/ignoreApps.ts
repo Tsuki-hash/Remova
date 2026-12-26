@@ -21,9 +21,26 @@ function normalize(raw: string) {
   }
   return (unc && parts.length ? "\\\\" : "") + parts.join("\\");
 }
+// A frozen projection belongs to one exact rules/receipt query. Index
+// each root once. Caller-owned editable arrays are never cached.
+const rootsByRules = new WeakMap<readonly string[], ReadonlySet<string>>();
 export function ignoredPath(path:string, paths:readonly string[]) {
   if (!paths.length || !path) return false;
-  const key = normalize(path);
+  let key = normalize(path);
+  if (Object.isFrozen(paths)) {
+    let roots = rootsByRules.get(paths);
+    if (!roots) {
+      roots = new Set(paths.map(normalize).filter(Boolean));
+      rootsByRules.set(paths, roots);
+    }
+    while (key) {
+      if (roots.has(key)) return true;
+      const boundary = key.lastIndexOf("\\");
+      if (boundary < 0) break;
+      key = key.slice(0,boundary);
+    }
+    return false;
+  }
   return paths.some(p => {
     const root = normalize(p);
     return root && (key === root || key.startsWith(root + "\\"));

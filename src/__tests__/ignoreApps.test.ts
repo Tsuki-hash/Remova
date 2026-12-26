@@ -9,3 +9,25 @@ it("matches quoted, prefixed and relative segments on either side without matchi
     expect(ignoredPath(root+"Lite",[spelling])).toBe(false);
   }
 });
+
+it.each([64,256])("indexes immutable path decisions once for %s pending applications",count=>{
+  let reads=0;
+  const candidates=Array.from({length:count},(_,i)=>"C:\\Temporary\\Vendor-"+i);
+  const rules=Object.freeze(new Proxy(["%APPS%\\Ignored",...candidates],{
+    get(entries,property,receiver) {
+      if(typeof property==="string" && /^\d+$/.test(property)) reads++;
+      return Reflect.get(entries,property,receiver) as unknown;
+    }
+  }));
+  for(const candidate of candidates) {
+    expect(ignoredPath(candidate,rules)).toBe(true);
+    expect(ignoredPath(candidate+"\\Child",rules)).toBe(true);
+    expect(ignoredPath(candidate+"-other",rules)).toBe(false);
+  }
+  expect(reads).toBeLessThanOrEqual((count+1)*2);
+  expect(ignoredPath(candidates[0]!,Object.freeze(["C:\\Other"]))).toBe(false);
+  const editable=[candidates[0]!];
+  expect(ignoredPath(candidates[0]!,editable)).toBe(true);
+  editable[0]="C:\\Other";
+  expect(ignoredPath(candidates[0]!,editable)).toBe(false);
+});
