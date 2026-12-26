@@ -363,15 +363,18 @@ export default function App() {
     const request = ++inventoryRequest.current;
     return () => request === inventoryRequest.current;
   }, []);
-  const refreshApps = useCallback(async () => {
+  const readInventory = useCallback(async () => {
     const isCurrent = startInventoryRequest();
     try {
       const inventory = await api.listApps();
-      if (isCurrent()) setInventory(inventory);
+      if (!isCurrent()) return;
+      setInventory(inventory);
+      return inventory;
     } catch (e) {
       if (isCurrent()) { setInventoryIncomplete(true); setInventoryError(formatError(e)); }
     }
   }, [startInventoryRequest, setInventory]);
+  const refreshApps = useCallback(async () => { await readInventory(); }, [readInventory]);
 
   // Native inventory is already filtered. A less restrictive rule set can
   // restore rows that were never sent to this process.
@@ -1153,6 +1156,7 @@ export default function App() {
           )}
           {(nav === "more" || nav === "space" || nav === "records" || nav === "settings") && (
             <MorePage
+              readInventory={readInventory}
               ignoredNames={historyNames}
               ref={morePage}
               key={nav}

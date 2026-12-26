@@ -1,5 +1,7 @@
 import { t } from "../i18n";
-import type { OfficialUninstallResult } from "../types";
+import { api } from "./api";
+import { refreshPending } from "./pendingSources";
+import type { InstalledApp, OfficialUninstallResult } from "../types";
 import { backendText, uninstallNeedsRestart, uninstallWasCancelled } from "./backendText";
 import { toast } from "./toast";
 
@@ -24,6 +26,41 @@ export function uninstallFeedback(result: OfficialUninstallResult): Feedback {
   if (result.ok) return { kind:"success", message:L.uninstallOk };
   if (uninstallWasCancelled(result.message)) return { kind:"info", message:L.uninstallCancelled };
   return { kind:"error", message:L.uninstallFail, detail:backendText(result.message) };
+}
+
+/** Only inspect the original operation. Terminal replies may refresh a
+ * list, never launch a second process or start a residual cleanup. */
+export function observeVendor(app: InstalledApp, id: number | undefined,
+  deliver: (result: OfficialUninstallResult) => void) {
+  if (id === undefined) return;
+  const target = {...app};
+  let delay = 750;
+  let failures = 0;
+  const read = async () => {
+    let observation;
+    try {
+      observation = await api.inspectCleanupRequest(id, target);
+      failures = 0;
+    } catch (error) {
+      const code = error instanceof Error ? error.message : error;
+      if (code === "batch:expired" || ++failures >= 3) {
+        toast.info(t().batchUnclear);
+        return;
+      }
+    }
+    if (observation) {
+      if (observation.operation_id !== id) return;
+      if (observation.late) {
+        refreshPending();
+        notifyUninstall(observation.late);
+        deliver(observation.late);
+        return;
+      }
+    }
+    setTimeout(() => void read(), delay);
+    delay = Math.min(delay * 2, 5000);
+  };
+  void read();
 }
 
 export function notifyUninstall(result: OfficialUninstallResult) {

@@ -1,3 +1,4 @@
+import { observeVendor } from "../lib/uninstallFeedback";
 import { beginReview } from "../lib/resultReview";
 import { confirmVendor } from "../lib/vendorReview";
 import { chosenItems, cleanupKindLabel, summarizeScanTotal } from "../lib/cleanupPlan";
@@ -202,6 +203,15 @@ export function useCleanupHandlers({
       if (current && !current()) throw new BeforeDispatch("selection changed");
       batch?.dispatch(app, id);
       const report = await api.fullCleanup(app, items, options, id);
+      if (!batch && report.uninstall_message.startsWith("vendor:")) {
+        observeVendor(app, id, late => {
+          const completed = uninstallReviewFromResult(app, {
+            ok: late.ok, message: late.message, reboot: late.reboot_initiated, receipt: late.uninstall_review,
+          });
+          if (completed) setUninstallReview(completed);
+          void refreshApps();
+        });
+      }
       beginReview(report);
       return report;
     } catch (error) {
@@ -214,7 +224,7 @@ export function useCleanupHandlers({
         if (!batch) setCleanupId(undefined);
       }
     }
-  }, []);
+  }, [refreshApps, setUninstallReview]);
 
   const dryRun = useCallback(async () => {
     if (!scan || !selected) return;

@@ -20,7 +20,7 @@ import type { AppDetailPanel } from "../components/AppDetailPanel";
 import type { CleanupReport, FullCleanupReport, InstalledApp, InstalledAppsSnapshot, OfficialUninstallResult, ScanResult } from "../types";
 
 const native = vi.hoisted(() => ({
-  prepareBatch: vi.fn(), listApps: vi.fn(), analyze: vi.fn(), dryRun: vi.fn(), fullCleanup: vi.fn(), officialUninstall: vi.fn(),
+  inspectCleanupRequest:vi.fn(), prepareBatch: vi.fn(), listApps: vi.fn(), analyze: vi.fn(), dryRun: vi.fn(), fullCleanup: vi.fn(), officialUninstall: vi.fn(),
   orphanScan: vi.fn(), beginCleanupOperation: vi.fn(), cancelCleanup: vi.fn(),
   openPath: vi.fn(), elevateRestart: vi.fn(), takePendingAnalyze: vi.fn(),
   ignorePublisher: vi.fn(), ignoreAppName: vi.fn(),
@@ -1424,6 +1424,44 @@ describe("App orchestration", () => {
     else expect(software().scan).toBeNull();
     expect(software().residualFromUninstall).toBe(checked);
     expect(software().report).toBeNull();
+    expect(native.fullCleanup).not.toHaveBeenCalled();
+  });
+
+  it.each(["scan:cancelled","scan:failed"])("starts a queue retry with no selection after a report rescan returns %s",async error=>{
+    native.showRealSoftwarePage=true;
+    native.listApps.mockResolvedValueOnce(inventory(demo)).mockResolvedValue(inventory());
+    native.requestConfirmEx.mockResolvedValue({ok:true,checked:true});
+    native.dryRun.mockResolvedValue({...dryReport,app_key:appKey(demo)});
+    const next={...scan,items:scan.items.map(item=>({...item,path:item.path+"-new"}))};
+    native.analyze.mockResolvedValueOnce(scan).mockRejectedValueOnce(Error(error)).mockResolvedValueOnce(next);
+    await mount();
+    act(()=>software().listStartUninstall(demo));
+    await waitFor(()=>expect(software().residualFromUninstall).toBe(true));
+    await waitFor(()=>expect(software().busy).toBe(false));
+    expect(software().selectedPaths.size).toBeGreaterThan(0);
+    act(()=>software().onDryRun());
+    fireEvent.click(await screen.findByRole("button",{name:i18n.t().reportRescanApp}));
+    await waitFor(()=>expect(native.analyze).toHaveBeenCalledTimes(2));
+    await waitFor(()=>expect(software().busy).toBe(false));
+    fireEvent.click(await screen.findByRole("button",{name:i18n.t().reportRescanApp+" · "+demo.name}));
+    await waitFor(()=>expect(software().scan).toEqual(next));
+    expect(software().selectedPaths.size).toBe(0);
+    expect(native.analyze.mock.calls.map(call=>call[2])).toEqual([42,42,42]);
+    expect(native.officialUninstall).toHaveBeenCalledOnce();
+    expect(native.fullCleanup).not.toHaveBeenCalled();
+  });
+
+  it("accepts late official-only delivery once without automatically scanning or running cleanup", async()=>{
+    native.requestConfirmEx.mockResolvedValue({ok:true,checked:true});
+    native.officialUninstall.mockResolvedValueOnce({ok:false,had_command:true,message:"vendor:wait",operation_id:87});
+    native.inspectCleanupRequest.mockResolvedValue({operation_id:87,report:null,late:{
+      ok:true,had_command:true,message:"done",uninstall_review:77}});
+    await mount();
+    act(()=>software().listStartUninstall(demo));
+    await waitFor(()=>expect(native.inspectCleanupRequest).toHaveBeenCalledWith(87,demo));
+    await waitFor(()=>expect(software().uninstallReviews[0]?.receipt).toBe(77));
+    expect(native.analyze).not.toHaveBeenCalled();
+    expect(native.officialUninstall).toHaveBeenCalledOnce();
     expect(native.fullCleanup).not.toHaveBeenCalled();
   });
 

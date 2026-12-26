@@ -190,6 +190,18 @@ describe("api IPC contract", () => {
     expect(feInvokedCommands()).toEqual(registered);
   });
 
+  it("reserves an observable request for a single vendor launch",async()=>{
+    const app={} as Parameters<typeof api.officialUninstall>[0];
+    const call=vi.mocked(invoke);
+    call.mockResolvedValueOnce(88).mockResolvedValueOnce({had_command:true,ok:false,message:"vendor:wait"});
+    try {
+      expect(await api.officialUninstall(app,"permit")).toMatchObject({operation_id:88,message:"vendor:wait"});
+      expect(call.mock.calls.slice(-2)).toEqual([
+        ["begin_cleanup_operation",undefined],
+        ["run_official_uninstall",{app,vendorReview:"permit",operationId:88}],
+      ]);
+    } finally {call.mockReset();}
+  });
   it("uses the read-only cache scan for both the overview and an exact target", async () => {
     const path = "D:\\Windows\\Temp";
     vi.mocked(invoke).mockResolvedValueOnce({ items: [], omitted: 0 }).mockResolvedValueOnce({ items: [], omitted: 0 });

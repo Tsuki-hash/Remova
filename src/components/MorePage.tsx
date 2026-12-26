@@ -86,6 +86,7 @@ export function MorePage({
   onLastReport,
   onAiEnabledChange,
   onIgnoreListsChange,
+  readInventory,
   ignoredNames,
 }: {
   ref?: Ref<MorePageHandle>;
@@ -133,6 +134,7 @@ export function MorePage({
   onInspectFolder?: RadarInspectHandler;
   onLastReport?: (r: FullCleanupReport) => void;
   onAiEnabledChange?: (enabled: boolean, config: import("../types").AiConfigView) => void;
+  readInventory?: () => Promise<import("../types").InstalledAppsSnapshot | undefined>;
   ignoredNames?: readonly string[] | null;
   onIgnoreListsChange?: (lists: IgnoreLists) => void;
 }) {
@@ -628,7 +630,7 @@ export function MorePage({
         />
       )}
       {openTool === "broken" && (
-        <BrokenInstallsPanel onClose={returnToRoot} onError={onError} />
+        <BrokenInstallsPanel onClose={returnToRoot} onError={onError} readInventory={readInventory} />
       )}
       {openTool === "firewall" && (
         <FirewallRulesPanel onClose={returnToRoot} onError={onError} />

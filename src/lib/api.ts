@@ -234,8 +234,19 @@ export const api = {
     invoke<{ operation_id: number; report: FullCleanupReport | null; late: OfficialUninstallResult | null }>("inspect_cleanup_request", { operationId, app }),
   reviewBeforeUninstall: (app: InstalledApp, scanId: number) =>
     invoke<VendorReview>("review_before_uninstall", { app, scanId }),
-  officialUninstall: (app: InstalledApp, vendorReview?: string, operationId?: number) =>
-    invoke<OfficialUninstallResult>("run_official_uninstall", { app, ...(vendorReview && { vendorReview }), ...(operationId !== undefined && { operationId }) }),
+  officialUninstall: async (app: InstalledApp, vendorReview?: string, operationId?: number): Promise<OfficialUninstallResult> => {
+    const id = operationId ?? await api.beginCleanupOperation();
+    try {
+      const result = await invoke<OfficialUninstallResult>("run_official_uninstall",
+        { app, ...(vendorReview && { vendorReview }), operationId: id });
+      // Existing batch requests own their observations in the batch session.
+      return operationId === undefined && result.message.startsWith("vendor:")
+        ? { ...result, operation_id: id } : result;
+    } catch (error) {
+      if (operationId === undefined) void api.cancelCleanup(id).catch(() => {});
+      throw error;
+    }
+  },
   activeReportHistoryId: (reportId: string) => invoke<string | null>("active_report_history_id", { reportId }),
   verifyCleanupReport: (reportId: string, rows: number[], scanId: number) =>
     invoke<{ row: number; state: "removed" | "present" | "unknown" }[]>("verify_cleanup_report", { reportId, rows, scanId }),

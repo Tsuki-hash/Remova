@@ -3,6 +3,8 @@ import type { IgnoreLists } from "./api";
 import { getHistoryRevision, subscribeHistoryRevision } from "./historyRevision";
 
 const changesPending = new Set([
+  "ignore_publisher", "ignore_app_name", "unignore_publisher", "unignore_app_name",
+  "unignore_path", "apply_ignore_suggestions",
   "remove_npm_globals", "delete_firewall_rules",
   "reset_corrupt_uninstall_reviews", "dismiss_pending_uninstall_review", "clear_corrupt_reboot_gate",
   "run_official_uninstall", "delete_backup_session", "restore_session_by_name", "migrate_copy",

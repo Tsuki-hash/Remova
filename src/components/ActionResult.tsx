@@ -25,8 +25,11 @@ export function actionResults() {
     };
   };
   let generation = 0;
+  let visible = 0;
+  let dismissed = 0;
   const show = (result: Content | null) => {
-    if (result === null) generation++;
+    if (result === null) dismissed = visible;
+    else visible = generation;
     current = result;
     listeners.forEach(listener => listener());
   };
@@ -34,8 +37,8 @@ export function actionResults() {
   // A newer operation or explicit dismissal supersedes both.
   const begin = () => {
     const id = ++generation;
-    return (result: Content) => {
-      if (id !== generation) return false;
+    return (result: Content, terminal = false) => {
+      if (id !== generation || (!terminal && id === dismissed)) return false;
       show(result);
       return true;
     };

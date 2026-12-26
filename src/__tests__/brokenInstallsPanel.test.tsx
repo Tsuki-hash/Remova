@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // M1 (SOP §9.7): broken MSI records are detected read-only and the first
 // action is re-running the vendor uninstaller, followed by a rescan.
-import { uninstallFeedback } from "../lib/uninstallFeedback";
+import { observeVendor, uninstallFeedback } from "../lib/uninstallFeedback";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { BrokenInstallsPanel } from "../components/BrokenInstallsPanel";
@@ -33,6 +33,8 @@ const row: BrokenInstall = {
 
 const brokenInstalls = vi.fn();
 const officialUninstall = vi.fn();
+const inspectCleanupRequest = vi.fn();
+const listApps = vi.fn();
 const cleanupBrokenInstall = vi.fn();
 const elevateRestart = vi.fn();
 const requestConfirmEx = vi.hoisted(() =>
@@ -42,6 +44,8 @@ vi.mock("../lib/vendorReview", () => ({ confirmVendor: async () => "reviewed" })
 vi.mock("../lib/api", () => ({
   api: {
     appIconData: vi.fn(async () => null),
+    listApps: () => listApps(),
+    inspectCleanupRequest: (...args:unknown[])=>inspectCleanupRequest(...args),
     brokenInstalls: (...a: unknown[]) => brokenInstalls(...a),
     officialUninstall: (...a: unknown[]) => officialUninstall(...a),
     cleanupBrokenInstall: (...a: unknown[]) => cleanupBrokenInstall(...a),
@@ -55,8 +59,121 @@ vi.mock("../lib/toast", () => ({
 afterEach(cleanup);
 beforeEach(() => {
   vi.clearAllMocks();
+  listApps.mockResolvedValue({apps:[row.app,twin.app],completeness:complete([]).completeness});
   setLang("zh");
 });
+
+it.each(["success","mismatch","expired"] as const)("only a matching terminal observation can update a single result (%s)",async mode=>{
+  vi.useFakeTimers();
+  const done=vi.fn();
+  const late={had_command:true,ok:true,message:"done",uninstall_review:7};
+  inspectCleanupRequest.mockReset().mockResolvedValueOnce({operation_id:56,late:null});
+  if(mode==="expired") inspectCleanupRequest.mockRejectedValueOnce("batch:expired");
+  else inspectCleanupRequest.mockResolvedValueOnce({operation_id:mode==="success"?56:77,late});
+  try {
+    observeVendor(row.app,56,done);
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(inspectCleanupRequest).toHaveBeenCalledTimes(2);
+    expect(inspectCleanupRequest.mock.calls.every(([id,app])=>id===56&&app.registry_key===row.app.registry_key)).toBe(true);
+    expect(done).toHaveBeenCalledTimes(mode==="success"?1:0);
+    expect(officialUninstall).not.toHaveBeenCalled();
+    expect(cleanupBrokenInstall).not.toHaveBeenCalled();
+  } finally {vi.useRealTimers();}
+});
+
+it("a newly saved ignore rule invalidates even an outstanding tool read", async()=>{
+  const {watchPendingWrite}=await import("../lib/pendingSources");
+  let release!:()=>void;
+  brokenInstalls.mockImplementationOnce(()=>new Promise(resolve=>{release=()=>resolve(complete([row]));}))
+    .mockResolvedValue(complete([]));
+  const earlier=panel();
+  earlier.unmount();
+  await act(async()=>{await watchPendingWrite("ignore_app_name",Promise.resolve());});
+  panel();
+  await act(async()=>release());
+  expect(screen.queryByText(row.app.name)).toBeNull();
+  expect(brokenInstalls).toHaveBeenCalledTimes(2);
+});
+
+it("refreshes the main inventory and never reruns a filtered or changed product", async()=>{
+  const {toast}=await import("../lib/toast");
+  brokenInstalls.mockResolvedValue(complete([row]));
+  listApps.mockResolvedValueOnce({apps:[],completeness:complete([]).completeness})
+    .mockResolvedValueOnce({apps:[{...row.app,version:"changed"}],completeness:complete([]).completeness});
+  officialUninstall.mockResolvedValue({ok:true,had_command:true,message:"done"});
+  panel();
+  await screen.findByText(row.app.name);
+  for(const n of [1,2]){
+    fireEvent.click(action(t().brokenInstallsRerun));
+    await waitFor(()=>expect(listApps).toHaveBeenCalledTimes(n));
+    expect(toast.info).toHaveBeenCalledWith(t().brokenInstallsRerunStale);
+    expect(officialUninstall).not.toHaveBeenCalled();
+  }
+  fireEvent.click(action(t().brokenInstallsRerun));
+  await waitFor(()=>expect(officialUninstall).toHaveBeenCalledOnce());
+});
+
+it("shares outstanding initial inventory reads and suppresses errors after closing",async()=>{
+  let fail!:(e:Error)=>void;
+  brokenInstalls.mockImplementation(()=>new Promise((_,reject)=>{fail=reject;}));
+  const closed=vi.fn(),current=vi.fn();
+  for(let i=0;i<3;i++)render(<BrokenInstallsPanel onError={closed} onClose={vi.fn()}/>).unmount();
+  render(<BrokenInstallsPanel onError={current} onClose={vi.fn()}/>);
+  await act(async()=>fail(Error("fixture only")));
+  expect(closed).not.toHaveBeenCalled();
+  expect(current).toHaveBeenCalledOnce();
+  expect(brokenInstalls).toHaveBeenCalledOnce();
+  brokenInstalls.mockResolvedValue(complete([row]));
+  fireEvent.click(screen.getAllByRole("button",{name:t().manageReload})[0]!);
+  await screen.findByText(row.app.name);
+  expect(brokenInstalls).toHaveBeenCalledTimes(2);
+});
+
+it("closing an earlier receipt cannot suppress the next delivery",async()=>{
+  brokenInstalls.mockResolvedValue(complete([row]));
+  let finish!:()=>void;
+  officialUninstall.mockResolvedValueOnce({ok:true,had_command:true,message:"done"})
+    .mockImplementationOnce(()=>new Promise(ok=>{finish=()=>ok({ok:true,had_command:true,message:"done",
+      reboot_initiated:true,reboot_gate_persisted:false});}));
+  panel();
+  await screen.findByText(row.app.name);
+  fireEvent.click(action(t().brokenInstallsRerun));
+  await screen.findByText(t().actionDismiss);
+  fireEvent.click(action(t().brokenInstallsRerun));
+  await waitFor(()=>expect(officialUninstall).toHaveBeenCalledTimes(2));
+  fireEvent.click(screen.getByText(t().actionDismiss));
+  await act(async()=>finish());
+  expect(screen.getByLabelText(t().actionResult).textContent).toContain(t().backendRebootGateNotPersisted);
+});
+
+for(const lang of ["zh","en"] as const){
+  it("receives a late restart after observing without a second launch "+lang,async()=>{
+    setLang(lang);
+    brokenInstalls.mockResolvedValue(complete([row]));
+    officialUninstall.mockResolvedValue({ok:false,had_command:true,message:"vendor:timeout",operation_id:42});
+    inspectCleanupRequest.mockResolvedValue({operation_id:42,report:null,late:{
+      ok:true,had_command:true,reboot_initiated:true,reboot_gate_persisted:false,review_record_failed:true,message:"done"}});
+    panel();
+    await screen.findByText(row.app.name);
+    fireEvent.click(action(t().brokenInstallsRerun));
+    await waitFor(()=>expect(inspectCleanupRequest).toHaveBeenCalledWith(42,row.app));
+    await waitFor(()=>expect(screen.getByLabelText(t().actionResult).textContent).toContain(t().backendRebootGateNotPersisted));
+    expect(screen.getByLabelText(t().actionResult).textContent).toContain(t().pendingReviewSaveFailed);
+    expect(officialUninstall).toHaveBeenCalledOnce();
+  });
+  it("does not offer retry while awaiting a restart "+lang,async()=>{
+    setLang(lang);
+    brokenInstalls.mockResolvedValue(complete([row]));
+    officialUninstall.mockResolvedValue({ok:true,had_command:true,review_record_failed:true,
+      message:"uninstaller finished (reboot required): msiexec.exe"});
+    panel();
+    await screen.findByText(row.app.name);
+    fireEvent.click(action(t().brokenInstallsRerun));
+    const receipt=await screen.findByLabelText(t().actionResult);
+    expect(receipt.textContent).toContain(t().pendingReviewSaveFailed);
+    expect(receipt.textContent).not.toContain(t().actionRecheck);
+  });
+}
 
 it.each(["missing","partial","observing"] as const)("refuses an unavailable removal scope (%s)", async reason => {
   const status = complete([{...row, cleanup:reason==="missing"?null:row.cleanup, observing:reason==="observing"}]);
@@ -96,6 +213,7 @@ for(const lang of ["zh","en"] as const){
       .mockImplementationOnce(()=>new Promise(resolve=>{release=resolve;})).mockResolvedValue(complete([next]));
     officialUninstall.mockResolvedValueOnce({ok:false,had_command:true,message:"1603"})
       .mockResolvedValueOnce({ok:true,had_command:true,message:"done",reboot_initiated:true,reboot_gate_persisted:false});
+    listApps.mockResolvedValue({apps:[row.app,next.app],completeness:complete([]).completeness});
     const first=panel();
     await screen.findByText(row.app.name);
     fireEvent.click(action(t().brokenInstallsRerun));
@@ -462,6 +580,7 @@ it("hands the re-run the record as the fresh scan read it", async () => {
     ...row,
     app: { ...row.app, uninstall_string: `${row.app.uninstall_string} /qn` },
   };
+  listApps.mockResolvedValue({apps:[fresh.app],completeness:complete([]).completeness});
   brokenInstalls.mockResolvedValueOnce(complete([row])).mockResolvedValue(complete([fresh]));
   officialUninstall.mockResolvedValue({ ok: false, message: "1603", had_command: true });
   panel();

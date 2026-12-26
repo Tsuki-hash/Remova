@@ -6,7 +6,7 @@ import { api } from "../lib/api";
 import type { CleanupReport, FullCleanupReport, InstalledApp, OfficialUninstallResult, ScanResult } from "../types";
 import { t } from "../i18n";
 import { formatError } from "../lib/format";
-import { notifyUninstall } from "../lib/uninstallFeedback";
+import { notifyUninstall, observeVendor } from "../lib/uninstallFeedback";
 import { uninstallNeedsRestart } from "../lib/backendText";
 import { requestConfirm, requestConfirmEx } from "../lib/confirm";
 import { toast } from "../lib/toast";
@@ -145,7 +145,7 @@ export function useAnalyzeFlow({
             })
             .catch(() => {});
         }
-        setSelectedPaths(keepReport || force ? new Set() : new Set(r.items.filter(defaultSelectable).map(cleanupItemKey)));
+        setSelectedPaths(keepReport || force || opts?.fromUninstall ? new Set() : new Set(r.items.filter(defaultSelectable).map(cleanupItemKey)));
         setError(null);
         if (force && !r.items.length) toast.info(t().toastForceCleanEmpty);
         else toast.success(
@@ -250,6 +250,13 @@ export function useAnalyzeFlow({
         setUninstallStage("idle");
         notifyUninstall(r);
         rememberUninstall(app, r);
+        observeVendor(app, r.operation_id, late => {
+          const completed = uninstallReviewFromResult(app, {
+            ok: late.ok, message: late.message, reboot: late.reboot_initiated, receipt: late.uninstall_review,
+          });
+          if (completed) setUninstallReview(completed);
+          void refreshApps();
+        });
         const rebootPending = Boolean(r.reboot_initiated || uninstallNeedsRestart(r.message));
         if (r.had_command && r.ok && checked && !rebootPending && r.uninstall_review !== undefined) {
           await scanApp(app, { uninstallReview: r.uninstall_review });
@@ -269,7 +276,7 @@ export function useAnalyzeFlow({
         setUninstallingKey(null);
       }
     },
-    [scanApp, refreshApps, setSelected, setScan, setSelectedPaths, rememberUninstall,
+    [scanApp, refreshApps, setSelected, setScan, setSelectedPaths, rememberUninstall, setUninstallReview,
       runReadOnly, setUninstallingKey, setUninstallStage, setError, busyRef],
   );
   const startUninstall = useCallback((app: InstalledApp, onDispatch?: (id: number) => void, onApproved?: () => void, current?: () => boolean) =>

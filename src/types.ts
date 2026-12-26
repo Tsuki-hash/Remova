@@ -446,6 +446,8 @@ export type FullCleanupReport = {
 };
 
 export type OfficialUninstallResult = {
+  /** Client-side handle for a pending, read-only follow-up. */
+  operation_id?: number;
   ok: boolean;
   message: string;
   had_command: boolean;
