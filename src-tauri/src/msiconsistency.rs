@@ -1,7 +1,7 @@
 //! MSI database cross-check (M4E.3, read-only) — reconcile three views of the
 //! same installed products:
 //!
-//! 1. the `Uninstall` registry records the app list shows;
+//! 1. raw `Uninstall` records, including unnamed and maintenance-only rows;
 //! 2. the packed `Classes\Installer\Products` keys Windows Installer owns;
 //! 3. the Windows Installer product database (`MsiEnumProducts`), the
 //!    supported enumeration API.
@@ -58,7 +58,7 @@ pub fn reconcile(
         installer_keys.iter().cloned().collect(),
     ));
     let db = validate_codes(Collected::complete(msi_db.iter().cloned().collect()));
-    reconcile_views(&uninstall, &installer, &db)
+    reconcile_views(&group_records(uninstall), &installer, &db)
 }
 
 /// A view may contain positive observations without proving absence of any
@@ -119,33 +119,64 @@ fn validate_codes(mut view: Collected<String>) -> Collected<String> {
     view
 }
 
+struct UninstallView {
+    // None records a positive membership with conflicting metadata.
+    records: std::collections::HashMap<String, Option<UninstallRecord>>,
+    failures: Vec<String>,
+}
+
+fn group_records(view: Collected<UninstallRecord>) -> UninstallView {
+    use std::collections::hash_map::Entry;
+    let mut records = std::collections::HashMap::new();
+    let mut failures = view.failures;
+    for row in view.rows {
+        match records.entry(row.0.clone()) {
+            Entry::Vacant(slot) => {
+                slot.insert(Some(row));
+            }
+            Entry::Occupied(mut slot) => {
+                if let Some(old) = slot.get_mut() {
+                    if old.1 != row.1
+                        || old.3 != row.3
+                        || crate::inventory::normalized(&old.2)
+                            != crate::inventory::normalized(&row.2)
+                    {
+                        slot.insert(None);
+                        failures.push("conflicting_product_registration".into());
+                    } else if row.2 < old.2 {
+                        old.2 = row.2;
+                    }
+                }
+            }
+        }
+    }
+    UninstallView { records, failures }
+}
+
 fn reconcile_views(
-    uninstall: &Collected<UninstallRecord>,
+    uninstall: &UninstallView,
     installer: &Collected<String>,
     db: &Collected<String>,
 ) -> Vec<MsiDiagnosis> {
     let installer_keys: HashSet<_> = installer.rows.iter().cloned().collect();
     let msi_db: HashSet<_> = db.rows.iter().cloned().collect();
-    let mut codes = HashSet::new();
-    let mut records = std::collections::HashMap::new();
-    for record in &uninstall.rows {
-        codes.insert(record.0.clone());
-        records.entry(record.0.clone()).or_insert(record);
-    }
+    let mut codes: HashSet<_> = uninstall.records.keys().cloned().collect();
     codes.extend(installer_keys.iter().chain(msi_db.iter()).cloned());
     let mut out: Vec<MsiDiagnosis> = codes
         .into_iter()
         .map(|code| {
-            let record = records.get(&code);
+            let entry = uninstall.records.get(&code);
+            let record = entry.and_then(Option::as_ref);
             let name = record.map(|r| r.1.clone()).unwrap_or_default();
             let location = record.map(|r| r.2.clone()).unwrap_or_default();
-            let has_uninstall_record = record.is_some();
+            let has_uninstall_record = entry.is_some();
             let has_installer_key = installer_keys.contains(&code);
             let in_msi_db = msi_db.contains(&code);
             // Reconciliation never touches disk. A missing location is an
             // independent positive observation, not absence from another view.
             let location_exists = record.and_then(|r| r.3);
-            let unknown_membership = (!has_uninstall_record && !uninstall.known())
+            let unknown_membership = entry.is_some_and(Option::is_none)
+                || (!has_uninstall_record && !uninstall.failures.is_empty())
                 || (!has_installer_key && !installer.known())
                 || (!in_msi_db && !db.known());
             let class = if unknown_membership {
@@ -289,18 +320,34 @@ pub fn unpack_product_code(packed: &str) -> Option<String> {
 fn uninstall_records(
     apps: Collected<crate::apps::InstalledApp>,
     mut exists: impl FnMut(&str) -> Option<bool>,
+    corroborated: impl Fn(&str) -> bool,
 ) -> Collected<UninstallRecord> {
     let mut failures = apps.failures;
     let rows = apps
         .rows
         .into_iter()
         .filter_map(|app| {
-            let code = match crate::msi_target::removal_product(&app) {
-                Ok(code) => code,
-                Err(()) => {
-                    failures.push("invalid_uninstall_product_code".into());
-                    return None;
+            // A maintenance command supplies identity, never permission to
+            // remove. Vendor commands are not MSI evidence. A commandless
+            // key needs independent confirmation from an Installer view.
+            let commands = [&app.uninstall_string, &app.quiet_uninstall_string];
+            let code = if commands.iter().all(|value| value.trim().is_empty()) {
+                crate::msi_target::code(app.registry_key.rsplit('\\').next().unwrap_or_default())
+                    .map(|id| id.to_ascii_uppercase())
+                    .filter(|id| corroborated(id))
+            } else if commands
+                .iter()
+                .any(|raw| crate::msi_target::parse(raw).is_some())
+            {
+                match crate::msi_target::registered(&app) {
+                    Ok(code) => code,
+                    Err(()) => {
+                        failures.push("invalid_uninstall_product_code".into());
+                        return None;
+                    }
                 }
+            } else {
+                None
             };
             code.map(|code| {
                 let code = code.to_ascii_uppercase();
@@ -321,9 +368,16 @@ fn collect_report(
     exists: impl FnMut(&str) -> Option<bool>,
 ) -> MsiConsistencyReport {
     let mut report = MsiConsistencyReport::default();
-    let uninstall = uninstall_records(inventory(), exists);
+    let apps = inventory();
     let installer = installer_key_codes(snapshot);
     let db = validate_codes(Collected::from_result(database()));
+    let known: HashSet<_> = installer
+        .rows
+        .iter()
+        .chain(db.rows.iter())
+        .map(String::as_str)
+        .collect();
+    let uninstall = group_records(uninstall_records(apps, exists, |id| known.contains(id)));
     for (label, failures) in [
         ("uninstall", &uninstall.failures),
         ("installer_keys", &installer.failures),
@@ -375,7 +429,7 @@ pub fn scan_msi_consistency() -> MsiConsistencyReport {
         };
     }
     let mut report = collect_report(
-        || uninstall_inventory(crate::apps::scan_installed_inventory_with_completeness()),
+        || uninstall_inventory(crate::apps::scan_install_registrations()),
         crate::regscan::snapshot_names,
         msi_db_products,
         |location| {

@@ -24,6 +24,63 @@ fn app(command: &str) -> crate::apps::InstalledApp {
 }
 
 #[test]
+fn read_only_diagnosis_keeps_unnamed_and_maintenance_registrations() {
+    for command in [
+        format!("msiexec /i{GUID}"),
+        format!("msiexec /x{GUID}"),
+        String::new(),
+    ] {
+        let mut record = app(&command);
+        record.name.clear();
+        let _source = crate::apps::inventory_test_support::use_source(move || {
+            (
+                vec![record.clone()],
+                crate::scan_contract::ScanCompleteness::complete(),
+            )
+        });
+        let report = collect_report(
+            || uninstall_inventory(crate::apps::scan_install_registrations()),
+            snapshot,
+            database,
+            |_| Some(true),
+        );
+        assert_eq!(report.products.len(), 1);
+        assert!(report.products[0].has_uninstall_record);
+        assert_eq!(report.products[0].class, "consistent");
+    }
+}
+#[test]
+fn conflicting_product_locations_are_order_independent() {
+    let mut a = app(&format!("msiexec /x{GUID}"));
+    a.install_location = r"C:\Missing".into();
+    let mut b = a.clone();
+    b.name = "Other".into();
+    b.source = "HKLM32".into();
+    b.registry_key = format!(r"HKLM32\Uninstall\{GUID}");
+    b.install_location = r"D:\Present".into();
+    let collect = |rows| {
+        collect_report(
+            || Collected::complete(rows),
+            snapshot,
+            database,
+            |p| Some(p.contains("Present")),
+        )
+    };
+    let first = collect(vec![a.clone(), b.clone()]);
+    let second = collect(vec![b.clone(), a.clone()]);
+    assert_eq!(first.products, second.products);
+    assert!(first.products[0].has_uninstall_record);
+    assert_eq!(first.products[0].class, "inconclusive");
+    assert_eq!(first.products[0].location_exists, None);
+    assert!(first.products[0].install_location.is_empty());
+    assert_eq!(
+        first.completeness.status,
+        crate::scan_contract::ScanStatus::Partial
+    );
+    assert_eq!(collect(vec![b.clone(), b]).products[0].class, "consistent");
+}
+
+#[test]
 fn maintenance_and_removal_are_reconciled_together() {
     for reversed in [true, false] {
         let mut target = app(&format!("msiexec /x{GUID} /qn"));
@@ -315,7 +372,7 @@ fn uninstall_command_identity_is_exact_not_an_embedded_brace_group() {
     }
     let mut quiet = app("");
     quiet.quiet_uninstall_string = format!("msiexec /x{GUID}");
-    let records = uninstall_records(Collected::complete(vec![quiet]), |_| None);
+    let records = uninstall_records(Collected::complete(vec![quiet]), |_| None, |_| false);
     assert_eq!(records.rows[0].0, GUID);
 }
 

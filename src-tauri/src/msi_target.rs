@@ -278,7 +278,7 @@ fn record_properties(
     }) && (app.version.is_empty() || version.as_ref().map_or(guid_key, |v| v == &app.version))
 }
 
-/// Reconciliation and broken-registration discovery require an explicit
+/// Broken-registration removal requires an explicit
 /// uninstall action, and every other non-empty action must agree with it.
 pub(crate) fn removal_product(app: &InstalledApp) -> Result<Option<String>, ()> {
     let explicit = [&app.uninstall_string, &app.quiet_uninstall_string]
