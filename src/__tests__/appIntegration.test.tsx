@@ -1194,6 +1194,51 @@ describe("App orchestration", () => {
     });
   }
 
+  for (const lang of ["zh","en"] as const) {
+    it.each([true,false])("retires "+lang+" dry runs when the vendor choice changes (was %s)",async wasOfficial=>{
+      native.showRealSoftwarePage=true;
+      native.dryRun.mockResolvedValue({...dryReport,app_key:appKey(demo)});
+      await mount();
+      if(i18n.currentLang()!==lang) fireEvent.click(screen.getByRole("button",{name:i18n.t().langToggle}));
+      await analyzeDemo();
+      if(!wasOfficial) act(()=>software().setUseOfficial(false));
+      act(()=>software().onDryRun());
+      await screen.findByRole("button",{name:i18n.t().reportRescanApp});
+      act(()=>software().setUseOfficial(!wasOfficial));
+      expect(software().previewStale).toBe(true);
+      expect(screen.queryByRole("button",{name:i18n.t().reportRescanApp})).toBeNull();
+      act(()=>software().setUseOfficial(wasOfficial));
+      expect(software().previewStale).toBe(true);
+      expect(native.officialUninstall).not.toHaveBeenCalled();
+      expect(native.fullCleanup).not.toHaveBeenCalled();
+    });
+
+    it("keeps the "+lang+" review receipt on preview rescan after the app leaves inventory",async()=>{
+      native.showRealSoftwarePage=true;
+      native.listApps.mockResolvedValueOnce(inventory(demo)).mockResolvedValue(inventory());
+      native.requestConfirmEx.mockResolvedValue({ok:true,checked:true});
+      native.dryRun.mockResolvedValue({...dryReport,app_key:appKey(demo)});
+      await mount();
+      if(i18n.currentLang()!==lang) fireEvent.click(screen.getByRole("button",{name:i18n.t().langToggle}));
+      act(()=>software().listStartUninstall(demo));
+      await waitFor(()=>expect(software().residualFromUninstall).toBe(true));
+      await waitFor(()=>expect(software().busy).toBe(false));
+      act(()=>software().onDryRun());
+      const button=await screen.findByRole("button",{name:i18n.t().reportRescanApp});
+      expect(native.dryRun.mock.calls[0]?.[2]?.uninstall_review).toBe(42);
+      fireEvent.click(button);
+      await waitFor(()=>expect(native.analyze).toHaveBeenCalledTimes(2));
+      expect(native.analyze.mock.calls[1]?.[2]).toBe(42);
+      await waitFor(()=>expect(software().residualFromUninstall).toBe(true));
+      expect(software().selectedPaths.size).toBe(0);
+      act(()=>software().setSelectedPaths(new Set(scan.items.map(cleanupItemKey))));
+      act(()=>software().onCleanup());
+      await waitFor(()=>expect(native.fullCleanup).toHaveBeenCalledOnce());
+      expect(native.fullCleanup.mock.calls[0]?.[2]).toMatchObject({skip_official_uninstall:true,uninstall_review:42});
+      expect(native.officialUninstall).toHaveBeenCalledOnce();
+    });
+  }
+
   it("only skips official uninstall explicitly and resets the choice on a new scan", async () => {
     saveRescanAfterUninstall(false);
     native.requestConfirmEx.mockResolvedValue({ ok: true, checked: false });

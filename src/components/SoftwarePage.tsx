@@ -296,11 +296,15 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
   // rebuilt empty on return, which dropped rescan and lock actions for a
   // report whose app had already left the list.
   const reportIdentity = report ? `${report.app_name}\u0000${report.app_key ?? ""}` : "";
+  const reviewSession = report ? reviewSessionFor(report) : undefined;
   const reportApp =
-    (report && reviewSessionFor(report)?.target) ?? liveReportApp ??
+    reviewSession?.target ?? liveReportApp ??
     (report && !projected ? cachedReportApp(reportIdentity) : undefined);
   const original = projected?.source ?? report;
-  const reportReceipt = original && "uninstall_review" in original ? original.uninstall_review : undefined;
+  // The dry run contains no receipt on the wire. Only this in-memory report
+  // can refer back to the originating uninstall. Never infer one by name.
+  const reportReceipt = reviewSession?.receipt ??
+    (original && "uninstall_review" in original ? original.uninstall_review : undefined);
   const reportReview = reportReceipt === undefined ? undefined : p.uninstallReviews.find(review =>
     review.receipt === reportReceipt && original?.app_key === p.appKey(review.app) &&
     (!reportApp || sameReviewApp(review.app, reportApp)));
@@ -517,7 +521,7 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
                   afterCleanup: !!reportReview,
                   ...(reportReview && { uninstallReview: reportReview.receipt }),
                   keepReport: true,
-                  reviewSession: reviewSessionFor(report),
+                  reviewSession,
                 })
               : undefined
           }

@@ -131,7 +131,7 @@ export function useCleanupHandlers({
   const [cleaning, setCleaning] = useState(false);
   const [cleanupId, setCleanupId] = useState<number>();
   const [cancelRequestedId, setCancelRequestedId] = useState<number>();
-  const [previewSelection, setPreviewSelection] = useState<{ scan: ScanResult; keys: Set<string> } | null>(null);
+  const [previewIntent, setPreviewIntent] = useState<typeof intent | null>(null);
   /** Beginner batch path runs official uninstaller by default. */
   const batchUseOfficial = true;
   const [batching, setBatching] = useState(false);
@@ -231,8 +231,8 @@ export function useCleanupHandlers({
         cleanup_source: source,
       });
       if (seq !== dryRunSeqRef.current) return;
-      startReportReview(r, selected, source === "force");
-      setPreviewSelection({ scan, keys: selectedPaths });
+      startReportReview(r, selected, source === "force", uninstallReviewReceipt);
+      setPreviewIntent(intent);
       setReport(r);
       setAiReportNote(null);
     } catch (e) {
@@ -249,6 +249,7 @@ export function useCleanupHandlers({
     selectedPaths,
     uninstallReviewReceipt,
     source,
+    intent,
     setReport,
     setAiReportNote,
     setError,
@@ -278,7 +279,7 @@ export function useCleanupHandlers({
         restore_point: loadRestorePointPref(),
         cleanup_source: source,
       }, undefined, current);
-      startReportReview(r, selected, source === "force");
+      startReportReview(r, selected, source === "force", r.uninstall_review ?? uninstallReviewReceipt);
       setReport(r);
       const review = runOfficial && uninstallReviewFromResult(selected, {
         ok: r.uninstall_ok, message: r.uninstall_message, reboot: r.reboot_pending, receipt: r.uninstall_review,
@@ -731,7 +732,7 @@ export function useCleanupHandlers({
     dryRunning,
     cleaning,
     canCancelCleanup: cleanupId !== undefined && cancelRequestedId !== cleanupId,
-    previewStale: previewSelection !== null && (previewSelection.scan !== scan || previewSelection.keys !== selectedPaths),
+    previewStale: previewIntent !== null && previewIntent !== intent,
     batching: batching || checking,
     batchStarting: starting,
     batchIndex,
