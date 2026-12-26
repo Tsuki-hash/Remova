@@ -441,13 +441,24 @@ fn has_alias_candidate(key: &str) -> bool {
         && key.split('\\').any(crate::fsutil::possible_short_segment)
 }
 
-fn resolved_key(key: &str) -> Option<String> {
-    #[cfg(windows)]
-    if has_alias_candidate(key) {
-        return crate::fsutil::expand_short_prefix(std::path::Path::new(key))
-            .map(|full| comparison_key(&full));
+// For matching, retain the count of components below the last verified
+// alias. A fully resolved key and a partial comparison have different uses.
+fn alias_evidence(key: &str) -> (Option<String>, usize) {
+    if !has_alias_candidate(key) {
+        return (None, 0);
     }
-    Some(key.to_owned())
+    #[cfg(windows)]
+    {
+        match crate::fsutil::expand_short_prefix(std::path::Path::new(key)) {
+            Some(expansion) => (
+                Some(comparison_key(&expansion.spelling)),
+                expansion.uncertain_tail,
+            ),
+            None => (None, usize::MAX),
+        }
+    }
+    #[cfg(not(windows))]
+    (None, 0)
 }
 
 /// For read-only comparisons only, never for execution or deletion.
@@ -457,7 +468,8 @@ pub(crate) fn try_location_key(raw: &str) -> Option<String> {
     if key.is_empty() || key.contains('%') {
         return None;
     }
-    resolved_key(&key)
+    let (expanded, uncertain_tail) = alias_evidence(&key);
+    (uncertain_tail == 0).then(|| expanded.unwrap_or(key))
 }
 
 pub(crate) fn location_key(raw: &str) -> String {
@@ -466,25 +478,35 @@ pub(crate) fn location_key(raw: &str) -> String {
 
 struct MatchKey {
     text: String,
-    uncertain: bool,
+    unknown_from: usize,
 }
 
 impl MatchKey {
+    fn new(text: String, uncertain_tail: usize) -> Self {
+        let unknown_from = if uncertain_tail == 0 {
+            usize::MAX
+        } else {
+            text.split('\\').count().saturating_sub(uncertain_tail)
+        };
+        Self { text, unknown_from }
+    }
+
     fn covers(&self, target: &Self) -> bool {
-        if !self.uncertain && !target.uncertain {
+        if self.unknown_from == usize::MAX && target.unknown_from == usize::MAX {
             return target
                 .text
                 .strip_prefix(&self.text)
                 .is_some_and(|tail| tail.is_empty() || tail.starts_with('\\'));
         }
-        // Match only in the protected direction. Compare every known
-        // component even when a lookup failed on an earlier segment.
+        // Unknown aliases only widen their own segment, never a verified
+        // ancestor, a literal child or the direction of protection.
         let mut below = target.text.split('\\');
-        self.text.split('\\').all(|rule| {
+        self.text.split('\\').enumerate().all(|(index, rule)| {
             below.next().is_some_and(|value| {
                 rule == value
-                    || (self.uncertain && crate::fsutil::possible_short_segment(rule))
-                    || (target.uncertain && crate::fsutil::possible_short_segment(value))
+                    || (index >= self.unknown_from && crate::fsutil::possible_short_segment(rule))
+                    || (index >= target.unknown_from
+                        && crate::fsutil::possible_short_segment(value))
             })
         })
     }
@@ -501,23 +523,11 @@ fn match_keys(path: &str) -> impl Iterator<Item = MatchKey> {
         .chain(expanded.map(|value| comparison_key(&value)))
         .filter(|key| !key.is_empty())
         .flat_map(|text| {
-            let alias = if has_alias_candidate(&text) {
-                resolved_key(&text)
-            } else {
-                return [
-                    Some(MatchKey {
-                        text,
-                        uncertain: false,
-                    }),
-                    None,
-                ];
-            };
-            let uncertain = alias.is_none();
-            let alternative = alias.filter(|value| value != &text).map(|text| MatchKey {
-                text,
-                uncertain: false,
-            });
-            [Some(MatchKey { text, uncertain }), alternative]
+            let (alias, tail) = alias_evidence(&text);
+            let alternative = alias
+                .filter(|value| value != &text)
+                .map(|value| MatchKey::new(value, tail));
+            [Some(MatchKey::new(text, tail)), alternative]
         })
         .flatten()
 }
@@ -922,6 +932,56 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner())
             .is_none();
         assert!(cached, "an edit must drop the cached read");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn missing_short_suffix_preserves_verified_ancestors_in_both_directions() {
+        let root = crate::test_support::TempDir::new("visibility-ancestors");
+        let matches = |rule: &std::path::Path, subject: &std::path::Path| {
+            let list = IgnoreList {
+                paths: vec![rule.to_string_lossy().into_owned()],
+                ..Default::default()
+            };
+            is_path_ignored(&list, &subject.to_string_lossy())
+        };
+        // Always exercise an existing, short-looking literal, even on a
+        // volume which does not generate alternative directory names.
+        for name in ["Vendor Tool", "VEND~X"] {
+            let first = root.join(name);
+            std::fs::create_dir(&first).unwrap();
+            let second = first.join("Package Files");
+            std::fs::create_dir(&second).unwrap();
+            let alternate = |dir: &std::path::Path| {
+                crate::fsutil::short_path_form(dir)
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_else(|| dir.to_owned())
+            };
+            let alias = alternate(&first);
+            let child_alias = alternate(&second);
+            eprintln!(
+                "different first and second spellings: {} {}",
+                first != alias,
+                second != child_alias
+            );
+            for (known, short, sibling) in [
+                (&first, alias, root.join("Common Files")),
+                (&second, child_alias, first.join("Other")),
+            ] {
+                let missing = short.join("GONE~1");
+                assert!(super::try_location_key(&missing.to_string_lossy()).is_none());
+                assert!(matches(known, &missing));
+                assert!(matches(&known.join("Gone Name"), &missing));
+                assert!(matches(&missing, &known.join("Gone Name")));
+                assert!(!matches(&missing, known));
+                assert!(!matches(&sibling, &missing));
+                assert!(!matches(&sibling.join("Gone Name"), &missing));
+                assert!(!matches(&missing, &sibling.join("Gone Name")));
+                assert!(!matches(&missing.join("A"), &known.join(r"Gone Name\B")));
+                assert!(matches(&known.join(r"Gone Name\A"), &missing.join("A")));
+                assert!(!matches(&sibling, &short.join(r"not-present\GONE~1")));
+            }
+        }
     }
 
     #[test]

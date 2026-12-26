@@ -1884,33 +1884,52 @@ pub(crate) fn possible_short_segment(part: &str) -> bool {
         && ext.encode_utf16().count() <= 3
 }
 
-/// Resolve the existing part of a short path by local handles. The leaf of
-/// a broken registration need not exist. This is comparison evidence only.
+/// Resolve the longest verified prefix of a short path via local handles.
+/// If an alias is missing, callers must treat the remaining components as
+/// unverified. This result is never a filesystem operation target.
 #[cfg(windows)]
-pub(crate) fn expand_short_prefix(path: &Path) -> Option<String> {
+pub(crate) struct ShortPathExpansion {
+    pub spelling: String,
+    pub uncertain_tail: usize,
+}
+
+#[cfg(windows)]
+pub(crate) fn expand_short_prefix(path: &Path) -> Option<ShortPathExpansion> {
     validate_local_scan_path(path).ok()?;
-    let last_short = path.ancestors().find(|part| {
+    let short = |part: &Path| {
         part.file_name()
             .is_some_and(|name| possible_short_segment(&name.to_string_lossy()))
-    })?;
-    // A comparison needs attributes, not list access. Do not conflict
-    // with an open application or relax the no-reparse traversal check.
+    };
+    let last_short = path.ancestors().find(|part| short(part))?;
+    // A failed later lookup cannot invalidate the evidence already obtained
+    // for an earlier alias. Never walk through a failure or a reparse point.
     let mut pins = Vec::new();
     for part in last_short.ancestors().collect::<Vec<_>>().into_iter().rev() {
-        let pin = if let Some(parent) = pins.last() {
-            open_relative_with_share(parent, part.file_name()?, 0x80, 7, false).ok()?
+        let result = if let Some((_, parent)) = pins.last() {
+            open_relative_with_share(parent, part.file_name()?, 0x80, 7, false)
         } else {
-            pin_scan_component(part).ok()?
+            pin_scan_component(part)
         };
-        pins.push(pin);
+        let Ok(pin) = result else { break };
+        pins.push((part, pin));
     }
-    let full = normalized_handle_path(pins.last()?.handle).ok()?;
-    Some(
-        Path::new(&full)
-            .join(path.strip_prefix(last_short).ok()?)
-            .to_string_lossy()
-            .into_owned(),
-    )
+    for (part, pin) in pins.iter().rev() {
+        if !short(part) {
+            continue;
+        }
+        if let Ok(full) = normalized_handle_path(pin.handle) {
+            let suffix = path.strip_prefix(part).ok()?;
+            return Some(ShortPathExpansion {
+                spelling: Path::new(&full).join(suffix).to_string_lossy().into_owned(),
+                uncertain_tail: if *part == last_short {
+                    0
+                } else {
+                    suffix.components().count()
+                },
+            });
+        }
+    }
+    None
 }
 
 /// long (expanded) form of an existing path — `GetLongPathNameW`
