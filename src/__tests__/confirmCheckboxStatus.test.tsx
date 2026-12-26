@@ -21,6 +21,37 @@ it.each(["zh", "en"] as const)("keeps backup opt-in unchecked and shows its subm
   await expect(answer).resolves.toEqual({ ok: true, checked: true });
 });
 
+it.each(["zh", "en"] as const)("locks the approved choices in the final step and requires returning to edit in %s", async lang => {
+  setLang(lang);
+  render(<ConfirmHost />);
+  const L = t();
+  let answer!: ReturnType<typeof requestConfirmEx>;
+  let stop = true;
+  act(() => {
+    answer = requestConfirmEx({
+      title: "Review", danger: true, targets: ["sample"],
+      checkbox: {label:"Backup", defaultChecked:true},
+      toggle: {label:"Pause", initial:true, onChange: value => { stop=value; }},
+    });
+  });
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: L.cancel }));
+  const start = () => fireEvent.click(screen.getByRole("button", { name: L.confirmTwoStepStart }));
+  const option = (name:string) => screen.getByRole<HTMLInputElement>("checkbox", { name });
+  start();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: L.confirmTwoStepBack }));
+  for (const name of ["Backup","Pause"]) expect(option(name).disabled).toBe(true);
+  expect(stop).toBe(true);
+  expect(getConfirmChecked()).toBe(true);
+  fireEvent.click(screen.getByRole("button", {name:L.confirmTwoStepBack}));
+  for (const name of ["Backup","Pause"]) fireEvent.click(option(name));
+  expect(stop).toBe(false);
+  expect(getConfirmChecked()).toBe(false);
+  expect(screen.queryByRole("button", { name: L.confirmTwoStepBack })).toBeNull();
+  start();
+  fireEvent.click(screen.getByRole("button", {name:L.confirmOk}));
+  await expect(answer).resolves.toEqual({ok:true, checked:false});
+});
+
 it.each(["zh","en"] as const)("lists exact confirmed targets with no change to cancellation in %s", async lang => {
   setLang(lang);
   render(<ConfirmHost/>);

@@ -65,6 +65,8 @@ it.each(["zh", "en"] as const)("can confirm through two distinct standard button
   act(() => entry.click());
   const final = screen.getByRole("button", { name: L.confirmCleanupCount(2), description: L.confirmTwoStepArmed });
   expect(final).not.toBe(entry);
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: L.confirmTwoStepBack }));
+  final.focus();
   expect(document.activeElement).toBe(final);
   expect(screen.queryByRole("button", { name: L.confirmHoldStart })).toBeNull();
   await Promise.resolve();

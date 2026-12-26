@@ -189,11 +189,13 @@ function ConfirmBody({ opts }: { opts: NonNullable<ReturnType<typeof getConfirm>
   const [checked, setChecked] = useState(getConfirmChecked());
   const [step, setStep] = useState<"hold" | "final" | "back">("hold");
   const twoStepRef = useRef<HTMLButtonElement>(null);
-  const finalRef = useRef<HTMLButtonElement>(null);
+  const backRef = useRef<HTMLButtonElement>(null);
+  const [toggle, setToggle] = useState(opts.toggle?.initial ?? false);
+  const locked = step === "final";
   const confirm = useCallback(() => settleConfirm(true, opts.id), [opts.id]);
   const label = opts.confirmLabel || L.confirmOk;
   useLayoutEffect(() => {
-    if (step === "final") finalRef.current?.focus();
+    if (step === "final") backRef.current?.focus();
     if (step === "back") twoStepRef.current?.focus();
   }, [step]);
   return (
@@ -260,14 +262,18 @@ function ConfirmBody({ opts }: { opts: NonNullable<ReturnType<typeof getConfirm>
           <summary style={{ cursor: "pointer" }}>{L.batchRemoveOne}</summary>
           {opts.remove.map((choice, i) => (
             <button key={i} type="button" style={{ ...css.btnGhost, textAlign: "left", height: "auto", whiteSpace: "normal" }}
-              onClick={() => { choice.run(); settleConfirm(false, opts.id); }}>
+              disabled={locked} onClick={() => { choice.run(); settleConfirm(false, opts.id); }}>
               {L.batchRemoveOne} · {choice.label}
             </button>
           ))}
         </details>
       )}
       {opts.toggle && <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13 }}>
-        <input type="checkbox" defaultChecked={opts.toggle.initial} onChange={event => opts.toggle?.onChange(event.currentTarget.checked)} />
+        <input type="checkbox" disabled={locked} checked={toggle} onChange={event => {
+          if (locked) return;
+          setToggle(event.currentTarget.checked);
+          opts.toggle?.onChange(event.currentTarget.checked);
+        }} />
         {opts.toggle.label}
       </label>}
       {opts.actions?.map((action, i) => (
@@ -290,8 +296,10 @@ function ConfirmBody({ opts }: { opts: NonNullable<ReturnType<typeof getConfirm>
         >
           <input
             type="checkbox"
+            disabled={locked}
             checked={checked}
             onChange={(event) => {
+              if (locked) return;
               setChecked(event.target.checked);
               setConfirmChecked(event.target.checked, opts.id);
             }}
@@ -317,7 +325,7 @@ function ConfirmBody({ opts }: { opts: NonNullable<ReturnType<typeof getConfirm>
         <button
           type="button"
           style={css.btnGhost}
-          data-initial-focus={opts.actions || opts.sections ? "" : undefined}
+          data-initial-focus={opts.danger || opts.actions || opts.sections ? "" : undefined}
           onClick={() => settleConfirm(false, opts.id)}
         >
           {opts.cancelLabel || L.cancel}
@@ -327,12 +335,11 @@ function ConfirmBody({ opts }: { opts: NonNullable<ReturnType<typeof getConfirm>
             <span id={finalHintId} role="status" style={{ fontSize: 12, color: "var(--muted)", lineHeight: 1.5, flexBasis: "100%", textAlign: "right" }}>
               {L.confirmTwoStepArmed}
             </span>
-            <button type="button" style={css.btnGhost} onClick={() => setStep("back")} onKeyDown={preventRepeatedActivation}>
+            <button type="button" ref={backRef} style={css.btnGhost} onClick={() => setStep("back")} onKeyDown={preventRepeatedActivation}>
               {L.confirmTwoStepBack}
             </button>
             <button
               type="button"
-              ref={finalRef}
               style={actionButtonStyle(true, false)}
               aria-describedby={finalHintId}
               onClick={(event) => {
@@ -347,6 +354,7 @@ function ConfirmBody({ opts }: { opts: NonNullable<ReturnType<typeof getConfirm>
         ) : (
           <>
             <HoldButton
+              key={String(checked) + String(toggle)}
               label={label}
               holdLabel={opts.holdLabel}
               holdMs={holdMs}
