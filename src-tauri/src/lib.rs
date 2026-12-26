@@ -2402,6 +2402,7 @@ pub fn run() {
         // `set_service_running`
         // `set_task_enabled`
         // `load_ignore`
+        // `ignored_path_flags`
         // `ignore_publisher`
         // `ignore_app_name`
         // `unignore_publisher`
@@ -2531,6 +2532,7 @@ pub fn run() {
             commands::manage_cmd::set_service_running,
             commands::manage_cmd::set_task_enabled,
             commands::ignore_cmd::load_ignore,
+            commands::ignore_cmd::ignored_path_flags,
             commands::ignore_cmd::ignore_publisher,
             commands::ignore_cmd::ignore_app_name,
             commands::ignore_cmd::unignore_publisher,

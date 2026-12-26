@@ -245,10 +245,13 @@ export function useAnalyzeFlow({
         const operationId = onDispatch ? await api.beginCleanupOperation() : undefined;
         if (operationId !== undefined) onDispatch?.(operationId);
         dispatched = true;
-        const isLatest = claimVendor?.(app);
         const r = operationId === undefined
           ? await api.officialUninstall(app, review.id)
           : await api.officialUninstall(app, review.id, operationId);
+        // A reservation rejected by native code never took over the
+        // earlier vendor process or its eventual review receipt.
+        const isLatest = r.had_command && (r.ok || r.message.startsWith("vendor:") ||
+          r.reboot_initiated || uninstallNeedsRestart(r.message)) ? claimVendor?.(app) : undefined;
         outcome = r;
         setUninstallStage("idle");
         notifyUninstall(r);

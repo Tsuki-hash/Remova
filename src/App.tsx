@@ -21,8 +21,9 @@ import { AppDetailPanel } from "./components/AppDetailPanel";
 import type { FolderInspection } from "./components/DirectoryWorkspace";
 import type { MorePageHandle, ToolboxRequest } from "./components/MorePage";
 import type { LinkedBucketId } from "./lib/linkedItems";
+import { useRetainedPaths } from "./hooks/useRetainedPaths";
 import { visibleReport } from "./lib/reportVisibility";
-import { filterInventory, isAppIgnored, hasPathVariable } from "./lib/ignoreApps";
+import { filterInventory, isAppIgnored, needsNativePath } from "./lib/ignoreApps";
 import { appKey, scanMatchesApp } from "./lib/appKey";
 import { blocksReadNavigation } from "./lib/nativeActivity";
 import { getConfirm, requestConfirm } from "./lib/confirm";
@@ -167,11 +168,6 @@ export default function App() {
     if (message === null && !error) setInventoryError(null);
     coreSetError(message);
   }, [coreSetError,error]);
-  const ignoredLabel = t().backendAppIgnored;
-  const { report, lastReport } = useMemo(() => {
-    const args = [apps, core.scanTarget ?? selected, ignorePub, ignoreName, ignorePaths, ignoredLabel] as const;
-    return { report: visibleReport(rawReport, ...args), lastReport: visibleReport(rawLastReport, ...args) };
-  }, [apps, core.scanTarget, selected, ignorePub, ignoreName, ignorePaths, ignoredLabel, rawReport, rawLastReport]);
   const setCloseMode = useCallback(
     (m: CloseMode) => {
       shellActions.persistCloseMode(m);
@@ -236,6 +232,13 @@ export default function App() {
     uninstallReviews,
     actions: residualActions,
   } = residual;
+  const retainedPaths = useRetainedPaths(ignorePaths, uninstallReviews, rawReport, rawLastReport,
+    apps, core.scanTarget ?? selected, coreSetError);
+  const ignoredLabel = t().backendAppIgnored;
+  const { report, lastReport } = useMemo(() => {
+    const args = [apps, core.scanTarget ?? selected, ignorePub, ignoreName, retainedPaths, ignoredLabel] as const;
+    return { report: visibleReport(rawReport, ...args), lastReport: visibleReport(rawLastReport, ...args) };
+  }, [apps, core.scanTarget, selected, ignorePub, ignoreName, retainedPaths, ignoredLabel, rawReport, rawLastReport]);
   const uninstallReviewReceipt = core.scanReviewReceipt;
   const residualFromUninstall = uninstallReviewReceipt !== undefined;
 
@@ -385,11 +388,11 @@ export default function App() {
     if (previous === ignoreRules) return;
     const relaxed = (before: string[], after: string[]) => before.some(rule => !after.includes(rule));
     const addedPaths = ignorePaths.filter(rule => !previous.paths.includes(rule));
-    // Only native code can resolve environment variables. Quarantine just
+    // Only native code can resolve short names and environment variables. Quarantine just
     // the rows needing that check until a fresh, filtered inventory arrives.
-    const variableRule = addedPaths.some(hasPathVariable);
-    const recheck = addedPaths.length > 0 && (variableRule || apps.some(app => hasPathVariable(app.install_location)));
-    if (recheck) coreSetApps(apps.filter(app => !app.install_location || (!variableRule && !hasPathVariable(app.install_location))));
+    const nativeRule = addedPaths.some(needsNativePath);
+    const recheck = addedPaths.length > 0 && (nativeRule || apps.some(app => needsNativePath(app.install_location)));
+    if (recheck) coreSetApps(apps.filter(app => !app.install_location || (!nativeRule && !needsNativePath(app.install_location))));
     if (recheck || relaxed(previous.names, ignoreName) || relaxed(previous.publishers, ignorePub) ||
         relaxed(previous.paths, ignorePaths)) {
       setInventoryIncomplete(true);
@@ -899,7 +902,7 @@ export default function App() {
   );
 
   const visibleReviews = useMemo(() => uninstallReviews.filter(review =>
-    !isAppIgnored(review.app,ignorePub,ignoreName,ignorePaths)), [uninstallReviews,ignorePub,ignoreName,ignorePaths]);
+    !isAppIgnored(review.app,ignorePub,ignoreName,retainedPaths)), [uninstallReviews,ignorePub,ignoreName,retainedPaths]);
   const openAiSettings = useCallback(() => {
     if (workspaceBusy || batchStarting.current || busyRef.current || getConfirm()) return;
     setToolRequest({ tool: "ai" });

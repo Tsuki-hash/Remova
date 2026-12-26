@@ -21,6 +21,18 @@ export function refreshPending() {
   generation++;
   listeners.forEach(fn => fn());
 }
+// Vendor observation affects every broken-registration row. Publish the
+// transition even when the initiating panel is no longer mounted.
+const vendorChanges = new Set<() => void>();
+export function onVendorChange(read: () => void) {
+  vendorChanges.add(read);
+  return () => { vendorChanges.delete(read); };
+}
+export function vendorChanged() {
+  refreshPending();
+  vendorChanges.forEach(read => read());
+}
+
 export function watchPendingWrite<T>(command: string, operation: Promise<T>) {
   return changesPending.has(command) ? operation.finally(refreshPending) : operation;
 }

@@ -110,6 +110,7 @@ const COMMAND_KEYS = [
   "unignoreAppName",
   "unignorePath",
   "loadIgnore",
+  "ignoredPathFlags",
   "diskUsage",
   "beginSizeEstimate",
   "cancelSizeEstimate",

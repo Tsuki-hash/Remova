@@ -233,10 +233,10 @@ export function ReportPanel({
           {cleanupAbortText(result, L)}
         </div>
       )}
-      {result && (result.uninstall_ok || (!result.aborted && residualScan)) && (
+      {result && !result.aborted && !residualRestart && (result.uninstall_ok || residualScan) && (
         <div role="status" style={{ marginTop: 8, lineHeight: 1.6 }}>
           <strong>{L.uninstallOk}</strong>
-          {!result.aborted && <div style={{ color: "var(--muted)" }}>{uninstallRescanText(L, residualScan, true)}</div>}
+          <div style={{ color: "var(--muted)" }}>{uninstallRescanText(L, residualScan, true)}</div>
         </div>
       )}
       {hasHistorySaveWarning(report) && (

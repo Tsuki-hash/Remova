@@ -20,6 +20,7 @@ const READ_ONLY_COMMANDS = new Set([
   "disk_usage",
   "get_ai_config",
   "load_ignore",
+  "ignored_path_flags",
   "list_cleanup_history",
   "list_backup_sessions",
   "preview_restore_session",

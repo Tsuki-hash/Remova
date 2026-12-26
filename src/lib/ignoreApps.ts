@@ -2,7 +2,7 @@ import type { InstalledApp } from "../types";
 
 // Mirror native path comparisons without exposing environment values.
 // Variable-dependent matches are resolved on the next native inventory read.
-export const hasPathVariable = (path: string) => /%[^%]+%/.test(path);
+export const needsNativePath = (path: string) => /%[^%]+%|~/.test(path);
 
 function normalize(raw: string) {
   const path = raw.trim().replace(/^"+|"+$/g, "").trim().replaceAll("/", "\\")

@@ -1,6 +1,6 @@
 import { t } from "../i18n";
 import { api } from "./api";
-import { refreshPending } from "./pendingSources";
+import { vendorChanged } from "./pendingSources";
 import type { FullCleanupReport, InstalledApp, OfficialUninstallResult } from "../types";
 import { backendText, uninstallNeedsRestart, uninstallWasCancelled } from "./backendText";
 import { toast } from "./toast";
@@ -61,14 +61,15 @@ export function observeVendor(app: InstalledApp, id: number | undefined,
       const code = error instanceof Error ? error.message : error;
       if (code === "batch:expired" || ++failures >= 3) {
         unavailable?.();
+        vendorChanged();
         toast.info(t().batchUnclear);
         return;
       }
     }
     if (observation) {
-      if (observation.operation_id !== id) { unavailable?.(); return; }
+      if (observation.operation_id !== id) { unavailable?.(); vendorChanged(); return; }
       if (observation.late) {
-        refreshPending();
+        vendorChanged();
         notifyUninstall(observation.late);
         deliver(observation.late);
         return;

@@ -379,6 +379,8 @@ export const api = {
   unignoreAppName: (name: string) => invoke<IgnoreLists>("unignore_app_name", { name }),
   unignorePath: (path: string) => invoke<IgnoreLists>("unignore_path", { path }),
   loadIgnore: () => invoke<IgnoreLists>("load_ignore"),
+  ignoredPathFlags: (paths: string[], expected: string[]) =>
+    invoke<boolean[]>("ignored_path_flags", { paths, expected }),
   diskUsage: () => invoke<DiskUsage>("disk_usage"),
   beginSizeEstimate: () => invoke("begin_size_estimate"),
   cancelSizeEstimate: () => invoke("cancel_size_estimate"),

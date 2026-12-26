@@ -412,7 +412,7 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
       {visibleReviews.length > 0 && (
         <section aria-label={L.uninstallReviewList} style={{ ...css.card, maxHeight: 224, overflowY: "auto", padding: 12, marginBottom: 10, lineHeight: 1.6 }}>
           {visibleReviews.map(review => {
-            const waiting = review.restart === "before_verification";
+            const waiting = !!review.restart || review.rescan.phase === "reboot";
             const live = liveByKey.get(appKey(review.app));
             const replaced = !!live && !sameReviewApp(live, review.app);
             const name = prettyAppName(review.app.name, review.app.source);
@@ -426,10 +426,10 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
                 <div role="status">
                   <strong>{waiting ? L.uninstallAwaitRestart : L.uninstallOk} · {label}</strong>
                   {review.restart && <div style={{ color: "var(--warn-ink)" }}>
-                    {waiting ? L.backendUninstallRebootBeforeVerify : L.backendRebootRequired}
+                    {review.restart === "before_verification" ? L.backendUninstallRebootBeforeVerify : L.backendRebootRequired}
                   </div>}
-                  {!waiting && <div style={{ color: "var(--muted)" }}>
-                    {replaced ? L.uninstallReviewInstalled : uninstallRescanText(L, review.rescan, false)}
+                  {(!waiting || review.rescan.phase === "reboot") && <div style={{ color: "var(--muted)" }}>
+                    {replaced && !waiting ? L.uninstallReviewInstalled : uninstallRescanText(L, review.rescan, false)}
                   </div>}
                 </div>
                 {retry && <button type="button" style={{ ...css.btnGhost, marginTop: 4 }}

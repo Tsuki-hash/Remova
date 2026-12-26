@@ -1,3 +1,4 @@
+import { vendorChanged } from "../lib/pendingSources";
 import { observeVendor, observedReport } from "../lib/uninstallFeedback";
 import { beginReview, retainObservedReview } from "../lib/resultReview";
 import { confirmVendor } from "../lib/vendorReview";
@@ -204,8 +205,10 @@ export function useCleanupHandlers({
       if (batch?.current) throw new BeforeDispatch("cleanup cancelled");
       if (current && !current()) throw new BeforeDispatch("selection changed");
       batch?.dispatch(app, id);
-      const isLatest = options.skip_official_uninstall ? undefined : claimVendor?.(app);
       const report = await api.fullCleanup(app, items, options, id);
+      const isLatest = !options.skip_official_uninstall && (report.uninstall_ok || report.reboot_pending ||
+        report.uninstall_status === "observing" || report.uninstall_message.startsWith("vendor:") ||
+        uninstallNeedsRestart(report.uninstall_message)) ? claimVendor?.(app) : undefined;
       beginReview(report);
       return { report, id, isLatest };
     } catch (error) {
@@ -724,6 +727,7 @@ export function useCleanupHandlers({
           if (next === row) toast.info(L.batchPending);
           else {
             terminal = true;
+            vendorChanged();
             update(row, next);
           }
         } catch (err) {
