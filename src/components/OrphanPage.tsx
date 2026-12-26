@@ -18,7 +18,6 @@ import {
   groupByOrigin,
   summarizeLeftovers,
   defaultSelectable,
-  bucketItem,
   maxRiskOf,
   riskTierLabel,
   buildCleanupRiskBits,
@@ -119,7 +118,7 @@ export function OrphanPage({
       setConverged(conv.converged);
       setOmitted(leftOut);
       setItems(list);
-      if (cleanupAllowed) setSelected(new Set(list.filter(defaultSelectable).map(cleanupItemKey)));
+      setSelected(new Set());
       setLastScanCount(list.length);
       if (!quiet && complete) {
         if (list.length === 0) {
@@ -167,6 +166,7 @@ export function OrphanPage({
       title: L.cleanup,
       // the item count appears once — in `cleanupConfirmOptionalBackup`.
       message: `${L.riskTierPrefix(riskTierLabel(maxRiskOf(picked), L))}\n${L.cleanupConfirmOptionalBackup(picked.length, false)}${riskNote}`,
+      targets: picked.map(item => item.path),
       confirmLabel: L.cleanup,
       danger: true,
       checkbox: { label: L.confirmBackupBeforeCleanup, defaultChecked: false, status: L.cleanupBackupStatus },
@@ -220,7 +220,7 @@ export function OrphanPage({
 
   const selectAll = () => {
     if (!cleanupAllowed || !items || busy) return;
-    const paths = items.filter((it) => bucketItem(it) !== "keep").map(cleanupItemKey);
+    const paths = items.filter(defaultSelectable).map(cleanupItemKey);
     setSelected((prev) => {
       const n = new Set(prev);
       for (const p of paths) n.add(p);
@@ -337,8 +337,8 @@ export function OrphanPage({
           {items.length > 0 && cleanupAllowed && (
             <div className="remova-orphan-selection">
               <button style={{ ...css.btnGhost, height: 28 }} onClick={selectAll}
-                title={L.orphanSelectAllHint} disabled={busy || !items.some(it => bucketItem(it) !== "keep")}>
-                {L.orphanSelectAll}
+                title={L.orphanSelectAllHint} disabled={busy || !items.some(defaultSelectable)}>
+                {L.cleanupLowRisk}
               </button>
               <button
                 style={{ ...css.btnGhost, height: 28 }}

@@ -247,8 +247,8 @@ export const api = {
   /** Read-only: an optional path narrows the scan to an exact fixed layout. */
   regenerableLayouts: (path?: string, probe?: boolean) => invoke<RegenerableScanResult>("scan_regenerable_layouts", probe ? { path, probe } : { path }),
   /** Delete the contents of regenerable layouts (server re-admits each path). */
-  deleteRegenerableLayouts: (paths: string[]) =>
-    invoke<RegenerableCleanupReport>("delete_regenerable_layouts", { paths }),
+  deleteRegenerableLayouts: (paths: string[], rulesStamp: string) =>
+    invoke<RegenerableCleanupReport>("delete_regenerable_layouts", { paths, rulesStamp }),
   /** Global CLI package inventory, npm/pnpm/yarn (read-only). */
   cliGlobals: (scanId?: number) => invoke<CliGlobalScanResult>("scan_cli_globals", { scanId }),
   estimateCliGlobalSize: (path: string) =>

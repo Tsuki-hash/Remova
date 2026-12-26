@@ -251,6 +251,10 @@ function ConfirmBody({ opts }: { opts: NonNullable<ReturnType<typeof getConfirm>
           {text}
         </section>)}
       </div>}
+      {!!opts.targets?.length && <details className="confirm-targets">
+        <summary>{L.cleanupReviewList(opts.targets.length)}</summary>
+        <ol>{opts.targets.map((path, i) => <li key={i}><bdi>{path}</bdi></li>)}</ol>
+      </details>}
       {opts.remove && opts.remove.length > 1 && (
         <details style={{ fontSize: 12 }}>
           <summary style={{ cursor: "pointer" }}>{L.batchRemoveOne}</summary>

@@ -1939,8 +1939,9 @@ async fn manage_yarn_classic(
 #[tauri::command]
 async fn delete_regenerable_layouts(
     paths: Vec<String>,
+    rules_stamp: String,
 ) -> Result<regenclean::RegenerableCleanupReport, String> {
-    tauri::async_runtime::spawn_blocking(move || regenclean::delete_regenerable(&paths))
+    tauri::async_runtime::spawn_blocking(move || regenclean::delete_confirmed(&paths, &rules_stamp))
         .await
         .map_err(|e| e.to_string())?
 }

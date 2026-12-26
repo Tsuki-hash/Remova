@@ -28,7 +28,7 @@ vi.mock("../lib/toast", () => ({ toast: { info: vi.fn(), success: vi.fn(), error
 vi.mock("../lib/confirm", () => ({ requestConfirmEx: vi.fn(async () => ({ ok: true, checked: false })) }));
 afterEach(() => { cleanup(); vi.clearAllMocks(); setLang("zh"); });
 
-it.each(["zh", "en"] as const)("uses one group select-all action for safe and review items while leaving keep items alone (%s)", lang => {
+it.each(["zh", "en"] as const)("selects only verified low-risk items in the group (%s)", lang => {
   setLang(lang);
   const base: CleanupItem = { path: "C:/sample/safe", kind: "dir", risk: "low", confidence: "confirmed", score: 90, reason: "", evidence: [] };
   const items: CleanupItem[] = [base, { ...base, path: "C:/sample/review", confidence: "suspected", risk: "medium", score: 35 },
@@ -36,11 +36,23 @@ it.each(["zh", "en"] as const)("uses one group select-all action for safe and re
   const onToggleMany = vi.fn();
   const groups = [{ ...groupByOrigin([base])[0]!, items, count: 3, safe: 1, suggest: 1, keep: 1 }];
   render(<OrphanOriginGroups groups={groups} selectedPaths={new Set()} onToggle={() => {}} onToggleMany={onToggleMany} />);
-  const select = screen.getByRole("button", { name: t().orphanSelectAll });
+  const select = screen.getByRole("button", { name: t().cleanupLowRisk });
   fireEvent.click(select);
-  expect(onToggleMany).toHaveBeenCalledWith(items.slice(0,2).map(cleanupItemKey), true);
+  expect(onToggleMany).toHaveBeenCalledWith([cleanupItemKey(base)], true);
   fireEvent.click(screen.getAllByRole("button", { name: t().orphanExpandEvidence })[0]!);
   expect(onToggleMany).toHaveBeenCalledOnce();
+});
+
+it("never bulk-selects review-only items in a group", async () => {
+  const safe = { path:"D:\\App\\Cache",kind:"dir",confidence:"confirmed", risk:"low", score:100,reason:"",evidence:[] } as const;
+  const actions = vi.fn();
+  render(<OrphanOriginGroups selectedPaths={new Set()} onToggle={vi.fn()} onToggleMany={actions}
+    groups={[{origin:"Local", count:2, safe:1, suggest:1, keep:0, items:[
+      {...safe,evidence:[]}, {...safe,path:"D:\\App\\Other",confidence:"suspected",risk:"medium",evidence:[]}
+    ]}]} />);
+  fireEvent.click(screen.getByRole("button",{name:t().cleanupLowRisk}));
+  expect(actions.mock.calls[0]![0]).toHaveLength(1);
+  expect(actions.mock.calls[0]![0][0]).toContain("Cache");
 });
 
 it("restarts the automatic scan after StrictMode effect cleanup and keeps its current job busy", async () => {
@@ -107,7 +119,7 @@ it("keeps orphan statistics read-only and its existing selection action working"
   fireEvent.click(screen.getByRole("button", { name: t().clearSelection }));
   expect(screen.getByRole("button", { name: t().cleanup }).hasAttribute("disabled")).toBe(true);
   const selection = screen.getByRole("status").parentElement!;
-  const selectSafe = within(selection).getByRole("button", { name: t().orphanSelectAll });
+  const selectSafe = within(selection).getByRole("button", { name: t().cleanupLowRisk });
   fireEvent.click(selectSafe);
   expect(screen.getByRole("button", { name: `${t().cleanup} (1)` }).hasAttribute("disabled")).toBe(false);
 });
@@ -118,6 +130,7 @@ it("reports orphan cleanup after navigating away without starting another scan",
   let finish!: (value: FullCleanupReport) => void;
   vi.mocked(api.fullCleanup).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
   const view = render(<OrphanPage onLastReport={onLastReport} />);
+  fireEvent.click(await screen.findByRole("checkbox",{name:"fixture-dir"}));
   fireEvent.click(await screen.findByRole("button", { name: `${L.cleanup} (1)` }));
   await waitFor(() => expect(api.fullCleanup).toHaveBeenCalledOnce());
   expect(api.fullCleanup).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ scope_revision: 73 }));
@@ -155,8 +168,11 @@ it.each(["zh", "en"] as const)("explains default skips in the summary and on the
   expect(await screen.findByText(L.orphanSkipHint)).toBeTruthy();
   expect(screen.getByText(L.orphanSkip, { selector: ".remova-orphan-summary span" })).toBeTruthy();
   expect(screen.getAllByText(L.orphanSkip, { selector: ".remova-orphan-row span" })).toHaveLength(skipped.length);
-  fireEvent.click(within(screen.getByRole("status").parentElement!).getByRole("button", { name: L.orphanSelectAll }));
-  expect(screen.getByRole<HTMLInputElement>("checkbox", { name: candidate.path }).checked).toBe(true);
+  fireEvent.click(within(screen.getByRole("status").parentElement!).getByRole("button", { name: L.cleanupLowRisk }));
+  const manual = screen.getByRole<HTMLInputElement>("checkbox", { name: candidate.path });
+  expect(manual.checked).toBe(false);
+  fireEvent.click(manual);
+  expect(manual.checked).toBe(true);
   for (const [item, reason] of skipped) {
     const checkbox = screen.getByRole<HTMLInputElement>("checkbox", { name: item.path });
     expect(checkbox.checked).toBe(false);

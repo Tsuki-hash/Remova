@@ -35,6 +35,10 @@ pub struct RegenerableScanResult {
     pub items: Vec<RegenerableItem>,
     #[serde(default)]
     pub omitted: u32,
+    #[serde(default)]
+    pub unverified: u32,
+    #[serde(default)]
+    pub rules_stamp: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resolved_path: Option<String>,
 }
@@ -317,16 +321,23 @@ fn scan_with(
 ) -> RegenerableScanResult {
     let mut items = Vec::new();
     let mut omitted = 0u32;
+    let mut unverified = 0;
     for (path, reason) in layouts {
-        let Ok(pins) = crate::fsutil::pin_local_scan_path(path) else {
+        let pins = match crate::fsutil::pin_local_scan_path(path) {
+            Ok(pins) => pins,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => {
+                unverified += 1;
+                continue;
+            }
+        };
+        let Some(root) = pins
+            .last()
+            .filter(|root| crate::fsutil::is_plain_pinned_directory(root))
+        else {
+            unverified += 1;
             continue;
         };
-        let Some(root) = pins.last() else {
-            continue;
-        };
-        if !crate::fsutil::is_plain_pinned_directory(root) {
-            continue;
-        }
         if items.len() >= RESULT_CAP {
             omitted += 1;
             continue;
@@ -353,17 +364,22 @@ fn scan_with(
     RegenerableScanResult {
         items,
         omitted,
+        unverified,
+        rules_stamp: String::new(),
         resolved_path: None,
     }
 }
 
 /// Check the entire request before deleting any contents, then keep the normal
 /// local directory handles open through measurement and deletion.
-fn delete_with(
+fn delete_with_rules(
     layouts: &[(PathBuf, &'static str)],
     servicing_blocked: impl Fn() -> bool,
     paths: &[String],
+    rules: &crate::ignore::IgnoreList,
 ) -> Result<RegenerableCleanupReport, String> {
+    let protected =
+        crate::protection::ProtectedRoots::collect(rules.paths.iter().map(String::as_str));
     let mut roots = std::collections::HashSet::new();
     let mut selected = Vec::new();
     for wanted in paths {
@@ -413,7 +429,7 @@ fn delete_with(
         let before = report
             .reclaimed_kb
             .map(|_| crate::fsutil::pinned_scan_size(root));
-        let result = crate::fsutil::remove_regenerable_contents(root, path);
+        let result = crate::fsutil::remove_regenerable_contents(root, path, rules, &protected);
         report.reclaimed_kb = match (report.reclaimed_kb, before, result.is_ok()) {
             (Some(total), Some((before, false)), true) => {
                 let (after, capped) = crate::fsutil::pinned_scan_size(root);
@@ -477,11 +493,16 @@ pub fn scan_regenerable(
     target: Option<&str>,
     probe: bool,
 ) -> Result<RegenerableScanResult, String> {
+    let (_, stamp) = crate::inventory::visibility()?;
     let mut layouts = system_layouts()?;
     // Keep the requested chain pinned while measuring the fixed layout. The
     // reported path always originates in the fixed layout table, not the caller.
     let _target_pins = if let Some(target) = target {
-        let pins = crate::fsutil::pin_local_scan_path(Path::new(target)).unwrap_or_default();
+        let pins = match crate::fsutil::pin_local_scan_path(Path::new(target)) {
+            Ok(pins) => pins,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(e.to_string()),
+        };
         restrict_layouts(&mut layouts, Path::new(target), &pins);
         Some(pins)
     } else {
@@ -489,6 +510,7 @@ pub fn scan_regenerable(
     };
     let busy = layouts.iter().any(|(_, reason)| *reason == "cbs_temp") && servicing_busy_cached();
     let mut result = scan_with(&layouts, busy, !probe);
+    result.rules_stamp = stamp;
     if target.is_some() {
         result.resolved_path = result.items.first().map(|item| item.path.clone());
     }
@@ -496,7 +518,10 @@ pub fn scan_regenerable(
 }
 
 /// Admit only fixed layouts from Windows and delete through the held roots.
-pub fn delete_regenerable(paths: &[String]) -> Result<RegenerableCleanupReport, String> {
+pub(crate) fn delete_confirmed(
+    paths: &[String],
+    expected: &str,
+) -> Result<RegenerableCleanupReport, String> {
     let _guard = crate::executor::CLEANUP_LOCK
         .lock()
         .unwrap_or_else(|e| e.into_inner());
@@ -504,11 +529,30 @@ pub fn delete_regenerable(paths: &[String]) -> Result<RegenerableCleanupReport, 
     if crate::executor::reboot::any_pending() {
         return Err(crate::executor::reboot::PENDING_MESSAGE.to_string());
     }
+    let (rules, stamp) = crate::inventory::visibility()?;
+    if expected != stamp {
+        return Err("inventory:rules".into());
+    }
     #[cfg(test)]
     if let Some((layouts, busy)) = test_layouts::current() {
-        return delete_with(&layouts, || busy, paths);
+        return delete_with_rules(&layouts, || busy, paths, &rules);
     }
-    delete_with(&system_layouts()?, servicing_busy, paths)
+    delete_with_rules(&system_layouts()?, servicing_busy, paths, &rules)
+}
+
+#[cfg(test)]
+pub(crate) fn delete_regenerable(paths: &[String]) -> Result<RegenerableCleanupReport, String> {
+    let (_, stamp) = crate::inventory::visibility()?;
+    delete_confirmed(paths, &stamp)
+}
+
+#[cfg(test)]
+fn delete_with(
+    layouts: &[(PathBuf, &'static str)],
+    busy: impl Fn() -> bool,
+    paths: &[String],
+) -> Result<RegenerableCleanupReport, String> {
+    delete_with_rules(layouts, busy, paths, &crate::ignore::load_checked()?)
 }
 
 /// Inject only directories created under an owned temporary root. The real
@@ -853,6 +897,97 @@ mod tests {
         let err =
             delete_with(&layouts, || false, &[r"C:\Windows\System32".to_string()]).unwrap_err();
         assert!(err.starts_with("not a regenerable layout"));
+    }
+
+    #[test]
+    fn scan_distinguishes_unverified_layouts_from_absent_ones() {
+        let dir = crate::test_support::TempDir::new("regenerable-scan");
+        let normal = dir.subdir("Valid");
+        let changed = dir.join("Changed");
+        std::fs::write(&changed, b"not a directory").unwrap();
+        let missing = dir.join("Missing");
+        let result = scan_with(
+            &[
+                (normal, "win_temp"),
+                (changed, "win_temp"),
+                (missing, "win_temp"),
+            ],
+            false,
+            false,
+        );
+        assert_eq!(result.items.len(), 1);
+        assert_eq!(serde_json::to_value(result).unwrap()["unverified"], 1);
+    }
+
+    #[test]
+    fn layout_rules_guard_each_tree_at_write_time() {
+        let root = crate::test_support::TempDir::new("layout-ownership");
+        let _layouts = test_layouts::Fixture::new(&root);
+        let layout = root.join("Temp");
+        let keep = layout.join("Keep");
+        std::fs::create_dir_all(&keep).unwrap();
+        let payload = keep.join("notes.txt");
+        let allowed = layout.join("KeepExtra.tmp");
+        std::fs::write(&payload, b"not cache").unwrap();
+        std::fs::write(&allowed, b"cache").unwrap();
+        let file = root.join("rules.json");
+        let paths = [layout.display().to_string()];
+        crate::ignore::with_test_ignore_path(file.clone(), || {
+            let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+            let sink = events.clone();
+            crate::fsutil::with_delete_observer(
+                move |path, done| {
+                    sink.borrow_mut().push((path.to_owned(), done));
+                },
+                || {
+                    std::fs::write(&file, b"broken").unwrap();
+                    let denied = delete_regenerable(&paths);
+                    assert!(events.borrow().is_empty());
+                    assert!(denied.is_err());
+                    assert!(payload.exists() && allowed.exists());
+                    let protect = |path: &std::path::Path| {
+                        crate::ignore::save(&crate::ignore::IgnoreList {
+                            paths: vec![path.display().to_string()],
+                            ..Default::default()
+                        })
+                        .unwrap()
+                    };
+                    crate::ignore::save(&Default::default()).unwrap();
+                    let (_, stamp) = crate::inventory::visibility().unwrap();
+                    protect(&layout);
+                    assert!(delete_confirmed(&paths, &stamp).is_err());
+                    let _ = delete_regenerable(&paths);
+                    assert!(events.borrow().is_empty());
+                    protect(&payload);
+                    let report = delete_regenerable(&paths).unwrap();
+                    assert_eq!(report.skipped.len(), 1);
+                    assert!(report.cleaned.is_empty());
+                    assert_eq!(std::fs::read(&payload).unwrap(), b"not cache");
+                    assert!(!allowed.exists());
+                    assert_eq!(
+                        events
+                            .borrow()
+                            .iter()
+                            .filter(|(p, done)| p == &allowed && *done)
+                            .count(),
+                        1
+                    );
+                    assert!(events.borrow().iter().all(|(p, _)| p == &allowed));
+                    crate::ignore::save(&Default::default()).unwrap();
+                    let report = delete_regenerable(&paths).unwrap();
+                    assert_eq!(report.cleaned, paths);
+                    assert!(layout.exists() && !payload.exists());
+                    assert_eq!(
+                        events
+                            .borrow()
+                            .iter()
+                            .filter(|(p, done)| p == &payload && *done)
+                            .count(),
+                        1
+                    );
+                },
+            );
+        });
     }
 
     #[test]

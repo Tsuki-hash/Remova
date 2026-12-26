@@ -506,6 +506,21 @@ fn scan_updater_dirs_from(
     }
 }
 
+fn record_modified(item: &mut CleanupItem) {
+    if let Some(time) = crate::fsutil::scan_path_metadata(Path::new(&item.path))
+        .ok()
+        .and_then(|metadata| metadata.modified().ok())
+        .and_then(|stamp| stamp.duration_since(std::time::UNIX_EPOCH).ok())
+    {
+        item.evidence.push(Evidence {
+            code: "file_modified".into(),
+            label: "modified".into(),
+            weight: 0,
+            detail: time.as_secs().to_string(),
+        });
+    }
+}
+
 /// Scan installer packages + updater caches. Results feed the installer allow-list.
 ///
 /// Returns `Result` so the caller can tell a scan that ran from one that never
@@ -530,6 +545,13 @@ pub fn scan_installer_caches() -> Result<ScopedScanResult, String> {
         return Ok(ScopedScanResult::empty());
     }
     fill_item_buckets(&mut out, "");
+    // Display metadata only. Missing or unreadable timestamps never affect admission.
+    for item in &mut out {
+        if crate::scan_task::cancelled() {
+            return Ok(ScopedScanResult::empty());
+        }
+        record_modified(item);
+    }
     // Armed from exactly what is reported: a truncated or cancelled candidate is
     // never authorized.
     let reported = out.len();
@@ -1028,6 +1050,23 @@ mod tests {
         let mut scanned = HashSet::new();
         let mut gaps = ScanGaps::default();
         scan_updater_dirs_from(&root, &mut out, &mut scanned, &mut gaps);
+        for item in &mut out {
+            record_modified(item);
+            let time = item
+                .evidence
+                .iter()
+                .find(|e| e.code == "file_modified")
+                .unwrap();
+            assert_eq!(time.weight, 0);
+            let actual = std::fs::metadata(&item.path)
+                .unwrap()
+                .modified()
+                .unwrap()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs();
+            assert_eq!(time.detail, actual.to_string());
+        }
 
         let paths = out
             .iter()

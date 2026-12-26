@@ -94,6 +94,7 @@ it.each([true, false])("keeps the scoped scan authorization available after a fa
   render(<ScopedScanPanel title="Tool" hint="" appName="Tool" scan={scan} cleanupSource="installer"
     onClose={vi.fn()} onError={onError} onLastReport={vi.fn()} />);
   await screen.findByText("fixture");
+  fireEvent.click(screen.getByRole("checkbox"));
   vi.mocked(toast.success).mockClear();
   vi.mocked(toast.info).mockClear();
   fireEvent.click(screen.getByRole("button", { name: new RegExp(t().cleanup) }));
@@ -183,7 +184,7 @@ it.each([
  * preselected caches had to uncheck them one by one and could not see how much
  * would be freed.
  */
-it("shows the space to be freed, a select count, and select-all", async () => {
+it("requires explicit selection and includes unmeasured rows only after review", async () => {
   setLang("zh");
   const items: CleanupItem[] = [
     { path: "big-cache", kind: "dir", score: 90, confidence: "confirmed", risk: "low",
@@ -199,8 +200,9 @@ it("shows the space to be freed, a select count, and select-all", async () => {
   const L = t();
   await screen.findByText("big-cache");
 
-  // Only the Confirmed/Low item is preselected, and the button says how many.
   const cleanupBtn = screen.getByRole("button", { name: new RegExp(L.cleanup) });
+  expect(cleanupBtn.textContent).toContain("0");
+  fireEvent.click(screen.getByRole("button", { name: L.cleanupLowRisk }));
   expect(cleanupBtn.textContent).toContain("1");
   // The header reports the space for what is selected. An unmeasured item only
   // counts once it is actually selected — it is not selected yet, so no caveat.
@@ -215,7 +217,9 @@ it("shows the space to be freed, a select count, and select-all", async () => {
   expect(screen.getAllByText(L.suspected).length).toBeGreaterThan(0);
 
   // Select-all checks everything, and now the unmeasured item is in scope.
-  fireEvent.click(screen.getByRole("button", { name: L.orphanSelectAll }));
+  const review = screen.getAllByRole("checkbox", {checked: false});
+  expect(review).toHaveLength(2);
+  for (const item of review) fireEvent.click(item);
   expect(cleanupBtn.textContent).toContain("3");
   await waitFor(() =>
     expect(screen.getByRole("status").textContent).toContain(L.planUnknownSize(1)),

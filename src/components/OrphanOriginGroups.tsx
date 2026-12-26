@@ -3,7 +3,7 @@ import { useId, useState } from "react";
 import { t, formatSize } from "../i18n";
 import { cssStyles as css } from "../styles";
 import type { OriginGroup } from "../lib/decision";
-import { bucketItem } from "../lib/decision";
+import { bucketItem, defaultSelectable } from "../lib/decision";
 import { evidenceText } from "../lib/evidenceText";
 import type { CleanupItem } from "../types";
 import { ToolGlyph } from "./ToolIcons";
@@ -50,7 +50,7 @@ export function OrphanOriginGroups({
     <div className={compact ? "remova-orphan-groups" : undefined} style={compact ? undefined : { display: "flex", flexDirection: "column", gap: 8, marginBottom: 10 }}>
       {groups.map((g, groupIndex) => {
         const selectablePaths = g.items
-          .filter((it) => bucketItem(it) !== "keep")
+          .filter(defaultSelectable)
           .map(cleanupItemKey);
         const isOpen = expanded.has(g.origin);
         const shown = isOpen ? g.items : g.items.slice(0, 8);
@@ -70,7 +70,7 @@ export function OrphanOriginGroups({
                     title={L.orphanSelectAllHint}
                     onClick={() => onToggleMany(selectablePaths, true)}
                   >
-                    {L.orphanSelectAll}
+                    {L.cleanupLowRisk}
                   </button>
                 )}
               </div>

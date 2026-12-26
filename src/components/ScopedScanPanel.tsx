@@ -4,7 +4,7 @@ import { ResultReview } from "./ResultReview";
 import { BackButton } from "./ui/BackButton";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type CleanupSourceId } from "../lib/api";
-import { t, formatSize } from "../i18n";
+import { currentLang, t, formatSize } from "../i18n";
 import { cssStyles as css } from "../styles";
 import { formatError } from "../lib/format";
 import { backendText } from "../lib/backendText";
@@ -18,7 +18,6 @@ import { useAssociationScan, scanCancelled } from "../hooks/useAssociationScan";
 import { useRequestSeq } from "../hooks/useRequestSeq";
 import {
   buildCleanupRiskBits,
-  bucketItem,
   scopeBlock,
   defaultSelectable,
   formatRiskNote,
@@ -36,6 +35,13 @@ import { CleanupResultDetails } from "./CleanupResultDetails";
 import { loadRestorePointPref } from "../lib/restorePointPref";
 
 const channelFor = (src: string) => `scoped-scan-${src}`;
+
+function modifiedTime(item: CleanupItem, unknown: string) {
+  const raw = item.evidence.find(e => e.code === "file_modified")?.detail;
+  if (!raw || !/^\d+$/.test(raw)) return unknown;
+  const stamp = new Date(Number(raw) * 1000);
+  return Number.isFinite(stamp.getTime()) ? stamp.toLocaleString(currentLang() === "zh" ? "zh-CN" : "en") : unknown;
+}
 
 /** A rendered row is either a bucket header or one cleanup candidate. */
 type Row =
@@ -162,7 +168,7 @@ export function ScopedScanPanel({
       setOmitted(found.omitted);
       setDegraded(found.degraded);
       setLastScanCount(found.items.length);
-      setSelected(new Set(recheck ? [] : found.items.filter(defaultSelectable).map(cleanupItemKey)));
+      setSelected(new Set());
       // a degraded or capped scan must not read as a complete one —
       // the toast was the only part a screen reader actually announced.
       const partial = found.degraded.some(root => !root.startsWith("empty_shells_skipped:"));
@@ -283,6 +289,7 @@ export function ScopedScanPanel({
     const { ok, checked } = await requestConfirmEx({
       title: cleanupSource === "toolcache" ? L.cacheOnlyTitle : L.cleanup,
       message: [target, summary, cleanupSource === "toolcache" && L.cacheOnly].filter(Boolean).join("\n") + riskNote,
+      targets: picked.map(item => item.path),
       confirmLabel: L.cleanup,
       danger: true,
       checkbox: { label: L.confirmBackupBeforeCleanup, defaultChecked: false, status: L.cleanupBackupStatus },
@@ -362,21 +369,12 @@ export function ScopedScanPanel({
         <div className="remova-tool-actions">
           <button
             style={{ ...css.btnGhost, height: 30 }}
-            disabled={busy || !items || items.length === 0}
-            title={L.orphanSelectAllHint}
-            onClick={() =>
-              setSelected(
-                new Set(
-                  items!
-                    // "select all" means the same thing here as on the
-                    // orphan page — keep-class rows stay unchecked.
-                    .filter((it) => bucketItem(it) !== "keep")
-                    .map(cleanupItemKey),
-                ),
-              )
-            }
+            disabled={busy || !items?.some(defaultSelectable)}
+            title={L.cleanupLowRisk}
+            onClick={() => setSelected(previous =>
+              new Set([...previous, ...(items ?? []).filter(defaultSelectable).map(cleanupItemKey)]))}
           >
-            {L.orphanSelectAll}
+            {L.cleanupLowRisk}
           </button>
           <button
             style={{ ...css.btnGhost, height: 30 }}
@@ -483,6 +481,7 @@ export function ScopedScanPanel({
                 {row.item.path}
               </div>
               <div style={{ ...css.muted, fontSize: 11 }}>
+                {cleanupSource === "installer" && <span>{L.lastModified} {modifiedTime(row.item, L.unknownField)} · </span>}
                 {!scopeBlock(row.item) && reasonLine(row.item)}
                 {scopeBlock(row.item) ? backendText(scopeBlock(row.item)!, "scan") : row.item.reason ? ` · ${backendText(row.item.reason, "scan")}` : ""}
                 {row.item.size_kb != null

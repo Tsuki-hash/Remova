@@ -192,7 +192,10 @@ export type RegenerableItem = {
   deletable: boolean;
   block_reason: string | null;
 };
-export type RegenerableScanResult = { items: RegenerableItem[]; omitted: number; resolved_path?: string };
+export type RegenerableScanResult = {
+  items: RegenerableItem[]; omitted: number; resolved_path?: string;
+  unverified?: number; rules_stamp?: string;
+};
 export type RegenerableSkipped = { path: string; message: string };
 export type RegenerableCleanupReport = {
   cleaned: string[];

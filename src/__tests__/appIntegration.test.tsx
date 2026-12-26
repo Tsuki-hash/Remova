@@ -506,6 +506,7 @@ describe("App orchestration", () => {
     await mount();
     if (i18n.currentLang() !== lang) fireEvent.click(screen.getByRole("button", { name: i18n.t().langToggle }));
     await nav("orphans");
+    fireEvent.click(await screen.findByRole("checkbox",{name:path}));
     fireEvent.click(await screen.findByRole("button", { name: `${i18n.t().cleanup} (1)` }));
     await screen.findByText(i18n.t().orphanScanEmpty);
     expect(screen.getByRole("region", { name: i18n.t().orphanCleanupResult })).toBeTruthy();
@@ -691,7 +692,7 @@ describe("App orchestration", () => {
     native.listLocalDrives.mockResolvedValue([{ letter: "C", is_system: true, total_gb: 10, free_gb: 1 }]);
     native.diskRadarVolumeId.mockResolvedValue("test-volume");
     native.listTopDirSizes.mockResolvedValue([{ ...row, size_kb: 200 }]);
-    native.regenerableLayouts.mockResolvedValue({ items: [cache], omitted: 0 });
+    native.regenerableLayouts.mockResolvedValue({ items: [cache], omitted: 0, rules_stamp: "revision" });
     native.requestConfirmEx.mockResolvedValueOnce({ ok: true, checked: false });
     let finish!: (report: { cleaned: string[]; skipped: []; reclaimed_kb: null }) => void;
     native.deleteRegenerableLayouts.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
@@ -703,7 +704,7 @@ describe("App orchestration", () => {
     const preview = within(screen.getByRole("dialog", { name: L.regenTitle }));
     fireEvent.click(await preview.findByRole("checkbox", { name: path }));
     fireEvent.click(preview.getByRole("button", { name: L.regenClean }));
-    await waitFor(() => expect(native.deleteRegenerableLayouts).toHaveBeenCalledExactlyOnceWith([path]));
+    await waitFor(() => expect(native.deleteRegenerableLayouts).toHaveBeenCalledExactlyOnceWith([path], "revision"));
     await waitFor(() => expect(native.drag).toBeTruthy());
     const nextPath = "C:\\Dropped";
     const drop = () => native.drag!({ payload: { type: "drop", paths: [nextPath] } });

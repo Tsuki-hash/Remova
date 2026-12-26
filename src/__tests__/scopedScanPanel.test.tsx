@@ -99,6 +99,7 @@ it("keeps an unverified folder out of cleanup and names the selected cache in on
   expect(input.disabled).toBe(true);
   expect(input.checked).toBe(false);
   expect(screen.getByText(t().reviewUnknown,{exact:false})).toBeTruthy();
+  fireEvent.click(screen.getByText(safe.path));
   fireEvent.click(screen.getByRole("button",{name:new RegExp(t().cleanup)}));
   await waitFor(()=>expect(requestConfirmEx).toHaveBeenCalledOnce());
   const opts=vi.mocked(requestConfirmEx).mock.calls[0]![0];
@@ -124,7 +125,7 @@ it("reports cleanup after closing the panel without starting another scan", asyn
   vi.mocked(api.fullCleanup).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
   const view = render(<ScopedScanPanel title={L.toolcacheTitle} hint="" appName={L.toolcacheTitle}
     scan={scan} cleanupSource="toolcache" onClose={vi.fn()} onError={vi.fn()} onLastReport={onLastReport} />);
-  await screen.findByText(item.path);
+  fireEvent.click(await screen.findByText(item.path));
   fireEvent.click(screen.getByRole("button", { name: new RegExp(L.cleanup) }));
   await waitFor(() => expect(api.fullCleanup).toHaveBeenCalledOnce());
   view.unmount();
@@ -153,7 +154,37 @@ it.each([
   }
 });
 
-it("preselects only confirmed, non-shared, non-user-library rows", async () => {
+it("shows modification time as informational, including unknown, without selecting the file",async()=>{
+  const a=installerFile("C:\\Downloads\\v1.zip");
+  const b=installerFile("C:\\Downloads\\v2.zip");
+  a.evidence.push({code:"file_modified",label:"",weight:0,detail:"1735776000"});
+  installerPanel(async()=>result([a,b]));
+  await screen.findByText(a.path);
+  expect(screen.getByText(/修改时间.*2025/)).toBeTruthy();
+  expect(screen.getByText(/修改时间.*未知/)).toBeTruthy();
+  expect(screen.getAllByRole<HTMLInputElement>("checkbox").every(el=>!el.checked)).toBe(true);
+});
+
+it("keeps manual downloads out of bulk selection and lists only confirmed choices", async () => {
+  const {requestConfirmEx} = await import("../lib/confirm");
+  const one = installerFile("C:\\Downloads\\setup1.zip", 1200);
+  const two = installerFile("C:\\Downloads\\setup2.zip", 3400);
+  installerPanel(async () => result([one, two]));
+  const boxes = await screen.findAllByRole<HTMLInputElement>("checkbox");
+  expect(boxes.every(box => !box.checked)).toBe(true);
+  fireEvent.click(screen.getByRole("button", {name:t().cleanupLowRisk}));
+  expect(boxes.every(box => !box.checked)).toBe(true);
+  fireEvent.click(boxes[0]!);
+  fireEvent.click(boxes[1]!);
+  vi.mocked(requestConfirmEx).mockResolvedValueOnce({ok:false, checked:false});
+  fireEvent.click(screen.getByRole("button", {name:new RegExp(t().cleanup)}));
+  const opts = vi.mocked(requestConfirmEx).mock.calls.at(-1)![0];
+  expect(JSON.stringify(opts)).toContain(JSON.stringify(one.path));
+  expect(JSON.stringify(opts)).toContain(JSON.stringify(two.path));
+  expect(api.fullCleanup).not.toHaveBeenCalled();
+});
+
+it("starts empty and bulk selects only confirmed, non-shared, non-user-library rows", async () => {
   const L = t();
   const items = [
     toolCache("C:\\cache\\uv", "dev", 4_608_000),
@@ -163,6 +194,8 @@ it("preselects only confirmed, non-shared, non-user-library rows", async () => {
   ];
   panel(() => Promise.resolve(result(items)));
   await screen.findByText("C:\\cache\\uv");
+  expect(screen.getAllByRole<HTMLInputElement>("checkbox").every(box=>!box.checked)).toBe(true);
+  fireEvent.click(screen.getByRole("button",{name:L.cleanupLowRisk}));
   expect(screen.getByRole("button", { name: new RegExp(L.cleanup) }).textContent).toContain("1");
   const boxes = screen.getAllByRole<HTMLInputElement>("checkbox");
   expect(boxes.map(b => b.checked)).toEqual([true, false, false, false]);
@@ -178,6 +211,7 @@ it("reports the freed space for the selection and counts what it could not measu
     sharedChild("C:\\cache\\npm-child", "dev", null),
   ])));
   await screen.findByText("C:\\cache\\uv");
+  fireEvent.click(screen.getByRole("button",{name:L.cleanupLowRisk}));
   // the summary is announced from a live region that settles after the
   // selection stops changing.
   await waitFor(() =>
@@ -185,9 +219,9 @@ it("reports the freed space for the selection and counts what it could not measu
       L.orphanSelectedMeta(2, formatSize(3_145_728)),
     ),
   );
-  // An unmeasured row is a caveat, not a silent zero.
+  // An unmeasured row remains manual until chosen explicitly.
   expect(screen.getByRole("status").textContent).not.toContain(L.planUnknownSize(1));
-  fireEvent.click(screen.getByRole("button", { name: L.orphanSelectAll }));
+  fireEvent.click(screen.getByText("C:\\cache\\npm-child"));
   await waitFor(() =>
     expect(screen.getByRole("status").textContent).toContain(L.planUnknownSize(1)),
   );
@@ -261,7 +295,7 @@ it("clears the previous report when a cleanup cannot even be submitted", async (
   })).mockRejectedValueOnce(new Error("ipc closed"));
   panel(() => Promise.resolve(result(items)));
   await screen.findByText("C:\\cache\\uv");
-  fireEvent.click(screen.getByRole("button", { name: L.orphanSelectAll }));
+  fireEvent.click(screen.getByRole("button", { name: L.cleanupLowRisk }));
   fireEvent.click(screen.getByRole("button", { name: new RegExp(L.cleanup) }));
   await screen.findByText(L.cleanupResultTitle);
   expect(screen.getByRole("button", { name: new RegExp(L.retryFailedItems) })).toBeTruthy();
@@ -334,7 +368,7 @@ it("keeps the per-item outcome on screen with a locate button and a retry", asyn
   }));
   panel(() => Promise.resolve(result(items)));
   await screen.findByText("C:\\cache\\uv");
-  fireEvent.click(screen.getByRole("button", { name: L.orphanSelectAll }));
+  fireEvent.click(screen.getByRole("button", { name: L.cleanupLowRisk }));
   fireEvent.click(screen.getByRole("button", { name: new RegExp(L.cleanup) }));
 
   // The toast is transient; the failing row, its reason and its actions stay.
@@ -371,7 +405,7 @@ it("does not replace a retry failure with a success toast", async () => {
   }));
   panel(() => Promise.resolve(result(items)));
   await screen.findByText("C:\\cache\\uv");
-  fireEvent.click(screen.getByRole("button", { name: L.orphanSelectAll }));
+  fireEvent.click(screen.getByRole("button", { name: L.cleanupLowRisk }));
   fireEvent.click(screen.getByRole("button", { name: new RegExp(L.cleanup) }));
   await screen.findByText(L.cleanupResultTitle);
 
@@ -403,7 +437,7 @@ it("still reports a retry that deleted something", async () => {
   }));
   panel(() => Promise.resolve(result(items)));
   await screen.findByText("C:\\cache\\uv");
-  fireEvent.click(screen.getByRole("button", { name: L.orphanSelectAll }));
+  fireEvent.click(screen.getByRole("button", { name: L.cleanupLowRisk }));
   fireEvent.click(screen.getByRole("button", { name: new RegExp(L.cleanup) }));
   await screen.findByText(L.cleanupResultTitle);
   vi.mocked(toast.success).mockClear();
@@ -417,7 +451,7 @@ it("states all four cleanup outcomes, not just deleted and failed", async () => 
     item_details: [{ path: "C:\\cache\\uv", kind: "dir", status: "deleted", message: "ok" }],
   }));
   panel(() => Promise.resolve(result([toolCache("C:\\cache\\uv", "dev", 2_097_152)])));
-  await screen.findByText("C:\\cache\\uv");
+  fireEvent.click(await screen.findByText("C:\\cache\\uv"));
   fireEvent.click(screen.getByRole("button", { name: new RegExp(L.cleanup) }));
   await waitFor(() => expect(toast.error).toHaveBeenCalled());
   expect(vi.mocked(toast.error).mock.calls[0]![0]).toBe(L.cleanupOutcome(17, 3, 4, 2));
@@ -427,8 +461,7 @@ it("names the suspected / shared-root category in the cleanup confirmation", asy
   const L = t();
   const { requestConfirmEx } = await import("../lib/confirm");
   panel(() => Promise.resolve(result([sharedChild("C:\\cache\\npm-child", "dev", 1_024)])));
-  await screen.findByText("C:\\cache\\npm-child");
-  fireEvent.click(screen.getByRole("button", { name: L.orphanSelectAll }));
+  fireEvent.click(await screen.findByText("C:\\cache\\npm-child"));
   fireEvent.click(screen.getByRole("button", { name: new RegExp(L.cleanup) }));
   await waitFor(() => expect(requestConfirmEx).toHaveBeenCalled());
   const message = vi.mocked(requestConfirmEx).mock.calls[0]![0].message ?? "";
@@ -482,7 +515,7 @@ it("select-all leaves keep-class rows unchecked", async () => {
     highRisk,
   ])));
   await screen.findByText("C:\\ProgramData\\Acme\\Downloads");
-  fireEvent.click(screen.getByRole("button", { name: L.orphanSelectAll }));
+  fireEvent.click(screen.getByRole("button", { name: L.cleanupLowRisk }));
   expect(screen.getByRole("button", { name: new RegExp(L.cleanup) }).textContent).toContain("1");
 });
 

@@ -18,6 +18,7 @@ export type ConfirmOptions = {
   cancelLabel?: string;
   toggle?: { label: string; initial: boolean; onChange: (value: boolean) => void };
   remove?: { label: string; run: () => void }[];
+  targets?: string[];
   sections?: { heading: string; text: string; caution?: boolean }[];
   actions?: { label: string; run: () => void }[];
   danger?: boolean;

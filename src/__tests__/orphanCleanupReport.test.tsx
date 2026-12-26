@@ -41,6 +41,7 @@ it("clears old results and retires a confirmation after scope changes", async ()
   vi.mocked(requestConfirmEx).mockImplementationOnce(() => new Promise(resolve => { confirm = resolve; }));
   render(<Harness />);
   await act(async () => {});
+  fireEvent.click(screen.getByRole("checkbox",{name:keptPath}));
   fireEvent.click(screen.getByRole("button", { name: `${t().cleanup} (1)` }));
   fireEvent.click(screen.getByRole("checkbox", { name: t().orphanExtendedScope }));
   await act(async () => { confirm({ ok: true, checked: false }); });
@@ -70,6 +71,7 @@ it.each(cases)("keeps orphan cleanup details after $outcome and a $refresh refre
   vi.mocked(api.fullCleanup).mockResolvedValueOnce(report);
   render(<Harness />);
   await act(async () => {});
+  for(const row of items) fireEvent.click(screen.getByRole("checkbox",{name:row.path}));
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: `${t().cleanup} (${items.length})` })); });
   expect(api.fullCleanup).toHaveBeenCalledExactlyOnceWith(expect.anything(), items,
     expect.objectContaining({ cleanup_source: "orphan", scope_revision: 73, backup_enabled: false }));

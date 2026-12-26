@@ -147,7 +147,7 @@ export function RegenerableCacheHint({ path, onOpen }: {
   const scan = useRegenerableScan(path, true);
   const item = scan.data?.items.find(item => item.path === (scan.data?.resolved_path ?? path));
   if (scan.pending) return <p role="status" className="remova-tool-note">{L.diskRadarCacheChecking}</p>;
-  if (scan.error) return <p className="remova-tool-note">
+  if (scan.error || scan.data?.unverified) return <p className="remova-tool-note">
     <span role="status">{L.diskRadarCacheCheckFailed}</span>{" "}
     <button type="button" style={css.btnGhost} onClick={() => void scan.reload()}>{L.retry}</button>
   </p>;
@@ -212,7 +212,10 @@ export function DiskOverviewPanel({
   const junction = junctionScan.data;
   const triage = triageScan.data;
   const cacheItems = regenScan.data?.items.filter(item => !focused || item.path === focusCachePath) ?? [];
+  const unverified = regenScan.data?.unverified ?? 0;
   const [regenSel, setRegenSel] = useState<Set<string>>(new Set());
+  const { next: beginReview, isCurrent: stillReviewing, invalidate: endReview } = useRequestSeq();
+  useEffect(() => endReview, [endReview, focusCachePath, regenScan.data]);
   const [regenBusy, setRegenBusy] = useState(false);
   const [dismChecking, setDismChecking] = useState(false);
   const [dismBusy, setDismBusy] = useState(() => Boolean(scanComponentStore.pending()));
@@ -347,23 +350,36 @@ export function DiskOverviewPanel({
     const requested = chosenPaths ?? [...regenSel];
     const selected = deletableItems.filter(item => requested.includes(item.path));
     const chosen = selected.map(item => item.path);
-    if (!chosen.length || regenBusy) return;
+    if (!chosen.length || regenBusy || regenScan.pending) return;
+    const stamp = regenScan.data?.rules_stamp;
+    if (!stamp) { toast.error(L.inventoryRules); return; }
     const totalKb = selected.reduce((sum, item) => sum + item.size_kb, 0);
     const size = totalKb === 0 ? "0 KB" : formatSize(totalKb);
     const message = selected.some(item => item.size_capped)
       ? L.regenCleanConfirmFloor(chosen.length, totalKb ? size : null)
       : L.regenCleanConfirm(chosen.length, size);
+    const review = beginReview();
     setRegenBusy(true);
     onCacheBusy?.(true);
     try {
+      // Fail early for an unreadable store. The native writer still checks
+      // the scan stamp and current rules independently at disposition time.
+      try {
+        await api.loadIgnore();
+      } catch {
+        if (stillReviewing(review)) toast.error(L.inventoryRules);
+        return;
+      }
+      if (!stillReviewing(review)) return;
       const { ok } = await requestConfirmEx({
         title: L.regenTitle,
         message: focused ? `${message}\n\n${chosen[0]}` : message,
+        targets: chosen,
         confirmLabel: L.regenClean,
         danger: true,
       });
-      if (!ok) return;
-      const report = await api.deleteRegenerableLayouts(chosen);
+      if (!ok || !stillReviewing(review)) return;
+      const report = await api.deleteRegenerableLayouts(chosen, stamp);
       if (report.skipped.length) {
         toast.error(L.regenSkipped(report.skipped.length), {
           detail: report.skipped.map((s) => `${s.path}: ${s.message}`).join("\n"),
@@ -426,6 +442,11 @@ export function DiskOverviewPanel({
         </div>
       )}
 
+      {unverified > 0 && <p role="alert" style={{color: "var(--warn-ink)"}}>
+        {L.regenUnverified(unverified)}{" "}
+        {(!cacheOnly || focused) && <button type="button" style={css.btnGhost} disabled={regenBusy || regenScan.pending}
+          onClick={()=>{setRegenSel(new Set()); void regenScan.reload();}}>{L.manageReload}</button>}
+      </p>}
       {failed.length > 0 && (
         <div style={{ marginBottom: 8, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
           <div role="alert" style={{ color: "var(--danger-text)" }}>
@@ -600,7 +621,7 @@ export function DiskOverviewPanel({
             <p role="status" style={css.muted}>{L.triageAnchorBudgetExhausted}</p>
           )}
           {rows.length === 0 ? (
-            !cleanupPending && !triageScan.error && !regenScan.error && !triage?.anchor_budget_exhausted &&
+            unverified === 0 && !cleanupPending && !triageScan.error && !regenScan.error && !triage?.anchor_budget_exhausted &&
               <p role={focused ? "status" : undefined} style={css.muted}>{focused ? L.diskRadarCacheUnavailable : L.diskOverviewEmpty}</p>
           ) : (
             <>

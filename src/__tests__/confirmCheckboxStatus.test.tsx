@@ -20,3 +20,17 @@ it.each(["zh", "en"] as const)("keeps backup opt-in unchecked and shows its subm
   act(() => settleConfirm(true));
   await expect(answer).resolves.toEqual({ ok: true, checked: true });
 });
+
+it.each(["zh","en"] as const)("lists exact confirmed targets with no change to cancellation in %s", async lang => {
+  setLang(lang);
+  render(<ConfirmHost/>);
+  const targets=["D:\\First\\same.exe","D:\\Second\\same.exe"];
+  let answer!: ReturnType<typeof requestConfirmEx>;
+  act(()=>{answer=requestConfirmEx({title:"Review",targets,danger:true});});
+  const summary=screen.getByText(t().cleanupReviewList(2));
+  expect(summary.closest("details")?.open).toBe(false);
+  fireEvent.click(summary);
+  expect(screen.getAllByRole("listitem").map(item=>item.textContent)).toEqual(targets);
+  fireEvent.click(screen.getByRole("button",{name:t().cancel}));
+  await expect(answer).resolves.toMatchObject({ok:false});
+});

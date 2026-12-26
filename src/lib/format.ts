@@ -79,6 +79,7 @@ export function formatError(e: unknown, ctx: ErrorContext = "invoke"): string {
   const raw = typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
   // update:* tokens from the update slot and the update commands — the single
   // token table (installUpdate.updateErrorMessage delegates here).
+  if (raw === "inventory:rules") return L.inventoryRules;
   if (raw === "update:busy") return L.taskBusy;
   if (raw === "update:manual_only_type") return L.updateManualOnlyType;
   if (raw === "update:manual_only_env") return L.updateManualOnlyElevated;

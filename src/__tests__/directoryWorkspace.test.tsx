@@ -21,6 +21,7 @@ vi.mock("../lib/api", () => ({
     listTopDirSizes: vi.fn(),
     diskRadarVolumeId: vi.fn(async () => "volume-guid"),
     regenerableLayouts: vi.fn(),
+    loadIgnore: vi.fn(async()=>({names:[],publishers:[],paths:[]})),
     deleteRegenerableLayouts: vi.fn(),
   },
 }));
@@ -70,7 +71,7 @@ it("opens a fresh, unselected cache preview and restores focus and scroll on bot
   growingFolder(radarPath);
   vi.mocked(api.regenerableLayouts)
     .mockResolvedValueOnce({ items: [cache], omitted: 0, resolved_path: cache.path })
-    .mockResolvedValueOnce({ items: [{ ...cache, size_kb: 160, size_capped: true },
+    .mockResolvedValueOnce({ rules_stamp: "preview", items: [{ ...cache, size_kb: 160, size_capped: true },
       { ...cache, path: "D:\\Users\\Example\\AppData\\Local\\Temp" }], omitted: 0 });
   render(<Fixture />);
   const growth = await screen.findByRole("button", { name: `${L.diskRadarInspectGrowth}: ${radarPath}` });
@@ -97,7 +98,7 @@ it("opens a fresh, unselected cache preview and restores focus and scroll on bot
   expect(api.deleteRegenerableLayouts).not.toHaveBeenCalled();
 
   fireEvent.click(selection);
-  fireEvent.click(clean);
+  await act(async()=>{ fireEvent.click(clean); });
   expect(getConfirm()?.message).toBe(`${L.regenCleanConfirmFloor(1, "160 KB")}
 
 ${cache.path}`);

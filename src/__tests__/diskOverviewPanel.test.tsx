@@ -22,6 +22,7 @@ vi.mock("../lib/api", () => ({
     listLocalDrives: vi.fn(),
     junctionLedger: vi.fn(),
     spaceTriage: vi.fn(),
+    loadIgnore: vi.fn(async()=>({names:[],publishers:[],paths:[]})),
     regenerableLayouts: vi.fn(),
     deleteRegenerableLayouts: vi.fn(),
     analyzeComponentStore: vi.fn(),
@@ -102,6 +103,7 @@ function mockLoads() {
     truncated: false,
   });
   vi.mocked(api.regenerableLayouts).mockResolvedValue({
+    rules_stamp: "revision",
     items: [
       {
         path: "C:\\Windows\\Temp",
@@ -129,6 +131,29 @@ function mockLoads() {
   });
 }
 
+it.each(["overview","standalone","radar"])("stops before confirmation when current rules cannot be read in %s",async mode=>{
+  mockLoads();
+  const path="C:\\Windows\\Temp";
+  const L=t();
+  vi.mocked(api.loadIgnore).mockRejectedValueOnce(Error("unreadable"));
+  render(<DiskOverviewPanel onClose={vi.fn()} initialCleanup={mode==="standalone"}
+    focusCachePath={mode==="radar"?path:undefined} />);
+  if(mode==="overview") fireEvent.click(screen.getByRole("tab",{name:L.diskOverviewTabCleanup}));
+  fireEvent.click(await screen.findByRole("checkbox",{name:/C:\\Windows\\Temp/}));
+  fireEvent.click(screen.getByRole("button",{name:L.regenClean}));
+  await waitFor(()=>expect(toast.error).toHaveBeenCalledWith(L.inventoryRules));
+  expect(requestConfirmEx).not.toHaveBeenCalled();
+  expect(api.deleteRegenerableLayouts).not.toHaveBeenCalled();
+});
+
+it("reports unreadable cache locations and never calls an incomplete inventory empty", async () => {
+  mockLoads();
+  const partial = { items: [], omitted: 0, unverified: 2, rules_stamp: "sample" };
+  vi.mocked(api.regenerableLayouts).mockResolvedValueOnce(partial);
+  render(<DiskOverviewPanel initialCleanup onClose={vi.fn()} />);
+  expect((await screen.findByRole("alert")).textContent).toContain("2");
+  expect(screen.queryByText(/没有可清理或可迁移/)).toBeNull();
+});
 it("opens regenerable caches alone without collecting other volumes or selecting anything", async () => {
   mockLoads();
   render(<DiskOverviewPanel initialCleanup onClose={vi.fn()} />);
@@ -466,7 +491,7 @@ it("offers regenerable cleanup with a no-backup confirm and reports the result",
   const opts = vi.mocked(requestConfirmEx).mock.calls[0]![0];
   expect(opts.message).toBe(L.regenCleanConfirm(1, formatSize(1200)));
   await waitFor(() =>
-    expect(api.deleteRegenerableLayouts).toHaveBeenCalledWith(["C:\\Windows\\Temp"]),
+    expect(api.deleteRegenerableLayouts).toHaveBeenCalledWith(["C:\\Windows\\Temp"],"revision"),
   );
   await waitFor(() => expect(toast.success).toHaveBeenCalled());
   expect(vi.mocked(toast.success).mock.calls[0]![0]).toBe(L.regenDone(1, formatSize(1200)));
@@ -483,7 +508,7 @@ it("acts from the triage rows: clean a regenerable layout and hand a migration c
     await screen.findByRole("button", { name: `${L.triageActionClean}: C:\\Windows\\Temp` }),
   );
   await waitFor(() =>
-    expect(api.deleteRegenerableLayouts).toHaveBeenCalledWith(["C:\\Windows\\Temp"]),
+    expect(api.deleteRegenerableLayouts).toHaveBeenCalledWith(["C:\\Windows\\Temp"],"revision"),
   );
   // Migration candidates are handed to the migration tool with the path.
   fireEvent.click(

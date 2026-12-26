@@ -1947,7 +1947,12 @@ pub(crate) fn is_plain_pinned_directory(pin: &DirPin) -> bool {
 
 /// Remove ordinary contents relative to the admitted layout handle. A link,
 /// changed directory, or unreadable subtree stays in place and is reported.
-pub(crate) fn remove_regenerable_contents(root: &DirPin, layout: &Path) -> std::io::Result<()> {
+pub(crate) fn remove_regenerable_contents(
+    root: &DirPin,
+    layout: &Path,
+    rules: &crate::ignore::IgnoreList,
+    protected: &crate::protection::ProtectedRoots,
+) -> std::io::Result<()> {
     if !is_plain_pinned_directory(root) {
         return Err(std::io::Error::other(
             "layout is no longer an ordinary directory",
@@ -1968,8 +1973,21 @@ pub(crate) fn remove_regenerable_contents(root: &DirPin, layout: &Path) -> std::
             if is_reparse_metadata(&pin_metadata(&child)?) {
                 return Err(std::io::Error::other("link not followed, kept"));
             }
+            let child_path = layout.join(&name);
+            let target = child_path
+                .to_str()
+                .ok_or_else(|| std::io::Error::other("invalid cache name"))?;
+            let check = || {
+                if crate::executor::cleanup_cancelled()
+                    || crate::ignore::load_checked().map_err(std::io::Error::other)? != *rules
+                {
+                    return Err(std::io::Error::other("inventory:rules"));
+                }
+                protected.verify(target).map_err(std::io::Error::other)
+            };
+            check()?;
             let tree = PinnedLocalDeleteTree::collect_pinned_root(
-                &layout.join(&name),
+                &child_path,
                 child,
                 limit,
                 0x10081,
@@ -1977,7 +1995,7 @@ pub(crate) fn remove_regenerable_contents(root: &DirPin, layout: &Path) -> std::
                 &mut |_| Ok(()),
                 false,
             )?;
-            tree.remove()
+            tree.remove_objects(false, false, check)
         })();
         if let Err(error) = removed {
             first_error.get_or_insert(error);
