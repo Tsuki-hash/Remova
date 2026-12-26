@@ -90,7 +90,8 @@ Get-FileHash -LiteralPath '.\Remova_1.6.0_x64-setup.exe' -Algorithm SHA256
 - 批量重试只处理已核实的目标。暂时无法核实可稍后再试，复核已失效则停止重试。摘要保留跳过原因，隐藏已忽略项的旧报告。
 - 从本次批量重试或继续处理中移除一项，稍后仍可重新核对并确认。
 - 关闭忽略设置会跳过尚未开始的读取。忽略建议区分近名目录。保存遇冲突时刷新名单，重新分析后可再次确认。
-- 卸载残留扫描和软件分析会再次核对忽略规则。读取失败或规则已变时，停止展示该次结果并撤回旧的清理范围。
+- 卸载残留扫描和软件分析会再次核对忽略规则。读取失败或规则已变时，停止展示该次结果并撤回旧的清理范围。已取消的分析会跳过多余的规则读取。
+- 目录读不到或候选数超出上限时，体检和卸载残留标明扫描不完整。连续两次完整扫描才比较结果。防火墙和全局命令行工具也会区分读取失败、数量受限和确实为空。
 - 隐藏软件名称后，报告仍会区分取消官方卸载、取消清理和重启。缺失的短目录名不会影响对已核实上级的判断。
 - 同名清单和 MSI 诊断在无法读取规则时提示重试。目录反查覆盖本地路径前缀，普通长文件夹名里的波浪号会按原名核对。
 - 忽略规则识别带引号、环境变量和可核对的短目录名。目录被占用时仍核对忽略范围。扫描、批次、旧报告、复查队列和安装诊断会隐藏匹配的软件名。
@@ -225,7 +226,8 @@ Updates require a manual download. Before upgrading, let any uninstaller finish,
 - Batch retries process verified items only. You can retry a temporary check failure. Expired reviews stop offering retries. Summaries explain skipped items and hide earlier reports for ignored apps.
 - Leave an item out when retrying or resuming a batch and review it again later.
 - Closing ignore settings skips reads that have not started. Suggestions distinguish similar folder names. A conflict reloads the list so you can analyze again and confirm.
-- Leftover scans and app analysis recheck ignore rules. If the rules change or cannot be read, Remova withholds the results and withdraws the previous cleanup scope.
+- Leftover scans and app analysis recheck ignore rules. If the rules change or cannot be read, Remova withholds the results and withdraws the previous cleanup scope. Cancelled analyses skip redundant reads.
+- Checkup and Leftovers now flag unreadable folders and limits on candidates. Comparisons require two complete scans. Firewall and global CLI results also distinguish incomplete scans from empty lists.
 - Reports distinguish a cancelled uninstall, cancelled cleanup and a restart even when app names are hidden. A missing short folder name no longer affects verified parent folders.
 - The installation list and MSI diagnostics prompt you to retry unreadable rules. Folder lookups handle local path prefixes and literal tildes in long names.
 - Ignore rules recognize quotes, environment variables and verified short folder names. Folder checks stay active while a directory is busy. Scans, batches, existing reports, follow-up lists and installation diagnostics hide matching app names.
