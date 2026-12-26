@@ -62,18 +62,19 @@ pub async fn unignore_path(path: String) -> Result<ignore::IgnoreList, String> {
 
 /// Rule-based ignore suggestions from leftover paths (shared runtimes).
 #[tauri::command]
-pub fn suggest_ignore_rules(
+pub async fn suggest_ignore_rules(
     publisher: String,
     paths: Vec<String>,
 ) -> Result<Vec<ignore::IgnoreSuggestion>, String> {
-    Ok(ignore::suggest_from_leftovers(&publisher, &paths))
+    super::settings_io(move || ignore::suggest_from_leftovers(&publisher, &paths)).await
 }
 
 #[tauri::command]
 pub async fn apply_ignore_suggestions(
     suggestions: Vec<ignore::IgnoreSuggestion>,
+    expected: Option<ignore::IgnoreList>,
 ) -> Result<ignore::IgnoreList, String> {
-    super::settings_io(move || ignore::apply_suggestions(&suggestions)).await
+    super::settings_io(move || ignore::apply_suggestions(&suggestions, expected.as_ref())).await
 }
 
 #[cfg(test)]

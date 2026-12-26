@@ -276,9 +276,19 @@ fn update_with(f: impl FnOnce(&mut IgnoreList)) -> Result<IgnoreList, String> {
 }
 
 fn update_file(p: &std::path::Path, f: impl FnOnce(&mut IgnoreList)) -> Result<IgnoreList, String> {
+    update_checked(p, |list| {
+        f(list);
+        Ok(())
+    })
+}
+
+fn update_checked(
+    p: &std::path::Path,
+    f: impl FnOnce(&mut IgnoreList) -> Result<(), String>,
+) -> Result<IgnoreList, String> {
     let _g = FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut l = read_ignore_file(p)?;
-    f(&mut l);
+    f(&mut l)?;
     write_ignore_file(p, &l)?;
     // Every add/remove/apply goes through here. Without this, a read that
     // populated the TTL cache before the edit keeps serving the old rules for
@@ -643,49 +653,66 @@ const SHARED_ROOTS: &[&str] = &[
 ];
 
 fn longest_root(path: &str) -> Option<&'static str> {
-    let p = path.replace('/', "\\").to_lowercase();
-    let mut best: Option<&'static str> = None;
-    for r in SHARED_ROOTS {
-        let rl = r.to_lowercase();
-        if p.starts_with(&rl) && best.map(|b| b.len() < r.len()).unwrap_or(true) {
-            best = Some(*r);
-        }
-    }
-    best
+    let key = try_location_key(path)?;
+    SHARED_ROOTS
+        .iter()
+        .copied()
+        .filter(|root| {
+            key.strip_prefix(&root.to_lowercase())
+                .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with('\\'))
+        })
+        .max_by_key(|root| root.len())
 }
 
-/// Rule-based suggestions from leftover/shared paths (no LLM required).
-pub fn suggest_from_leftovers(publisher: &str, paths: &[String]) -> Vec<IgnoreSuggestion> {
-    let mut out: Vec<IgnoreSuggestion> = Vec::new();
+/// Use the same policy for a preview and for a queued change under FILE_LOCK.
+fn shared_suggestions(
+    rules: &IgnoreList,
+    publisher: &str,
+    paths: &[String],
+) -> Vec<IgnoreSuggestion> {
+    if is_publisher_ignored(rules, publisher) {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for path in paths {
-        if let Some(root) = longest_root(path) {
-            if seen.insert(root.to_string()) {
-                out.push(IgnoreSuggestion {
-                    kind: "path".into(),
-                    value: root.to_string(),
-                    reason: "shared_root".into(),
-                });
-            }
-        }
-    }
-    // Publisher ignore only when multiple shared-root hits exist (aggressive otherwise).
-    let pub_trim = publisher.trim();
-    if out.len() >= 2 && !pub_trim.is_empty() && !is_publisher_ignored(&load(), pub_trim) {
-        // still prefer path ignores; publisher only as last resort for non-Microsoft vendors
-        let low = pub_trim.to_lowercase();
-        if !low.contains("microsoft") {
+        let Some(root) = longest_root(path) else {
+            continue;
+        };
+        if !seen.contains(root) && !is_path_ignored(rules, path) && !is_path_ignored(rules, root) {
+            seen.insert(root);
             out.push(IgnoreSuggestion {
-                kind: "publisher".into(),
-                value: pub_trim.to_string(),
-                reason: "publisher_shared_paths".into(),
+                kind: "path".into(),
+                value: root.to_string(),
+                reason: "shared_root".into(),
             });
         }
+    }
+    let publisher = publisher.trim();
+    if out.len() >= 2
+        && validate_rule_text(publisher).is_ok()
+        && !publisher.to_lowercase().contains("microsoft")
+    {
+        out.push(IgnoreSuggestion {
+            kind: "publisher".into(),
+            value: publisher.to_string(),
+            reason: "publisher_shared_paths".into(),
+        });
     }
     out
 }
 
-pub fn apply_suggestions(items: &[IgnoreSuggestion]) -> Result<IgnoreList, String> {
+pub fn suggest_from_leftovers(
+    publisher: &str,
+    paths: &[String],
+) -> Result<Vec<IgnoreSuggestion>, String> {
+    Ok(shared_suggestions(&load_checked()?, publisher, paths))
+}
+
+pub fn apply_suggestions(
+    items: &[IgnoreSuggestion],
+    expected: Option<&IgnoreList>,
+) -> Result<IgnoreList, String> {
     // Validate the entire raw batch before loading/mutating/persisting rules.
     // Trimming first would hide leading/trailing control characters.
     for it in items {
@@ -694,7 +721,32 @@ pub fn apply_suggestions(items: &[IgnoreSuggestion]) -> Result<IgnoreList, Strin
             return Err("unsupported ignore rule kind".into());
         }
     }
-    update_with(|l| {
+    update_checked(&ignore_path(), |l| {
+        if expected.is_some_and(|snapshot| snapshot != l) {
+            return Err("ignore:changed".into());
+        }
+        // A publisher suggestion requires two distinct, still-new roots.
+        // Never apply part of a stale batch or substitute another root.
+        let roots: Vec<_> = items
+            .iter()
+            .filter(|it| it.kind == "path" && it.reason == "shared_root")
+            .map(|it| it.value.clone())
+            .collect();
+        let publisher = items
+            .iter()
+            .find(|it| it.kind == "publisher" && it.reason == "publisher_shared_paths");
+        if !roots.is_empty() || publisher.is_some() {
+            let current =
+                shared_suggestions(l, publisher.map_or("", |it| it.value.as_str()), &roots);
+            if current.len() != items.len()
+                || current
+                    .iter()
+                    .zip(items)
+                    .any(|(a, b)| a.kind != b.kind || a.value != b.value || a.reason != b.reason)
+            {
+                return Err("ignore:changed".into());
+            }
+        }
         for it in items {
             match it.kind.as_str() {
                 "path" => {
@@ -718,6 +770,7 @@ pub fn apply_suggestions(items: &[IgnoreSuggestion]) -> Result<IgnoreList, Strin
                 _ => {}
             }
         }
+        Ok(())
     })
 }
 
@@ -875,13 +928,16 @@ mod tests {
                     reason: String::new(),
                 },
             ];
-            assert!(apply_suggestions(&items).is_err());
+            assert!(apply_suggestions(&items, None).is_err());
         }
-        assert!(apply_suggestions(&[IgnoreSuggestion {
-            kind: "other".into(),
-            value: "Vendor".into(),
-            reason: String::new()
-        }])
+        assert!(apply_suggestions(
+            &[IgnoreSuggestion {
+                kind: "other".into(),
+                value: "Vendor".into(),
+                reason: String::new()
+            }],
+            None
+        )
         .is_err());
     }
 
@@ -923,12 +979,81 @@ mod tests {
     }
 
     #[test]
+    fn shared_suggestions_require_whole_components_and_distinct_roots() {
+        let tmp = crate::test_support::TempDir::new("ignore-segments");
+        with_test_ignore_path(tmp.join("ignore.json"), || {
+            for path in [
+                r"C:\Program Files\Microsoft Shared Plus\Acme",
+                r"C:\Program Files\Common Files Plus\Microsoft Shared\Demo",
+                r"C:\Windows\Microsoft.NET2",
+                r"C:\Windows\assembly\..\assembly-copy",
+            ] {
+                let suggestions =
+                    suggest_from_leftovers("Vendor", &[path.into(), SHARED_ROOTS[0].into()])
+                        .unwrap();
+                assert_eq!(suggestions.len(), 1, "{path}: {suggestions:?}");
+                assert_eq!(suggestions[0].value, SHARED_ROOTS[0]);
+            }
+            let paths = [
+                r#""C:/PROGRAM files/Microsoft Shared/.""#.into(),
+                r"C:\Program Files\Microsoft Shared\".into(),
+                r"C:\Program Files\Microsoft Shared\One\..\Two".into(),
+                r"\\?\C:\Windows\assembly\A".into(),
+            ];
+            let suggestions = suggest_from_leftovers("Vendor", &paths).unwrap();
+            assert_eq!(
+                suggestions.iter().map(|s| &*s.value).collect::<Vec<_>>(),
+                [SHARED_ROOTS[2], SHARED_ROOTS[5], "Vendor"]
+            );
+            assert_eq!(
+                suggest_from_leftovers("Microsoft", &paths).unwrap().len(),
+                2
+            );
+        });
+    }
+
+    #[test]
+    fn shared_suggestions_recheck_publisher_support_at_save() {
+        let tmp = crate::test_support::TempDir::new("ignore-support");
+        let file = tmp.join("ignore.json");
+        with_test_ignore_path(file.clone(), || {
+            let paths = [SHARED_ROOTS[2].to_owned(), SHARED_ROOTS[5].to_owned()];
+            let pending = suggest_from_leftovers("Vendor", &paths).unwrap();
+            assert_eq!(pending.len(), 3);
+            let first = apply_suggestions(&pending[..1], None).unwrap();
+            let before = std::fs::read(&file).unwrap();
+            assert!(apply_suggestions(&pending, None).is_err());
+            assert_eq!(std::fs::read(&file).unwrap(), before);
+            assert_eq!(load_checked().unwrap(), first);
+            let current = suggest_from_leftovers("Vendor", &paths).unwrap();
+            assert_eq!(current.len(), 1);
+            assert_eq!(current[0].value, paths[1]);
+            save(&IgnoreList::default()).unwrap();
+            let mut duplicate = pending.clone();
+            duplicate[1] = duplicate[0].clone();
+            assert!(apply_suggestions(&duplicate, None).is_err());
+            assert_eq!(load_checked().unwrap(), IgnoreList::default());
+            let expected = load_checked().unwrap();
+            add_name("Just hidden").unwrap();
+            assert!(apply_suggestions(&pending, Some(&expected)).is_err());
+            assert_eq!(load_checked().unwrap().names, ["Just hidden"]);
+            assert!(load_checked().unwrap().paths.is_empty());
+            let current = load_checked().unwrap();
+            let saved = apply_suggestions(&pending, Some(&current)).unwrap();
+            assert_eq!(saved.paths, paths);
+            assert_eq!(saved.publishers, ["Vendor"]);
+            assert_eq!(load_checked().unwrap(), saved);
+            assert!(suggest_from_leftovers("Vendor", &paths).unwrap().is_empty());
+        });
+    }
+
+    #[test]
     fn suggest_shared_roots() {
         let paths = vec![
             r"C:\ProgramData\Package Cache\{abc}\vc_redist.exe".to_string(),
             r"C:\Program Files\Common Files\Acme\lib.dll".to_string(),
         ];
-        let s = suggest_from_leftovers("Acme Corp", &paths);
+        let s = shared_suggestions(&IgnoreList::default(), "Acme Corp", &paths);
         // Package Cache must NOT become a global ignore suggestion.
         assert!(!s
             .iter()
