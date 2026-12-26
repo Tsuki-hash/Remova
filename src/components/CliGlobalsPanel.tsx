@@ -172,7 +172,15 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
         }
         selectedYarn.current = refreshed ?? null;
         setYarnPackage(refreshed ?? null);
-      }, error => { if (isCurrent(request)) setLoadError(formatError(error)); }).finally(() => {
+      }, error => {
+        if (!isCurrent(request)) return;
+        // Keep the independent action receipt and Yarn status, never a
+        // previous inventory or package selection after a failed refresh.
+        setResult(null);
+        selectedYarn.current = null;
+        setYarnPackage(null);
+        setLoadError(formatError(error));
+      }).finally(() => {
         if (isCurrent(request)) setInventoryLoading(false);
       }),
       reloadResidue(),
@@ -418,7 +426,7 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
         </p>
       )}
 
-      {result && !result.items.some(item => manager === "all" || item.manager === manager) && (
+      {result && !inventoryLoading && !loadError && !result.items.some(item => manager === "all" || item.manager === manager) && (
         <ToolEmpty>{completeness.status === "complete" ? L.cliEmpty : L.scanEmptyNone}</ToolEmpty>
       )}
       {result && !inventoryLoading && !loadError && <ScanCompletenessNotice completeness={completeness} />}

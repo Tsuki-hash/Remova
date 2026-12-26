@@ -501,6 +501,26 @@ it.each([
   expect(toast.success).not.toHaveBeenCalled();
 });
 
+it.each([true,false])("withdraws a previous inventory after a failed CLI refresh (empty=%s)",async empty=>{
+  const L=t();
+  const app={manager:"npm",name:"old-tool",version:"1",path:"C:/npm/node_modules/old-tool",object_id:"original",size_kb:1,size_capped:false};
+  const response={items:empty?[]:[app],omitted:0,notes:[],completeness:empty?complete:
+    {status:"partial" as const,roots_scanned:1,failed_roots:["fixture-source"]}};
+  vi.mocked(api.cliGlobals).mockResolvedValueOnce(response).mockRejectedValueOnce(new Error("fixture refresh failed"))
+    .mockResolvedValueOnce({items:[{...app,name:"updated-tool"}],omitted:0,notes:[],completeness:complete});
+  render(<CliGlobalsPanel onClose={vi.fn()}/>);
+  if(empty) await screen.findByText(L.cliEmpty);
+  else await screen.findByTitle(app.path);
+  await waitFor(()=>expect(screen.getByRole("button",{name:L.manageReload})).toHaveProperty("disabled",false));
+  fireEvent.click(screen.getByRole("button",{name:L.manageReload}));
+  await screen.findByRole("alert");
+  expect(screen.queryByText(L.cliEmpty)).toBeNull();
+  expect(screen.queryByTitle(app.path)).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:L.manageReload}));
+  expect(await screen.findByRole("checkbox",{name:"updated-tool"})).toBeTruthy();
+  expect(api.removeNpmGlobals).not.toHaveBeenCalled();
+});
+
 it("does not carry a selection through a pending inventory refresh", async () => {
   const L = t();
   const app = { manager: "npm", name: "tool", version: "1", path: "C:\\npm\\node_modules\\tool", object_id: "original", size_kb: 1, size_capped: false };
