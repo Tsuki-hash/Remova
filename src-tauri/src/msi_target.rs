@@ -142,9 +142,38 @@ pub(crate) fn parse(raw: &str) -> Option<Product> {
     Some(product)
 }
 
+// The image identifies a launcher, not necessarily the product. Only
+// presentation switches can differ. Opaque values retain order and case.
+fn vendor_target(argv: &[String]) -> Vec<&str> {
+    argv.iter()
+        .skip(1)
+        .map(String::as_str)
+        .filter(|arg| {
+            !matches!(
+                arg.to_ascii_lowercase().as_str(),
+                "/s" | "-s"
+                    | "/quiet"
+                    | "--quiet"
+                    | "/silent"
+                    | "--silent"
+                    | "-silent"
+                    | "/verysilent"
+                    | "/suppressmsgboxes"
+                    | "/norestart"
+                    | "/qn"
+            )
+        })
+        .collect()
+}
+
+fn same_image(a: &str, b: &str) -> bool {
+    a.replace('/', "\\")
+        .eq_ignore_ascii_case(&b.replace('/', "\\"))
+}
+
 pub(crate) fn resolve(normal: &str, quiet: &str) -> Result<Option<String>, ()> {
     let mut target = None;
-    let mut image: Option<String> = None;
+    let mut image: Option<Vec<String>> = None;
     for raw in [normal, quiet]
         .into_iter()
         .map(str::trim)
@@ -157,19 +186,14 @@ pub(crate) fn resolve(normal: &str, quiet: &str) -> Result<Option<String>, ()> {
             }
             target = Some(id);
         } else {
-            let exe = split(raw)
-                .and_then(|v| v.into_iter().next())
-                .filter(|s| !s.is_empty())
-                .ok_or(())?;
+            let argv = split(raw).ok_or(())?;
+            let exe = argv.first().filter(|s| !s.is_empty()).ok_or(())?;
             if let Some(prior) = &image {
-                if !prior
-                    .replace('/', "\\")
-                    .eq_ignore_ascii_case(&exe.replace('/', "\\"))
-                {
+                if !same_image(&prior[0], exe) || vendor_target(prior) != vendor_target(&argv) {
                     return Err(());
                 }
             }
-            image = Some(exe);
+            image = Some(argv);
         }
     }
     if image.is_some() && target.is_some() {
@@ -291,6 +315,9 @@ pub(crate) fn companion(
             return Err(());
         }
         let argv = split(raw).ok_or(())?;
+        if !quiet.is_empty() && vendor_target(&quiet) != vendor_target(&argv) {
+            return Err(());
+        }
         let path = Path::new(argv.first().ok_or(())?);
         if !path
             .extension()
@@ -360,6 +387,84 @@ pub(crate) fn companion(
 }
 
 #[test]
+fn vendor_target_is_bound_before_handoff() {
+    let temp = crate::test_support::TempDir::new("shared-vendor");
+    let root = temp.subdir("First");
+    let other = temp.subdir("Second");
+    let image = root.join("uninstall.exe");
+    std::fs::write(&image, b"inert fixture").unwrap();
+    let cmd = format!("\"{}\"", image.display());
+    let a = InstalledApp {
+        name: "First".into(),
+        source: "HKCU".into(),
+        registry_key: "HKCU\\First".into(),
+        publisher: "Example".into(),
+        version: "1".into(),
+        install_date: String::new(),
+        display_icon: String::new(),
+        install_location: root.display().to_string(),
+        estimated_size_kb: 0,
+        uninstall_string: format!("{cmd} --product=A"),
+        quiet_uninstall_string: format!("{cmd} --product=A /S"),
+    };
+    let mut b = a.clone();
+    b.name = "Second".into();
+    b.registry_key = "HKCU\\Second".into();
+    b.install_location = other.display().to_string();
+    b.uninstall_string = format!("{cmd} --product=B");
+    b.quiet_uninstall_string = format!("{cmd} --product=B /S");
+    let log = temp.join("calls");
+    let dispatch = |row: &InstalledApp, peer: Option<&InstalledApp>| {
+        let mut rows = vec![row.clone()];
+        rows.extend(peer.cloned());
+        verify(row, Some(&rows)).ok()?;
+        let args = crate::executor::build_uninstall_command(
+            &row.uninstall_string,
+            &row.quiet_uninstall_string,
+            true,
+        )
+        .or_else(|| companion(row, Some(&rows)).ok())?;
+        // Record only the selected target, never execute the image.
+        use std::io::Write;
+        let mut sink = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log)
+            .unwrap();
+        writeln!(sink, "{}", args[1..].join(" ")).unwrap();
+        Some(())
+    };
+    for (left, right) in [
+        ("--product=A", "--product=B /S"),
+        ("/remove A", "/remove B /quiet"),
+        ("--product=A", "/S"),
+        ("A", "a /silent"),
+        ("", "--product=B -s"),
+        ("/remove A", "/remove A /remove B /S"),
+    ] {
+        let mut row = a.clone();
+        row.uninstall_string = format!("{cmd} {left}");
+        row.quiet_uninstall_string = format!("{cmd} {right}");
+        for peer in [Some(&b), None] {
+            assert!(dispatch(&row, peer).is_none(), "{left} vs {right}");
+        }
+        assert!(crate::executor::build_uninstall_command(
+            &row.uninstall_string,
+            &row.quiet_uninstall_string,
+            false
+        )
+        .is_none());
+    }
+    let mut ambiguous = b.clone();
+    ambiguous.quiet_uninstall_string = a.quiet_uninstall_string.clone();
+    assert!(dispatch(&a, Some(&ambiguous)).is_none());
+    assert!(!log.exists());
+    assert_eq!(dispatch(&a, Some(&b)), Some(()));
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "--product=A /S\n");
+    assert_eq!(std::fs::read(&image).unwrap(), b"inert fixture");
+}
+
+#[test]
 fn distinct_programs_need_a_single_independent_owner() {
     let temp = crate::test_support::TempDir::new("vendor-owner");
     let install = temp.subdir("Product");
@@ -408,12 +513,69 @@ fn distinct_programs_need_a_single_independent_owner() {
     }
 }
 
+fn verify_vendor(app: &InstalledApp, rows: Option<&[InstalledApp]>) -> Result<(), ()> {
+    // A single field cannot substitute another command. Paired commands
+    // must also not select the same product as an independent registration.
+    if app.uninstall_string.trim().is_empty() || app.quiet_uninstall_string.trim().is_empty() {
+        return Ok(());
+    }
+    let quiet = split(&app.quiet_uninstall_string).ok_or(())?;
+    let image = quiet.first().ok_or(())?;
+    let target = vendor_target(&quiet);
+    let fresh;
+    let rows = if let Some(rows) = rows {
+        rows
+    } else {
+        let (raw, status) = crate::apps::scan_install_registrations();
+        if status.status != crate::scan_contract::ScanStatus::Complete
+            && status.failed_roots != [crate::apps::STORE_INVENTORY_ROOT]
+        {
+            return Err(());
+        }
+        fresh = raw;
+        &fresh
+    };
+    let identity = |path: &str| {
+        let file = std::path::Path::new(path);
+        if !file.is_absolute() {
+            return None;
+        }
+        crate::fsutil::path_id_chain(file).ok()?.last().copied()
+    };
+    let mut selected_id = None;
+    for peer in rows {
+        if crate::protection::same_registration(app, peer)
+            || crate::inventory::duplicate_views(app, peer)
+        {
+            continue;
+        }
+        for raw in [&peer.uninstall_string, &peer.quiet_uninstall_string] {
+            if raw.trim().is_empty() {
+                continue;
+            }
+            let Some(argv) = split(raw) else { continue };
+            let Some(exe) = argv.first() else { continue };
+            if vendor_target(&argv) != target {
+                continue;
+            }
+            if same_image(image, exe)
+                || selected_id
+                    .get_or_insert_with(|| identity(image))
+                    .is_some_and(|id| identity(exe) == Some(id))
+            {
+                return Err(());
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The confirmed registration binds both original fields. Re-resolve the same
 /// pair under the launch lock, including the actual Installer scope.
 pub(crate) fn verify(app: &InstalledApp, rows: Option<&[InstalledApp]>) -> Result<(), ()> {
     let id = match registered(app) {
         Ok(Some(id)) => id,
-        Ok(None) => return Ok(()),
+        Ok(None) => return verify_vendor(app, rows),
         Err(()) => return companion(app, rows).map(|_| ()),
     };
     let fresh;
