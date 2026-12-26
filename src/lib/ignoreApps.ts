@@ -47,6 +47,19 @@ export function ignoredPath(path:string, paths:readonly string[]) {
   });
 }
 
+// The native file lock ends before each IPC reply. Only one change may
+// be in flight: ordering just the responses can still lose a real edit.
+// The settings reader joins this queue so it cannot republish an older
+// snapshot. A failed request must not prevent later edits.
+let lastRuleChange: Promise<unknown> | undefined;
+export function orderedIgnoreRequest<T>(request: () => Promise<T>): Promise<T> {
+  const result = lastRuleChange ? lastRuleChange.then(request,request) : request();
+  lastRuleChange = result;
+  const release = () => { if (lastRuleChange === result) lastRuleChange = undefined; };
+  void result.then(release,release);
+  return result;
+}
+
 export function isAppIgnored(app: InstalledApp, publishers: readonly string[], names: readonly string[], paths: readonly string[] = []) {
   const publisher = (app.publisher || "").trim().toLowerCase();
   const name = (app.name || "").trim().toLowerCase();

@@ -1,3 +1,5 @@
+import { PathCheckError } from "./StatusBanners";
+import { orderedIgnoreRequest } from "../lib/ignoreApps";
 import { ToolPageHeader } from "./ToolPage";
 import { ToolEmpty } from "./MoreToolCard";
 import { BackButton } from "./ui/BackButton";
@@ -50,8 +52,7 @@ export function WhitelistPanel({
   useEffect(() => {
     let alive = true;
     setLoadError(null);
-    void api
-      .loadIgnore()
+    void orderedIgnoreRequest(() => api.loadIgnore())
       .then(next => {
         if (!alive) return;
         setLists(next);
@@ -59,12 +60,10 @@ export function WhitelistPanel({
       })
       .catch((e) => {
         if (!alive) return;
-        const message = formatError(e);
-        setLoadError(message);
-        onError(message);
+        setLoadError(formatError(e));
       });
     return () => { alive = false; };
-  }, [onError, onListsChange, retry]);
+  }, [onListsChange, retry]);
 
   const rows: { kind: "publisher" | "name" | "path"; value: string }[] = [
     ...(lists?.publishers ?? []).map((value) => ({ kind: "publisher" as const, value })),
@@ -108,12 +107,9 @@ export function WhitelistPanel({
         </div>
         <p className="remova-tool-note">{L.whitelistRestoreHint}</p>
       </>}
-      {lists === null ? (
-        loadError ? <div role="alert">
-          <div style={{ color: "var(--danger-text)", marginBottom: 8 }}>{loadError}</div>
-          <button style={css.btnSm} onClick={() => setRetry(value => value + 1)}>{L.manageReload}</button>
-        </div> : <div style={{ color: "var(--muted)" }}>{L.loadingGeneric}</div>
-      ) : rows.length === 0 ? (
+      <PathCheckError retry={loadError ? () => setRetry(value => value + 1) : undefined}
+        pending={lists === null && !loadError} message={loadError ?? undefined} label={L.manageReload} />
+      {lists === null ? null : rows.length === 0 ? (
         <ToolEmpty>{L.whitelistEmpty}</ToolEmpty>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -145,7 +141,7 @@ export function WhitelistPanel({
                     name: api.unignoreAppName,
                     path: api.unignorePath,
                   }[r.kind];
-                  const next = await remove(r.value);
+                  const next = await orderedIgnoreRequest(() => remove(r.value));
                   toast.success(L.ignoreSuggestDone);
                   return next;
                 })}

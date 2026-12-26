@@ -74,7 +74,7 @@ export function useAppBoot({
       } catch (e) {
         if (!cancelled && isCurrentInventory()) { onInventoryFailure?.(); setError(formatError(e)); }
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled && isCurrentInventory()) setLoading(false);
       }
     })();
     void api

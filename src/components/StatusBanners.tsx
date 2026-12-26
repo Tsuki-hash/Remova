@@ -5,7 +5,12 @@ import { cssStyles as css } from "../styles";
 
 /** Retry the read only. Keep the same focused control on a second failure
  * and announce completion in place until the user leaves that status. */
-export function PathCheckError({ retry, pending }: { retry?: () => void; pending: boolean }) {
+export function PathCheckError({ retry, pending, message, label }: {
+  retry?: () => void;
+  pending: boolean;
+  message?: string;
+  label?: string;
+}) {
   const L = t();
   const [focused,setFocused] = useState(false);
   const status = useRef<HTMLDivElement>(null);
@@ -14,16 +19,18 @@ export function PathCheckError({ retry, pending }: { retry?: () => void; pending
       status.current?.focus({ preventScroll: true });
     }
   },[focused,pending,retry]);
-  if (!retry && !focused) return null;
+  if (!retry && !focused) {
+    return pending && label ? <div role="status" style={css.muted}>{L.loadingGeneric}</div> : null;
+  }
   const done = !retry && !pending;
   return <div ref={status} role={retry ? "alert" : "status"} tabIndex={-1}
     onFocus={() => setFocused(true)}
     onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}
     style={{ ...css.card, padding: "8px 12px", flexShrink: 0 }}>
     {done ? L.ignoreLoaded : <>
-      {retry && L.inventoryRules}{" "}
+      {retry && (message ?? L.inventoryRules)}{" "}
       <button type="button" aria-disabled={!retry} style={css.btnSm}
-        onClick={() => retry?.()}>{retry ? L.retry : L.loadingGeneric}</button>
+        onClick={() => retry?.()}>{retry ? (label ?? L.retry) : L.loadingGeneric}</button>
     </>}
   </div>;
 }

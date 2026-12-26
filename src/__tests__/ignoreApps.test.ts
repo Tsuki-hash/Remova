@@ -1,5 +1,5 @@
 import {expect,it} from "vitest";
-import {ignoredPath} from "../lib/ignoreApps";
+import {ignoredPath,orderedIgnoreRequest} from "../lib/ignoreApps";
 
 it("matches quoted, prefixed and relative segments on either side without matching a sibling",()=>{
   const root="C:\\Apps\\Demo";
@@ -8,6 +8,23 @@ it("matches quoted, prefixed and relative segments on either side without matchi
     expect(ignoredPath(root+"\\sub",[spelling])).toBe(true);
     expect(ignoredPath(root+"Lite",[spelling])).toBe(false);
   }
+});
+
+it("serializes changes, reads and failures without dropping later commands",async()=>{
+  const calls:string[]=[];
+  let finish!:()=>void;
+  const failed=orderedIgnoreRequest(()=>new Promise<void>((_,reject)=>{
+    calls.push("publisher");
+    finish=()=>reject(new Error("save failed"));
+  }));
+  const received=failed.catch((e:Error)=>e.message);
+  const outcomes=["name","suggestions","remove","settings"].map(action=>
+    orderedIgnoreRequest(async()=>{calls.push(action);return action;}));
+  expect(calls).toEqual(["publisher"]);
+  finish();
+  expect(await received).toBe("save failed");
+  expect(await Promise.all(outcomes)).toEqual(["name","suggestions","remove","settings"]);
+  expect(calls).toEqual(["publisher","name","suggestions","remove","settings"]);
 });
 
 it.each([64,256])("indexes immutable path decisions once for %s pending applications",count=>{

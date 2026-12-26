@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { orderedIgnoreRequest } from "../lib/ignoreApps";
 import { api } from "../lib/api";
 import { CloseGlyph } from "./ui/Glyph";
 import { t } from "../i18n";
@@ -16,6 +18,7 @@ export function IgnoreSuggestBar({
   onDismiss: () => void;
 }) {
   const L = t();
+  const [pending,setPending] = useState(false);
   if (!suggestions.length) return null;
   return (
     <div
@@ -49,14 +52,18 @@ export function IgnoreSuggestBar({
       </span>
       <button
         style={css.btnSm}
+        disabled={pending}
         onClick={() => {
+          setPending(true);
           void (async () => {
             try {
-              const ig = await api.applyIgnoreSuggestions(suggestions);
+              const ig = await orderedIgnoreRequest(() => api.applyIgnoreSuggestions(suggestions));
               onApplied(ig.publishers || [], ig.names || [], ig.paths || []);
               toast.success(L.ignoreSuggestDone);
             } catch (e) {
               toast.error(formatError(e));
+            } finally {
+              setPending(false);
             }
           })();
         }}

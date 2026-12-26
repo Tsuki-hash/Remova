@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { orderedIgnoreRequest } from "../lib/ignoreApps";
 import { api, type InstallMonitorStatus, type MonitorDiff } from "../lib/api";
 import type { InstalledApp } from "../types";
 import type { Strings } from "../i18n";
@@ -151,7 +152,7 @@ export function useAppChrome({
         return;
       }
       try {
-        const ig = await api.ignorePublisher(pub);
+        const ig = await orderedIgnoreRequest(() => api.ignorePublisher(pub));
         flow.setIgnoreLists(ig);
         toast.success(L.ignoreLoaded);
         return ig;
@@ -167,7 +168,7 @@ export function useAppChrome({
       const name = (appOverride ?? selected)?.name;
       if (!name) return;
       try {
-        const ig = await api.ignoreAppName(name);
+        const ig = await orderedIgnoreRequest(() => api.ignoreAppName(name));
         flow.setIgnoreLists(ig);
         toast.success(L.ignoreLoaded);
       } catch (e) {

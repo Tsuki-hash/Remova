@@ -403,6 +403,7 @@ export default function App() {
   });
 
   const coreSetApps = core.setApps;
+  const setInventoryLoading = core.setLoading;
   const checkAiTarget = useCallback(async (target: InstalledApp) => {
     if (!filterInventory([target], ignorePub, ignoreName,ignorePaths).length) return false;
     const rules = await api.loadIgnore();
@@ -433,8 +434,10 @@ export default function App() {
       return inventory;
     } catch (e) {
       if (isCurrent()) { setInventoryIncomplete(true); setInventoryError(formatError(e)); }
+    } finally {
+      if (isCurrent()) setInventoryLoading(false);
     }
-  }, [startInventoryRequest, setInventory]);
+  }, [startInventoryRequest, setInventory, setInventoryLoading]);
   const refreshApps = useCallback(async () => { await readInventory(); }, [readInventory]);
 
   // Native inventory is already filtered. A less restrictive rule set can
