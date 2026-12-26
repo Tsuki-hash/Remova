@@ -81,6 +81,58 @@ it.each(["success","mismatch","expired"] as const)("only a matching terminal obs
   } finally {vi.useRealTimers();}
 });
 
+function observeExit() {
+  let finish!:(ok:boolean,reboot?:boolean)=>void;
+  officialUninstall.mockResolvedValueOnce({ok:false,had_command:true,message:"vendor:timeout",operation_id:59});
+  inspectCleanupRequest.mockImplementationOnce(()=>new Promise(done=>{
+    finish=(ok,reboot=false)=>done({operation_id:59,report:null,late:{ok,had_command:true,reboot_initiated:reboot,message:"finished"}});
+  }));
+  return (ok:boolean,reboot?:boolean)=>finish(ok,reboot);
+}
+
+it.each(["success","failed","reboot"])("refreshes the reopened panel on late exit (%s)",async mode=>{
+  const finish=observeExit();
+  brokenInstalls.mockResolvedValueOnce(complete([row])).mockResolvedValueOnce(complete([row]))
+    .mockResolvedValue(complete([{...row,observing:true}]));
+  const first=panel();
+  await screen.findByText(row.app.name);
+  fireEvent.click(action(t().brokenInstallsRerun));
+  await waitFor(()=>expect(brokenInstalls).toHaveBeenCalledTimes(3));
+  first.unmount();
+  panel();
+  await screen.findByText(row.app.name);
+  expect(action(t().brokenInstallsRerun)).toHaveProperty("disabled",true);
+  brokenInstalls.mockResolvedValue(complete(mode==="success"?[]:[row]));
+  await act(async()=>finish(mode!=="failed",mode==="reboot"));
+  expect(brokenInstalls).toHaveBeenCalledTimes(5);
+  if(mode==="success") expect(screen.queryByText(row.app.name)).toBeNull();
+  else expect(action(t().brokenInstallsRerun)).toHaveProperty("disabled",false);
+  expect(officialUninstall).toHaveBeenCalledOnce();
+  expect(cleanupBrokenInstall).not.toHaveBeenCalled();
+});
+
+it("keeps the new scan busy when the earlier post-action scan finishes first",async()=>{
+  const finish=observeExit();
+  let stale!:()=>void, latest!:()=>void;
+  brokenInstalls.mockResolvedValueOnce(complete([row])).mockResolvedValueOnce(complete([row]))
+    .mockImplementationOnce(()=>new Promise(done=>{stale=()=>done(complete([row]));}))
+    .mockImplementationOnce(()=>new Promise(done=>{latest=()=>done(complete([]));}));
+  panel();
+  await screen.findByText(row.app.name);
+  fireEvent.click(action(t().brokenInstallsRerun));
+  await waitFor(()=>expect(brokenInstalls).toHaveBeenCalledTimes(3));
+  await act(async()=>finish(true));
+  expect(brokenInstalls).toHaveBeenCalledTimes(4);
+  await act(async()=>stale());
+  const reload=()=>screen.getByRole("button",{name:t().manageReload});
+  expect(reload()).toHaveProperty("disabled",true);
+  expect(action(t().brokenInstallsRerun)).toHaveProperty("disabled",true);
+  await act(async()=>latest());
+  expect(reload()).toHaveProperty("disabled",false);
+  expect(screen.queryByText(row.app.name)).toBeNull();
+  expect(officialUninstall).toHaveBeenCalledOnce();
+});
+
 it("a newly saved ignore rule invalidates even an outstanding tool read", async()=>{
   const {watchPendingWrite}=await import("../lib/pendingSources");
   let release!:()=>void;

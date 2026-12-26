@@ -11,10 +11,14 @@ import { backendErrorText } from "../lib/backendText";
 import { isKnownNonElevated, needsAdminRights, offerElevatedRestart } from "../lib/elevate";
 import { toast } from "../lib/toast";
 import { requestConfirmEx } from "../lib/confirm";
+import { panelSource, usePanelRead } from "../hooks/usePanelRead";
 import { useRequestSeq } from "../hooks/useRequestSeq";
-import type { FirewallRule, ItemDetail, ScanCompleteness } from "../types";
+import type { ItemDetail, ScanCompleteness } from "../types";
 import { ScanCompletenessNotice } from "./ScanCompletenessNotice";
 import { CleanupResultDetails } from "./CleanupResultDetails";
+
+const firewallSource = panelSource(() => api.firewallOrphans());
+const unknownScan: ScanCompleteness = {status:"unknown",roots_scanned:0,failed_roots:["legacy_payload"]};
 
 /**
  * M3 (SOP §8-1): firewall rules whose program file no longer exists. The scan
@@ -29,7 +33,6 @@ export function FirewallRulesPanel({
   onError: (msg: string) => void;
 }) {
   const L = t();
-  const [rows, setRows] = useState<FirewallRule[] | null>(null);
   // The last destructive result stays on screen. A 3-second toast was the only
   // record of which rules failed and why; a reload used to erase it.
   const [lastResult, setLastResult] = useState<{
@@ -37,48 +40,16 @@ export function FirewallRulesPanel({
     removed: string[];
     backupDir: string;
   } | null>(null);
-  const [omitted, setOmitted] = useState(0);
-  const [completeness, setCompleteness] = useState<ScanCompleteness>({
-    status: "unknown",
-    roots_scanned: 0,
-    failed_roots: ["not_scanned"],
-  });
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [busy, setBusy] = useState(false);
+  const clearSelection = useCallback(() => setSelected(new Set()), []);
+  const {result, loadError, reading: busy, scan, afterWrite} = usePanelRead(firewallSource, onError, clearSelection);
+  const rows = result?.rules ?? (loadError ? [] : null);
+  const completeness = result?.completeness ?? unknownScan;
+  const omitted = result?.omitted ?? 0;
   const [removing, setRemoving] = useState(false);
   const { next: nextRemoval, isCurrent: isCurrentRemoval, invalidate: invalidateRemoval } = useRequestSeq();
   const hintId = useId();
   useEffect(() => invalidateRemoval, [invalidateRemoval]);
-  // A failed scan ends the loading state and stays visible with a retry; the
-  // parent toast alone left this panel showing "loading" indefinitely.
-  const [loadError, setLoadError] = useState<string | null>(null);
-
-  const scan = useCallback(async () => {
-    setBusy(true);
-    setLoadError(null);
-    setSelected(new Set());
-    setOmitted(0);
-    setCompleteness({status:"unknown",roots_scanned:0,failed_roots:[]});
-    setRows(null);
-    try {
-      const result = await api.firewallOrphans();
-      setRows(result.rules);
-      setOmitted(result.omitted);
-      setCompleteness(result.completeness ?? { status: "unknown", roots_scanned: 0, failed_roots: ["legacy_payload"] });
-    } catch (e) {
-      const msg = formatError(e);
-      setLoadError(msg);
-      setRows([]);
-      onError(msg);
-    } finally {
-      setBusy(false);
-    }
-  }, [onError]);
-
-  useEffect(() => {
-    void scan();
-  }, [scan]);
-
   const toggle = (name: string, on: boolean) => {
     setSelected((prev) => {
       const next = new Set(prev);
@@ -134,7 +105,7 @@ export function FirewallRulesPanel({
       } else {
         toast.success(L.firewallDeleteOk, { detail: report.backup_dir });
       }
-      if (isCurrentRemoval(id)) await scan();
+      await afterWrite();
     } catch (e) {
       if (isCurrentRemoval(id) && needsAdminRights(e)) {
         await offerElevatedRestart(L.firewallNeedAdmin);

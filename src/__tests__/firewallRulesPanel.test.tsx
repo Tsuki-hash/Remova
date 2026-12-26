@@ -44,6 +44,36 @@ beforeEach(() => {
   setLang("zh");
 });
 
+it("shares an outstanding initial scan and reports its error only to a live panel",async()=>{
+  let reject!:(reason:string)=>void;
+  const pending=new Promise((_,fail)=>{reject=fail;});
+  firewallOrphans.mockReturnValue(pending);
+  const closed=vi.fn(),current=vi.fn();
+  for(let i=0;i<3;i++)render(<FirewallRulesPanel onClose={vi.fn()} onError={closed}/>).unmount();
+  render(<FirewallRulesPanel onClose={vi.fn()} onError={current}/>);
+  await act(async()=>reject("stale"));
+  expect(firewallOrphans).toHaveBeenCalledOnce();
+  expect(closed).not.toHaveBeenCalled();
+  expect(current).toHaveBeenCalledOnce();
+  firewallOrphans.mockResolvedValue({rules:[rule],omitted:0});
+  fireEvent.click(screen.getAllByRole("button",{name:t().manageReload})[0]!);
+  expect(await screen.findByRole("checkbox")).toHaveProperty("checked",false);
+  expect(firewallOrphans).toHaveBeenCalledTimes(2);
+});
+
+it("discards a stale rejection after an intervening write",async()=>{
+  const {refreshPending}=await import("../lib/pendingSources");
+  let fail!:(e:string)=>void;
+  firewallOrphans.mockImplementationOnce(()=>new Promise((_,reject)=>{fail=reject;}))
+    .mockResolvedValue({rules:[rule],omitted:0});
+  const onError=vi.fn();
+  render(<FirewallRulesPanel onClose={vi.fn()} onError={onError}/>);
+  await act(async()=>{refreshPending();fail("stale");});
+  expect(onError).not.toHaveBeenCalled();
+  expect(await screen.findByRole("checkbox")).toBeTruthy();
+  expect(firewallOrphans).toHaveBeenCalledTimes(2);
+});
+
 it("drops the last selection when refreshing the orphan list fails", async()=>{
   const snapshot = {rules:[rule],omitted:0,completeness:{status:"complete",roots_scanned:1,failed_roots:[]}};
   firewallOrphans.mockResolvedValueOnce(snapshot).mockRejectedValueOnce("unavailable").mockResolvedValue(snapshot);

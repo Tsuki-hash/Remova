@@ -1,0 +1,82 @@
+import {useCallback, useEffect, useLayoutEffect, useRef, useState} from "react";
+import {pendingRevision, sharePendingRead} from "../lib/pendingSources";
+import {formatError} from "../lib/format";
+import {useRequestSeq} from "./useRequestSeq";
+
+/** Only opening reads of the same revision can join. A completed write or
+ * vendor observation wakes the currently open panel, even after a remount. */
+export function panelSource<T>(load: () => Promise<T>) {
+  const initial = sharePendingRead(load);
+  const readers = new Set<() => void>();
+  return {
+    initial, load, readers,
+    refresh() { readers.forEach(read => read()); },
+  };
+}
+
+export function usePanelRead<T>(
+  source: ReturnType<typeof panelSource<T>>,
+  onError: (message: string) => void,
+  onStart?: () => void,
+) {
+  const [result, setResult] = useState<T | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reading, setReading] = useState(false);
+  const {next, isCurrent, invalidate} = useRequestSeq();
+  const mounted = useRef(false);
+  const callbacks = useRef({onError, onStart});
+  useLayoutEffect(() => { callbacks.current = {onError, onStart}; }, [onError, onStart]);
+
+  const scan = useCallback(async (fresh = true): Promise<T | undefined> => {
+    if (!mounted.current) return;
+    const request = next();
+    const current = () => mounted.current && isCurrent(request);
+    setReading(true);
+    setLoadError(null);
+    if (callbacks.current.onStart) {
+      callbacks.current.onStart();
+      setResult(null);
+    }
+    try {
+      while (current()) {
+        const revision = pendingRevision();
+        try {
+          const value = await (fresh ? source.load() : source.initial(revision));
+          if (!current()) return;
+          if (revision !== pendingRevision()) continue;
+          setResult(value);
+          return value;
+        } catch (error) {
+          if (!current()) return;
+          if (revision !== pendingRevision()) continue;
+          const message = formatError(error);
+          setLoadError(message);
+          setResult(null);
+          callbacks.current.onError(message);
+          return;
+        }
+      }
+    } finally {
+      if (current()) setReading(false);
+    }
+  }, [next, isCurrent, source]);
+
+  useEffect(() => {
+    mounted.current = true;
+    const reload = () => { void scan(); };
+    source.readers.add(reload);
+    void scan(false);
+    return () => {
+      mounted.current = false;
+      source.readers.delete(reload);
+      invalidate();
+    };
+  }, [invalidate, scan, source]);
+
+  const afterWrite = useCallback(() => {
+    if (mounted.current) return scan();
+    source.refresh();
+  }, [mounted, source, scan]);
+
+  return {result, setResult, loadError, setLoadError, mounted, reading, scan, afterWrite};
+}

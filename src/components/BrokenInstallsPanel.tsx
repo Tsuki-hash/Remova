@@ -2,21 +2,20 @@ import { ToolPageHeader } from "./ToolPage";
 import { ToolEmpty } from "./MoreToolCard";
 import { confirmVendor } from "../lib/vendorReview";
 import { BackButton } from "./ui/BackButton";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useRequestSeq } from "../hooks/useRequestSeq";
+import { useState } from "react";
+import { panelSource, usePanelRead } from "../hooks/usePanelRead";
 import { InstalledAppIcon } from "./AppIcon";
 import { api } from "../lib/api";
 import { t } from "../i18n";
 import { cssStyles as css } from "../styles";
 import { formatError } from "../lib/format";
-import { pendingRevision, sharePendingRead } from "../lib/pendingSources";
 import { installIdentity } from "../lib/batchSelection";
 import { backendErrorText, uninstallNeedsRestart } from "../lib/backendText";
 import { needsAdminRights, offerElevatedRestart } from "../lib/elevate";
 import { notifyUninstall, observeVendor, uninstallFeedback } from "../lib/uninstallFeedback";
 import { toast } from "../lib/toast";
 import { requestConfirmEx } from "../lib/confirm";
-import type { BrokenInstall, InventoryScan } from "../types";
+import type { BrokenInstall } from "../types";
 import { normalizeScan } from "../lib/scopedScan";
 import { appKey } from "../lib/appKey";
 import { ActionResult, actionResults } from "./ActionResult";
@@ -28,7 +27,7 @@ const results = actionResults();
 const scanBroken = async () => normalizeScan(await api.brokenInstalls());
 // Opening a panel may join another initial read. Confirmation, explicit
 // reloads and post-write checks always have their own observation window.
-const readBroken = sharePendingRead(scanBroken);
+const brokenSource = panelSource(scanBroken);
 const recordKey = (row: BrokenInstall) => `${appKey(row.app)}\0${row.guid}`;
 const sameRecord = (a: BrokenInstall, b: BrokenInstall) =>
   recordKey(a) === recordKey(b) && a.app.version === b.app.version &&
@@ -50,50 +49,12 @@ export function BrokenInstallsPanel({
   onError: (msg: string) => void;
 }) {
   const L = t();
-  const [result, setResult] = useState<InventoryScan<BrokenInstall> | null>(null);
+  const { result, setResult, setLoadError, loadError, mounted, reading, scan, afterWrite } = usePanelRead(brokenSource, onError);
   const rows = result?.items;
   const canRemove = (row: BrokenInstall) => !row.observing && !!row.cleanup?.length &&
     result?.completeness.status === "complete" && !result.completeness.failed_roots.length;
-  // A failed load must end the loading state and stay visible. Reporting only
-  // through the parent left the panel on "loading" forever.
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const [running, setRunning] = useState<string | null>(null);
-
-  const mounted = useRef(false);
-  const { next, isCurrent, invalidate } = useRequestSeq();
-  const scan = useCallback(async (refresh = true) => {
-    if (!mounted.current) return;
-    const request = next();
-    const current = () => mounted.current && isCurrent(request);
-    setBusy(true);
-    setLoadError(null);
-    try {
-      let revision = pendingRevision();
-      let inventory = refresh ? await scanBroken() : await readBroken(revision);
-      while (current() && revision !== pendingRevision()) {
-        revision = pendingRevision();
-        inventory = await readBroken(revision);
-      }
-      if (!current()) return;
-      setResult(inventory);
-      return inventory;
-    } catch (e) {
-      if (!current()) return;
-      const msg = formatError(e);
-      setLoadError(msg);
-      setResult(null);
-      onError(msg);
-    } finally {
-      if (current()) setBusy(false);
-    }
-  }, [onError, next, isCurrent]);
-
-  useEffect(() => {
-    mounted.current = true;
-    void scan(false);
-    return () => { mounted.current = false; invalidate(); };
-  }, [scan, invalidate]);
+  const busy = reading || running !== null;
 
   const rerun = async (row: BrokenInstall) => {
     if (busy || row.observing || !rows) return;
@@ -109,10 +70,9 @@ export function BrokenInstallsPanel({
       confirmLabel: L.brokenInstallsRerun,
       danger: true,
     });
-    if (!ok || busy) return;
+    if (!ok || !mounted.current) return;
     const show = results.begin();
     setRunning(recordKey(row));
-    setBusy(true);
     try {
       const latest = await scanBroken();
       if (!mounted.current) return;
@@ -155,11 +115,12 @@ export function BrokenInstallsPanel({
       publish(false);
       notifyUninstall(result);
       observeVendor(candidate.app, result.operation_id, late => {
-        if (publish(false, late)) void scan();
+        publish(false, late);
+        brokenSource.refresh();
       });
       // A new inventory is independent of the vendor outcome. Its failure
       // must not replace a restart warning or turn it into an uninstall error.
-      const next = await scan();
+      const next = await afterWrite();
       if (uninstallFeedback(result).kind === "error" && !result.reboot_initiated &&
           next?.items.some(r => sameRecord(r,row))) {
         if (publish(true)) toast.info(t().brokenInstallsStillBroken);
@@ -167,14 +128,14 @@ export function BrokenInstallsPanel({
     } catch (e) {
       show(labels => ({subject:row.app.name,message:formatError(e),error:true,
         detail:labels.brokenInstallsTarget(row.app.install_location, row.guid)}));
-      if (mounted.current) onError(formatError(e));
+      if (!mounted.current) return;
+      onError(formatError(e));
       // The rows are now older than the last failed read; drop them so no
       // action can start from evidence the backend could not refresh.
       setResult(null);
       setLoadError(formatError(e));
     } finally {
-      setRunning(null);
-      setBusy(false);
+      if (mounted.current) setRunning(null);
     }
   };
 
@@ -191,10 +152,9 @@ export function BrokenInstallsPanel({
       confirmLabel: L.brokenInstallsRemove,
       danger: true,
     });
-    if (!ok) return;
+    if (!ok || !mounted.current) return;
     const show = results.begin();
     setRunning(recordKey(row));
-    setBusy(true);
     try {
       const report = await api.cleanupBrokenInstall(row);
       show(labels => ({
@@ -215,7 +175,7 @@ export function BrokenInstallsPanel({
       } else {
         toast.success(L.brokenInstallsRemoveOk, { detail: report.backup_dir });
       }
-      await scan();
+      await afterWrite();
     } catch (e) {
       // Match the raw refusal — formatError would already localize it away.
       const raw = typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
@@ -228,8 +188,7 @@ export function BrokenInstallsPanel({
         toast.error(L.brokenInstallsRemoveFailed(backendErrorText(formatError(e))));
       }
     } finally {
-      setRunning(null);
-      setBusy(false);
+      if (mounted.current) setRunning(null);
     }
   };
 
