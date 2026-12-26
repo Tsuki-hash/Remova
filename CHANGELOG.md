@@ -43,6 +43,8 @@ Get-FileHash -LiteralPath '.\Remova_1.6.0_x64-setup.exe' -Algorithm SHA256
 
 #### 改进
 
+- 目录迁移显示复制、切换和收尾进度。可再生缓存可单独检查。全局命令行工具支持按 npm、pnpm 和 Yarn Classic 筛选，备份状态核实前不能还原或丢弃 Yarn 备份。
+- 操作记录可直接查看待办、本次批量和当前会话的最近清理报告。卸载与清理设置提供忽略规则、还原备份和相关记录入口。
 - 拖动定位准星时自动隐藏 Remova，松手或取消后恢复。首次使用「软件变化」时按需展开清单。智能筛选会先检查模型配置，也可选择本地筛选。
 - 缓存清理在选择前标出无法核实的项目，各目录独立检查。确认框集中显示目标、大小、风险和备份选项。
 - 首页集中展示常用任务、软件数量、磁盘可用空间和最近一次清理。窄窗口下导航自动收起，鼠标悬停或键盘聚焦时显示名称。
@@ -156,6 +158,8 @@ Updates require a manual download. Before upgrading, let any uninstaller finish,
 
 #### Changed
 
+- Folder moves show each step from planning through cutover and completion. Regenerable caches have a dedicated check. Filter global tools by npm, pnpm or Yarn Classic. Restoring or discarding a Yarn backup requires a current status check.
+- Activity includes pending tasks, the current batch and the latest report from this session. Uninstall and cleanup settings link to ignore rules, backups and activity.
 - Remova hides while you drag the crosshair and returns on release or cancellation. Software changes starts with a collapsed list. Smart filters check the model settings and offer local filtering.
 - Specialty cache cleanup checks each folder independently, flags unverified locations before selection and simplifies the confirmation.
 - Home brings common tasks, the installed app count, free disk space, and the latest cleanup together. In narrow windows, hover over or focus a navigation icon to see its label.

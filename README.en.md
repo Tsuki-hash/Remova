@@ -67,7 +67,8 @@ Deep uninstall runs the app’s uninstaller first and scans for leftovers after 
 - New profiles open **Uninstall apps**. Existing startup choices are preserved. Choose a different startup page under **Settings & help → General**.
 - Home stays first in the sidebar. Search by name or publisher and press Enter, or use **Find by window**. The last cleanup and pending work are below the shortcuts.
 - **Free up space** groups storage checks, cache cleanup, leftovers and folder moves. For an unverified cache, close the app and choose **Check again**. Select items manually after this read-only scan.
-- **Startup & services** groups startup entries, services and scheduled tasks. **Activity** has history, backups, reminders and the current batch.
+- **Startup & services** groups startup entries, services and scheduled tasks. Open **Activity** for history, backups, pending tasks and the current batch. Resume unstarted items or refresh an unknown result. The latest cleanup report becomes available for review and export during the current session.
+- **Settings & help → Uninstall & cleanup** contains rescan and restore point preferences, ignore rules, backup recovery and pending tasks. Starting the guide takes you to app selection without uninstalling anything.
 - Press **Ctrl K** to find tools by current or previous names.
 
 ### Installed apps
