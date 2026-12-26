@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
 // money-path orchestration — confirm pipeline + busyRef gate.
+import { useState } from "react";
+import { useAnalyzeFlow } from "../hooks/useAnalyzeFlow";
+import { confirmVendor } from "../lib/vendorReview";
 import { cleanupItemKey } from "../lib/cleanupPlan";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderHook, act, waitFor } from "@testing-library/react";
@@ -10,7 +13,7 @@ const requestConfirmEx = vi.fn();
 const fullCleanup = vi.fn();
 const analyze = vi.fn();
 
-vi.mock("../lib/vendorReview", () => ({ confirmVendor: async () => "reviewed" }));
+vi.mock("../lib/vendorReview", () => ({ confirmVendor: vi.fn(async () => "reviewed") }));
 vi.mock("../lib/confirm", () => ({
   requestConfirmEx: (...a: unknown[]) => requestConfirmEx(...a),
   requestConfirm: vi.fn(),
@@ -20,6 +23,7 @@ vi.mock("../lib/api", () => ({
   api: {
     fullCleanup: (...a: unknown[]) => fullCleanup(...a),
     analyze: (...a: unknown[]) => analyze(...a),
+    associationScanProgress: vi.fn(async () => null),
     beginAssociationScan: vi.fn(async () => 1),
     cancelAssociationScan: vi.fn(async () => true),
     aiRiskBrief: vi.fn(),
@@ -115,6 +119,31 @@ const flow: CleanupFlowSetters = {
   setError: noop,
 };
 
+function setupForce() {
+  const busyRef = { current: false };
+  const target = app();
+  const hook = renderHook(() => {
+    const core = useAppCoreState();
+    const [picked, setPicked] = useState(new Set<string>());
+    const analysis = useAnalyzeFlow({
+      busyRef, apps: [target], goNav: noop, refreshApps: async () => {},
+      flow: {
+        setSelected: core.setSelected, setScanning: core.setScanning, setScan: core.setScan,
+        setReport: core.setReport, setError: core.setError, setSelectedPaths: setPicked,
+        setAiNotes: noop, setAiRisk: noop, setIgnoreSuggestions: noop, setUninstallReview: noop,
+        updateUninstallRescan: noop, setUninstallingKey: noop, setUninstallStage: noop, setEvidence: noop,
+      },
+    });
+    const cleanup = useCleanupHandlers({
+      L: t(), selected: core.selected, scan: core.scan, scanTarget: core.scanTarget, selectedPaths: picked,
+      residualFromUninstall: false, useOfficial: core.useOfficial, aiEnabled: false,
+      apps: core.apps, multi: core.multi, flow, refreshApps: async () => {}, busyRef,
+    });
+    return { core, picked, setPicked, ...cleanup, forceClean: () => analysis.analyze(target, { force: true }) };
+  });
+  return { ...hook, busyRef };
+}
+
 function setup(selectedPaths = new Set([cleanupItemKey(scan().items[0]!)]), residual = false, currentScan = scan()) {
   const busyRef = { current: false };
   const hook = renderHook(() =>
@@ -202,6 +231,29 @@ describe("useCleanupHandlers confirm / force pipeline", () => {
     expect(busyRef.current).toBe(false);
     if (stage === "confirm") expect(toast.info).toHaveBeenCalledWith(t().cleanupSelectionChanged);
   });
+  it("cancels a reserved cleanup when the confirmed selection changes before dispatch", async () => {
+    const data = scan();
+    const item = data.items[0]!;
+    const busyRef = { current:false };
+    let release!: (id:number)=>void;
+    vi.mocked(api.beginCleanupOperation).mockReturnValueOnce(new Promise(resolve => {release=resolve;}));
+    vi.mocked(api.cancelCleanup).mockClear();
+    requestConfirmEx.mockResolvedValue({ok:true,checked:false});
+    fullCleanup.mockResolvedValue(report());
+    const hook=renderHook(({paths})=>useCleanupHandlers({
+      L:t(), selected:app(), scan:data, selectedPaths:paths, residualFromUninstall:false,
+      useOfficial:false, aiEnabled:false, apps:[], multi:new Set(), flow, refreshApps:async()=>{}, busyRef,
+    }),{initialProps:{paths:new Set([cleanupItemKey(item)])}});
+    let pending!: Promise<void>;
+    await act(async () => {pending=hook.result.current.handleCleanupConfirm();});
+    expect(release).toBeDefined();
+    hook.rerender({paths:new Set<string>()});
+    await act(async()=>{release(92);await pending;});
+    expect(api.cancelCleanup).toHaveBeenCalledWith(92);
+    expect(fullCleanup).not.toHaveBeenCalled();
+    expect(busyRef.current).toBe(false);
+  });
+
   it.each(["dir", "path"] as const)("previews and executes only the selected %s action at a shared path", async kind => {
     const directory = scan().items[0]!;
     const pathEntry = { ...directory, kind: "path" as const };
@@ -335,26 +387,75 @@ describe("useCleanupHandlers confirm / force pipeline", () => {
     analyze.mockReset();
   });
 
+  it("names every authorized target and its scope on both cleanup and vendor review", async () => {
+    const data=scan();
+    const directory=data.items[0]!;
+    const path={...directory,kind:"path" as const,reason:"PATH entry (User)"};
+    data.items.push(path);
+    const {result} = renderHook(()=>useCleanupHandlers({
+      L:t(), selected:app(), scan:data, selectedPaths:new Set(data.items.map(cleanupItemKey)),
+      residualFromUninstall:false, useOfficial:true, aiEnabled:false, apps:[], multi:new Set<string>(),
+      flow, refreshApps:async()=>{},busyRef:{current:false},
+    }));
+    const approve=vi.mocked(confirmVendor);
+    approve.mockClear();
+    requestConfirmEx.mockResolvedValue({ok:true,checked:true});
+    fullCleanup.mockResolvedValue(report({uninstall_ok:false}));
+    await act(async()=> {await result.current.handleCleanupConfirm();});
+    const labels=requestConfirmEx.mock.calls[0]![0].targets as string[];
+    expect(labels).toEqual([expect.stringContaining(directory.path),expect.stringContaining(path.path)]);
+    expect(labels[1]).toContain(t().rvScopeUser);
+    expect(new Set(labels).size).toBe(2);
+    expect(approve.mock.calls[0]?.[4]).toEqual(labels);
+    expect(fullCleanup.mock.calls[0]?.[1]).toEqual(data.items);
+  });
+
   it("forceClean cancel does not call fullCleanup and frees busyRef", async () => {
     analyze.mockResolvedValue(scan());
     requestConfirmEx.mockResolvedValue({ ok: false, checked: false });
-    const { result, busyRef } = setup();
+    const { result, busyRef } = setupForce();
     await act(async () => {
       await result.current.forceClean();
     });
-    expect(requestConfirmEx).toHaveBeenCalled();
+    expect(requestConfirmEx).not.toHaveBeenCalled();
+    expect(result.current.core.useOfficial).toBe(false);
+    expect(result.current.picked.size).toBe(0);
+    act(() => result.current.setPicked(new Set(scan().items.map(cleanupItemKey))));
+    await act(async () => { await result.current.handleCleanupConfirm(); });
+    expect(requestConfirmEx).toHaveBeenCalledTimes(1);
     expect(fullCleanup).not.toHaveBeenCalled();
     expect(busyRef.current).toBe(false);
   });
 
   it("forceClean confirm runs fullCleanup with backup flag", async () => {
-    analyze.mockResolvedValue(scan());
+    const data = scan();
+    const one = data.items[0]!;
+    const two = { ...one, path: one.path + "2" };
+    const keep = { ...one, path: one.path + "3", shared: true };
+    data.items.push(two, keep);
+    data.scope_revision = 37;
+    analyze.mockResolvedValue(data);
     requestConfirmEx.mockResolvedValue({ ok: true, checked: true });
     fullCleanup.mockResolvedValue(report());
-    const { result, busyRef } = setup();
+    const { result, busyRef } = setupForce();
     await act(async () => {
       await result.current.forceClean();
     });
+    expect(result.current.core.useOfficial).toBe(false);
+    expect(result.current.picked.size).toBe(0);
+    expect(fullCleanup).not.toHaveBeenCalled();
+    act(() => result.current.setPicked(new Set(data.items.map(cleanupItemKey))));
+    act(() => result.current.setPicked(new Set([cleanupItemKey(two), cleanupItemKey(keep)])));
+    await act(async () => { await result.current.dryRun(); });
+    expect(api.dryRun).toHaveBeenCalledWith(app(),[two],expect.objectContaining({cleanup_source:"force"}));
+    await act(async () => { await result.current.handleCleanupConfirm(); });
+    expect(requestConfirmEx.mock.calls[0]![0].targets).toEqual([expect.stringContaining(two.path)]);
+    const review=requestConfirmEx.mock.calls[0]![0];
+    expect(review.message).toContain(t().forceCleanHint);
+    expect(review.targetContext).toContain(app().install_location);
+    expect(review.retained).toEqual([expect.stringContaining(keep.path)]);
+    expect(review.retained[0]).toContain(t().reasonShared);
+    expect(fullCleanup).toHaveBeenCalledWith(app(),[two],expect.objectContaining({cleanup_source:"force",scope_revision:37}),51);
     expect(fullCleanup).toHaveBeenCalledTimes(1);
     const opts = fullCleanup.mock.calls[0]![2] as { backup_enabled: boolean; skip_official_uninstall: boolean };
     expect(opts.backup_enabled).toBe(true);
@@ -371,12 +472,13 @@ describe("useCleanupHandlers confirm / force pipeline", () => {
         }),
     );
     requestConfirmEx.mockResolvedValue({ ok: false, checked: false });
-    const { result, busyRef } = setup();
-    let p!: Promise<void>;
+    const { result, busyRef } = setupForce();
+    let p!: Promise<boolean>;
     act(() => {
       p = result.current.forceClean();
     });
     expect(busyRef.current).toBe(true);
+    await waitFor(() => expect(analyze).toHaveBeenCalledTimes(1));
     await act(async () => {
       await result.current.forceClean();
     });
@@ -416,6 +518,9 @@ describe("useCleanupHandlers deep pipeline", () => {
   ) {
     const busyRef = { current: false };
     const refreshApps = vi.fn().mockResolvedValue(undefined);
+    // One scan instance per operation. A different instance represents a
+    // new review and must invalidate a pending handoff.
+    const activeScan = scan();
     const flowDeep: CleanupFlowSetters = {
       setMulti: vi.fn(),
       setUninstallReview: noop,
@@ -429,8 +534,8 @@ describe("useCleanupHandlers deep pipeline", () => {
       useCleanupHandlers({
         L: t(),
         selected: app(),
-        scan: scan(),
-        selectedPaths: opts.selectedPaths ?? new Set([cleanupItemKey(scan().items[0]!)]),
+        scan: activeScan,
+        selectedPaths: opts.selectedPaths ?? new Set([cleanupItemKey(activeScan.items[0]!)]),
         residualFromUninstall: false,
         useOfficial: false,
         aiEnabled: opts.aiEnabled ?? false,

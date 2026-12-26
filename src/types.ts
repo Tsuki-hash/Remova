@@ -58,6 +58,8 @@ export type CleanupItem = {
 };
 
 export type ScanResult = {
+  /** Local review mode. It cannot grant any additional native permissions. */
+  forceOnly?: boolean;
   app_name: string;
   scope_revision?: number;
   /** Backend-built `source\0registry_key\0name` identity; absent on synthetic

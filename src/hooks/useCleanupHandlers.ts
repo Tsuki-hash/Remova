@@ -1,19 +1,20 @@
 import { beginReview } from "../lib/resultReview";
 import { confirmVendor } from "../lib/vendorReview";
-import { cleanupItemKey, cleanupKindLabel } from "../lib/cleanupPlan";
+import { chosenItems, cleanupKindLabel, summarizeScanTotal } from "../lib/cleanupPlan";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, type FullCleanupOptions } from "../lib/api";
 import type { CleanupItem, CleanupReport, FullCleanupReport, InstalledApp, ScanResult } from "../types";
 import type { Strings } from "../i18n";
-import { t } from "../i18n";
-import { formatError, prettyAppName } from "../lib/format";
+import { formatSize, t } from "../i18n";
+import { formatError, prettyAppName, sourceLabel } from "../lib/format";
 import { startReportReview } from "../lib/rescanRounds";
 import { requestConfirmEx } from "../lib/confirm";
 import { isAppIgnored } from "../lib/ignoreApps";
 import { toast } from "../lib/toast";
 import {
   buildCleanupRiskBits,
-  defaultSelectable,
+  canSelectCleanup,
+  leftoverReasonLine,
   formatRiskNote,
   isKeepItem,
   maxRiskOf,
@@ -24,7 +25,7 @@ import { backendText, uninstallNeedsRestart } from "../lib/backendText";
 import { candidates, confirmAttempt, lastExecution, mergeAttempt, observation, type Session, type Intent } from "../lib/batchSession";
 import { BeforeDispatch, selectedApps, installIdentity } from "../lib/batchSelection";
 import { runBatchCleanup } from "../lib/batchEngine";
-import { cleanupAbortText, cleanupAccomplishedSomething, cleanupFeedback, cleanupNothingText, cleanupOutcomeText } from "../lib/cleanupFeedback";
+import { cleanupAbortText, cleanupAccomplishedSomething, cleanupNothingText, cleanupOutcomeText } from "../lib/cleanupFeedback";
 import type { BatchActions, BatchItemResult } from "../components/BatchPanels";
 import { loadRestorePointPref } from "../lib/restorePointPref";
 import { rescanFailure, uninstallReviewFromResult, type UninstallReview } from "../lib/uninstallReview";
@@ -98,9 +99,12 @@ export function useCleanupHandlers({
   busyRef: { current: boolean };
 }) {
   const selected = scan && scanTarget && scanMatchesApp(scan, scanTarget) ? scanTarget : null;
-  const runOfficial = !!selected && useOfficial && !residualFromUninstall &&
+  const runOfficial = !!selected && !scan?.forceOnly && useOfficial && !residualFromUninstall &&
     selected.source !== "Monitor" && selected.source !== "Orphan";
-  const selectedIdentity = selected ? JSON.stringify([appKey(selected), selected.version, selected.install_location]) : "";
+  const source: FullCleanupOptions["cleanup_source"] = selected?.source === "Monitor" ? "monitor"
+    : selected?.source === "Orphan" ? "orphan"
+    : scan?.forceOnly || (!useOfficial && !residualFromUninstall) ? "force" : "uninstall";
+  const selectedIdentity = selected ? installIdentity(selected) : "";
   const selectionIdentity = JSON.stringify([...selectedPaths].sort());
   const intent = useMemo(() => ({ scan, selectedIdentity, selectionIdentity, useOfficial,
     residualFromUninstall, uninstallReviewReceipt }),
@@ -121,7 +125,6 @@ export function useCleanupHandlers({
     setAiReportNote,
     setError,
   } = flow;
-  const [forceBusy, setForceBusy] = useState(false);
   const [dryRunning, setDryRunning] = useState(false);
   const [cleaning, setCleaning] = useState(false);
   const [cleanupId, setCleanupId] = useState<number>();
@@ -170,8 +173,6 @@ export function useCleanupHandlers({
   /** Invalidates an in-flight verify probe when a newer cleanup starts. */
   /** Only the latest dry-run may write its report. */
   const dryRunSeqRef = useRef(0);
-  /** Invalidates force-clean's internal analyze when a newer one starts. */
-  const forceAnalyzeSeqRef = useRef(0);
 
   const invalidateReview = useCallback((error: unknown) => {
     if (!selected || uninstallReviewReceipt === undefined) return;
@@ -183,7 +184,7 @@ export function useCleanupHandlers({
   }, [selected, uninstallReviewReceipt, updateUninstallRescan, setScan, setSelectedPaths]);
 
   const runControlledCleanup = useCallback(async (
-    app: InstalledApp, items: CleanupItem[], options: FullCleanupOptions, batch?: BatchControl,
+    app: InstalledApp, items: CleanupItem[], options: FullCleanupOptions, batch?: BatchControl, current?: () => boolean,
   ) => {
     const id = await api.beginCleanupOperation().catch(error => {
       if (batch) throw new BeforeDispatch(formatError(error, "cleanup"));
@@ -196,6 +197,7 @@ export function useCleanupHandlers({
     }
     try {
       if (batch?.current) throw new BeforeDispatch("cleanup cancelled");
+      if (current && !current()) throw new BeforeDispatch("selection changed");
       batch?.dispatch(app, id);
       const report = await api.fullCleanup(app, items, options, id);
       beginReview(report);
@@ -212,93 +214,19 @@ export function useCleanupHandlers({
     }
   }, []);
 
-  const forceClean = useCallback(
-    async (appOverride?: InstalledApp) => {
-      const target = appOverride ?? listSelected;
-      if (!target || forceBusy || busyRef.current) return;
-      setForceBusy(true);
-      busyRef.current = true;
-      const aseq = ++forceAnalyzeSeqRef.current;
-      let scanId: number | undefined;
-      try {
-        // Use a real scan task: the registry caches are only reused inside one,
-        // and the task is what makes the walk cancellable and reportable.
-        scanId = await api.beginAssociationScan();
-        const r = await api.analyze(target, scanId);
- // A newer force-clean/analyze started while this one was in flight.
-        if (aseq !== forceAnalyzeSeqRef.current) return;
-        const items = r.items.filter(defaultSelectable);
-        if (!items.length) {
-          toast.info(L.toastForceCleanEmpty);
-          return;
-        }
-        const forceRiskNote = formatRiskNote(buildCleanupRiskBits(items, L), L.riskNoteTitle);
-        const { ok, checked } = await requestConfirmEx({
-          title: L.forceClean,
-          message: `${prettyAppName(target.name, target.source)}\n${L.confirmForceRiskPrefix(riskTierLabel(maxRiskOf(items), L))}${forceRiskNote}\n${L.forceCleanHint}`,
-          confirmLabel: L.forceClean,
-          danger: true,
-          checkbox: { label: L.confirmBackupBeforeCleanup, defaultChecked: false, status: L.cleanupBackupStatus },
-        });
-        if (!ok) return;
-        const report = await api.fullCleanup(target, items, {
-          dry_run: false,
-          skip_official_uninstall: true,
-          backup_enabled: checked,
-          ...(r.scope_revision !== undefined && { scope_revision: r.scope_revision }),
-        // the user can decline a restore point; the backend still
-        // owns the decision when this is absent.
-        restore_point: loadRestorePointPref(),
-          cleanup_source:
-            target.source === "Orphan" || target.source === "Monitor"
-              ? (target.source.toLowerCase() as "orphan" | "monitor")
-              : "force",
-        });
-        startReportReview(report, target);
-        if (report.aborted) {
-          const message = cleanupAbortText(report, L);
-          toast.error(message);
-          setError(message);
-          setReport(report);
-          setAiReportNote(null);
-          return;
-        }
-        cleanupFeedback(report, L, undefined, `${L.forceClean}: ${prettyAppName(target.name, target.source)} · `);
-        setReport(report);
- // a new report must never inherit the previous cleanup's
- // post-cleanup verify list or AI narrative.
-        setAiReportNote(null);
-        void refreshApps();
-      } catch (e) {
-        if (scanId !== undefined) void api.cancelAssociationScan(scanId).catch(() => {});
-        setError(formatError(e, "cleanup"));
-        toast.error(formatError(e, "cleanup"));
-      } finally {
-        busyRef.current = false;
-        setForceBusy(false);
-      }
-    },
-    [listSelected, forceBusy, L, refreshApps, setError, setReport, busyRef, setAiReportNote],
-  );
-
   const dryRun = useCallback(async () => {
     if (!scan || !selected) return;
  // Never overlap dry-run with another busy cleanup/uninstall.
     if (busyRef.current) return;
     busyRef.current = true;
-    const items = scan.items.filter((it) => selectedPaths.has(cleanupItemKey(it)));
+    const items = chosenItems(scan.items, selectedPaths);
     const seq = ++dryRunSeqRef.current;
     setDryRunning(true);
     try {
       const r = await api.dryRun(selected, items, {
         ...(scan.scope_revision !== undefined && { scope_revision: scan.scope_revision }),
         ...(uninstallReviewReceipt !== undefined && { uninstall_review: uninstallReviewReceipt }),
-        cleanup_source:
-          selected.source === "Monitor"
-            ? "monitor"
-            : selected.source === "Orphan"
-              ? "orphan"
-              : "uninstall",
+        cleanup_source: source,
       });
       if (seq !== dryRunSeqRef.current) return;
       setPreviewSelection({ scan, keys: selectedPaths });
@@ -317,6 +245,7 @@ export function useCleanupHandlers({
     selected,
     selectedPaths,
     uninstallReviewReceipt,
+    source,
     setReport,
     setAiReportNote,
     setError,
@@ -324,19 +253,11 @@ export function useCleanupHandlers({
     invalidateReview,
   ]);
 
-  const execReal = useCallback(async (opts?: { slotHeld?: boolean; vendorReview?: string }) => {
-    if (!scan || !selected) {
-      if (opts?.slotHeld) busyRef.current = false;
+  const execReal = useCallback(async (items: CleanupItem[], current: () => boolean, vendorReview?: string) => {
+    if (!scan || !selected || !items.length || !current()) {
+      busyRef.current = false;
       return;
     }
-    if (opts?.slotHeld) {
- // Caller already owns busyRef (confirm pipeline).
-    } else if (busyRef.current) {
-      return;
-    } else {
-      busyRef.current = true;
-    }
-    const items = scan.items.filter((it) => selectedPaths.has(cleanupItemKey(it)));
     setCleaning(true);
     let afterCleanup: { app: InstalledApp; report: FullCleanupReport } | null = null;
     try {
@@ -347,18 +268,13 @@ export function useCleanupHandlers({
  // Residual cleanup after official uninstall never re-runs official uninstaller.
  // Normal analysis runs official uninstall unless advanced direct cleanup is selected.
         skip_official_uninstall: !runOfficial,
-        ...(opts?.vendorReview && { vendor_review: opts.vendorReview }),
+        ...(vendorReview && { vendor_review: vendorReview }),
         backup_enabled: backupEnabledRef.current,
         // the user can decline a restore point; the backend still
         // owns the decision when this is absent.
         restore_point: loadRestorePointPref(),
-        cleanup_source:
-          selected.source === "Monitor"
-            ? "monitor"
-            : selected.source === "Orphan"
-              ? "orphan"
-              : !useOfficial && !residualFromUninstall ? "force" : "uninstall",
-      });
+        cleanup_source: source,
+      }, undefined, current);
       startReportReview(r, selected);
       setReport(r);
       const review = runOfficial && uninstallReviewFromResult(selected, {
@@ -403,6 +319,7 @@ export function useCleanupHandlers({
       }
       void refreshApps();
     } catch (e) {
+      if (e instanceof BeforeDispatch) { toast.info(L.cleanupSelectionChanged); return; }
       invalidateReview(e);
       setError(formatError(e, "cleanup"));
       toast.error(formatError(e, "cleanup"));
@@ -418,14 +335,12 @@ export function useCleanupHandlers({
   }, [
     scan,
     selected,
-    selectedPaths,
     refreshApps,
     runOfficial,
-    useOfficial,
+    source,
     uninstallReviewReceipt,
     setSelectedPaths,
     setScan,
-    residualFromUninstall,
     L,
     onAfterCleanup,
     setReport,
@@ -448,7 +363,7 @@ export function useCleanupHandlers({
 
   const runAiRisk = useCallback(async () => {
     if (!aiEnabled || !selected || !scan || riskRequest.current || busyRef.current || currentIntent.current !== intent) return;
-    const picked = scan.items.filter(it => selectedPaths.has(cleanupItemKey(it)));
+    const picked = chosenItems(scan.items, selectedPaths);
     if (!picked.length) return;
     const id = Symbol();
     riskRequest.current = id;
@@ -503,7 +418,7 @@ export function useCleanupHandlers({
     const stillCurrent = () => currentIntent.current === intent;
     let transferred = false;
     try {
-    const picked = scan.items.filter((it) => selectedPaths.has(cleanupItemKey(it)));
+    const picked = chosenItems(scan.items, selectedPaths);
     const n = picked.length;
     if (n === 0) {
     // Return to selection when no cleanup targets remain.
@@ -511,11 +426,17 @@ export function useCleanupHandlers({
       busyRef.current = false;
       return;
     }
-    let message = `${L.riskTierPrefix(riskTierLabel(maxRiskOf(picked), L))}\n${L.cleanupConfirmOptionalBackup(
-      n,
-      runOfficial,
-    )}`;
- // Never truncate: high-risk must stay visible.
+    const risk = riskTierLabel(maxRiskOf(picked), L);
+    const size = summarizeScanTotal(picked);
+    const estimate = size.knownKb ? (size.unknown || picked.some(item => item.size_capped) ? "≥ " : "") + formatSize(size.knownKb) : "";
+    const name = prettyAppName(selected.name, selected.source);
+    let message = [
+      name,
+      scan.forceOnly && L.forceCleanHint,
+      [scan.forceOnly ? L.confirmForceRiskPrefix(risk) : L.riskTierPrefix(risk), estimate].filter(Boolean).join(" · "),
+      L.cleanupConfirmOptionalBackup(n, runOfficial),
+    ].filter(Boolean).join("\n");
+    // Keep all risk warnings visible even with a collapsed target list.
     message = `${message}${formatRiskNote(buildCleanupRiskBits(picked, L), L.riskNoteTitle)}`;
     if (picked.some((it) => /\\common files\\/i.test(it.path))) {
       message = `${message}\n\n${L.confirmCommonFilesHint}`;
@@ -532,12 +453,18 @@ export function useCleanupHandlers({
       message = `${message}\n\n${L.aiRiskTitle}: ${aiRisk.slice(0, 160)}`;
     }
     if (!stillCurrent()) return;
+    const targets = picked.map(item => cleanupKindLabel(item, L) + " · " + item.path);
     const highRiskCount = picked.filter(isKeepItem).length;
     const { ok, checked } = await requestConfirmEx({
-      title: L.cleanup,
+      title: scan.forceOnly ? L.forceClean : L.cleanup,
+      targets,
+      targetContext: [name, selected.version, sourceLabel(selected.source,L), selected.install_location,
+        selected.registry_key].filter(Boolean).join(" · "),
+      retained: scan.items.filter(item => !canSelectCleanup(item))
+        .map(item => leftoverReasonLine(item,L) + " · " + item.path),
       message,
       confirmLabel: runOfficial ? L.uninstallAndCleanup : L.confirmCleanupCount(n),
-      holdMs: highRiskCount ? undefined : 0,
+      holdMs: highRiskCount || scan.forceOnly ? undefined : 0,
       holdLabel: highRiskCount ? L.holdToConfirmCleanupCount(highRiskCount) : undefined,
       danger: true,
       checkbox: { label: L.confirmBackupBeforeCleanup, defaultChecked: false, status: L.cleanupBackupStatus },
@@ -550,11 +477,11 @@ export function useCleanupHandlers({
       busyRef.current = false;
       return;
     }
-    const vendorReview = runOfficial && selected ? await confirmVendor(selected, checked, undefined, stillCurrent, n) : undefined;
+    const vendorReview = runOfficial && selected ? await confirmVendor(selected, checked, undefined, stillCurrent, targets) : undefined;
     if (!stillCurrent() || (runOfficial && !vendorReview)) return;
     backupEnabledRef.current = checked;
     transferred = true;
-    await execReal({ slotHeld: true, vendorReview });
+    await execReal(picked, stillCurrent, vendorReview);
     } catch (error) {
       toast.error(formatError(error, "cleanup"));
       busyRef.current = false;
@@ -796,7 +723,6 @@ export function useCleanupHandlers({
   }, [sessions, currentBatch, busyRef, startBatch, L, canProcessBatchApp, setMulti]);
 
   return {
-    forceBusy,
     dryRunning,
     cleaning,
     canCancelCleanup: cleanupId !== undefined && cancelRequestedId !== cleanupId,
@@ -809,7 +735,6 @@ export function useCleanupHandlers({
     batchResults,
     showBatchSummary,
     setShowBatchSummary,
-    forceClean,
     dryRun,
     handleCleanupConfirm,
     riskBusy,

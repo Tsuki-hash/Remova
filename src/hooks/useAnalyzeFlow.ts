@@ -20,6 +20,7 @@ import { useAssociationScan, scanCancelled } from "./useAssociationScan";
 import { rescanFailure, uninstallReviewFromResult, type UninstallReview } from "../lib/uninstallReview";
 
 export type AnalyzeOptions = {
+  force?: boolean;
   fromUninstall?: boolean;
   uninstallReview?: number;
   afterCleanup?: boolean;
@@ -129,7 +130,8 @@ export function useAnalyzeFlow({
       try {
         const r = await runScan(app, receipt);
         if (seq !== analyzeSeqRef.current) return false;
-        const bound = opts?.reviewSession?.target;
+        const force = opts?.force && !afterUninstall;
+        const bound = force ? app : opts?.reviewSession?.target;
         const expected = bound && installIdentity(bound);
         const current = inventory.current?.find(row => appKey(row) === appKey(app));
         if (expected && (installIdentity(app) !== expected || (current && installIdentity(current) !== expected))) {
@@ -137,7 +139,11 @@ export function useAnalyzeFlow({
           setError(t().batchItemChanged);
           return false;
         }
-        setScan(r, app, receipt);
+        if (force && (!scanMatchesApp(r, app) || (inventory.current && !current))) {
+          setError(t().batchItemChanged);
+          return false;
+        }
+        setScan(force ? { ...r, forceOnly: true } : r, app, receipt);
         reviewRound = {
           items: r.items,
           omitted: r.degraded?.length ?? 0,
@@ -156,9 +162,10 @@ export function useAnalyzeFlow({
             })
             .catch(() => {});
         }
-        setSelectedPaths(keepReport ? new Set() : new Set(r.items.filter(defaultSelectable).map(cleanupItemKey)));
+        setSelectedPaths(keepReport || force ? new Set() : new Set(r.items.filter(defaultSelectable).map(cleanupItemKey)));
         setError(null);
-        toast.success(
+        if (force && !r.items.length) toast.info(t().toastForceCleanEmpty);
+        else toast.success(
           t().toastAnalyzeDone(((performance.now() - t0) / 1000).toFixed(1), r.items.length),
           { channel: "analyze-flow", ttl: 3000 },
         );

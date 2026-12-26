@@ -485,7 +485,6 @@ export default function App() {
   );
 
   const {
-    forceBusy,
     dryRunning,
     cleaning,
     canCancelCleanup,
@@ -499,7 +498,6 @@ export default function App() {
     batchActions,
     showBatchSummary,
     setShowBatchSummary,
-    forceClean,
     dryRun,
     handleCleanupConfirm,
     batchCleanup,
@@ -761,7 +759,7 @@ export default function App() {
     (a: InstalledApp, opts?: AnalyzeOptions) => void analyze(a, opts),
     [analyze],
   );
-  const listForceClean = useCallback((a: InstalledApp) => void forceClean(a), [forceClean]);
+  const listForceClean = useCallback((a: InstalledApp) => void analyze(a, { force: true }), [analyze]);
   const listIgnoreApp = useCallback((a: InstalledApp) => void doIgnoreApp(a), [doIgnoreApp]);
   const listIgnorePublisher = useCallback(
     (a: InstalledApp) => void doIgnorePublisher(a),
@@ -852,7 +850,7 @@ export default function App() {
           onDeepUninstall={openDeepFromDrawer}
           onAnalyze={openAnalyzeFromDrawer}
           onOfficialOnly={(app) => void openOfficialOnly(app)}
-          onForceClean={(app) => void forceClean(app)}
+          onForceClean={listForceClean}
           onOpenPath={(p) => {
             void openPathSafe(p);
           }}
@@ -868,7 +866,7 @@ export default function App() {
       openDeepFromDrawer,
       openAnalyzeFromDrawer,
       openOfficialOnly,
-      forceClean,
+      listForceClean,
       openPathSafe,
       drillDownBucket,
     ],
@@ -929,7 +927,6 @@ export default function App() {
     dryRunning,
     cleaning,
     canCancelCleanup,
-    forceBusy,
     batching,
     error: error ?? inventoryError,
     report: report?.dry_run && previewStale ? null : report,

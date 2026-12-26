@@ -1189,6 +1189,12 @@ describe("App orchestration", () => {
     if (!automatic) {
       const previousSession = reviewSessionFor(report);
       act(() => software().listForceClean(demo));
+      await waitFor(() => expect(software().scan?.forceOnly).toBe(true));
+      expect(software().selectedPaths.size).toBe(0);
+      expect(software().useOfficial).toBe(false);
+      expect(native.fullCleanup).toHaveBeenCalledTimes(1);
+      act(() => software().setSelectedPaths(new Set(software().scan!.items.map(cleanupItemKey))));
+      act(() => software().onCleanup());
       await waitFor(() => {
         expect(native.fullCleanup).toHaveBeenCalledTimes(2);
         expect(reviewSessionFor(report)).not.toBe(previousSession);

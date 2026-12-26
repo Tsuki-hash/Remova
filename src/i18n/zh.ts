@@ -992,7 +992,7 @@ export const dict = {
     manageDetailProgram: "程序路径",
     manageDetailLocation: "注册位置",
     forceClean: "强制清理残留",
-    forceCleanHint: "跳过官方卸载器，仅清理已确认的残留项；备份为可选项",
+    forceCleanHint: "不运行卸载器。清理后软件可能无法使用。",
     winMinimize: "最小化",
     winMaximize: "最大化",
     winRestore: "还原",

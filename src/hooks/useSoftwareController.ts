@@ -63,7 +63,6 @@ export type SoftwareControllerInput = {
   dryRunning: boolean;
   cleaning: boolean;
   canCancelCleanup: boolean;
-  forceBusy: boolean;
   batching: boolean;
   cancelCleanup: () => void;
   error: string | null;
@@ -208,7 +207,7 @@ export function useSoftwareController(input: SoftwareControllerInput): SoftwareP
         aiNotes: input.aiNotes,
         aiSummaryNote: input.aiSummaryNote,
         dryRunning: input.dryRunning,
-        busy: input.dryRunning || input.cleaning || input.forceBusy || input.batching || input.scanning,
+        busy: input.dryRunning || input.cleaning || input.batching || input.scanning,
         onBack: input.closePreview,
         onDryRun: () => void input.dryRun(),
         onCleanup: () => void input.handleCleanupConfirm(),
@@ -286,13 +285,6 @@ export function useSoftwareController(input: SoftwareControllerInput): SoftwareP
       input.listIgnorePublisher,
       input.estimating,
       input.scanning,
-      // `busy` above is `dryRunning || forceBusy || batching || scanning ||
-      // aiBusy`. `forceBusy` was read but not declared, so setting it returned the
-      // memoized object unchanged: `SoftwarePage`'s own `memo` bailed out and the
-      // cleanup / dry-run / "skip official uninstall" controls stayed live for the
-      // whole in-flight `api.analyze` + `api.fullCleanup`. `busyRef` protected the
-      // data, so this was a UI-truth defect, not a double-cleanup.
-      input.forceBusy,
       input.batching,
       input.runAiReport,
       input.runAiRisk,

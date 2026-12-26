@@ -48,7 +48,7 @@ export function vendorOptions(app: InstalledApp, review: VendorReview, backup: b
 export async function confirmVendor(app: InstalledApp, backup: boolean,
   read?: (work: (id: number) => Promise<VendorReview>, count: (value: VendorReview) => number) => Promise<VendorReview>,
   current = () => true,
-  jointCount?: number,
+  jointTargets?: string[],
 ): Promise<string | undefined> {
   const work = (id: number) => api.reviewBeforeUninstall(app, id);
   let review: VendorReview;
@@ -59,6 +59,6 @@ export async function confirmVendor(app: InstalledApp, backup: boolean,
     finally { void api.cancelAssociationScan(scan).catch(() => {}); }
   }
   if (!current() || !review.id) return;
-  const ok = await requestConfirm(vendorOptions(app, review, backup, jointCount));
+  const ok = await requestConfirm({ ...vendorOptions(app, review, backup, jointTargets?.length), targets: jointTargets });
   if (ok && current()) return review.id;
 }

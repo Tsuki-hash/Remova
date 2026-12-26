@@ -990,7 +990,7 @@ export const dict: EnDict = {
     manageDetailProgram: "Program path",
     manageDetailLocation: "Registered at",
     forceClean: "Force clean leftovers",
-    forceCleanHint: "Skip the official uninstaller and clean only confirmed leftovers (backup optional)",
+    forceCleanHint: "Skips the uninstaller. The app may stop working.",
     winMinimize: "Minimize",
     winMaximize: "Maximize",
     winRestore: "Restore",

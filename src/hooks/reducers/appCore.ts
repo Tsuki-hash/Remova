@@ -129,7 +129,7 @@ export function appCoreReducer(state: AppCoreState, action: AppCoreAction): AppC
       return {
         ...state,
         scan,
-        useOfficial: true,
+        useOfficial: !scan?.forceOnly,
         scanTarget: scan && target ? { ...target } : null,
         scanReviewReceipt: scan ? action.reviewReceipt : undefined,
       };
@@ -147,7 +147,7 @@ export function appCoreReducer(state: AppCoreState, action: AppCoreAction): AppC
       };
     }
     case "useOfficial/set":
-      return { ...state, useOfficial: action.value };
+      return { ...state, useOfficial: !state.scan?.forceOnly && action.value };
     case "admin/set":
       return { ...state, admin: action.value };
     case "disk/set":

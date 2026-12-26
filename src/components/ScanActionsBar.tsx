@@ -51,7 +51,7 @@ export function ScanActionsBar({
 }) {
   const L = t();
   const plan = summarizeCleanupPlan(scan.items, selectedPaths);
-  const runsOfficial = useOfficial && !residualFromUninstall && canRunOfficial;
+  const runsOfficial = !scan.forceOnly && useOfficial && !residualFromUninstall && canRunOfficial;
   const confirmed = scan.items.filter((i) => i.confidence === "confirmed").length;
   const highRisk = scan.items.filter((i) => i.risk === "high").length;
   return (
@@ -60,7 +60,7 @@ export function ScanActionsBar({
         <div className="scan-actions-main">
           <BackButton label={L.closePreview} className="scan-actions-back" onClick={onBack} disabled={busy || scanning || dryRunning} />
           <div className="scan-actions-identity">
-            <strong className="scan-actions-title" title={scan.app_name}>{scan.app_name}</strong>
+            <strong className="scan-actions-title" title={scan.app_name}>{scan.forceOnly ? L.forceClean + " · " : ""}{scan.app_name}</strong>
             {scanning ? (
               <span className="scan-actions-caption" role="status">{L.analyzing}</span>
             ) : (
@@ -110,7 +110,8 @@ export function ScanActionsBar({
           </div>
         </div>
         <div className="scan-actions-secondary">
-          {!residualFromUninstall && canRunOfficial && (
+          {scan.forceOnly && <span className="scan-actions-caption" style={{ color: "var(--warn-ink)" }}>{L.forceCleanHint}</span>}
+          {!scan.forceOnly && !residualFromUninstall && canRunOfficial && (
             <span className="scan-actions-caption" style={{ color: useOfficial ? undefined : "var(--warn-ink)" }}>
               {useOfficial ? L.officialFirstHint : L.skipOfficialHint}
             </span>
@@ -144,7 +145,7 @@ export function ScanActionsBar({
               <span>{L.cleanupPlanOther(plan.registry, plan.path)}</span>
               <span>{L.cleanupPlanBackup}</span>
               <span>{L.cleanupPlanEstimate}</span>
-              {!residualFromUninstall && canRunOfficial && (
+              {!scan.forceOnly && !residualFromUninstall && canRunOfficial && (
                 <details>
                   <summary style={{ cursor: "pointer" }}>{L.cleanupAdvanced}</summary>
                   <label className="scan-actions-official" title={L.skipOfficialHint}>

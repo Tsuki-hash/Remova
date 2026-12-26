@@ -75,7 +75,6 @@ function input(overrides: Partial<SoftwareControllerInput> = {}): SoftwareContro
     error: null,
     // both were read by the memo body but absent from the dependency array,
     // so a change to either returned the memoized object unchanged.
-    forceBusy: false,
     runAiReport: async () => {},
     report: null,
     aiReportBusy: false,
@@ -140,24 +139,21 @@ describe("useSoftwareController mapping", () => {
     expect(idle.busy).toBe(false);
   });
 
-  // `busy` is `dryRunning || forceBusy || batching || scanning || aiBusy`.
-  // `forceBusy` was read but not declared, so `SoftwarePage`'s own memo bailed
-  // out and the cleanup / dry-run / "skip official uninstall" controls stayed
-  // live for the whole in-flight analyze + fullCleanup.
-  it("recomputes busy when forceBusy flips mid-flight", () => {
+  // Direct cleanup now uses the same cancellable scan as other analysis.
+  it("recomputes busy when a review scan starts or ends", () => {
     // One stable input object: input() rebuilds every nested object (and calls
     // t()) on each render, which would recompute the memo anyway and make this
-    // test unable to see a missing dependency. Only forceBusy changes here.
+    // test unable to see a missing dependency. Only scanning changes here.
     const base = input();
     const { result, rerender } = renderHook(
-      (props: { forceBusy: boolean }) =>
-        useSoftwareController({ ...base, forceBusy: props.forceBusy }),
-      { initialProps: { forceBusy: false } },
+      (props: { scanning: boolean }) =>
+        useSoftwareController({ ...base, scanning: props.scanning }),
+      { initialProps: { scanning: false } },
     );
     expect(result.current.busy).toBe(false);
-    rerender({ forceBusy: true });
-    expect(result.current.busy, "forceBusy must not be swallowed by the memo").toBe(true);
-    rerender({ forceBusy: false });
+    rerender({ scanning: true });
+    expect(result.current.busy, "scanning must not be swallowed by the memo").toBe(true);
+    rerender({ scanning: false });
     expect(result.current.busy).toBe(false);
   });
 
