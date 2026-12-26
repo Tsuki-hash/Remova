@@ -326,6 +326,86 @@ mod tests {
     }
 
     #[test]
+    fn preflight_requires_the_same_owner_for_single_and_paired_commands() {
+        let temp = crate::test_support::TempDir::new("vendor-selection");
+        let common = temp.join("ProductSetup.exe");
+        std::fs::write(&common, b"inert test data").unwrap();
+        let image = format!("\"{}\"", common.display());
+        let first = format!("{image} --product=A");
+        let second = format!("{image} --product=B");
+        let mut a = InstalledApp {
+            name: "Product A".into(),
+            registry_key: "HKCU\\ProductA".into(),
+            source: "HKCU".into(),
+            publisher: "A".into(),
+            version: "1".into(),
+            install_date: String::new(),
+            display_icon: String::new(),
+            install_location: temp.subdir("product-a").display().to_string(),
+            estimated_size_kb: 0,
+            uninstall_string: first.clone(),
+            quiet_uninstall_string: format!("{first} /S"),
+        };
+        let mut b = a.clone();
+        b.name = "Product B".into();
+        b.registry_key = "HKCU\\ProductB".into();
+        b.publisher = "B".into();
+        b.install_location = temp.subdir("product-b").display().to_string();
+        b.uninstall_string = second.clone();
+        b.quiet_uninstall_string = format!("{second} /S");
+        for (label, normal, quiet) in [
+            ("distinct", first.clone(), format!("{first} /S")),
+            ("mixed", first.clone(), format!("{second} /S")),
+            ("same-pair", second.clone(), format!("{second} /S")),
+            ("same-normal-only", second.clone(), String::new()),
+            ("same-quiet-only", String::new(), format!("{second} /S")),
+            ("distinct-normal-only", first.clone(), String::new()),
+            (
+                "distinct-quiet-only",
+                String::new(),
+                format!("{first} /quiet"),
+            ),
+        ] {
+            a.uninstall_string = normal;
+            a.quiet_uninstall_string = quiet;
+            let rows = vec![a.clone(), b.clone()];
+            let _source = crate::apps::inventory_test_support::use_source(move || {
+                (
+                    rows.clone(),
+                    crate::scan_contract::ScanCompleteness::complete(),
+                )
+            });
+            let targets = [
+                Target {
+                    app: a.clone(),
+                    receipt: None,
+                },
+                Target {
+                    app: b.clone(),
+                    receipt: None,
+                },
+            ];
+            let (states, _) =
+                preflight_states(&targets, &crate::ignore::IgnoreList::default()).unwrap();
+            let admission = crate::msi_target::verify(&a, None).is_ok();
+            let distinct = label.starts_with("distinct");
+            assert_eq!(admission, distinct, "{label}");
+            assert_eq!(
+                states[0],
+                if distinct { "ready" } else { "changed" },
+                "{label}"
+            );
+            if distinct {
+                assert_eq!(states[1], "ready");
+            }
+            if label.starts_with("same-") {
+                assert_eq!(states[1], "changed");
+            }
+        }
+        assert_eq!(std::fs::read(common).unwrap(), b"inert test data");
+    }
+
+    #[test]
     fn single_attempts_are_bound_to_the_request_and_registration() {
         use super::super::cleanup_request::{begin, CleanupRequest};
         let app = sample_app();

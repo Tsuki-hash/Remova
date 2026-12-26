@@ -461,6 +461,40 @@ fn vendor_target_is_bound_before_handoff() {
     assert!(!log.exists());
     assert_eq!(dispatch(&a, Some(&b)), Some(()));
     assert_eq!(std::fs::read_to_string(&log).unwrap(), "--product=A /S\n");
+    // A single command has the same ownership requirement as a pair.
+    for quiet_only in [false, true] {
+        for conflicting in [true, false] {
+            let mut single = a.clone();
+            let product = if conflicting { "B" } else { "A" };
+            single.uninstall_string = if quiet_only {
+                String::new()
+            } else {
+                format!("{cmd} --product={product}")
+            };
+            single.quiet_uninstall_string = if quiet_only {
+                format!("{cmd} --product={product} /quiet")
+            } else {
+                String::new()
+            };
+            let previous = std::fs::read_to_string(&log).unwrap();
+            let outcome = dispatch(&single, Some(&b));
+            let mut expected = previous;
+            if conflicting {
+                assert!(outcome.is_none());
+            } else {
+                assert_eq!(outcome, Some(()));
+                expected.push_str(if quiet_only {
+                    "--product=A /quiet\n"
+                } else {
+                    "--product=A\n"
+                });
+            }
+            assert_eq!(std::fs::read_to_string(&log).unwrap(), expected);
+            let reversed = [b.clone(), single.clone()];
+            assert_eq!(verify(&single, Some(&reversed)).is_err(), conflicting);
+            assert_eq!(verify(&b, Some(&reversed)).is_err(), conflicting);
+        }
+    }
     assert_eq!(std::fs::read(&image).unwrap(), b"inert fixture");
 }
 
@@ -514,14 +548,19 @@ fn distinct_programs_need_a_single_independent_owner() {
 }
 
 fn verify_vendor(app: &InstalledApp, rows: Option<&[InstalledApp]>) -> Result<(), ()> {
-    // A single field cannot substitute another command. Paired commands
-    // must also not select the same product as an independent registration.
-    if app.uninstall_string.trim().is_empty() || app.quiet_uninstall_string.trim().is_empty() {
+    // resolve() already checked that a pair denotes one product. A single
+    // field must prove the same independent ownership before handoff.
+    let Some(command) = [&app.quiet_uninstall_string, &app.uninstall_string]
+        .into_iter()
+        .map(|raw| raw.trim())
+        .find(|raw| !raw.is_empty())
+    else {
+        // Registrations without a vendor command remain available for review.
         return Ok(());
-    }
-    let quiet = split(&app.quiet_uninstall_string).ok_or(())?;
-    let image = quiet.first().ok_or(())?;
-    let target = vendor_target(&quiet);
+    };
+    let selected = split(command).ok_or(())?;
+    let image = selected.first().ok_or(())?;
+    let target = vendor_target(&selected);
     let fresh;
     let rows = if let Some(rows) = rows {
         rows
