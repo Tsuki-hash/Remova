@@ -1,6 +1,7 @@
 //! Official uninstaller command resolution and launch.
 
 use super::OfficialUninstallResult;
+use crate::msi_target::{resolve_uninstall_exe, uninstall_exe_is_absolute};
 
 fn system_uninstall_tool(relative: &str) -> Option<String> {
     let tool = crate::regops::sys_tool(relative);
@@ -58,33 +59,6 @@ pub fn build_uninstall_command(
     let argv = crate::msi_target::split(raw)?;
     argv.first().filter(|s| !s.is_empty())?;
     Some(argv)
-}
-
-/// Only absolute images may be launched. A bare `unins000.exe /S` is resolved
-/// through the process CWD/PATH and can be hijacked by a local user, so bare
-/// names are first pinned to System32. Unknown bare names still become an
-/// absolute (usually nonexistent) System32 path instead of a PATH lookup.
-fn resolve_uninstall_exe(exe: &str) -> String {
-    if uninstall_exe_is_absolute(exe) {
-        return exe.to_string();
-    }
-    // Only a bare file name may be pinned to System32. A relative path with
-    // separators or `..` must not be joined into an absolute path that escapes
-    // System32; return empty so the caller refuses it.
-    let bare =
-        std::path::Path::new(exe).components().count() == 1 && !exe.contains(['\\', '/', ':']);
-    if bare {
-        crate::regops::sys_tool(exe)
-    } else {
-        String::new()
-    }
-}
-
-fn uninstall_exe_is_absolute(exe: &str) -> bool {
-    let absolute = std::path::Path::new(exe).is_absolute();
-    // A UNC/device path can run a remote image and trigger an outbound SMB
-    // authentication. Only drive-letter absolute paths are accepted.
-    absolute && !exe.starts_with(r"\\") && !exe.starts_with("//")
 }
 
 /// Why an elevated launch of a third-party uninstaller image was refused.
@@ -636,7 +610,7 @@ fn verify_handoff(
     live: &crate::apps::InstalledApp,
     stamp: Option<&str>,
     generation: Option<u64>,
-) -> Result<(), String> {
+) -> Result<std::sync::MutexGuard<'static, ()>, String> {
     super::dispatch::verify_stamp(live, stamp)?;
     crate::msi_target::verify(live, None).map_err(|_| crate::protection::vendor::IDENTITY)?;
     if let Some(expected) = generation {
@@ -646,7 +620,7 @@ fn verify_handoff(
             return Err(crate::protection::vendor::IDENTITY.into());
         }
     }
-    Ok(())
+    crate::ignore::hold_visible_app(live)
 }
 
 fn run_official_uninstall_unchecked(
@@ -768,7 +742,7 @@ fn run_official_uninstall_unchecked(
             }
             let rest: Vec<String> = parts.cloned().collect();
             let Some(started) = super::cleanup_request::launch_vendor(|| {
-                verify_handoff(app, &scanned.app, stamp, generation)?;
+                let _visibility = verify_handoff(app, &scanned.app, stamp, generation)?;
                 super::uninstall_review::retire(&scanned.app);
                 Ok::<_, String>(std::process::Command::new(&exe).args(&rest).spawn())
             }) else {
@@ -1882,35 +1856,98 @@ mod tests {
 }
 
 #[test]
+fn handoff_rechecks_rules_after_registration_read_before_dispatch() {
+    use crate::apps::inventory_test_support;
+    for change in ["none", "name", "publisher", "path", "unreadable"] {
+        let root = crate::test_support::TempDir::new("handoff-visibility");
+        let file = root.join("ignore.json");
+        crate::ignore::with_test_ignore_path(file.clone(), || {
+            crate::ignore::save(&Default::default()).unwrap();
+            let app = crate::apps::InstalledApp {
+                name: "Tool".into(),
+                version: "2".into(),
+                source: "HKCU".into(),
+                registry_key: "HKCU\\Fixture".into(),
+                publisher: "Vendor".into(),
+                install_location: root.join("app").display().to_string(),
+                display_icon: String::new(),
+                estimated_size_kb: 1,
+                install_date: String::new(),
+                uninstall_string: "fixture-uninstall.exe --tool".into(),
+                quiet_uninstall_string: String::new(),
+            };
+            let row = app.clone();
+            let mut first = true;
+            let _source = inventory_test_support::use_source(move || {
+                if first {
+                    first = false;
+                    match change {
+                        "name" => {
+                            crate::ignore::add_name(&row.name).unwrap();
+                        }
+                        "publisher" => {
+                            crate::ignore::add_publisher(&row.publisher).unwrap();
+                        }
+                        "path" => {
+                            crate::ignore::save(&crate::ignore::IgnoreList {
+                                paths: vec![row.install_location.clone()],
+                                ..Default::default()
+                            })
+                            .unwrap();
+                        }
+                        "unreadable" => std::fs::write(&file, b"{").unwrap(),
+                        _ => (),
+                    }
+                }
+                (
+                    vec![row.clone()],
+                    crate::scan_contract::ScanCompleteness::complete(),
+                )
+            });
+            let mut dispatches = 0;
+            if let Ok(_guard) = verify_handoff(&app, &app, None, None) {
+                dispatches += 1;
+            }
+            assert_eq!(dispatches, usize::from(change == "none"), "{change}");
+        });
+    }
+}
+
+#[test]
 fn handoff_checks_the_consumed_generation_for_each_source() {
     use crate::apps::inventory_test_support as fixture;
-    for source in ["HKCU", "HKLM64", "HKLM32", "Store"] {
-        let app = crate::apps::InstalledApp {
-            name: "App".into(),
-            version: "1".into(),
-            source: source.into(),
-            registry_key: format!(r"{source}\Example"),
-            publisher: "Fixture".into(),
-            install_location: String::new(),
-            display_icon: String::new(),
-            estimated_size_kb: 0,
-            install_date: "2026-01-01".into(),
-            uninstall_string: "unused.exe".into(),
-            quiet_uninstall_string: String::new(),
-        };
-        let row = app.clone();
-        let _guard = fixture::use_source(move || {
-            (
-                vec![row.clone()],
-                crate::scan_contract::ScanCompleteness::complete(),
-            )
-        });
-        let prior = fixture::REGISTRATION_TIME.with(|v| v.replace(133_000_000_000_000_000));
-        let bound = crate::apps::registration_stamp(&app);
-        assert!(verify_handoff(&app, &app, None, bound).is_ok());
-        fixture::REGISTRATION_TIME.with(|v| v.set(v.get() + 300_000_000));
-        assert!(verify_handoff(&app, &app, None, bound).is_err());
-        assert!(verify_handoff(&app, &app, None, crate::apps::registration_stamp(&app)).is_ok());
-        fixture::REGISTRATION_TIME.with(|v| v.set(prior));
-    }
+    let root = crate::test_support::TempDir::new("handoff-generation");
+    crate::ignore::with_test_ignore_path(root.join("ignore.json"), || {
+        for source in ["HKCU", "HKLM64", "HKLM32", "Store"] {
+            let app = crate::apps::InstalledApp {
+                name: "App".into(),
+                version: "1".into(),
+                source: source.into(),
+                registry_key: format!(r"{source}\Example"),
+                publisher: "Fixture".into(),
+                install_location: String::new(),
+                display_icon: String::new(),
+                estimated_size_kb: 0,
+                install_date: "2026-01-01".into(),
+                uninstall_string: "unused.exe".into(),
+                quiet_uninstall_string: String::new(),
+            };
+            let row = app.clone();
+            let _guard = fixture::use_source(move || {
+                (
+                    vec![row.clone()],
+                    crate::scan_contract::ScanCompleteness::complete(),
+                )
+            });
+            let prior = fixture::REGISTRATION_TIME.with(|v| v.replace(133_000_000_000_000_000));
+            let bound = crate::apps::registration_stamp(&app);
+            assert!(verify_handoff(&app, &app, None, bound).is_ok());
+            fixture::REGISTRATION_TIME.with(|v| v.set(v.get() + 300_000_000));
+            assert!(verify_handoff(&app, &app, None, bound).is_err());
+            assert!(
+                verify_handoff(&app, &app, None, crate::apps::registration_stamp(&app)).is_ok()
+            );
+            fixture::REGISTRATION_TIME.with(|v| v.set(prior));
+        }
+    });
 }

@@ -166,7 +166,39 @@ fn vendor_target(argv: &[String]) -> Vec<&str> {
         .collect()
 }
 
+/// Only absolute images may be launched. A bare `unins000.exe /S` is resolved
+/// through the process CWD/PATH and can be hijacked by a local user, so bare
+/// names are first pinned to System32. Unknown bare names still become an
+/// absolute (usually nonexistent) System32 path instead of a PATH lookup.
+pub(crate) fn resolve_uninstall_exe(exe: &str) -> String {
+    if uninstall_exe_is_absolute(exe) {
+        return exe.to_string();
+    }
+    // Only a bare file name may be pinned to System32. A relative path with
+    // separators or `..` must not be joined into an absolute path that escapes
+    // System32; return empty so the caller refuses it.
+    let bare =
+        std::path::Path::new(exe).components().count() == 1 && !exe.contains(['\\', '/', ':']);
+    if bare {
+        crate::regops::sys_tool(exe)
+    } else {
+        String::new()
+    }
+}
+
+pub(crate) fn uninstall_exe_is_absolute(exe: &str) -> bool {
+    let absolute = std::path::Path::new(exe).is_absolute();
+    // A UNC/device path can run a remote image and trigger an outbound SMB
+    // authentication. Only drive-letter absolute paths are accepted.
+    absolute && !exe.starts_with(r"\\") && !exe.starts_with("//")
+}
+
 fn same_image(a: &str, b: &str) -> bool {
+    let a = resolve_uninstall_exe(a);
+    let b = resolve_uninstall_exe(b);
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
     a.replace('/', "\\")
         .eq_ignore_ascii_case(&b.replace('/', "\\"))
 }
@@ -455,6 +487,31 @@ fn vendor_target_is_bound_before_handoff() {
         )
         .is_none());
     }
+    #[cfg(windows)]
+    {
+        // The executable need not exist. Both spellings resolve to the same
+        // fixed directory and this receiver only records verified arguments.
+        let pinned = crate::regops::sys_tool("FixtureUninstaller.exe");
+        assert!(!pinned.is_empty());
+        let mut left = a.clone();
+        let mut right = b.clone();
+        left.uninstall_string = "FixtureUninstaller.exe --product=A".into();
+        left.quiet_uninstall_string.clear();
+        right.uninstall_string.clear();
+        right.quiet_uninstall_string = format!("\"{pinned}\" --product=A /S");
+        assert!(dispatch(&left, Some(&right)).is_none());
+        assert!(dispatch(&right, Some(&left)).is_none());
+        assert!(!log.exists());
+        let mut different = right.clone();
+        different.quiet_uninstall_string = format!("\"{pinned}\" --product=B /S");
+        assert!(verify(&left, Some(&[left.clone(), different])).is_ok());
+        let mut other_path = right.clone();
+        other_path.quiet_uninstall_string = format!("{cmd} --product=A /S");
+        assert!(verify(&left, Some(&[left.clone(), other_path])).is_ok());
+        left.quiet_uninstall_string = right.quiet_uninstall_string.clone();
+        assert!(resolve(&left.uninstall_string, &left.quiet_uninstall_string).is_ok());
+        assert!(dispatch(&left, Some(&right)).is_none());
+    }
     let mut ambiguous = b.clone();
     ambiguous.quiet_uninstall_string = a.quiet_uninstall_string.clone();
     assert!(dispatch(&a, Some(&ambiguous)).is_none());
@@ -575,7 +632,8 @@ fn verify_vendor(app: &InstalledApp, rows: Option<&[InstalledApp]>) -> Result<()
         &fresh
     };
     let identity = |path: &str| {
-        let file = std::path::Path::new(path);
+        let resolved = resolve_uninstall_exe(path);
+        let file = std::path::Path::new(&resolved);
         if !file.is_absolute() {
             return None;
         }

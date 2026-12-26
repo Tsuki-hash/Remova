@@ -78,12 +78,27 @@ pub fn load_checked() -> Result<IgnoreList, String> {
     read_ignore_file(&ignore_path())
 }
 
+/// Keep the final visibility check and vendor launch in one transaction
+/// with respect to edits. Call after registration and image verification.
+pub(crate) fn hold_visible_app(
+    app: &crate::apps::InstalledApp,
+) -> Result<std::sync::MutexGuard<'static, ()>, String> {
+    let guard = FILE_LOCK
+        .lock()
+        .map_err(|_| "inventory:rules".to_string())?;
+    let rules = read_ignore_file(&ignore_path())?;
+    require_visible_app(&rules, app)?;
+    Ok(guard)
+}
+
 /// Only a policy already used for admission can authorize a subsequent write.
 /// Keep the lock through the disposition (or registry/PATH mutation), never
 /// across the full tree. A successful edit then precedes the next decision.
 pub(crate) struct WriteRules {
     path: PathBuf,
     expected: IgnoreList,
+    #[cfg(windows)]
+    watch: std::cell::RefCell<Option<RuleWatch>>,
 }
 
 impl WriteRules {
@@ -91,16 +106,124 @@ impl WriteRules {
         Self {
             path: ignore_path(),
             expected,
+            #[cfg(windows)]
+            watch: std::cell::RefCell::new(None),
         }
     }
 
     pub(crate) fn hold(&self) -> Result<std::sync::MutexGuard<'static, ()>, &'static str> {
         let guard = FILE_LOCK.lock().map_err(|_| "inventory:rules")?;
-        let current = read_ignore_file(&self.path).map_err(|_| "inventory:rules")?;
-        if current != self.expected {
+        if !self.unchanged().unwrap_or(false) {
             return Err("inventory:rules");
         }
         Ok(guard)
+    }
+
+    #[cfg(not(windows))]
+    fn unchanged(&self) -> Option<bool> {
+        Some(read_ignore_file(&self.path).ok()? == self.expected)
+    }
+
+    #[cfg(windows)]
+    fn unchanged(&self) -> Option<bool> {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows::Win32::Storage::FileSystem::{
+            FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE,
+            FILE_SHARE_READ,
+        };
+        // Check access and identity even with a quiet watcher. An exclusive
+        // open, an in-place writer or a replacement must never inherit consent.
+        let mut slot = self.watch.borrow_mut();
+        let file = match std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
+            .share_mode(FILE_SHARE_READ.0 | FILE_SHARE_DELETE.0)
+            .open(&self.path)
+        {
+            Ok(file) => file,
+            Err(error) => {
+                slot.take();
+                return Some(
+                    error.kind() == std::io::ErrorKind::NotFound
+                        && self.expected == IgnoreList::default(),
+                );
+            }
+        };
+        use std::os::windows::fs::MetadataExt;
+        let metadata = file.metadata().ok()?;
+        if !metadata.is_file() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
+            return Some(false);
+        }
+        let identity = crate::fsutil::object_identity(&file)
+            .ok()
+            .map(|id| (id, metadata.last_write_time(), metadata.file_size()));
+        if slot
+            .as_ref()
+            .is_some_and(|watch| Some(watch.identity) == identity && watch.quiet())
+        {
+            return Some(true);
+        }
+        slot.take();
+        // Subscribe before parsing. A notification or unsupported watch
+        // forces fresh evidence. Each atomic save also has a new file ID.
+        let watch = identity.and_then(|id| RuleWatch::start(&self.path, id));
+        if parse_rules(file).ok()? != self.expected {
+            return Some(false);
+        }
+        if let Some(watch) = watch {
+            if !watch.quiet() {
+                // An unrelated file may share the directory. Re-read rather
+                // than accepting the previous snapshot or rejecting the tree.
+                return Some(read_ignore_file(&self.path).ok()? == self.expected);
+            }
+            *slot = Some(watch);
+        }
+        Some(true)
+    }
+}
+
+#[cfg(windows)]
+struct RuleWatch {
+    handle: windows::Win32::Foundation::HANDLE,
+    identity: ((u64, [u8; 16]), u64, u64),
+}
+
+#[cfg(windows)]
+impl RuleWatch {
+    fn start(path: &std::path::Path, identity: ((u64, [u8; 16]), u64, u64)) -> Option<Self> {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::Win32::Storage::FileSystem::{
+            FindFirstChangeNotificationW, FILE_NOTIFY_CHANGE_ATTRIBUTES,
+            FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE,
+            FILE_NOTIFY_CHANGE_SECURITY, FILE_NOTIFY_CHANGE_SIZE,
+        };
+        let parent = path.parent()?;
+        crate::fsutil::ensure_no_reparse_ancestors(path).ok()?;
+        let name: Vec<u16> = parent.as_os_str().encode_wide().chain([0]).collect();
+        let changes = FILE_NOTIFY_CHANGE_FILE_NAME
+            | FILE_NOTIFY_CHANGE_LAST_WRITE
+            | FILE_NOTIFY_CHANGE_SIZE
+            | FILE_NOTIFY_CHANGE_SECURITY
+            | FILE_NOTIFY_CHANGE_ATTRIBUTES;
+        let handle = unsafe {
+            FindFirstChangeNotificationW(windows::core::PCWSTR(name.as_ptr()), false, changes)
+        }
+        .ok()?;
+        Some(Self { handle, identity })
+    }
+
+    fn quiet(&self) -> bool {
+        use windows::Win32::{Foundation::WAIT_TIMEOUT, System::Threading::WaitForSingleObject};
+        unsafe { WaitForSingleObject(self.handle, 0) == WAIT_TIMEOUT }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for RuleWatch {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = windows::Win32::Storage::FileSystem::FindCloseChangeNotification(self.handle);
+        }
     }
 }
 
@@ -112,8 +235,14 @@ fn read_ignore_file(p: &std::path::Path) -> Result<IgnoreList, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(IgnoreList::default()),
         Err(e) => return Err(format!("exec:ignore_read_failed::{e}")),
     };
+    parse_rules(file)
+}
+
+fn parse_rules(file: std::fs::File) -> Result<IgnoreList, String> {
     let bytes = crate::fsutil::read_record(file, IGNORE_LIMIT)
         .map_err(|e| format!("exec:ignore_read_failed::{e}"))?;
+    #[cfg(test)]
+    PARSES.set(PARSES.get() + 1);
     serde_json::from_slice(&bytes).map_err(|e| format!("exec:ignore_read_failed::{e}"))
 }
 
@@ -400,7 +529,68 @@ pub fn apply_suggestions(items: &[IgnoreSuggestion]) -> Result<IgnoreList, Strin
 }
 
 #[cfg(test)]
+thread_local! { static PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
+#[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    #[test]
+    fn write_review_amortizes_parsing_without_accepting_stale_rules() {
+        let tmp = crate::test_support::TempDir::new("rules-snapshot");
+        let path = tmp.join("ignore.json");
+        super::with_test_ignore_path(path.clone(), || {
+            let empty = super::WriteRules::new(Default::default());
+            drop(empty.hold().unwrap());
+            let mut rules = super::IgnoreList {
+                names: vec!["first".into()],
+                ..Default::default()
+            };
+            rules
+                .names
+                .extend((0..1600).map(|i| format!("rule-{i:05}-{}", "x".repeat(68))));
+            super::save(&rules).unwrap();
+            assert!(empty.hold().is_err());
+            let review = super::WriteRules::new(rules.clone());
+            super::PARSES.set(0);
+            let started = std::time::Instant::now();
+            for _ in 0..2001 {
+                drop(review.hold().unwrap());
+            }
+            let parsed = super::PARSES.get();
+            eprintln!(
+                "2001 checks, {parsed} parses, {:?} elapsed",
+                started.elapsed()
+            );
+            assert!(parsed <= 2, "{parsed} complete parses");
+            use std::os::windows::fs::OpenOptionsExt;
+            let writer = std::fs::OpenOptions::new()
+                .write(true)
+                .share_mode(0)
+                .open(&path)
+                .unwrap();
+            assert!(review.hold().is_err());
+            drop(writer);
+            drop(review.hold().unwrap());
+            let old = std::fs::read_to_string(&path).unwrap();
+            let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+            std::fs::write(&path, old.replace("first", "other")).unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(modified)
+                .unwrap();
+            assert!(review.hold().is_err());
+            super::save(&rules).unwrap();
+            drop(review.hold().unwrap());
+            std::fs::write(&path, b"{").unwrap();
+            assert!(review.hold().is_err());
+            super::save(&rules).unwrap();
+            drop(review.hold().unwrap());
+            super::add_name("added").unwrap();
+            assert!(review.hold().is_err());
+        });
+    }
     #[test]
     fn ignore_record_budget_checks_both_read_and_write_transactions() {
         let root = crate::test_support::TempDir::new("bounded-ignore");
