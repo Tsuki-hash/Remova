@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, readdirSync } from "node:fs";
 
 const file = name => new URL("../../" + name, import.meta.url);
 const read = name => readFileSync(file(name), "utf8");
@@ -44,10 +44,11 @@ test("model privacy guidance distinguishes local selection and unsaved credentia
 test("exception handling includes the navigation available on each side of a rollback", () => {
   const guide=read("RECOVERY.md");
   const emergency=guide.split("## 5. ")[1].split("## 6. ")[0];
-  for (const tool of ["还原备份", "全局 CLI 包", "修复安装"]) {
+  for (const tool of ["还原备份", "全局命令行工具", "修复安装"]) {
     assert.ok(emergency.split("\n").some(line=>line.includes("1.5.3") && line.includes("工具箱") && line.includes(tool)),tool);
   }
-  for (const name of ["Restore backup", "Global CLI packages", "Repair installs"]) assert.ok(emergency.includes(name),name);
+  for (const name of ["Restore backup", "Global command-line tools", "Repair installs"]) assert.ok(emergency.includes(name),name);
+  assert.match(emergency, /1\.5\.3 工具箱 → 全局命令行工具（Toolbox → Global command-line tools）/);
   const followup=guide.split("## 7. ")[1];
   for (const name of ["1.5.3", "软件 → 卸载后待复查", "Software → Uninstall follow-up", "操作记录 → 待处理事项", "Activity → Pending tasks", "请勿通过删除保护记录跳过重启"]) assert.ok(followup.includes(name),name);
 });
@@ -65,5 +66,44 @@ if (existsSync(file("docs/USER-GUIDE.md"))) {
       assert.match(line,/Windows Installer/);
       assert.match(line,/普通厂商.*失败/);
     }
+  });
+}
+
+test("release notes distinguish suggested cleanup items from explicit selection", () => {
+  const version = JSON.parse(read("package.json")).version;
+  const current = read("CHANGELOG.md").split("## [" + version + "]")[1]?.split("\n## ")[0];
+  assert.ok(current);
+  assert.doesNotMatch(current, /缓存和残留需主动选择|Start cache and leftover selection empty/i);
+  for (const wording of [
+    /普通分析.*卸载后.*预选.*低风险/, /强制清理.*复扫.*专项缓存.*空选/,
+    /regular analysis.*after uninstall.*preselect.*low-risk/i,
+    /direct cleanup.*report rescans.*cache cleanup.*no selection/i,
+  ]) assert.ok(wording.test(current), String(wording));
+});
+
+if (existsSync(file("docs/ARCHITECTURE.md"))) {
+  test("the local command table tracks registered handlers and their execution model", () => {
+    const handlers = read("src-tauri/src/lib.rs").match(/tauri::generate_handler!\[([\s\S]+?)\]/)[1]
+      .split(",").map(path => path.trim().split("::").at(-1)).filter(Boolean);
+    const declared = new Map();
+    for (const path of readdirSync(file("src-tauri/src"), { recursive: true })) {
+      if (!path.endsWith(".rs")) continue;
+      const source = read("src-tauri/src/" + path);
+      for (const [, mode, name] of source.matchAll(/#\[tauri::command[^\]]*\]\s*(?:pub(?:\([^)]*\))?\s+)?(async\s+)?fn\s+(\w+)\s*\(/g)) {
+        declared.set(name, mode ? "async" : "sync");
+      }
+    }
+    const documented = new Map();
+    const section = read("docs/ARCHITECTURE.md").split("## 3. ")[1].split("## 4. ")[0];
+    for (const row of section.split("\n").filter(line => line.startsWith("| `"))) {
+      const [, names, mode] = row.split("|");
+      const modes = mode.trim().split(/\s*\/\s*/).filter(part => part === "sync" || part === "async");
+      for (const [index, [, name]] of [...names.matchAll(/`(\w+)`/g)].entries()) {
+        assert.ok(!documented.has(name), name);
+        documented.set(name, modes.length === 1 ? modes[0] : modes[index]);
+      }
+    }
+    assert.deepEqual([...documented.keys()].sort(), handlers.sort());
+    assert.deepEqual(handlers.filter(name => declared.get(name) !== documented.get(name)), []);
   });
 }

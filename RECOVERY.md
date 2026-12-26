@@ -107,7 +107,7 @@ Get-ItemProperty "HKCU:\$uninstall\*", "HKLM:\$uninstall\*" -ErrorAction Silentl
 | 操作 | 1.5.3（升级前或回退后） | 1.6.0 |
 |---|---|---|
 | 找回备份 | 1.5.3 工具箱 → 还原备份（Toolbox → Restore backup） | 操作记录 → 还原备份（Activity → Restore backup） |
-| Yarn Classic | 1.5.3 工具箱 → 全局 CLI 包（Toolbox → Global CLI packages） | 全部工具 → 开发 → 全局命令行工具（All tools → Developer → Global command-line tools） |
+| Yarn Classic | 1.5.3 工具箱 → 全局命令行工具（Toolbox → Global command-line tools） | 全部工具 → 开发 → 全局命令行工具（All tools → Developer → Global command-line tools） |
 | 重启保护 | 1.5.3 工具箱 → 修复安装（Toolbox → Repair installs），先清空工具搜索 | 全部工具 → 修复安装（All tools → Repair installs） |
 
 ### 5.1 目录迁移处于 `cutover`
@@ -160,7 +160,7 @@ Get-ItemProperty "HKCU:\$uninstall\*", "HKLM:\$uninstall\*" -ErrorAction Silentl
 - 在普通权限下按本节开头的版本表打开全局包工具，在 Yarn Classic 卸载备份中选择「还原」。最好在运行其他 Yarn 命令前恢复，当前目录有变化时 Remova 会保留现有文件并停止。
 - 一次保留一份备份。还原会把 `%LOCALAPPDATA%\Yarn.Remova-backup` 中的原始目录移回 `%LOCALAPPDATA%\Yarn`。确认丢弃会删除备份，保留移除包之后的当前目录。
 - 遇到中断或校验失败，保留备份、`Yarn.Remova-receipt.json` 和 `Yarn.Remova-staging-<编号>`。旧版暂存目录名为 `Yarn.Remova-staging`。如果无法核实暂存目录归属，恢复会保留该目录供检查。
-- 备份上限为 10,000 个对象和 128 MiB，含默认 Yarn 目录下的缓存。自定义目录、依赖关系或无法核对的 Windows 属性会保留原目录，并可按全局 CLI 包页的终端指引处理。降级前先处理 Yarn 备份，因为早期版本没有这个恢复入口。
+- 备份上限为 10,000 个对象和 128 MiB，含默认 Yarn 目录下的缓存。自定义目录、依赖关系或无法核对的 Windows 属性会保留原目录，并可按「全局命令行工具」页的终端指引处理。降级前先处理 Yarn 备份，因为早期版本没有这个恢复入口。
 
 ---
 
