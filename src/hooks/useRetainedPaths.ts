@@ -5,7 +5,7 @@ import { findReportApp } from "../lib/appKey";
 import { needsNativePath } from "../lib/ignoreApps";
 import { reviewSessionFor } from "../lib/rescanRounds";
 import type { UninstallReview } from "../lib/uninstallReview";
-import type { CleanupReport, FullCleanupReport, InstalledApp } from "../types";
+import type { CleanupReport, FullCleanupReport, InstalledApp, ScanResult } from "../types";
 
 type Report = FullCleanupReport | CleanupReport | null;
 
@@ -15,27 +15,41 @@ type Report = FullCleanupReport | CleanupReport | null;
 export function useRetainedPaths(
   paths: string[], reviews: UninstallReview[], current: Report, last: Report,
   apps: InstalledApp[], selected: InstalledApp | null, onError: (error: string) => void,
+  scan: ScanResult | null, orphan: Report, detail: InstalledApp | null,
 ) {
+  const subjects = useMemo(() => {
+    if (!paths.length) return [];
+    const all = reviews.map(review => review.app.install_location);
+    if (selected) all.push(selected.install_location);
+    if (detail) all.push(detail.install_location);
+    for (const item of scan?.items ?? []) all.push(item.path);
+    for (const report of new Set([current,last,orphan])) {
+      if (!report) continue;
+      const target = reviewSessionFor(report)?.target ?? findReportApp(report,apps,selected);
+      if (target) all.push(target.install_location);
+      for (const row of report.item_details ?? []) all.push(row.path);
+    }
+    return all;
+  }, [paths, reviews, current, last, orphan, apps, selected, detail, scan]);
+  return useNativePathRules(paths,subjects,onError);
+}
+
+const empty: string[] = [];
+
+/** Batch rows, expanded details, scans and retained reports use the same
+ * native decision contract. Unknown entries stay masked until resolved. */
+export function useNativePathRules(saved: string[] | undefined, subjects: string[], onError?: (error: string) => void) {
+  const paths = saved ?? empty;
   const encoded = useMemo(() => {
     if (!paths.length) return;
     const nativeRule = paths.some(needsNativePath);
-    const candidates = new Set<string>();
-    const add = (path?: string) => {
-      if (path && (nativeRule || needsNativePath(path))) candidates.add(path);
-    };
-    for (const review of reviews) add(review.app.install_location);
-    for (const report of new Set([current,last])) {
-      if (!report) continue;
-      const target = reviewSessionFor(report)?.target ?? findReportApp(report,apps,selected);
-      add(target?.install_location);
-      for (const row of report.item_details ?? []) add(row.path);
-    }
+    const candidates = new Set(subjects.filter(path => path && (nativeRule || needsNativePath(path))));
     if (candidates.size) return JSON.stringify([...candidates]);
-  }, [paths, reviews, current, last, apps, selected]);
+  }, [paths, subjects]);
   // Inventory refreshes can replace app objects without changing the request.
   const query = useMemo(() => encoded ? {paths, candidates: JSON.parse(encoded) as string[]} : undefined,
     [paths, encoded]);
-  const [resolved, setResolved] = useState<{query: typeof query; hidden: string[]}>();
+  const [resolved, setResolved] = useState<{query: typeof query; hidden: string[]; failed?: boolean}>();
   useEffect(() => {
     if (!query) return;
     let live = true;
@@ -53,10 +67,17 @@ export function useRetainedPaths(
       if (live) setResolved({query,hidden});
     };
     // A mismatched or unreadable rules file is not permission to redisplay.
-    void read().catch(() => { if (live) onError(formatError("inventory:rules")); });
+    void read().catch(() => {
+      if (!live) return;
+      setResolved({query,hidden:query.candidates,failed:true});
+      onError?.(formatError("inventory:rules"));
+    });
     return () => {live = false;};
   }, [query, onError]);
-  return useMemo(() => query
-    ? paths.concat(resolved?.query === query ? resolved.hidden : query.candidates)
-    : paths, [query, paths, resolved]);
+  const current = query && resolved?.query === query ? resolved : undefined;
+  return {
+    paths: useMemo(() => query ? paths.concat(current?.hidden ?? query.candidates) : paths, [query,paths,current]),
+    pending: !!query && !current,
+    failed: !!current?.failed,
+  };
 }

@@ -23,7 +23,7 @@ import type { MorePageHandle, ToolboxRequest } from "./components/MorePage";
 import type { LinkedBucketId } from "./lib/linkedItems";
 import { useRetainedPaths } from "./hooks/useRetainedPaths";
 import { visibleReport } from "./lib/reportVisibility";
-import { filterInventory, isAppIgnored, needsNativePath } from "./lib/ignoreApps";
+import { filterInventory, ignoredPath, isAppIgnored, needsNativePath } from "./lib/ignoreApps";
 import { appKey, scanMatchesApp } from "./lib/appKey";
 import { blocksReadNavigation } from "./lib/nativeActivity";
 import { getConfirm, requestConfirm } from "./lib/confirm";
@@ -92,9 +92,9 @@ export default function App() {
     apps,
     loading,
     error,
-    selected,
+    selected: rawSelected,
     multi,
-    scan,
+    scan: rawScan,
     scanning,
     report: rawReport,
     lastReport: rawLastReport,
@@ -123,7 +123,7 @@ export default function App() {
   const [batchRequested, setBatchRequested] = useState(false);
   const [showInspector, setShowInspector] = useState(false);
   const [showInventory, setShowInventory] = useState(false);
-  const [orphanReport, setOrphanReport] = useState<FullCleanupReport | null>(null);
+  const [rawOrphanReport, setOrphanReport] = useState<FullCleanupReport | null>(null);
   const coreSetReport = useCallback((value: CleanupReport | FullCleanupReport | null, expected?: FullCleanupReport) => {
     if (value && "deleted" in value && !value.dry_run && !reviewSessionFor(value)) startReportReview(value);
     rawSetReport(value, expected);
@@ -232,13 +232,30 @@ export default function App() {
     uninstallReviews,
     actions: residualActions,
   } = residual;
-  const retainedPaths = useRetainedPaths(ignorePaths, uninstallReviews, rawReport, rawLastReport,
-    apps, core.scanTarget ?? selected, coreSetError);
+  const {paths:retainedPaths, pending:checkingPaths} = useRetainedPaths(
+    ignorePaths, uninstallReviews, rawReport, rawLastReport, apps, core.scanTarget ?? rawSelected,
+    coreSetError, rawScan, rawOrphanReport, rawSelected);
+  const selected = rawSelected && !isAppIgnored(rawSelected,ignorePub,ignoreName,retainedPaths) ? rawSelected : null;
+  const scan = useMemo(() => {
+    if (!rawScan || !retainedPaths.length) return rawScan;
+    if (core.scanTarget && isAppIgnored(core.scanTarget,ignorePub,ignoreName,retainedPaths)) return null;
+    const items = rawScan.items.filter(item => !ignoredPath(item.path,retainedPaths));
+    return items.length === rawScan.items.length ? rawScan : {...rawScan,items};
+  }, [rawScan,core.scanTarget,ignorePub,ignoreName,retainedPaths]);
+  // Retire withdrawn items, including their selection and any older approval.
+  // Removing a rule later must never reactivate a previous scan.
+  const applyScan = core.setScan;
+  useEffect(() => {
+    if (checkingPaths || !rawScan || scan === rawScan) return;
+    setSelectedPaths(new Set());
+    applyScan(scan,core.scanTarget ?? undefined,core.scanReviewReceipt);
+  }, [checkingPaths,rawScan,scan,setSelectedPaths,applyScan,core.scanTarget,core.scanReviewReceipt]);
   const ignoredLabel = t().backendAppIgnored;
-  const { report, lastReport } = useMemo(() => {
-    const args = [apps, core.scanTarget ?? selected, ignorePub, ignoreName, retainedPaths, ignoredLabel] as const;
-    return { report: visibleReport(rawReport, ...args), lastReport: visibleReport(rawLastReport, ...args) };
-  }, [apps, core.scanTarget, selected, ignorePub, ignoreName, retainedPaths, ignoredLabel, rawReport, rawLastReport]);
+  const { report, lastReport, orphanReport } = useMemo(() => {
+    const args = [apps, core.scanTarget ?? rawSelected, ignorePub, ignoreName, retainedPaths, ignoredLabel] as const;
+    return { report: visibleReport(rawReport, ...args), lastReport: visibleReport(rawLastReport, ...args),
+      orphanReport: visibleReport(rawOrphanReport, ...args) };
+  }, [apps, core.scanTarget, rawSelected, ignorePub, ignoreName, retainedPaths, ignoredLabel, rawReport, rawLastReport, rawOrphanReport]);
   const uninstallReviewReceipt = core.scanReviewReceipt;
   const residualFromUninstall = uninstallReviewReceipt !== undefined;
 
@@ -536,7 +553,7 @@ export default function App() {
   } = useCleanupHandlers({
     L,
     selected,
-    scanTarget: core.scanTarget,
+    scanTarget: scan ? core.scanTarget : null,
     scan,
     selectedPaths,
     residualFromUninstall,
@@ -639,7 +656,7 @@ export default function App() {
     checkAiTarget,
     apps,
     scan,
-    selected: core.scanTarget ?? selected,
+    selected: scan ? core.scanTarget ?? selected : selected,
     report,
     aiEnabled,
     aiBusy,

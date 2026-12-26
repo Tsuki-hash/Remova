@@ -5,6 +5,7 @@ import { targetLabel, eligible, lastExecution } from "../lib/batchSession";
 import type { FullCleanupReport, OfficialUninstallResult, InstalledApp } from "../types";
 import { isAppIgnored } from "../lib/ignoreApps";
 import type { IgnoreLists } from "../lib/api";
+import { useNativePathRules } from "../hooks/useRetainedPaths";
 import { visibleReport } from "../lib/reportVisibility";
 import { t } from "../i18n";
 import { cssStyles as css } from "../styles";
@@ -64,9 +65,11 @@ export function BatchSummaryPanel({
 }) {
   const L = t();
   const label = L.backendAppIgnored;
+  const targets = useMemo(() => results.map(row=>row.app?.install_location ?? ""), [results]);
+  const {paths,failed} = useNativePathRules(rules?.paths, targets);
   const display = useMemo(() => results.map(row => {
     if (!rules) return row;
-    const {publishers, names, paths = []} = rules;
+    const {publishers, names} = rules;
     const hidden = row.app ? isAppIgnored(row.app, publishers, names, paths)
       : names.some(name => name.trim() && name.trim().toLowerCase() === row.name.trim().toLowerCase());
     if (hidden) return {
@@ -76,7 +79,7 @@ export function BatchSummaryPanel({
     // No collapsed row needs to read every file. A path rule can hide
     // details mentioned by the vendor, so show only independent facts here.
     return paths.length && (row.report || row.previous) ? { ...row, detail: "" } : row;
-  }), [results, rules, label]);
+  }), [results, rules, label, paths]);
   const totals = new Map<BatchStatus, number>();
   for (const row of display) totals.set(row.status, (totals.get(row.status) ?? 0) + 1);
   const skipLabels = {
@@ -113,6 +116,7 @@ export function BatchSummaryPanel({
           </button>
         </div>
       </div>
+      {failed && <p role="alert">{L.inventoryRules}</p>}
       <div className="batch-entries">
         {display.map((r, i) => (
           <div key={r.number ?? r.key} style={{ overflowWrap: "anywhere", padding: "7px 0", borderBottom: "1px solid var(--border)" }}>
@@ -172,13 +176,17 @@ function AttemptReport({ source, previous, rules, app }: {
   const L = t();
   const [open,setOpen]=useState(false);
   const label = String(L.backendAppIgnored);
+  const details = useMemo(() => open && rules?.paths?.length ? (source.item_details ?? []).map(item => item.path) : [],
+    [open, rules, source]);
+  const {paths, failed} = useNativePathRules(rules?.paths,details);
   const report = useMemo(() => open && rules
-    ? visibleReport(source, [], app ?? null, rules.publishers, rules.names, rules.paths ?? [], label)
-    : source, [open, rules, source, app, label]);
+    ? visibleReport(source, [], app ?? null, rules.publishers, rules.names, paths, label)
+    : source, [open, rules, source, app, label, paths]);
   if (!report) return null;
   return <details onToggle={event=>setOpen(event.currentTarget.open)}>
     <summary style={{ cursor: "pointer" }}>{previous ? L.batchPreviousReport : L.rvRecord}</summary>
     {open && <>
+    {failed && <p role="alert">{L.inventoryRules}</p>}
     {previous && <strong>{L.rvLastExecution} · </strong>}
     {L.cleanupOutcome(report.deleted, report.failed, report.skipped, report.delayed ?? 0)}
     <ResultReview report={report} deep />

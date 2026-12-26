@@ -1,7 +1,7 @@
 import { buildReportAiRequest } from "../lib/aiNarrative";
 // @vitest-environment jsdom
 import { afterEach, it, expect, vi } from "vitest";
-import { render, cleanup, fireEvent } from "@testing-library/react";
+import { render, cleanup, fireEvent, act, waitFor } from "@testing-library/react";
 import { visibleReport, recoveryFor } from "../lib/reportVisibility";
 import { appCoreReducer, initialAppCoreState } from "../hooks/reducers/appCore";
 import { setLang, t } from "../i18n";
@@ -34,7 +34,33 @@ const report = {
   backup_verified: true,
   item_details: [{ path: app.install_location, kind: "dir", status: "failed", message: app.name }],
 } as FullCleanupReport;
-afterEach(cleanup);
+afterEach(()=>{cleanup();vi.restoreAllMocks();});
+
+it.each(["variable","rule","short","unavailable"])("hides retained batch identities until current path decisions arrive (%s)",async mode=>{
+  const {api}=await import("../lib/api");
+  const location=mode==="short"?"C:\\APPFOL~1\\Sensitive":mode==="rule"?"C:\\Apps\\Sensitive":"%APPS%\\Sensitive";
+  const target={...app,name:"HiddenCaption",install_location:location};
+  const rule=mode==="rule"?"%APPS%\\Sensitive":"C:\\Apps\\Sensitive";
+  const row={app:target,key:appKey(target),name:target.name,detail:location,status:"unknown" as const,operationId:7,
+    previous:{...report,app_name:target.name,app_key:appKey(target)}};
+  const rows=[row];
+  let settle!:()=>void;
+  const check=vi.spyOn(api,"ignoredPathFlags").mockImplementationOnce(()=>new Promise((resolve,reject)=>{
+    settle=()=>mode==="unavailable"?reject(new Error("inventory:rules")):resolve([true]);
+  })).mockResolvedValue([false]);
+  const panel=(paths:string[])=><BatchSummaryPanel results={rows} rules={{publishers:[],names:[],paths}}
+    onDismiss={vi.fn()} onRetryFailed={vi.fn()} />;
+  const view=render(panel([rule]));
+  expect(view.container.textContent).not.toContain(target.name);
+  expect(check).toHaveBeenCalledWith([location],[rule]);
+  await act(async()=>settle());
+  expect(view.container.textContent).not.toContain(target.name);
+  expect(view.container.innerHTML).not.toContain(location);
+  view.rerender(panel([rule+"Lite"]));
+  await waitFor(()=>expect(view.container.textContent).toContain(target.name));
+  view.rerender(panel([]));
+  expect(view.container.textContent).toContain(location);
+});
 it.each(["ignoreName/set", "ignorePub/set", "ignorePaths/set"] as const)(
   "withdraws hidden identities and preserves recovery for %s",
   (type) => {
