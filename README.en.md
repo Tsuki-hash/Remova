@@ -99,7 +99,8 @@ Deep uninstall runs the app’s uninstaller first and scans for leftovers after 
 
 ### Clean & backup
 - **Force clean leftovers** starts a scan with nothing selected. Review the items before confirming. It skips the vendor uninstaller and can leave the app unusable.
-- Use Check cleanup plan to preview the operation. To make a backup, select Create backup before confirming cleanup. The option starts off.
+- Open **All tools → System → Broken install records** to retry an uninstall or back up and remove obsolete registrations. Review the folder, product code and registry keys. If the uninstaller is still running, wait for it to exit and refresh the list.
+- Use Check cleanup plan to preview the operation. Repeat after changing the selection or uninstall method. To make a backup, select Create backup before confirming cleanup. The option starts off.
 - Select folders and PATH entries separately, even when they show the same path. Check the cleanup plan again after changing the selection. If a specialty cleanup target changes, scan again and confirm the selection.
 - **Step by step.** Run the vendor uninstaller first. Once removal is verified, scan for leftovers, choose whether to back them up and confirm cleanup separately.
 - **Combined uninstall and cleanup.** If selected, Remova backs up eligible selected leftovers before launching the vendor. A failed backup stops the operation before launch. After verified removal, cleanup runs automatically on the remaining eligible selection without another prompt.

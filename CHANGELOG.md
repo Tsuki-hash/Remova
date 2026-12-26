@@ -30,7 +30,8 @@ Get-FileHash -LiteralPath '.\Remova_1.6.0_x64-setup.exe' -Algorithm SHA256
 - 智能筛选在提交前显示接收地址，输入法选词不会发送请求。后台估算大小时，名单不变会保留筛选结果。
 - 生成解释、风险简报或报告总结前可查看发送范围。独立清理报告保留在本机。
 - 修复安装记录和处理命令行工具后，操作结果可在原页面查看。刷新还原清单时保留指定备份。
-- 普通分析和卸载后首次扫描可能预选符合条件的低风险项。强制清理、从报告复扫和专项缓存清理初始为空选。确认前可核对所选位置。安装包候选显示修改日期。
+- 损坏的安装记录会列出要备份和移除的登记键。切换卸载方式后请重新检查计划。卸载后从报告复扫只检查残留。
+- 普通分析和卸载后首次扫描可能预选符合条件的低风险项。从菜单进入强制清理、从报告复扫和专项缓存清理初始为空选。确认前可核对所选位置。安装包候选显示修改日期。
 - 待处理事项提示重启状态。清理历史支持刷新、多选删除和返回仍可用的报告。
 - 改进键盘操作、备份导航、反馈隐私提示和升级说明。
 
@@ -143,7 +144,8 @@ Get-FileHash -LiteralPath '.\Remova_1.6.0_x64-setup.exe' -Algorithm SHA256
 - Show the model endpoint before submitting smart filters and keep input method confirmation local. Preserve filter results when size estimates leave the list unchanged.
 - Review what will be sent before requesting an explanation, risk brief or summary. Standalone cleanup reports stay local.
 - Keep registration repair and command-line package outcomes on screen. Preserve the requested backup when refreshing the restore list.
-- Regular analysis and the first scan after uninstall may preselect eligible low-risk items. Direct cleanup, report rescans and dedicated cache cleanup start with no selection. Review selected paths before cleanup. Installer candidates show modification dates.
+- Broken install records list the keys to back up and remove. Check the plan again after switching uninstall methods. Rescans from a post-uninstall report only check leftovers.
+- Regular analysis and the first scan after uninstall may preselect eligible low-risk items. Direct cleanup from the menu, report rescans and dedicated cache cleanup start with no selection. Review selected paths before cleanup. Installer candidates show modification dates.
 - Show restart protection in pending tasks. Refresh history, delete selected records and return to an available live report.
 - Improve keyboard focus, restore navigation, feedback privacy and upgrade instructions.
 
