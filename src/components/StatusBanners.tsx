@@ -1,12 +1,30 @@
+import { useLayoutEffect, useRef, useState } from "react";
 import { t } from "../i18n";
 import { CloseGlyph } from "./ui/Glyph";
 import { cssStyles as css } from "../styles";
 
-/** Retry the read only. Never use an operation's retry handler here. */
-export function PathCheckError({ retry }: { retry: () => void }) {
+/** Retry the read only. Keep the same focused control on a second failure
+ * and announce completion in place until the user leaves that status. */
+export function PathCheckError({ retry, pending }: { retry?: () => void; pending: boolean }) {
   const L = t();
-  return <div role="alert" style={{ ...css.card, padding: "8px 12px", flexShrink: 0 }}>
-    {L.inventoryRules} <button type="button" style={css.btnSm} onClick={retry}>{L.retry}</button>
+  const [focused,setFocused] = useState(false);
+  const status = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (focused && !pending && !retry && document.activeElement === document.body) {
+      status.current?.focus({ preventScroll: true });
+    }
+  },[focused,pending,retry]);
+  if (!retry && !focused) return null;
+  const done = !retry && !pending;
+  return <div ref={status} role={retry ? "alert" : "status"} tabIndex={-1}
+    onFocus={() => setFocused(true)}
+    onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}
+    style={{ ...css.card, padding: "8px 12px", flexShrink: 0 }}>
+    {done ? L.ignoreLoaded : <>
+      {retry && L.inventoryRules}{" "}
+      <button type="button" aria-disabled={!retry} style={css.btnSm}
+        onClick={() => retry?.()}>{retry ? L.retry : L.loadingGeneric}</button>
+    </>}
   </div>;
 }
 

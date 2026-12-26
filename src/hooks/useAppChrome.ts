@@ -12,8 +12,7 @@ import { normalizeOrphanScan } from "../lib/scopedScan";
 
 /** Grouped chrome/tool setters (same shape as CleanupFlowSetters). */
 export type AppChromeFlow = {
-  setIgnorePub: (v: string[]) => void;
-  setIgnoreName: (v: string[]) => void;
+  setIgnoreLists: (lists: import("../lib/api").IgnoreLists) => void;
   setError: (e: string | null) => void;
   setScan: (r: import("../types").ScanResult | null) => void;
   setSelected: (a: InstalledApp | null) => void;
@@ -153,7 +152,7 @@ export function useAppChrome({
       }
       try {
         const ig = await api.ignorePublisher(pub);
-        flow.setIgnorePub(ig.publishers || []);
+        flow.setIgnoreLists(ig);
         toast.success(L.ignoreLoaded);
         return ig;
       } catch (e) {
@@ -169,7 +168,7 @@ export function useAppChrome({
       if (!name) return;
       try {
         const ig = await api.ignoreAppName(name);
-        flow.setIgnoreName(ig.names || []);
+        flow.setIgnoreLists(ig);
         toast.success(L.ignoreLoaded);
       } catch (e) {
         flow.setError(formatError(e));

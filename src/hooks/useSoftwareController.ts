@@ -100,9 +100,7 @@ export type SoftwareControllerInput = {
   core: {
     setSelected: (a: InstalledApp | null) => void;
     setMulti: SoftwarePageProps["setMulti"];
-    setIgnorePub: (v: string[]) => void;
-    setIgnorePaths: (v:string[])=>void;
-    setIgnoreName: (v: string[]) => void;
+    setIgnoreLists: (lists: import("../lib/api").IgnoreLists) => void;
     setUseOfficial: (v: boolean) => void;
     setError: (e: string | null) => void;
     setReport: (r: CleanupReport | FullCleanupReport | null) => void;
@@ -197,9 +195,7 @@ export function useSoftwareController(input: SoftwareControllerInput): SoftwareP
         setSelectedPaths: input.setSelectedPaths,
         ignoreSuggestions: input.ignoreSuggestions,
         onIgnoreApplied: (pubs: string[], names: string[], paths:string[]) => {
-          core.setIgnorePub(pubs);
-          core.setIgnoreName(names);
-          core.setIgnorePaths(paths);
+          core.setIgnoreLists({publishers:pubs,names,paths});
           residualActions.clearIgnoreSuggestions();
         },
         onDismissIgnore: () => residualActions.clearIgnoreSuggestions(),

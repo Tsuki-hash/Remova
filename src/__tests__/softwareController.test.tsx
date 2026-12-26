@@ -102,9 +102,7 @@ function input(overrides: Partial<SoftwareControllerInput> = {}): SoftwareContro
     core: {
       setSelected: noop,
       setMulti: noop,
-      setIgnorePaths: noop,
-      setIgnorePub: noop,
-      setIgnoreName: noop,
+      setIgnoreLists: noop,
       setUseOfficial: noop,
       setError: noop,
       setReport: noop,
@@ -205,20 +203,18 @@ describe("useSoftwareController mapping", () => {
   });
 
   it("onIgnoreApplied stores rules and clears suggestions", () => {
-    const setIgnorePub = vi.fn();
-    const setIgnoreName = vi.fn();
+    const setIgnoreLists = vi.fn();
     const clearIgnoreSuggestions = vi.fn();
     const { result } = renderHook(() =>
       useSoftwareController(
         input({
-          core: { ...input().core, setIgnorePub, setIgnoreName },
+          core: { ...input().core, setIgnoreLists },
           residualActions: { clearIgnoreSuggestions },
         }),
       ),
     );
     result.current.onIgnoreApplied(["Acme"], ["DemoApp"], []);
-    expect(setIgnorePub).toHaveBeenCalledWith(["Acme"]);
-    expect(setIgnoreName).toHaveBeenCalledWith(["DemoApp"]);
+    expect(setIgnoreLists).toHaveBeenCalledWith({publishers:["Acme"],names:["DemoApp"],paths:[]});
     expect(clearIgnoreSuggestions).toHaveBeenCalled();
   });
 });

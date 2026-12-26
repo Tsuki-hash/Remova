@@ -1,3 +1,4 @@
+import type { IgnoreLists } from "../../lib/api";
 import type {
   CleanupReport,
   FullCleanupReport,
@@ -52,9 +53,7 @@ export type AppCoreAction =
   | { type: "admin/set"; value: boolean | null }
   | { type: "disk/set"; value: string }
   | { type: "uninstallingKey/set"; value: string | null }
-  | { type: "ignorePub/set"; value: string[] }
-  | { type: "ignorePaths/set"; value: string[] }
-  | { type: "ignoreName/set"; value: string[] }
+  | { type: "ignore/set"; value: IgnoreLists }
   | { type: "preview/close" };
 
 export function initialAppCoreState(): AppCoreState {
@@ -179,12 +178,15 @@ export function appCoreReducer(state: AppCoreState, action: AppCoreAction): AppC
       return { ...state, disk: action.value };
     case "uninstallingKey/set":
       return { ...state, uninstallingKey: action.value };
-    case "ignorePub/set":
-    case "ignorePaths/set":
-    case "ignoreName/set": {
-      const ignorePaths = action.type === "ignorePaths/set" ? action.value : state.ignorePaths;
-      const ignorePub = action.type === "ignorePub/set" ? action.value : state.ignorePub;
-      const ignoreName = action.type === "ignoreName/set" ? action.value : state.ignoreName;
+    case "ignore/set": {
+      // Replace one snapshot atomically. Intermediate combinations can
+      // permanently remove rows even when the final rules don't hide them.
+      const stable = (before: string[], after: string[]) =>
+        before.length === after.length && before.every((rule,i) => rule === after[i]) ? before : after;
+      const ignorePaths = stable(state.ignorePaths,action.value.paths ?? []);
+      const ignorePub = stable(state.ignorePub,action.value.publishers ?? state.ignorePub);
+      const ignoreName = stable(state.ignoreName,action.value.names ?? state.ignoreName);
+      if (ignorePaths === state.ignorePaths && ignorePub === state.ignorePub && ignoreName === state.ignoreName) return state;
       const multi = new Set(state.multi);
       if (multi.size) {
         for (const app of state.apps) {

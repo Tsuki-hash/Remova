@@ -1,5 +1,5 @@
 import { SearchBox } from "./components/ui/SearchBox";
-import { api, type DiskUsage } from "./lib/api";
+import { api, type DiskUsage, type IgnoreLists } from "./lib/api";
 import { useBackupSessionRequest } from "./lib/backupSessionNavigation";
 import type { CleanupReport, FullCleanupReport, InstalledApp, InstalledAppsSnapshot } from "./types";
 import { loadLang, currentLang, t } from "./i18n";
@@ -109,9 +109,7 @@ export default function App() {
  // reducer setters are individually stable; alias them so memo deps stay constant.
     setSelected: coreSetSelected,
     setMulti: coreSetMulti,
-    setIgnorePub: coreSetIgnorePub,
-    setIgnoreName: coreSetIgnoreName,
-    setIgnorePaths: coreSetIgnorePaths,
+    setIgnoreLists: coreSetIgnoreLists,
     setUseOfficial: coreSetUseOfficial,
     setError: coreSetError,
     setReport: rawSetReport,
@@ -160,9 +158,29 @@ export default function App() {
   const ignoreRules = useMemo(() => ({publishers: ignorePub, names: ignoreName, paths: ignorePaths}),
     [ignorePub, ignoreName, ignorePaths]);
   const restore = useMoreRestore(core.setError, ignoreRules);
-  const [historyRulesReady, setHistoryRulesReady] = useState(false);
-  // A delayed initial read cannot overwrite a saved rule change.
+  const [ruleStatus, setRuleStatus] = useState<"loading" | "ready" | "failed" | "retry">("loading");
+  const historyRulesReady = ruleStatus === "ready";
   const savedRules = useRef(false);
+  const refreshRecoveredInventory = useRef(false);
+  // A successfully read or written snapshot supersedes the startup read.
+  // Only recovery needs an extra inventory read when the rules are empty.
+  const publishRules = useCallback((lists: IgnoreLists, initial = false) => {
+    if (initial && savedRules.current) return;
+    if (!initial && !savedRules.current) refreshRecoveredInventory.current = true;
+    savedRules.current = true;
+    coreSetIgnoreLists(lists);
+    setRuleStatus("ready");
+  }, [coreSetIgnoreLists]);
+  useEffect(() => {
+    if (ruleStatus !== "retry") return;
+    let live = true;
+    void api.loadIgnore().then(lists => {
+      if (live && !savedRules.current) publishRules(lists);
+    }).catch(() => {
+      if (live && !savedRules.current) setRuleStatus("failed");
+    });
+    return () => { live = false; };
+  }, [ruleStatus,publishRules]);
   const historyNames = historyRulesReady ? ignoreName : null;
   const [inventoryError, setInventoryError] = useState<string | null>(null);
   const setPageError = useCallback((message:string|null) => {
@@ -198,9 +216,7 @@ export default function App() {
     () => ({
       setSelected: coreSetSelected,
       setMulti: coreSetMulti,
-      setIgnorePub: coreSetIgnorePub,
-      setIgnoreName: coreSetIgnoreName,
-      setIgnorePaths: coreSetIgnorePaths,
+      setIgnoreLists: publishRules,
       setUseOfficial: coreSetUseOfficial,
       setError: setPageError,
       setReport: coreSetReport,
@@ -208,9 +224,7 @@ export default function App() {
     [
       coreSetSelected,
       coreSetMulti,
-      coreSetIgnorePub,
-      coreSetIgnoreName,
-      coreSetIgnorePaths,
+      publishRules,
       coreSetUseOfficial,
       setPageError,
       coreSetReport,
@@ -268,7 +282,7 @@ export default function App() {
     if (checkingPaths || retryPaths) {
       // A later retry may restore visibility, never authorization. Retain
       // the input only for the new check, not a previous confirmation.
-      if (retryPaths && (!previous?.failed || previous.generation !== scope.generation)) {
+      if (!previous || previous.generation !== scope.generation || (retryPaths && !previous.failed)) {
         setSelectedPaths(new Set());
         if (rawReport?.dry_run) coreSetReport(null);
       }
@@ -429,7 +443,9 @@ export default function App() {
   useEffect(() => {
     const previous = lastRules.current;
     lastRules.current = ignoreRules;
-    if (previous === ignoreRules) return;
+    const recovered = historyRulesReady && refreshRecoveredInventory.current;
+    if (recovered) refreshRecoveredInventory.current = false;
+    if (previous === ignoreRules && !recovered) return;
     const relaxed = (before: string[], after: string[]) => before.some(rule => !after.includes(rule));
     const addedPaths = ignorePaths.filter(rule => !previous.paths.includes(rule));
     // Only native code can resolve short names and environment variables. Quarantine just
@@ -437,12 +453,12 @@ export default function App() {
     const nativeRule = addedPaths.some(needsNativePath);
     const recheck = addedPaths.length > 0 && (nativeRule || apps.some(app => needsNativePath(app.install_location)));
     if (recheck) coreSetApps(apps.filter(app => !app.install_location || (!nativeRule && !needsNativePath(app.install_location))));
-    if (recheck || relaxed(previous.names, ignoreName) || relaxed(previous.publishers, ignorePub) ||
+    if (recovered || recheck || relaxed(previous.names, ignoreName) || relaxed(previous.publishers, ignorePub) ||
         relaxed(previous.paths, ignorePaths)) {
       setInventoryIncomplete(true);
       void refreshApps();
     }
-  }, [ignoreRules, ignoreName, ignorePub, ignorePaths, refreshApps, apps, coreSetApps]);
+  }, [ignoreRules, historyRulesReady, ignoreName, ignorePub, ignorePaths, refreshApps, apps, coreSetApps]);
 
   const onAfterCleanup = useCallback(
     (app: InstalledApp, report: FullCleanupReport) => {
@@ -530,13 +546,12 @@ export default function App() {
   );
   const chromeFlow = useMemo(
     () => ({
-      setIgnorePub: core.setIgnorePub,
-      setIgnoreName: core.setIgnoreName,
+      setIgnoreLists: publishRules,
       setError: core.setError,
       setScan: core.setScan,
       setSelected: core.setSelected,
     }),
-    [core.setIgnorePub, core.setIgnoreName, core.setError, core.setScan, core.setSelected],
+    [publishRules, core.setError, core.setScan, core.setSelected],
   );
   const chromeResidual = useMemo(
     () => ({
@@ -706,12 +721,9 @@ export default function App() {
     setError: setInventoryError,
     setAdmin: core.setAdmin,
     setAiEnabled: bootModel,
-    setIgnorePub: publishers => { if (!savedRules.current) coreSetIgnorePub(publishers); },
-    setIgnoreName: names => {
-      if (!savedRules.current) { coreSetIgnoreName(names); setHistoryRulesReady(true); }
-    },
+    setIgnoreLists: lists => publishRules(lists,true),
+    onIgnoreFailure: () => { if (!savedRules.current) setRuleStatus("failed"); },
     setDisk: core.setDisk,
-    setIgnorePaths: paths => { if (!savedRules.current) coreSetIgnorePaths(paths); },
     home: nav === "home" || nav === "space",
     onDiskUsage: setDrive,
     onInventoryFailure: ()=>setInventoryIncomplete(true),
@@ -1145,7 +1157,8 @@ export default function App() {
         {nav !== "software" && batching && batchTotal > 0 && (
           <BatchProgress index={batchIndex} total={batchTotal} current={batchCurrent} onCancel={cancelBatch} />
         )}
-        {retryPaths && <PathCheckError retry={retryPaths} />}
+        <PathCheckError retry={ruleStatus === "failed" ? () => setRuleStatus("retry") : retryPaths}
+          pending={checkingPaths || ruleStatus === "retry"} />
         {inventoryError && !error && nav !== "software" && (
           <ErrorBanner error={inventoryError} onDismiss={() => setInventoryError(null)} />
         )}
@@ -1297,18 +1310,7 @@ export default function App() {
                 installModel(enabled, config);
                 setAiConfigVersion(version => version + 1);
               }}
-              onIgnoreListsChange={(lists) => {
-                savedRules.current = true;
-                // A failed initial read is distinct from a known empty list.
-                if (!historyRulesReady) {
-                  setInventoryIncomplete(true);
-                  void refreshApps();
-                }
-                setHistoryRulesReady(true);
-                coreSetIgnorePub(lists.publishers);
-                coreSetIgnoreName(lists.names);
-                coreSetIgnorePaths(lists.paths ?? []);
-              }}
+              onIgnoreListsChange={publishRules}
             />
           )}
           {nav === "software" && (

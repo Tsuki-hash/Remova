@@ -54,9 +54,8 @@ export function useAppCoreState() {
     (value: string | null) => dispatch({ type: "uninstallingKey/set", value }),
     [],
   );
-  const setIgnorePub = useCallback((value: string[]) => dispatch({ type: "ignorePub/set", value }), []);
-  const setIgnorePaths = useCallback((value: string[]) => dispatch({type:"ignorePaths/set", value}),[]);
-  const setIgnoreName = useCallback((value: string[]) => dispatch({ type: "ignoreName/set", value }), []);
+  const setIgnoreLists = useCallback((value: import("../lib/api").IgnoreLists) =>
+    dispatch({ type: "ignore/set", value }), []);
   const closePreviewCore = useCallback(() => dispatch({ type: "preview/close" }), []);
 
   return useMemo(
@@ -76,9 +75,7 @@ export function useAppCoreState() {
       setAdmin,
       setDisk,
       setUninstallingKey,
-      setIgnorePub,
-      setIgnoreName,
-      setIgnorePaths,
+      setIgnoreLists,
       closePreviewCore,
     }),
     [
@@ -97,9 +94,7 @@ export function useAppCoreState() {
       setAdmin,
       setDisk,
       setUninstallingKey,
-      setIgnorePub,
-      setIgnoreName,
-      setIgnorePaths,
+      setIgnoreLists,
       closePreviewCore,
     ],
   );

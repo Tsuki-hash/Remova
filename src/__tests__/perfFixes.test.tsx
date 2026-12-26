@@ -118,7 +118,7 @@ describe("the appKey map is only built when the copilot branch runs", () => {
 
 describe("grouped setter bags keep stable identities", () => {
   const flow = {
-    setIgnorePub: vi.fn(), setIgnoreName: vi.fn(), setError: vi.fn(),
+    setIgnoreLists: vi.fn(), setError: vi.fn(),
     setScan: vi.fn(), setSelected: vi.fn(),
   };
   const residual = {

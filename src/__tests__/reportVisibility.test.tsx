@@ -61,11 +61,11 @@ it.each(["variable","rule","short","unavailable"])("hides retained batch identit
   view.rerender(panel([]));
   expect(view.container.textContent).toContain(location);
 });
-it.each(["ignoreName/set", "ignorePub/set", "ignorePaths/set"] as const)(
+it.each(["names", "publishers", "paths"] as const)(
   "withdraws hidden identities and preserves recovery for %s",
   (type) => {
     const value = [
-      type === "ignoreName/set" ? app.name : type === "ignorePub/set" ? app.publisher : app.install_location,
+      type === "names" ? app.name : type === "publishers" ? app.publisher : app.install_location,
     ];
     const state = appCoreReducer(
       {
@@ -76,7 +76,7 @@ it.each(["ignoreName/set", "ignorePub/set", "ignorePaths/set"] as const)(
         scan: { app_name: app.name, app_key: appKey(app), items: [] },
         scanTarget: app,
       },
-      { type, value },
+      { type:"ignore/set", value:{names:[],publishers:[],paths:[],[type]:value} },
     );
     expect(state.selected).toBeNull();
     expect(state.scan).toBeNull();
@@ -88,7 +88,7 @@ it.each(["ignoreName/set", "ignorePub/set", "ignorePaths/set"] as const)(
     expect(recoveryFor(safe)).toBe("ExampleApp-session");
     expect(visibleReport({ ...report, dry_run: true }, ...args)).toBeNull();
     const other = { ...report, app_key: appKey(twin), item_details: [] };
-    if (type !== "ignoreName/set") expect(visibleReport(other, ...args)).toBe(other);
+    if (type !== "names") expect(visibleReport(other, ...args)).toBe(other);
     expect(visibleReport(report, state.apps, app, [], [], [], "")).toBe(report);
   },
 );
@@ -105,7 +105,7 @@ it("withdraws both scopes of an ignored path while keeping unrelated rows", () =
   }));
   const state = appCoreReducer(
     { ...initialAppCoreState(), selected: app, scan: { app_name: app.name, items }, scanTarget: app },
-    { type: "ignorePaths/set", value: ["d:/shared"] },
+    { type: "ignore/set", value: {paths:["d:/shared"],names:[],publishers:[]} },
   );
   expect(state.scan?.items).toEqual([items[2]]);
   expect(state.selected).toBe(app);
@@ -176,6 +176,49 @@ it("indexes an entire long history once, including same-second and suffix ties",
   const details = rows.map((row) => historyRecordDetail(row, rows, t(), index));
   expect(new Set(details).size).toBe(rows.length);
   expect(historyRecordDetail(rows[0]!, rows.slice(0, 1), t())).not.toContain("shared");
+});
+
+it.each(["summary","detail","moved"])("checks focus through batch retry (%s)",async mode=>{
+  const {api}=await import("../lib/api");
+  const L=t();
+  const location="%APPS%\\Sensitive";
+  const target={...app,name:"HiddenCaption",install_location:mode!=="detail"?location:"D:\\Fixture"};
+  const row={app:target,key:appKey(target),name:target.name,detail:"",status:"failed" as const,
+    report:{...report,app_name:target.name,app_key:appKey(target),item_details:[{...report.item_details[0]!,path:location}]}};
+  let finish!:(flags:boolean[])=>void;
+  const check=vi.spyOn(api,"ignoredPathFlags").mockRejectedValueOnce(new Error("inventory:rules"))
+    .mockResolvedValueOnce([]).mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+  const replay=vi.fn();
+  const view=render(<BatchSummaryPanel results={[row]} rules={{publishers:[],names:[],paths:["D:\\Other"]}}
+    onDismiss={vi.fn()} onRetryFailed={replay} />);
+  if(mode==="detail") fireEvent.click(view.getByText(L.rvRecord));
+  const sensitive=mode==="detail"?location:target.name;
+
+  for(let i=0;i<2;i++){
+    const retry=await view.findByRole("button",{name:L.retry});
+    expect(check).toHaveBeenCalledTimes(i+1);
+    expect(view.container.textContent).not.toContain(sensitive);
+    retry.focus(); expect(document.activeElement).toBe(retry);
+    await act(async()=>{fireEvent.click(retry);});
+    expect(document.activeElement).toBe(retry);
+    if (i===1) {
+      expect(retry.getAttribute("aria-disabled")).toBe("true");
+      fireEvent.click(retry);
+      expect(check).toHaveBeenCalledTimes(3);
+    }
+  }
+  const other=view.getByRole("button",{name:L.batchDismiss});
+  if(mode==="moved") other.focus();
+  await act(async()=>finish([false]));
+  await waitFor(()=>expect(view.container.textContent).toContain(sensitive));
+  expect(view.queryByText(L.inventoryRules)).toBeNull();
+  expect(check).toHaveBeenCalledTimes(3);
+  expect(replay).not.toHaveBeenCalled();
+  if(mode==="moved") expect(document.activeElement).toBe(other);
+  else {
+    expect(document.activeElement).not.toBe(document.body);
+    expect(view.container.contains(document.activeElement)).toBe(true);
+  }
 });
 
 it.each(["summary","detail"])("retries an unavailable batch path decision without replaying cleanup (%s)",async mode=>{

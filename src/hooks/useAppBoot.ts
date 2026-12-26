@@ -21,9 +21,8 @@ export function useAppBoot({
   setError,
   setAdmin,
   setAiEnabled,
-  setIgnorePub,
-  setIgnoreName,
-  setIgnorePaths,
+  setIgnoreLists,
+  onIgnoreFailure,
   onInventoryFailure,
   home,
   setDisk,
@@ -37,9 +36,8 @@ export function useAppBoot({
   setError: (e: string | null) => void;
   setAdmin: (v: boolean) => void;
   setAiEnabled: (v: boolean, config: import("../types").AiConfigView) => void;
-  setIgnorePub: (v: string[]) => void;
-  setIgnoreName: (v: string[]) => void;
-  setIgnorePaths?: (v:string[])=>void;
+  setIgnoreLists: (lists: import("../lib/api").IgnoreLists) => void;
+  onIgnoreFailure?: () => void;
   onInventoryFailure?:()=>void;
   home?:boolean;
   setDisk: (v: string) => void;
@@ -93,14 +91,8 @@ export function useAppBoot({
       .catch((e) => console.warn("[boot] getAiConfig", e));
     void api
       .loadIgnore()
-      .then((ig) => {
-        if (!cancelled) {
-          setIgnorePub(ig.publishers || []);
-          setIgnoreName(ig.names || []);
-          setIgnorePaths?.(ig.paths ?? []);
-        }
-      })
-      .catch((e) => console.warn("[boot] loadIgnore", e));
+      .then(ig => { if (!cancelled) setIgnoreLists(ig); })
+      .catch(() => { if (!cancelled) onIgnoreFailure?.(); });
  // Silent update check on launch (never navigates)
     const updateRequest = updateRequests.next();
     void checkLatestRelease()

@@ -52,7 +52,11 @@ export function WhitelistPanel({
     setLoadError(null);
     void api
       .loadIgnore()
-      .then(next => { if (alive) setLists(next); })
+      .then(next => {
+        if (!alive) return;
+        setLists(next);
+        onListsChange?.(next);
+      })
       .catch((e) => {
         if (!alive) return;
         const message = formatError(e);
@@ -60,7 +64,7 @@ export function WhitelistPanel({
         onError(message);
       });
     return () => { alive = false; };
-  }, [onError, retry]);
+  }, [onError, onListsChange, retry]);
 
   const rows: { kind: "publisher" | "name" | "path"; value: string }[] = [
     ...(lists?.publishers ?? []).map((value) => ({ kind: "publisher" as const, value })),

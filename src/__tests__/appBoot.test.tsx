@@ -76,8 +76,7 @@ function bootSpies() {
     setError: vi.fn(),
     setAdmin: vi.fn(),
     setAiEnabled: vi.fn(),
-    setIgnorePub: vi.fn(),
-    setIgnoreName: vi.fn(),
+    setIgnoreLists: vi.fn(),
     setDisk: vi.fn(),
     setUpdateInfo: vi.fn(),
   };
@@ -323,7 +322,7 @@ describe("useAppBoot", () => {
     await vi.waitFor(() => expect(spies.setInventory).toHaveBeenCalledWith(snapshot));
     expect(spies.setLoading).toHaveBeenCalledWith(false);
     expect(spies.setAdmin).toHaveBeenCalledWith(true);
-    expect(spies.setIgnorePub).toHaveBeenCalledWith([]);
+    expect(spies.setIgnoreLists).toHaveBeenCalledWith({publishers:[],names:[]});
     expect(spies.setDisk).toHaveBeenCalledWith("C: 10.0 / 100 GB");
   });
 
