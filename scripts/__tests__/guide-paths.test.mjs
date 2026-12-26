@@ -54,6 +54,13 @@ test("exception handling includes the navigation available on each side of a rol
 });
 
 if (existsSync(file("docs/USER-GUIDE.md"))) {
+  test("timeout guidance separates single operations from the batch summary",()=>{
+    const line=read("docs/USER-GUIDE.md").split("\n").find(s=>s.includes("等待 5 分钟"));
+    assert.match(line,/单项.*本次.*结果/);
+    assert.match(line,/批量.*批次汇总/);
+    assert.match(line,/不要重复卸载/);
+    assert.match(line,/退出 Remova.*核对 Windows 登记/);
+  });
   test("local handbook covers tab navigation, explicit local mode and installer-specific codes", () => {
     const text=read("docs/USER-GUIDE.md");
     const appearance=text.split("## 10. ")[1].split(/\r?\n---\r?\n/)[0];
