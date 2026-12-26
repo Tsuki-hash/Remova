@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CloseGlyph, Deco } from "./ui/Glyph";
+import { appKey } from "../lib/appKey";
 import { filterInventory } from "../lib/ignoreApps";
 import { api } from "../lib/api";
 import { t } from "../i18n";
@@ -138,14 +139,19 @@ export function CopilotPanel({
     setUnsupported(false);
     setQ(value);
   };
-  useEffect(() => {
+  // Estimation can rebuild the list without changing any eligible row.
+  // Preserve the result only when identities, order and eligibility agree.
+  const sampleIdentity = useMemo(() => JSON.stringify(
+    sampleApps.map(app => [appKey(app), app.sampleBlocked]),
+  ), [sampleApps]);
+  useLayoutEffect(() => {
     invalidateRequest();
     busyRef.current = false;
     setBusy(false);
     setIntent(null);
     setMatches([]);
     return invalidateRequest;
-  }, [apps, inventory, aiEnabled, recipient, sampleApps, invalidateRequest]);
+  }, [apps, inventory, aiEnabled, recipient, sampleIdentity, invalidateRequest]);
 
   const priorHidden = useRef(new Set<string>());
   const parse = async () => {

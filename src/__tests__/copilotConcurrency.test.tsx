@@ -1,11 +1,15 @@
 // @vitest-environment jsdom
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useAppFilter } from "../hooks/useAppFilter";
+import { useSizeEstimate } from "../hooks/useSizeEstimate";
+import { LARGE_APP_KB } from "../lib/decision";
 import { CopilotPanel } from "../components/CopilotPanel";
 import { api } from "../lib/api";
 import { t } from "../i18n";
 import type { InstalledApp, NlIntent } from "../types";
-vi.mock("../lib/api", () => ({ api: { loadIgnore: vi.fn(), aiParseIntent: vi.fn() } }));
+vi.mock("../lib/api", () => ({ api: { loadIgnore: vi.fn(), aiParseIntent: vi.fn(),
+  beginSizeEstimate: vi.fn(), estimateDirSizeKb: vi.fn() } }));
 vi.mock("../lib/toast", () => ({ toast: { info: vi.fn(), error: vi.fn() } }));
 const endpoint = {provider:"ollama", base_url:"http://localhost:11434/v1", model:"demo"};
 beforeEach(() => { vi.mocked(api.loadIgnore).mockResolvedValue({publishers:[],names:[]}); });
@@ -16,6 +20,75 @@ it("never sends a model request without a disclosed recipient", async () => {
   fireEvent.change(field,{target:{value:"Editor"}});
   await act(async()=>{fireEvent.keyDown(field,{key:"Enter"});});
   expect(api.aiParseIntent).not.toHaveBeenCalled();
+});
+
+
+for (const view of ["all", "recent", "name", "large", "cross"] as const) {
+  it.each(["waiting", "ready", "local"])("binds "+view+" results to the visible sample while estimating (%s)", async phase => {
+    const apps = ["Alpha", "Beta"].map((name, i) => ({
+      name, registry_key: name, source: "HKLM", publisher: "", install_location: "C:\\Demo\\" + name,
+      install_date: new Date().toLocaleDateString("sv-SE"), estimated_size_kb: i ? 0 : LARGE_APP_KB + 1,
+    } as InstalledApp));
+    const empty: string[] = [];
+    let finish!: () => void;
+    let estimate!: () => void;
+    vi.mocked(api.estimateDirSizeKb).mockImplementationOnce(() => new Promise(resolve => {
+      estimate = () => resolve({ kb: view === "cross" ? LARGE_APP_KB + 5 : 42, capped: false });
+    }));
+    vi.mocked(api.aiParseIntent).mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({action:"list", filter:{name_like:"alpha"}} as NlIntent);
+    }));
+    const apply = vi.fn();
+    function Page() {
+      const { sizeOf } = useSizeEstimate(apps, false);
+      const { filtered, visibleApps } = useAppFilter({
+        apps, copilotList: null, deferredQ: "", category: view === "cross" ? "large" : view === "name" ? "all" : view,
+        sortCol: view === "name" ? "name" : null, sortDesc: false, sizeOf, ignorePub: empty, ignoreName: empty,
+        setSortCol: vi.fn(), setSortDesc: vi.fn(),
+      });
+      return <><output aria-label="sample">{filtered.map(a => a.name).join(",")}</output>
+        <CopilotPanel apps={visibleApps} inventory={apps} recipient={endpoint} sampleApps={filtered}
+          aiEnabled={phase !== "local"} onApplyFilter={apply} onAnalyze={vi.fn()} /></>;
+    }
+    render(<Page/>);
+    const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: "Alpha" } });
+    await act(async () => { fireEvent.keyDown(input, {key:"Enter"}); });
+    if (phase === "ready") await act(async () => finish());
+    const sample = view === "large" || view === "cross" ? ["Alpha"] : ["Alpha", "Beta"];
+    expect(screen.getByRole("status", {name:"sample"}).textContent).toBe(sample.join(","));
+    if (phase !== "local") expect(api.aiParseIntent).toHaveBeenCalledWith("Alpha", sample, endpoint);
+    await act(async () => estimate());
+    if (phase === "waiting") await act(async () => finish());
+    expect(api.aiParseIntent).toHaveBeenCalledTimes(phase === "local" ? 0 : 1);
+    if (view === "cross") {
+      expect(screen.getByRole("status", {name:"sample"}).textContent).toBe("Beta,Alpha");
+      expect(screen.queryByRole("button", { name:t().copilotApply })).toBeNull();
+    } else {
+      fireEvent.click(screen.getByRole("button", { name:t().copilotApply }));
+      expect(apply).toHaveBeenCalledWith([apps[0]], expect.anything());
+    }
+  });
+}
+
+it.each(["order","recipient","rules"])("rejects late completions after changing %s", async change => {
+  const apps = ["Alpha","Beta"].map(name=>({name, publisher:""} as InstalledApp));
+  let finish!: () => void;
+  vi.mocked(api.aiParseIntent).mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve({action:"list", filter:{}} as NlIntent);
+  }));
+  const panel = (changed:boolean) => <CopilotPanel inventory={apps} aiEnabled onApplyFilter={vi.fn()} onAnalyze={vi.fn()}
+    apps={changed && change === "rules" ? apps.slice(0,1) : apps}
+    sampleApps={changed && change === "order" ? [...apps].reverse() : apps}
+    recipient={changed && change === "recipient" ? {...endpoint,model:"changed"} : endpoint}/>;
+  const ui = render(panel(false));
+  const field = screen.getByRole("textbox");
+  fireEvent.change(field,{target:{value:"all apps"}});
+  await act(async()=>{fireEvent.keyDown(field,{key:"Enter"});});
+  ui.rerender(panel(true));
+  await act(async()=>finish());
+  expect(api.aiParseIntent).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("button",{name:t().copilotApply})).toBeNull();
 });
 
 it("submits only explicit Enter, never IME selection, held or consumed keys", async () => {

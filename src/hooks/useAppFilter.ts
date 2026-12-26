@@ -42,6 +42,7 @@ export function useAppFilter({
     return needle ? visibleApps.filter(app =>
       [app.name, app.publisher, app.install_location].some(field => field?.toLowerCase().includes(needle))) : visibleApps;
   }, [visibleApps, deferredQ]);
+  const largeSize = category === "large" ? sizeOf : null;
   const filtered = useMemo(() => {
     // performance fix: this Map is only read in the `copilotList !== null` branch, yet it
     // was rebuilt (300 `appKey` hashes) on every recompute — including every
@@ -57,10 +58,9 @@ export function useAppFilter({
       list = list.filter((a) => a.source !== "Store");
     } else if (category === "store") {
       list = list.filter((a) => a.source === "Store");
-    } else if (category === "large") {
-      list = [...list]
-        .filter((a) => sizeOf(a) > LARGE_APP_KB)
-        .sort((a, b) => sizeOf(b) - sizeOf(a));
+    } else if (largeSize) {
+      list = list.filter((a) => largeSize(a) > LARGE_APP_KB)
+        .sort((a, b) => largeSize(b) - largeSize(a));
     } else if (category === "recent") {
       const range = recentRange();
       list = list.flatMap(app => {
@@ -79,7 +79,7 @@ export function useAppFilter({
     }
     const s = [...list].sort((a,b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
     return sortDesc ? s.reverse() : s;
-  }, [searchApps, copilotList, sortCol, sortDesc, sizeOf, category]);
+  }, [searchApps, copilotList, sortCol, sortDesc, largeSize, category]);
 
   const sortBy = useCallback<SortSoftware>(
     (col, descending) => {
