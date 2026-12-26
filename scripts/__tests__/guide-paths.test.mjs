@@ -69,6 +69,17 @@ if (existsSync(file("docs/USER-GUIDE.md"))) {
   });
 }
 
+test("privacy and restart recovery distinguish independent requests and oversized records", () => {
+  const privacy=read("CONFIGURATION.md").split("## 2.")[0];
+  assert.ok(!privacy.includes("完全不发送任何请求"));
+  for (const word of ["模型请求","启动","GitHub Releases","手动下载"]) assert.ok(privacy.includes(word),word);
+  for (const guide of ["RECOVERY.md","docs/USER-GUIDE.md"]) {
+    if (!existsSync(file(guide))) continue;
+    const limit=read(guide).split("\n").find(line=>line.includes("1 MiB")&&line.includes("重启")&&line.includes("人工"));
+    assert.ok(limit?.includes("保留"),guide);
+  }
+});
+
 test("release notes distinguish suggested cleanup items from explicit selection", () => {
   const version = JSON.parse(read("package.json")).version;
   const current = read("CHANGELOG.md").split("## [" + version + "]")[1]?.split("\n## ")[0];
