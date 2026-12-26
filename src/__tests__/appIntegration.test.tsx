@@ -275,6 +275,42 @@ it("keeps home first and sends a home search to the full inventory without autho
   expect(native.fullCleanup).not.toHaveBeenCalled();
 });
 
+
+it("shares the latest home history while mounted again and expires it after a write",async()=>{
+  const {notifyHistoryChanged}=await import("../lib/historyRevision");
+  let finish!:()=>void;
+  native.history.mockImplementationOnce(()=>new Promise(resolve=>{finish=()=>resolve([]);}));
+  await mount();
+  for(let i=0;i<3;i++){
+    if(i) await nav("software");
+    fireEvent.click(screen.getByRole("button",{name:i18n.t().navHome}));
+  }
+  expect(native.history).toHaveBeenCalledOnce();
+  await act(async()=>notifyHistoryChanged());
+  await act(async()=>finish());
+  expect(native.history).toHaveBeenCalledTimes(2);
+});
+
+it.each(["reboot_gate_status","restore_session_by_name"])("keeps Ctrl+K distinct from active writes during %s", async command=>{
+  const {trackNativeCall,hasPendingNativeWrites,acquireUpdateSlot} = await import("../lib/nativeActivity");
+  await mount();
+  let finish!:()=>void;
+  const held=trackNativeCall(()=>new Promise<void>(resolve=>{finish=resolve;}),command);
+  try {
+    expect(acquireUpdateSlot()).toBeNull();
+    if (command === "restore_session_by_name") expect(hasPendingNativeWrites()).toBe(true);
+    fireEvent.keyDown(window,{key:"k",ctrlKey:true});
+    if (command === "reboot_gate_status") {
+      await screen.findByTestId("more");
+      expect(more().focusSearch).toBeGreaterThan(0);
+    } else {
+      await act(async () => {});
+      expect(screen.getByTestId("software")).toBeTruthy();
+      expect(screen.queryByTestId("more")).toBeNull();
+    }
+  }finally{finish();await held;}
+});
+
 it("consumes a batch shortcut once even when switching via keyboard and the guide", async () => {
   native.showRealSoftwarePage = true;
   await mount();

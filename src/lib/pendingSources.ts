@@ -24,10 +24,15 @@ export function watchPendingWrite<T>(command: string, operation: Promise<T>) {
 
 // Each account has its own app process. Keep only in-flight reads, never a
 // persisted result. A new projection or write must not join a previous read.
+const scopeKey = (history: ReturnType<typeof getHistoryRevision>, revision: number, rules?: IgnoreLists) =>
+  JSON.stringify([history, revision, rules?.names, rules?.publishers, rules?.paths]);
+
+export const currentPendingScope = (rules?: IgnoreLists) => scopeKey(getHistoryRevision(), generation, rules);
+
 export function usePendingScope(rules?: IgnoreLists) {
   const history = useSyncExternalStore(subscribeHistoryRevision, getHistoryRevision);
   const revision = useSyncExternalStore(subscribe, () => generation);
-  return JSON.stringify([history, revision, rules?.names, rules?.publishers, rules?.paths]);
+  return scopeKey(history, revision, rules);
 }
 
 export function sharePendingRead<T>(read: () => Promise<T>) {

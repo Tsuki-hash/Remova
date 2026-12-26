@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, type IgnoreLists } from "../lib/api";
-import { usePendingScope } from "../lib/pendingSources";
+import { currentPendingScope, usePendingScope } from "../lib/pendingSources";
 import { readBackups } from "../lib/activityReads";
 import { formatError } from "../lib/format";
 import { requestConfirm } from "../lib/confirm";
@@ -78,8 +78,11 @@ function describeRestoreResult(message: string, L: Strings) {
 
 export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLists) {
   const scope = usePendingScope(rules);
+  // undefined allows a default on first open. Empty means the user removed
+  // the named session and must explicitly choose another.
   const requested = useRef<string | undefined>(undefined);
   const listGeneration = useRef(0);
+  const listScope = useRef<string | null>(null);
   const listPending = useRef(false);
   const [sessions, setSessions] = useState<BackupSession[]>([]);
   const [restorePick, setRestorePick] = useState("");
@@ -116,6 +119,7 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
     ++previewSequence.current;
     listPending.current = false;
     requested.current = undefined;
+    listScope.current = null;
     setRestoreArea(null);
     setRestoreLoading(false);
     setRestoreLoadError(null);
@@ -163,6 +167,7 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
     const generation = ++listGeneration.current;
     const current = () => generation === listGeneration.current;
     listPending.current = true;
+    listScope.current = scope;
     requested.current = requestedName;
     ++previewSequence.current;
     setRestorePick("");
@@ -193,6 +198,14 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
     }
   }, [onError, scope]);
 
+  useLayoutEffect(() => {
+    // A cleanup can finish on another page while this list is open. Retire
+    // both a settled list and a late reply, preserving the reviewed pick.
+    if (!restoreArea || !previewVisible || restoreBusy || operation.current ||
+        listScope.current === null || listScope.current === scope) return;
+    void loadRestore(requested.current ?? (restorePick || undefined), restoreArea);
+  }, [loadRestore, previewVisible, restoreArea, restoreBusy, restorePick, scope]);
+
   const reloadRestore = useCallback(() =>
     loadRestore(requested.current, restoreArea ?? "more", true), [loadRestore, restoreArea]);
 
@@ -220,10 +233,14 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
         const remaining = sessions.filter(session => session.name !== name);
         setSessions(remaining);
         const removedTarget = requested.current === name;
-        if (removedTarget) requested.current = undefined;
+        if (removedTarget) requested.current = "";
         const fallback = removedTarget ? "" : remaining.find(canPreviewBackup)?.name ?? "";
         setRestorePick(cur => cur === name ? fallback : cur);
-        const list = await api.backupSessions();
+        // The native command published its revision before resolving. Join
+        // that read, keeping any later write eligible for another reload.
+        const afterDelete = currentPendingScope(rules);
+        listScope.current = afterDelete;
+        const list = await readBackups(afterDelete);
         const restorable = list.filter(canPreviewBackup);
         setSessions(list);
         setRestoreLoadError(null);
@@ -239,7 +256,7 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
         setRestoreBusy(false);
       }
     },
-    [onError, restorePreview, sessions],
+    [onError, restorePreview, rules, sessions],
   );
 
   const runRestore = useCallback(async () => {

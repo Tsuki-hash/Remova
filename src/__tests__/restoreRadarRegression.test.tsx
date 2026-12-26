@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@t
 import { useMoreRestore } from "../hooks/useMoreRestore";
 import { RestorePanel } from "../components/RestorePanel";
 import { DiskRadarPanel } from "../components/DiskRadarPanel";
+import { refreshPending, watchPendingWrite } from "../lib/pendingSources";
 import { t, formatSize, setLang } from "../i18n";
 import { requestConfirm } from "../lib/confirm";
 import { toast } from "../lib/toast";
@@ -293,6 +294,29 @@ it("keeps the current parent after a failed drill and disables back while pendin
   fireEvent.click(back);
   await waitFor(() => expect(native.listTopDirSizes).toHaveBeenCalledTimes(2));
   expect(native.listDirChildren).toHaveBeenCalledTimes(2);
+});
+
+it("keeps a deleted named backup unselected across write notifications and future refreshes", async () => {
+  const selected = { name: "selected", size_kb: 1, created_at: "1", sealed: true };
+  const other = { ...selected, name: "other" };
+  native.backupSessions.mockResolvedValueOnce([other, selected]).mockResolvedValue([other]);
+  native.deleteBackupSession.mockImplementationOnce(() =>
+    watchPendingWrite("delete_backup_session", Promise.resolve()));
+  const { result } = renderVisibleRestore();
+  await act(async () => { await result.current.loadRestore(selected.name); });
+  expect(result.current.restorePick).toBe(selected.name);
+  await act(async () => { await result.current.deleteSession(selected.name); });
+  expect(result.current.restorePick).toBe("");
+  expect(native.backupSessions).toHaveBeenCalledTimes(2);
+  await act(async () => { refreshPending(); });
+  await act(async () => { await result.current.reloadRestore(); });
+  expect(result.current.restorePick).toBe("");
+  expect(result.current.sessions).toEqual([other]);
+  await act(async () => { await result.current.runRestore(); });
+  expect(native.restoreSessionByName).not.toHaveBeenCalled();
+  expect(native.previewRestore).not.toHaveBeenCalledWith(other.name, expect.anything());
+  act(() => result.current.setRestorePick(other.name));
+  expect(result.current.restorePick).toBe(other.name);
 });
 
 it("updates the selected backup after deletion and preserves selection when another is deleted", async () => {

@@ -16,7 +16,8 @@ import { api, type IgnoreLists, type MonitorDiff } from "../lib/api";
 import { formatError } from "../lib/format";
 import { toast } from "../lib/toast";
 import { ReportLink, type ActiveReport } from "./ReportLink";
-import { gateStatus, pendingRevision, usePendingScope } from "../lib/pendingSources";
+import { readRestart } from "../lib/activityReads";
+import { pendingRevision, usePendingScope } from "../lib/pendingSources";
 import { getConfirm, requestConfirm } from "../lib/confirm";
 import { cssStyles as css } from "../styles";
 import type { CloseMode } from "../lib/closeMode";
@@ -157,14 +158,12 @@ export function MorePage({
   // True when the user picked one specific pair (pending row or triage row).
   // A migration running on another pair must then not take the panel over.
   const [migrateExplicit, setMigrateExplicit] = useState(false);
-  async function readGate(request: number) {
+  async function readGate(request: number, fresh = false) {
     // The repair itself publishes a change. It owns the subsequent read;
     // if another write completes during that read, discard its old result.
     while (request === gateRead.current) {
       const revision = pendingRevision();
-      let state: ReturnType<typeof gateStatus>;
-      try { state = gateStatus(await api.rebootGateStatus()); }
-      catch { state = "unknown"; }
+      const state = await readRestart(fresh).catch(() => "unknown" as const);
       if (request !== gateRead.current) break;
       if (revision !== pendingRevision()) continue;
       setRebootGate(state);
@@ -700,7 +699,7 @@ export function MorePage({
         {rebootGate !== "clear" && <Section title={L.moreSectionInstallHealth}>
           {rebootGate === "pending" && <p role="status">{L.rebootGatePending}</p>}
           {rebootGate === "unknown" && <div role="alert">{L.rebootGateUnknown}{" "}
-            <button type="button" style={css.btnGhost} onClick={()=>void readGate(++gateRead.current)}>{L.retry}</button>
+            <button type="button" style={css.btnGhost} onClick={()=>void readGate(++gateRead.current, true)}>{L.retry}</button>
           </div>}
           {rebootGate === "corrupt" && (
             <div

@@ -1,7 +1,7 @@
 import { visibleHistory } from "../lib/historyRecord";
 import { historyDate } from "../lib/format";
 import { useEffect, useState } from "react";
-import { api } from "../lib/api";
+import { readRecentHistory } from "../lib/activityReads";
 import { currentLang, t } from "../i18n";
 import type { HistoryEntry } from "../types";
 import { useHistoryRevision } from "../hooks/useMoreHistory";
@@ -35,7 +35,7 @@ export function TaskHome({ activeReport, rules, monitoring, monitorRecovery, ign
   const [historyIssue, setHistoryIssue] = useState(false);
   useEffect(() => {
     let current = true;
-    void api.history().then(result => {
+    void readRecentHistory(String(historyRevision)).then(result => {
       if (!current) return;
       const entries = Array.isArray(result) ? result : result.entries;
       setHistory(entries.find(entry => !entry.dry_run) ?? null);

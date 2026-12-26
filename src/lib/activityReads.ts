@@ -1,12 +1,15 @@
 import { useEffect, useState } from "react";
 import { api } from "./api";
 import { backupRetentionExpiry } from "./backupSession";
-import { gateStatus, sharePendingRead } from "./pendingSources";
+import { gateStatus, pendingRevision, sharePendingRead } from "./pendingSources";
 
 export const readBackups = sharePendingRead(async () => api.backupSessions());
+export const readRecentHistory = sharePendingRead(async () => api.history());
 export const readHistoryList = sharePendingRead(async () => api.history(true));
 const readMoves = sharePendingRead(async () => api.pendingMigrations());
 const readGate = sharePendingRead(async () => gateStatus(await api.rebootGateStatus()));
+export const readRestart = (fresh = false) => readGate(pendingRevision(), fresh);
+const readCurrentRestart = () => readRestart();
 
 // Track each source independently. A slow inventory must never hide a
 // completed restart check or prevent an explicit refresh.
@@ -26,7 +29,7 @@ export function useActivityRead<T>(scope: string | null, read: (scope: string) =
 }
 
 export function useTaskSources(scope: string | null, revision = 0, gateScope = scope) {
-  const gate = useActivityRead(gateScope, readGate, revision);
+  const gate = useActivityRead(gateScope, readCurrentRestart, revision);
   const moves = useActivityRead(scope, readMoves, revision);
   const backups = useActivityRead(scope, readBackups, revision);
   const latest = (backups?.receivedAt ?? 0) / 1000 + 86400;

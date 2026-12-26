@@ -96,6 +96,49 @@ it("groups the toolbox into the new sections and offers a search", async () => {
   expect(screen.getByRole("button", { name: L.versionCheck })).toBeTruthy();
 });
 
+
+it("coalesces a reboot check between tools and storage until an actual write",async()=>{
+  const {watchPendingWrite}=await import("../lib/pendingSources");
+  let finish!:()=>void;
+  const read=vi.mocked(api.rebootGateStatus).mockReturnValueOnce(new Promise<string>(ok=>{finish=()=>ok("clear");})).mockResolvedValue("pending");
+  function Page({area}:{area:"more"|"space"}) {
+    const restore=useMoreRestore(props.onError);
+    return <MorePage key={area} {...props} area={area} restore={restore}/>;
+  }
+  const view=render(<Page area="more"/>);
+  view.rerender(<Page area="space"/>);
+  view.rerender(<Page area="more"/>);
+  expect(read).toHaveBeenCalledOnce();
+  await act(async()=>{await watchPendingWrite("run_official_uninstall",Promise.resolve());});
+  await act(async()=>finish());
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(screen.getByText(t().rebootGatePending)).toBeTruthy();
+  read.mockResolvedValue("clear");
+});
+
+
+it.each(["late","settled","named"])("refreshes an open backup inventory after a write (%s)", async timing=>{
+  const {notifyHistoryChanged}=await import("../lib/historyRevision");
+  let finish!:()=>void;
+  const requested=vaultSession("specified"), newest=vaultSession("added");
+  const list = vi.mocked(api.backupSessions).mockImplementationOnce(()=>new Promise(resolve=>{
+    finish=()=>resolve(timing==="named"?[requested]:[]);
+  })).mockResolvedValue([newest,requested]);
+  vi.mocked(api.previewRestore).mockImplementation(async name=>vaultPreview(name));
+  mountMore();
+  if (timing==="named") await act(async()=>requestBackupSession(requested.name));
+  else fireEvent.click(screen.getByText(t().restore).closest("button")!);
+  await waitFor(()=>expect(list).toHaveBeenCalledOnce());
+  if(timing!=="late")await act(async()=>finish());
+  await act(async()=>notifyHistoryChanged());
+  if(timing==="late")await act(async()=>finish());
+  expect(list).toHaveBeenCalledTimes(2);
+  expect(screen.getByText(newest.name)).toBeTruthy();
+  expect(screen.queryByText(t().restoreNoSessions)).toBeNull();
+  if(timing==="named") expect(vi.mocked(api.previewRestore).mock.calls.every(args=>args[0]===requested.name)).toBe(true);
+  expect(api.restoreSessionByName).not.toHaveBeenCalled();
+});
+
 it("reuses an outstanding history read across tabs until explicitly refreshed",async()=>{
   const L=t();
   function Records(){

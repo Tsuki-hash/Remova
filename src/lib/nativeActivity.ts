@@ -50,6 +50,7 @@ const READ_ONLY_COMMANDS = new Set([
 
 let active = 0;
 let writes = 0;
+let restartChecks = 0;
 let updating = false;
 let exiting = false;
 let writeGeneration = 0;
@@ -71,6 +72,12 @@ export function hasPendingNativeWrites(): boolean {
   return updating || writes > 0;
 }
 
+/** A status check can retire a stale record, so it still participates in
+ * update/exit exclusion. It need not block opening another read-only view. */
+export function blocksReadNavigation(): boolean {
+  return updating || exiting || writes > restartChecks;
+}
+
 export async function trackNativeCall<T>(
   call: () => Promise<T>,
   command?: string,
@@ -81,13 +88,17 @@ export async function trackNativeCall<T>(
   active++;
   if (writing) {
     writes++;
+    if (command === "reboot_gate_status") restartChecks++;
     writeGeneration++;
   }
   try {
     return await call();
   } finally {
     active--;
-    if (writing) writes--;
+    if (writing) {
+      writes--;
+      if (command === "reboot_gate_status") restartChecks--;
+    }
   }
 }
 

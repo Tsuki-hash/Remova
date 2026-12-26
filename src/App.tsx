@@ -24,7 +24,7 @@ import type { LinkedBucketId } from "./lib/linkedItems";
 import { visibleReport } from "./lib/reportVisibility";
 import { filterInventory, isAppIgnored } from "./lib/ignoreApps";
 import { appKey, scanMatchesApp } from "./lib/appKey";
-import { hasPendingNativeWrites } from "./lib/nativeActivity";
+import { blocksReadNavigation } from "./lib/nativeActivity";
 import { getConfirm, requestConfirm } from "./lib/confirm";
 import { useSizeEstimate } from "./hooks/useSizeEstimate";
 import { useAppFilter } from "./hooks/useAppFilter";
@@ -834,7 +834,7 @@ export default function App() {
     goNav("software");
   };
   const openInspector = () => {
-    if (!taskNavigationBlocked() && !hasPendingNativeWrites()) setShowInspector(true);
+    if (!taskNavigationBlocked() && !blocksReadNavigation()) setShowInspector(true);
   };
   useEffect(() => {
     function findTools(event: KeyboardEvent) {
@@ -842,7 +842,7 @@ export default function App() {
           event.altKey || event.shiftKey || event.key.toLowerCase() !== "k") return;
       event.preventDefault();
       if (workspaceBusy || busyRef.current || batchStarting.current || getConfirm() ||
-          hasPendingNativeWrites() || document.querySelector('dialog[open], [aria-modal="true"]')) return;
+          blocksReadNavigation() || document.querySelector('dialog[open], [aria-modal="true"]')) return;
       setToolRequest(null);
       setFocusTools(n => n + 1);
       goNav("more");
