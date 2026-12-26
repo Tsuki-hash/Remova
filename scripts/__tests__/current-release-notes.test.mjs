@@ -33,6 +33,12 @@ test("the current unsigned release opens with the required verification steps", 
   assert.ok(body.startsWith("## Remova " + version));
   assert.ok(body.includes("Remova_" + version + "_x64-setup.exe"));
   assert.match(body, /SHA256SUMS\.txt/);
+  if (version === "1.6.0") {
+    assert.match(body,/联合卸载超时.*清理.*停止.*重新扫描.*确认/);
+    assert.match(body,/combined uninstall.*times out.*cleanup stops.*scan again.*confirm/i);
+    assert.match(body,/MSI.*maintenance.*conflict/i);
+    assert.match(body,/firewall.*stale|stale.*firewall/i);
+  }
   const heading = source.split(/\r?\n/).find(line =>
     line.startsWith("## [" + version + "]") || line.startsWith("## [v" + version + "]"));
   assert.ok(heading);
