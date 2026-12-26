@@ -39,15 +39,33 @@ pub(crate) enum InspectionOutcome {
     Cancelled { checked: Vec<Source> },
 }
 
+// The input may use a local DOS prefix. Never promote UNC, device names
+// or parent traversal into a drive path by canonicalizing them.
+fn local_spelling(path: &str) -> Option<String> {
+    let raw = path.trim().trim_matches('"').trim().replace('/', "\\");
+    let local = [r"\\?\", r"\??\", r"\\.\"]
+        .into_iter()
+        .find_map(|prefix| raw.strip_prefix(prefix))
+        .unwrap_or(&raw);
+    if local.starts_with(r"\\")
+        || local
+            .get(..4)
+            .is_some_and(|v| v.eq_ignore_ascii_case(r"unc\"))
+    {
+        return None;
+    }
+    Some(local.to_string())
+}
+
 // Only compare absolute local evidence. Do not rewrite the displayed registration.
 fn key(path: &str) -> Option<String> {
-    let raw = path.trim().trim_matches('"').replace('/', "\\");
+    let raw = local_spelling(path)?;
     let (drive, rest) = raw.split_at_checked(3)?;
     if !drive.as_bytes()[0].is_ascii_alphabetic() || &drive.as_bytes()[1..] != b":\\" {
         return None;
     }
     for part in rest.trim_end_matches('\\').split('\\') {
-        if [".", ".."].contains(&part)
+        if part.trim_end() == ".."
             || part.contains([':', '%'])
             || part.chars().any(char::is_control)
         {
@@ -194,9 +212,7 @@ fn inspect_sources_scoped(
             |name: String, location: String, target: String, app_source, publisher: &str| {
                 let expanded = regops::expand_env_string(&target);
                 let Some(target_key) = key(&expanded) else {
-                    if !target.trim().is_empty()
-                        && (expanded.contains('%') || expanded.contains('~'))
-                    {
+                    if !target.trim().is_empty() && local_spelling(&expanded).is_some() {
                         resolved = false;
                     }
                     return;
@@ -519,17 +535,35 @@ mod tests {
         };
         crate::ignore::with_test_ignore_path(file.clone(), || {
             crate::ignore::save(&Default::default()).unwrap();
+            if short != full {
+                assert_eq!(
+                    fsutil::local_directory_id(&dir).unwrap(),
+                    fsutil::local_directory_id(Path::new(&short)).unwrap()
+                );
+                eprintln!("Directory reference fixture has a verified alias");
+            }
+            let dotted = format!(r"{}\.\Alias Installation Fixture", root.display());
+            let prefixed = format!(r"\\?\{full}");
             for (query, loc) in [
                 (&full, &full),
                 (&full, &var),
                 (&short, &full),
                 (&full, &short),
+                (&full, &dotted),
+                (&full, &prefixed),
             ] {
                 let result = read(query, loc);
                 assert_eq!(result.references.len(), 1, "{loc}");
                 assert_eq!(&result.references[0].target, loc);
                 assert!(result.incomplete.is_empty());
             }
+            for invalid in [format!(r"{full}\..\other"), format!(r"{full}:stream")] {
+                let result = read(&full, &invalid);
+                assert!(result.references.is_empty());
+                assert!(!result.incomplete.is_empty());
+            }
+            let external = read(&full, r"\\server\outside\share");
+            assert!(external.references.is_empty() && external.incomplete.is_empty());
             assert!(read(&full, &format!("{full}Other")).references.is_empty());
             assert!(!read(&full, r"%REMOVA_MISSING_REFERENCE_VAR%\Unverified")
                 .incomplete

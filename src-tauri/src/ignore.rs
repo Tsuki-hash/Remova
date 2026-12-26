@@ -435,9 +435,15 @@ fn comparison_key(raw: &str) -> String {
 // A failed lookup cannot prove a short component names a different
 // directory. Keep the lexical spelling as evidence in addition to a verified
 // name, but do not treat an inaccessible alias as an unrelated application.
+fn has_alias_candidate(key: &str) -> bool {
+    key.as_bytes().get(1) == Some(&b':')
+        && key.contains('~')
+        && key.split('\\').any(crate::fsutil::possible_short_segment)
+}
+
 fn resolved_key(key: &str) -> Option<String> {
     #[cfg(windows)]
-    if key.contains('~') && key.as_bytes().get(1) == Some(&b':') {
+    if has_alias_candidate(key) {
         return crate::fsutil::expand_short_prefix(std::path::Path::new(key))
             .map(|full| comparison_key(&full));
     }
@@ -477,8 +483,8 @@ impl MatchKey {
         self.text.split('\\').all(|rule| {
             below.next().is_some_and(|value| {
                 rule == value
-                    || (self.uncertain && rule.contains('~'))
-                    || (target.uncertain && value.contains('~'))
+                    || (self.uncertain && crate::fsutil::possible_short_segment(rule))
+                    || (target.uncertain && crate::fsutil::possible_short_segment(value))
             })
         })
     }
@@ -495,7 +501,7 @@ fn match_keys(path: &str) -> impl Iterator<Item = MatchKey> {
         .chain(expanded.map(|value| comparison_key(&value)))
         .filter(|key| !key.is_empty())
         .flat_map(|text| {
-            let alias = if text.contains('~') && text.as_bytes().get(1) == Some(&b':') {
+            let alias = if has_alias_candidate(&text) {
                 resolved_key(&text)
             } else {
                 return [
@@ -916,6 +922,43 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner())
             .is_none();
         assert!(cached, "an edit must drop the cached read");
+    }
+
+    #[test]
+    fn tilde_long_names_are_not_unknown_aliases() {
+        let root = crate::test_support::TempDir::new("tilde-visibility");
+        let protected = root.join("Common Files").display().to_string();
+        let ignored = |prefix: &str, target: &str| {
+            is_path_ignored(
+                &IgnoreList {
+                    paths: vec![prefix.into()],
+                    ..Default::default()
+                },
+                target,
+            )
+        };
+        for leaf in [
+            "Vendor~PreviewBuild",
+            "VeryLong~1",
+            "A~1.testing",
+            "Long ~name",
+        ] {
+            let other = root.join(leaf).display().to_string();
+            assert!(!ignored(&protected, &other), "{leaf}");
+            assert!(!ignored(&other, &protected), "{leaf}");
+            assert!(ignored(&other, &format!(r"{other}\Tool")));
+        }
+        let short = root.join("COMMON~1").display().to_string();
+        assert!(ignored(&protected, &short));
+        assert!(ignored(&short, &protected));
+        let literal = root.join("Vendor~PreviewBuild");
+        std::fs::create_dir(&literal).unwrap();
+        let mixed = literal.join("COMMON~1");
+        assert!(!ignored(&protected, &mixed.display().to_string()));
+        assert!(ignored(
+            &literal.join("Common Files").display().to_string(),
+            &mixed.display().to_string()
+        ));
     }
 
     #[test]

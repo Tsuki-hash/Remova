@@ -1871,6 +1871,19 @@ fn normalized_handle_path(handle: windows::Win32::Foundation::HANDLE) -> std::io
     }
 }
 
+/// Only names compatible with an 8.3 component can be short aliases.
+/// A literal tilde in an ordinary long name is not a wildcard.
+pub(crate) fn possible_short_segment(part: &str) -> bool {
+    if !part.contains('~') || part.contains(' ') {
+        return false;
+    }
+    let (base, ext) = part.split_once('.').unwrap_or((part, ""));
+    !base.is_empty()
+        && base.encode_utf16().count() <= 8
+        && !ext.contains('.')
+        && ext.encode_utf16().count() <= 3
+}
+
 /// Resolve the existing part of a short path by local handles. The leaf of
 /// a broken registration need not exist. This is comparison evidence only.
 #[cfg(windows)]
@@ -1878,7 +1891,7 @@ pub(crate) fn expand_short_prefix(path: &Path) -> Option<String> {
     validate_local_scan_path(path).ok()?;
     let last_short = path.ancestors().find(|part| {
         part.file_name()
-            .is_some_and(|name| name.to_string_lossy().contains('~'))
+            .is_some_and(|name| possible_short_segment(&name.to_string_lossy()))
     })?;
     // A comparison needs attributes, not list access. Do not conflict
     // with an open application or relax the no-reparse traversal check.
