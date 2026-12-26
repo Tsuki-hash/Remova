@@ -5,6 +5,7 @@ import type {
   ScanResult,
 } from "../../types";
 import { appKey, scanMatchesApp } from "../../lib/appKey";
+import { installIdentity, uniqueInstallations } from "../../lib/batchSelection";
 import { ignoredPath, isAppIgnored } from "../../lib/ignoreApps";
 
 export type AppCoreState = {
@@ -94,16 +95,16 @@ function visibleScan(state:AppCoreState,scan:ScanResult | null,target:InstalledA
 export function appCoreReducer(state: AppCoreState, action: AppCoreAction): AppCoreState {
   switch (action.type) {
     case "apps/set": {
- // refresh must not leave ghost selection / multi keys for vanished rows.
       const apps = action.value;
-      const live = new Set(apps.map(appKey));
-      const multi = new Set([...state.multi].filter((k) => live.has(k)));
-      const selected = (() => {
-        if (!state.selected) return null;
-        const key = appKey(state.selected);
-        if (!live.has(key)) return null;
-        return apps.find((a) => appKey(a) === key) ?? state.selected;
-      })();
+      const previous = uniqueInstallations(state.apps);
+      const live = uniqueInstallations(apps);
+      const unchanged = (key: string, original = previous.get(key)) => {
+        const current = live.get(key);
+        return current && original && installIdentity(original) === installIdentity(current)
+          ? current : null;
+      };
+      const multi = new Set([...state.multi].filter(key => unchanged(key)));
+      const selected = state.selected ? unchanged(appKey(state.selected), state.selected) : null;
       return { ...state, apps, multi, selected };
     }
     case "loading/set":
