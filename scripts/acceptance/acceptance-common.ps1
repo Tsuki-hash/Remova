@@ -192,7 +192,12 @@ function Get-AcceptanceLaunchObservation([string]$Path, [string]$Version, [strin
         }
         $process = Start-Process -FilePath $path -PassThru
         try {
-            if (-not (Wait-RemovaUiReady $process)) { throw 'The process did not show both enabled navigation buttons for its version.' }
+            if (-not (Wait-RemovaUiReady $process)) {
+                $reason = [InvalidOperationException]::new('The process did not show both enabled navigation buttons for its version.')
+                throw [System.Management.Automation.ErrorRecord]::new(
+                    $reason, 'Remova.NavigationNotReady',
+                    [System.Management.Automation.ErrorCategory]::ResourceUnavailable, $process.Id)
+            }
             $actualPath = $process.MainModule.FileName
             if ($process.HasExited -or $actualPath -ine $path) { throw 'The running process did not match the selected executable.' }
             $observation = [ordered]@{

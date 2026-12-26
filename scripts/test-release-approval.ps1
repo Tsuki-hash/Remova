@@ -49,9 +49,11 @@ $ciFailures = @{
     'ci-late-failure' = "concluded 'failure'"
 }
 
-function Must-Refuse([scriptblock]$Action, [string]$Reason) {
+function Must-Refuse([scriptblock]$Action, [string]$Reason, [switch]$ById) {
     try { & $Action | Out-Null } catch {
-        if ($_.Exception.Message -like "*$Reason*") { return }
+        if ($ById) {
+            if ($_.FullyQualifiedErrorId -ceq $Reason) { return }
+        } elseif ($_.Exception.Message -like "*$Reason*") { return }
         throw
     }
     throw "Expected refusal: $Reason"
@@ -91,7 +93,7 @@ function Test-LaunchObservation([string]$FixtureRoot) {
     $state.actualPath = Join-Path $FixtureRoot 'other\Remova.exe'
     Must-Refuse { Get-AcceptanceLaunchObservation $exe $version $digest } 'running process did not match'
     $state.ready = $false
-    Must-Refuse { Get-AcceptanceLaunchObservation $exe $version $digest } 'did not show the enabled Software navigation button'
+    Must-Refuse { Get-AcceptanceLaunchObservation $exe $version $digest } 'Remova.NavigationNotReady' -ById
     $state.ready = $true
     $state.actualPath = $exe
     $state.tokenFailure = $true
