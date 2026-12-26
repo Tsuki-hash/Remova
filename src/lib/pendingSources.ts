@@ -13,6 +13,7 @@ const subscribe = (fn: () => void) => {
   listeners.add(fn);
   return () => { listeners.delete(fn); };
 };
+export const pendingRevision = () => JSON.stringify([getHistoryRevision(), generation]);
 export function refreshPending() {
   generation++;
   listeners.forEach(fn => fn());
@@ -31,10 +32,12 @@ export function usePendingScope(rules?: IgnoreLists) {
 
 export function sharePendingRead<T>(read: () => Promise<T>) {
   const inFlight = new Map<string, Promise<T>>();
-  return (scope: string) => {
+  return (scope: string, refresh = false) => {
     const existing = inFlight.get(scope);
-    if (existing) return existing;
-    const request = read().finally(() => inFlight.delete(scope));
+    if (!refresh && existing) return existing;
+    const request = read().finally(() => {
+      if (inFlight.get(scope) === request) inFlight.delete(scope);
+    });
     inFlight.set(scope, request);
     return request;
   };

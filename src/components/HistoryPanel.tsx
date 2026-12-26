@@ -6,7 +6,7 @@ import { BackButton } from "./ui/BackButton";
 import { t } from "../i18n";
 import { VirtualList } from "./ui/VirtualList";
 import { cssStyles as css } from "../styles";
-import { historyIndex, historyRecordDetail, historyWhen } from "../lib/historyRecord";
+import { historyIndex, historyRecordDetail } from "../lib/historyRecord";
 
 export type HistoryRow = {
   id: string;
@@ -21,10 +21,6 @@ export type HistoryRow = {
   created_at?: string;
 };
 
-function dayKey(raw?: string): string {
-  return historyWhen(raw).slice(0, 10);
-}
-
 export function HistoryPanel({
   primary,
   history,
@@ -33,6 +29,7 @@ export function HistoryPanel({
   onDelete,
   onClearAll,
   onExport,
+  exporting,
   onClose,
   loading,
   loadError,
@@ -47,6 +44,7 @@ export function HistoryPanel({
   onDelete: (id: string | string[]) => void;
   onClearAll: () => void;
   onExport?: () => void;
+  exporting?: boolean;
   onClose: () => void;
   loading?: boolean;
   loadError?: string | null;
@@ -68,37 +66,40 @@ export function HistoryPanel({
   const viewport = useRef<HTMLDivElement>(null);
   const deleteButtons = useRef(new Map<string, HTMLButtonElement>());
   const deletionFocus = useRef<{
-    id: string; index: number; opener: HTMLButtonElement; history: HistoryRow[];
+    ids: Set<string>; index: number; opener: HTMLButtonElement; history: HistoryRow[];
   } | null>(null);
 
   useLayoutEffect(() => {
     const request = deletionFocus.current;
     if (!request || loading || mutating || history === request.history) return;
     deletionFocus.current = null;
-    if (history.some(row => row.id === request.id)) return;
+    if (request.ids.size === 1 && history.some(row => request.ids.has(row.id))) return;
     const doc = request.opener.ownerDocument;
     if (doc.activeElement !== doc.body && doc.activeElement !== request.opener) return;
     const adjacent = rows[request.index] ?? rows.at(-1);
     const button = adjacent ? deleteButtons.current.get(adjacent.id) : undefined;
-    (button ?? viewport.current ?? search.current)?.focus();
+    (button ?? (rows.length ? viewport.current : null) ?? search.current)?.focus();
   }, [history, loading, mutating, rows]);
 
-  const groups: { day: string; items: HistoryRow[] }[] = [];
-  for (const h of rows) {
-    const day = dayKey(h.created_at) || L.historyDayUnknown;
-    const last = groups[groups.length - 1];
-    if (last && last.day === day) last.items.push(h);
-    else groups.push({ day, items: [h] });
-  }
- // flatten day headers + entries into one windowed list.
   type HistoryUnit =
     | { kind: "header"; day: string; first: string }
-    | { kind: "entry"; h: HistoryRow; idx: number };
-  const units: HistoryUnit[] = [];
-  for (const g of groups) {
-    units.push({ kind: "header", day: g.day, first: g.items[0]!.id });
-    g.items.forEach((h, idx) => units.push({ kind: "entry", h, idx }));
-  }
+    | { kind: "entry"; h: HistoryRow; idx: number; when: string; detail: string };
+  const units = useMemo(() => {
+    const list: HistoryUnit[] = [];
+    let previous: string | undefined;
+    let withinDay = 0;
+    for (const h of rows) {
+      const when = index.times.get(h) ?? "";
+      const day = when.slice(0, 10) || L.historyDayUnknown;
+      if (previous !== day) {
+        list.push({ kind: "header", day, first: h.id });
+        previous = day;
+        withinDay = 0;
+      }
+      list.push({ kind: "entry", h, idx: withinDay++, when, detail: historyRecordDetail(h, history, L, index) });
+    }
+    return list;
+  }, [rows, history, L, index]);
 
   return (
     <>
@@ -121,12 +122,19 @@ export function HistoryPanel({
         {onReload && !loadError && <button type="button" style={css.btnGhost}
           disabled={loading || mutating} onClick={onReload}>{L.manageReload}</button>}
         {picked?.size ? <button type="button" style={{...css.btnGhost,color:"var(--danger-text)"}}
-          disabled={loading || mutating} onClick={()=>onDelete(rows.filter(row=>picked.has(row.id)).map(row=>row.id))}>
+          disabled={loading || mutating} onClick={({ currentTarget }) => {
+            const ids = rows.filter(row => picked.has(row.id)).map(row => row.id);
+            deletionFocus.current = currentTarget.ownerDocument.activeElement === currentTarget
+              ? { ids: new Set(ids), index: rows.findIndex(row => picked.has(row.id)), opener: currentTarget, history }
+              : null;
+            onDelete(ids);
+          }}>
           {L.historyRemoveSelected(picked.size)}
         </button> : null}
         {onExport && (
           <button type="button" style={{ ...css.btnGhost, height: 30 }}
-            disabled={loading || !!loadError || empty || mutating}
+            disabled={loading || !!loadError || empty || mutating || exporting}
+            aria-busy={exporting}
             onClick={onExport}>
             {L.exportHistoryAllCsv}
           </button>
@@ -190,7 +198,7 @@ export function HistoryPanel({
                 background: "var(--surface-2)",
               }}
             >
-              <input type="checkbox" aria-label={L.historySelect(u.h.app_name, historyRecordDetail(u.h, history, L, index))}
+              <input type="checkbox" aria-label={L.historySelect(u.h.app_name, u.detail)}
                 checked={picked?.has(u.h.id) ?? false} disabled={mutating || loading}
                 onChange={event => {
                   const ids = new Set(picked);
@@ -201,7 +209,7 @@ export function HistoryPanel({
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div style={{ fontWeight: 600 }}>{u.h.app_name}</div>
                 <div style={{ ...css.muted, fontFamily: "var(--mono)", fontSize: 11.5 }}>
-                  {historyWhen(u.h.created_at) ? `${historyWhen(u.h.created_at)} · ` : ""}
+                  {u.when ? `${u.when} · ` : ""}
                   {L.histRow(u.h.deleted, u.h.failed)}
                   {typeof u.h.skipped === "number" && u.h.skipped > 0
                     ? ` · ${L.reportSkipped} ${u.h.skipped}`
@@ -228,11 +236,11 @@ export function HistoryPanel({
                   else deleteButtons.current.delete(u.h.id);
                 }}
                 style={{ ...css.btnGhost, height: 26, padding: "0 8px", color: "var(--danger-text)" }}
-                aria-label={L.deleteHistoryFor(u.h.app_name, historyRecordDetail(u.h, history, L,index))}
+                aria-label={L.deleteHistoryFor(u.h.app_name, u.detail)}
                 disabled={mutating}
                 onClick={({ currentTarget }) => {
                   deletionFocus.current = currentTarget.ownerDocument.activeElement === currentTarget
-                    ? { id: u.h.id, index: rows.indexOf(u.h), opener: currentTarget, history }
+                    ? { ids: new Set([u.h.id]), index: rows.indexOf(u.h), opener: currentTarget, history }
                     : null;
                   onDelete(u.h.id);
                 }}

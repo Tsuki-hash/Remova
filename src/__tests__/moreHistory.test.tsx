@@ -72,6 +72,48 @@ it.each(["delete", "clear", "failed-clear", "late-read"] as const)("refreshes th
   vi.mocked(api.clearHistory).mockReset();
 });
 
+it("coalesces repeated CSV export until the download completes, including on remount", async()=>{
+  vi.stubGlobal("URL", class extends URL {static createObjectURL=()=>"blob:test";static revokeObjectURL=vi.fn();});
+  const click=vi.spyOn(HTMLAnchorElement.prototype,"click").mockImplementation(()=>{});
+  let complete!:(value:string)=>void;
+  const pending=new Promise<string>(resolve=>{complete=resolve;});
+  const call=vi.mocked(api.exportHistoryCsv).mockReset().mockReturnValue(pending);
+  const first=renderHook(()=>useMoreHistory(vi.fn()));
+  let job!: Promise<void>;
+  act(()=>{job=first.result.current.exportCsv();void first.result.current.exportCsv();});
+  first.unmount();
+  const second=renderHook(()=>useMoreHistory(vi.fn()));
+  act(()=>{void second.result.current.exportCsv();});
+  await act(async()=>{complete("columns");await job;});
+  expect(call).toHaveBeenCalledOnce();
+  expect(click).toHaveBeenCalledOnce();
+  await act(async()=>second.result.current.exportCsv());
+  expect(click).toHaveBeenCalledTimes(2);
+});
+
+it("does not regroup all history dates when selection alone changes",async()=>{
+  const data=Array.from({length:1000},(_,i)=>({...demoEntry,id:String(i),created_at:String(1700000000+i)}));
+  const format=await import("../lib/format");
+  const dates=vi.spyOn(format,"historyDate");
+  render(<HistoryPanel history={data} histQ="" setHistQ={vi.fn()} onDelete={vi.fn()} onClearAll={vi.fn()} onClose={vi.fn()}/>);
+  expect(dates).toHaveBeenCalledTimes(data.length);
+  const box=screen.getAllByRole("checkbox")[0]!;
+  dates.mockClear();
+  fireEvent.click(box);
+  expect(dates).not.toHaveBeenCalled();
+});
+
+it("keeps summary and detail in the app language even on another system locale",async()=>{
+  setLang("en");
+  vi.mocked(api.history).mockResolvedValue([demoEntry]);
+  const time=vi.spyOn(Date.prototype,"toLocaleString").mockImplementation(locales=>String(locales || "system"));
+  const noop=vi.fn();
+  render(<TaskHome onSoftware={noop} onSpace={noop} onRadar={noop} onOrphans={noop} onHistory={noop} onPending={noop}/>);
+  await screen.findByText(demoEntry.app_name);
+  expect([...document.querySelectorAll("time")].map(el=>el.textContent)).toEqual(["en","en"]);
+  time.mockRestore();
+});
+
 it("refreshes normally and submits only reviewed IDs across days, names and filters",async()=>{
   const L=t();
   const entry={...demoEntry,id:"second",created_at:"1701000000"};
@@ -104,10 +146,12 @@ it("refreshes normally and submits only reviewed IDs across days, names and filt
   expect(shown.every(line=>line.includes(demoEntry.app_name))).toBe(true);
   expect(api.deleteHistory).not.toHaveBeenCalled();
   vi.mocked(api.history).mockResolvedValue([extra]);
+  remove.focus();
   fireEvent.click(remove);
   await waitFor(()=>expect(api.deleteHistory).toHaveBeenCalledWith(["first","second"]));
   expect(api.deleteHistory).toHaveBeenCalledOnce();
   expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(document.activeElement).toBe(screen.getByLabelText(L.historySearch));
 });
 
 it.each([

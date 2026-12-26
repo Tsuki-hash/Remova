@@ -58,6 +58,7 @@ export function TaskHome({ activeReport, rules, monitoring, monitorRecovery, ign
   const entry = history && visibleHistory(history, ignoredNames, ignoredNames === null ? L.rvUnknown : L.backendAppIgnored);
   const session = entry?.backup_dir?.split(/[\\/]/).filter(Boolean).at(-1);
   const time = historyDate(history?.created_at);
+  const when = time?.toLocaleString(currentLang() === "zh" ? "zh-CN" : "en");
   return (
     <div className="remova-task-home">
       <section aria-labelledby="task-home-heading">
@@ -88,7 +89,7 @@ export function TaskHome({ activeReport, rules, monitoring, monitorRecovery, ign
           {history && (
             <>
               <p><strong>{entry?.app_name}</strong>{" "}{time && (
-                <time dateTime={time.toISOString()}>{time.toLocaleString(currentLang() === "zh" ? "zh-CN" : "en")}</time>
+                <time dateTime={time.toISOString()}>{when}</time>
               )}</p>
               <p>{L.homeCleanupCounts(history.deleted, history.failed, history.skipped)}
                 {Boolean(history.delayed) && ` · ${L.reportPendingReboot} ${history.delayed}`}
@@ -102,7 +103,7 @@ export function TaskHome({ activeReport, rules, monitoring, monitorRecovery, ign
         </div>
         {entry && <details className="home-history-details">
           <summary>{L.homeSeeDetails}</summary>
-          {time && <time dateTime={time.toISOString()}>{time.toLocaleString()}</time>}
+          {time && <time dateTime={time.toISOString()}>{when}</time>}
           <p>{L.reportDeleted} {entry.deleted} · {L.reportFailed} {entry.failed} · {L.reportSkipped} {entry.skipped}</p>
           <ReportLink active={entry === history && !historyIssue ? activeReport : undefined}
             entryId={entry.id} disabled={pendingBlocked}/>

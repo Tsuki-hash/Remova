@@ -39,6 +39,54 @@ it("shares pending work across home, inbox and back until a revision or refresh"
   await waitFor(()=>{for (const read of reads) expect(read).toHaveBeenCalledTimes(3);});
 });
 
+
+it("keeps the restart check independent of unavailable privacy rules",async()=>{
+  vi.mocked(api.rebootGateStatus).mockResolvedValueOnce("pending");
+  render(<HomeReminders revision={0} open={vi.fn()} ignoredNames={null}/>);
+  expect(await screen.findByText(t().rebootGatePending)).toBeTruthy();
+  expect(screen.getByText(t().pendingSourcesIncomplete)).toBeTruthy();
+  expect(api.pendingUninstallReviews).not.toHaveBeenCalled();
+});
+
+
+it.each(["backups","moves","reviews"] as const)("shows the restart gate before a slow %s read and allows explicit refresh", async source=>{
+  const read=source==="backups"?api.backupSessions:source==="moves"?api.pendingMigrations:api.pendingUninstallReviews;
+  let release!:()=>void;
+  vi.mocked(read).mockReturnValueOnce(new Promise<never>((_,reject)=>{release=()=>reject(Error("late"));}));
+  vi.mocked(api.rebootGateStatus).mockResolvedValue("pending");
+  const ui=render(home);
+  await act(async()=>{});
+  const wasVisible=!!screen.queryByText(t().rebootGatePending);
+  ui.rerender(inbox);
+  await act(async()=>{});
+  const boxVisible=!!screen.queryByText(t().rebootGatePending);
+  const refresh=screen.getByRole<HTMLButtonElement>("button",{name:t().pendingRefresh});
+  const enabled=!refresh.disabled;
+  vi.mocked(api.rebootGateStatus).mockResolvedValue("clear");
+  fireEvent.click(refresh);
+  await act(async()=>release());
+  expect({wasVisible,boxVisible,enabled}).toEqual({wasVisible:true,boxVisible:true,enabled:true});
+  expect(await screen.findByText(t().pendingNoneOther)).toBeTruthy();
+  expect(screen.queryByText(t().pendingSourcesIncomplete)).toBeNull();
+});
+
+it("shares an in-flight backup inventory with restore but retries independently",async()=>{
+  const {useMoreRestore}=await import("../hooks/useMoreRestore");
+  let release!:()=>void;
+  vi.mocked(api.backupSessions).mockReturnValueOnce(new Promise(resolve=>{release=()=>resolve([]);}));
+  function Page(){
+    const restore=useMoreRestore(vi.fn());
+    return <button onClick={()=>void restore.loadRestore()}>restore</button>;
+  }
+  const ui=render(home);
+  ui.rerender(<Page/>);
+  fireEvent.click(screen.getByText("restore"));
+  await act(async()=>release());
+  expect(api.backupSessions).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByText("restore"));
+  await waitFor(()=>expect(api.backupSessions).toHaveBeenCalledTimes(2));
+});
+
 it("drops a late projection after a rule change or a completed write", async()=>{
   let release!: (value:Awaited<ReturnType<typeof api.pendingUninstallReviews>>)=>void;
   const read=vi.mocked(api.pendingUninstallReviews);

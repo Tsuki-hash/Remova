@@ -96,6 +96,90 @@ it("groups the toolbox into the new sections and offers a search", async () => {
   expect(screen.getByRole("button", { name: L.versionCheck })).toBeTruthy();
 });
 
+it("reuses an outstanding history read across tabs until explicitly refreshed",async()=>{
+  const L=t();
+  function Records(){
+    const restore=useMoreRestore(props.onError);
+    return <MorePage {...props} restore={restore} area="records"/>;
+  }
+  let complete!:()=>void;
+  const promise=new Promise<[]>((resolve)=>{complete=()=>resolve([]);});
+  const read=vi.mocked(api.history).mockReturnValue(promise);
+  render(<Records/>);
+  for(let i=0;i<3;i++){
+    fireEvent.click(screen.getByRole("button",{name:L.batchHistory}));
+    fireEvent.click(screen.getByRole("button",{name:L.history}));
+  }
+  await act(async()=>complete());
+  expect(read).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button",{name:L.manageReload}));
+  await waitFor(()=>expect(read).toHaveBeenCalledTimes(2));
+});
+
+
+it.each(["missing", "failed", "returns"] as const)("preserves a named restore target through a %s read",async kind=>{
+  const a=vaultSession("alpha"), b=vaultSession("bravo");
+  const read=vi.mocked(api.backupSessions);
+  if(kind==="failed") read.mockRejectedValueOnce(Error("unavailable"));
+  else read.mockResolvedValueOnce([a]);
+  read.mockResolvedValueOnce(kind==="missing" ? [a] : [a,b]);
+  vi.mocked(api.previewRestore).mockImplementation(async name=>vaultPreview(name));
+  mountMore();
+  await act(async()=>{requestBackupSession(b.name);});
+  expect(api.previewRestore).not.toHaveBeenCalled();
+  await act(async()=>{fireEvent.click(await screen.findByRole("button",{name:t().manageReload}));});
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(vi.mocked(api.previewRestore).mock.calls.map(([name])=>name)).toEqual(kind==="missing"?[]:[b.name]);
+  expect(api.restoreSessionByName).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["success",false], ["failure",false], ["success",true], ["failure",true],
+] as const)("abandons a slow restore list after closing, %s named=%s",async (completing,named)=>{
+  const onError=vi.fn();
+  function Page({open}:{open:boolean}){
+    const restore=useMoreRestore(onError);
+    return open?<MorePage {...props} onError={onError} area="records" restore={restore}/>:null;
+  }
+  let finish!:()=>void;
+  vi.mocked(api.backupSessions).mockImplementationOnce(()=>new Promise((ok,fail)=>{
+    finish=()=>completing==="success"?ok([vaultSession("old")]):fail(Error("obsolete"));
+  }));
+  vi.mocked(api.previewRestore).mockImplementation(async name=>vaultPreview(name));
+  const view=render(<Page open/>);
+  if (named) await act(async () => { requestBackupSession("old"); });
+  else fireEvent.click(screen.getByRole("button",{name:t().restore}));
+  await waitFor(()=>expect(api.backupSessions).toHaveBeenCalledOnce());
+  fireEvent.click(screen.getByRole("button",{name:t().history}));
+  view.rerender(<Page open={false}/>);
+  view.rerender(<Page open/>);
+  await act(async()=>finish());
+  await screen.findByRole("heading",{name:t().historyTotal(0)});
+  expect(screen.getByRole("button",{name:t().history}).getAttribute("aria-pressed")).toBe("true");
+  expect(api.previewRestore).not.toHaveBeenCalled();
+  expect(onError).not.toHaveBeenCalled();
+  expect(api.restoreSessionByName).not.toHaveBeenCalled();
+});
+
+it.each(["more","space"] as const)("keeps restart status live in %s",async area=>{
+  const { watchPendingWrite }=await import("../lib/pendingSources");
+  function Page(){
+    const restore=useMoreRestore(props.onError);
+    return <MorePage {...props} restore={restore} area={area}/>;
+  }
+  const read=vi.mocked(api.rebootGateStatus);
+  read.mockResolvedValueOnce("clear").mockResolvedValueOnce("pending").mockResolvedValueOnce("clear");
+  render(<Page/>);
+  await waitFor(()=>expect(read).toHaveBeenCalledOnce());
+  await act(async()=>{await watchPendingWrite("run_official_uninstall", Promise.resolve());});
+  expect(await screen.findByText(t().rebootGatePending)).toBeTruthy();
+  const { notifyHistoryChanged }=await import("../lib/historyRevision");
+  await act(async()=>notifyHistoryChanged());
+  await waitFor(()=>expect(screen.queryByText(t().rebootGatePending)).toBeNull());
+  expect(read).toHaveBeenCalledTimes(3);
+  read.mockReset().mockResolvedValue("clear");
+});
+
 it.each(["records", "more"] as const)("keeps an idle restore panel in its original area (%s)", async first => {
   function Area({area}:{area:"records"|"more"}) {
     const restore = useMoreRestore(props.onError);

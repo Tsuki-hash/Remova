@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api } from "../lib/api";
+import { api, type IgnoreLists } from "../lib/api";
+import { usePendingScope } from "../lib/pendingSources";
+import { readBackups } from "../lib/activityReads";
 import { formatError } from "../lib/format";
 import { requestConfirm } from "../lib/confirm";
 import { toast } from "../lib/toast";
@@ -74,7 +76,11 @@ function describeRestoreResult(message: string, L: Strings) {
   }
 }
 
-export function useMoreRestore(onError: (msg: string) => void) {
+export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLists) {
+  const scope = usePendingScope(rules);
+  const requested = useRef<string | undefined>(undefined);
+  const listGeneration = useRef(0);
+  const listPending = useRef(false);
   const [sessions, setSessions] = useState<BackupSession[]>([]);
   const [restorePick, setRestorePick] = useState("");
   const [restoreBusy, setRestoreBusy] = useState(false);
@@ -104,10 +110,26 @@ export function useMoreRestore(onError: (msg: string) => void) {
     if (!pending.settled) void api.cancelRestorePreview(pending.id).catch(() => {});
   }, []);
 
+  const closeRestore = useCallback(() => {
+    if (operation.current) return;
+    ++listGeneration.current;
+    ++previewSequence.current;
+    listPending.current = false;
+    requested.current = undefined;
+    setRestoreArea(null);
+    setRestoreLoading(false);
+    setRestoreLoadError(null);
+    setRestorePick("");
+    setSessions([]);
+  }, []);
+
   const setPreviewVisible = useCallback((visible: boolean) => {
-    if (!visible) cancelPendingConfirmation();
+    if (!visible) {
+      cancelPendingConfirmation();
+      if (listPending.current) closeRestore();
+    }
     setPreviewVisibility(visible);
-  }, [cancelPendingConfirmation]);
+  }, [cancelPendingConfirmation, closeRestore]);
 
   useEffect(() => cancelPendingConfirmation, [cancelPendingConfirmation]);
 
@@ -136,9 +158,12 @@ export function useMoreRestore(onError: (msg: string) => void) {
     return () => { current = false; };
   }, [restorePick, openRestore, previewVisible, previewTick]);
 
-  const loadRestore = useCallback(async (requestedName?: string, area: "records" | "more" = "more") => {
+  const loadRestore = useCallback(async (requestedName?: string, area: "records" | "more" = "more", refresh = false) => {
     if (operation.current) return;
-    operation.current = true;
+    const generation = ++listGeneration.current;
+    const current = () => generation === listGeneration.current;
+    listPending.current = true;
+    requested.current = requestedName;
     ++previewSequence.current;
     setRestorePick("");
     setSessions([]);
@@ -146,7 +171,8 @@ export function useMoreRestore(onError: (msg: string) => void) {
     setRestoreLoading(true);
     setRestoreLoadError(null);
     try {
-      const list = await api.backupSessions();
+      const list = await readBackups(scope, refresh);
+      if (!current()) return;
       const restorable = list.filter(canPreviewBackup);
       setSessions(list);
       if (requestedName && !restorable.some(session => session.name === requestedName)) {
@@ -156,17 +182,23 @@ export function useMoreRestore(onError: (msg: string) => void) {
       }
       setRestorePick(requestedName ?? restorable[0]?.name ?? "");
     } catch (e) {
+      if (!current()) return;
       setRestoreLoadError(formatError(e));
       onError(formatError(e));
     } finally {
-      operation.current = false;
-      setRestoreLoading(false);
+      if (current()) {
+        listPending.current = false;
+        setRestoreLoading(false);
+      }
     }
-  }, [onError]);
+  }, [onError, scope]);
+
+  const reloadRestore = useCallback(() =>
+    loadRestore(requested.current, restoreArea ?? "more", true), [loadRestore, restoreArea]);
 
   const deleteSession = useCallback(
     async (name: string) => {
-      if (operation.current) return;
+      if (operation.current || listPending.current) return;
       const session = sessions.find(candidate => candidate.name === name);
       if (!session) return;
       const status = backupDeleteExpectation(session, restorePreview?.name === name);
@@ -187,13 +219,15 @@ export function useMoreRestore(onError: (msg: string) => void) {
         deleted = true;
         const remaining = sessions.filter(session => session.name !== name);
         setSessions(remaining);
-        setRestorePick(cur => cur === name ? remaining.find(canPreviewBackup)?.name ?? "" : cur);
+        const removedTarget = requested.current === name;
+        if (removedTarget) requested.current = undefined;
+        const fallback = removedTarget ? "" : remaining.find(canPreviewBackup)?.name ?? "";
+        setRestorePick(cur => cur === name ? fallback : cur);
         const list = await api.backupSessions();
         const restorable = list.filter(canPreviewBackup);
         setSessions(list);
         setRestoreLoadError(null);
         setRestorePick(cur => {
-          if (cur === name) return restorable[0]?.name ?? "";
           return restorable.some(session => session.name === cur) ? cur : "";
         });
       } catch (e) {
@@ -210,7 +244,7 @@ export function useMoreRestore(onError: (msg: string) => void) {
 
   const runRestore = useCallback(async () => {
     const L = t();
-    if (!restorePick || operation.current) return;
+    if (!restorePick || operation.current || listPending.current) return;
     operation.current = true;
     setRestoreBusy(true);
     const pending = { id: crypto.randomUUID(), cancelled: false, settled: false };
@@ -305,15 +339,13 @@ export function useMoreRestore(onError: (msg: string) => void) {
   }, []);
 
   const selectRestore = useCallback((name: string) => {
-    if (operation.current || !sessions.some(session => session.name === name && canPreviewBackup(session))) return;
+    if (operation.current || listPending.current || !sessions.some(session => session.name === name && canPreviewBackup(session))) return;
+    requested.current = name;
     setRestoreLoadError(null);
     setRestorePick(name);
   }, [sessions]);
   const retryPreview = useCallback(() => {
     if (!operation.current) setPreviewTick((v) => v + 1);
-  }, []);
-  const closeRestore = useCallback(() => {
-    if (!operation.current) setRestoreArea(null);
   }, []);
 
   const L = t();
@@ -342,6 +374,7 @@ export function useMoreRestore(onError: (msg: string) => void) {
     openRestore,
     restoreArea,
     loadRestore,
+    reloadRestore,
     deleteSession,
     runRestore,
     retryPreview,

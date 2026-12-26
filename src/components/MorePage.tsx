@@ -16,7 +16,7 @@ import { api, type IgnoreLists, type MonitorDiff } from "../lib/api";
 import { formatError } from "../lib/format";
 import { toast } from "../lib/toast";
 import { ReportLink, type ActiveReport } from "./ReportLink";
-import { gateStatus } from "../lib/pendingSources";
+import { gateStatus, pendingRevision, usePendingScope } from "../lib/pendingSources";
 import { getConfirm, requestConfirm } from "../lib/confirm";
 import { cssStyles as css } from "../styles";
 import type { CloseMode } from "../lib/closeMode";
@@ -145,6 +145,7 @@ export function MorePage({
   const [rebootGate, setRebootGate] = useState("clear");
   const [checkingGate,setCheckingGate] = useState(false);
   const gateRead = useRef(0);
+  const pendingScope = usePendingScope();
   const repairing = useRef(false);
   const [settingsTab, setSettingsTab] = useState<"general" | "cleanup" | "help" | "guide">("general");
   const [launchPage, setLaunchPage] = useState(loadNav);
@@ -157,23 +158,30 @@ export function MorePage({
   // A migration running on another pair must then not take the panel over.
   const [migrateExplicit, setMigrateExplicit] = useState(false);
   async function readGate(request: number) {
-    try {
-      const state = await api.rebootGateStatus();
-      if (request === gateRead.current) setRebootGate(gateStatus(state));
+    // The repair itself publishes a change. It owns the subsequent read;
+    // if another write completes during that read, discard its old result.
+    while (request === gateRead.current) {
+      const revision = pendingRevision();
+      let state: ReturnType<typeof gateStatus>;
+      try { state = gateStatus(await api.rebootGateStatus()); }
+      catch { state = "unknown"; }
+      if (request !== gateRead.current) break;
+      if (revision !== pendingRevision()) continue;
+      setRebootGate(state);
       return state;
-    } catch {
-      if (request === gateRead.current) setRebootGate("unknown");
-      return "unknown";
     }
+    return "unknown";
   }
   useEffect(() => {
-    if (settingsOnly || records) return;
     const generation = gateRead;
-    const request = ++generation.current;
-    if (repairingGate) void repairingGate.then(() => readGate(request), () => readGate(request));
-    else void readGate(request);
     return () => { generation.current++; };
   }, [settingsOnly, records]);
+  useEffect(() => {
+    if (settingsOnly || records || repairing.current) return;
+    const request = ++gateRead.current;
+    if (repairingGate) void repairingGate.then(() => readGate(request), () => readGate(request));
+    else void readGate(request);
+  }, [settingsOnly, records, pendingScope]);
   const resetRebootGate = async () => {
     if (repairing.current) return;
     repairing.current = true;
@@ -192,7 +200,7 @@ export function MorePage({
       else if (state === "clear") toast.info(L.rebootGateClear);
     } finally {
       repairing.current = false;
-      if (request === gateRead.current) setCheckingGate(false);
+      setCheckingGate(false);
     }
   };
   const requestedBackup = useBackupSessionRequest();
@@ -205,7 +213,10 @@ export function MorePage({
     handledBackup.current = requestedBackup.id;
     // A backup opened from another page has no card opener in this toolbox.
     openFromTrigger("restore", { opener: searchRef.current });
-    void loadRestore(requestedBackup.name, restoreArea).finally(() => clearBackupSessionRequest(requestedBackup.id));
+    // The restore panel now owns retries. Do not replay the navigation on
+    // remount if the user leaves before this inventory read finishes.
+    void loadRestore(requestedBackup.name, restoreArea);
+    clearBackupSessionRequest(requestedBackup.id);
   }, [settingsOnly, spaceOnly, handleBackupRequests, requestedBackup, restoreArea, loadRestore, openFromTrigger, restoreBusy, restoreLoading]);
   const openTool = tools.openTool;
   // Migration retains the previous view for Back. A fresh tool selection
@@ -228,7 +239,7 @@ export function MorePage({
       setMigrateExplicit(Boolean(migration));
     }
     openFromTrigger(tool, { opener: null });
-    if (tool === "history") void loadHistory();
+    if (tool === "history") void loadHistory(true);
     if (tool === "restore") void loadRestore(undefined, restoreArea);
     onToolRequestHandled?.(toolRequest);
   }, [settingsOnly, toolRequest, openTool, restoreBusy, historyMutating, closeRestore,
@@ -236,7 +247,7 @@ export function MorePage({
   useEffect(() => {
     if (records && (!openTool || (openTool === "report" && !lastReport)) && !requestedBackup && !toolRequest && !historyMutating) {
       openFromTrigger("history", { opener: null });
-      void loadHistory();
+      void loadHistory(true);
     }
   }, [records, openTool, toolRequest, requestedBackup, historyMutating, openFromTrigger, loadHistory, lastReport]);
   const setPreviewVisible = rest.setPreviewVisible;
@@ -308,7 +319,7 @@ export function MorePage({
       action: () => {
  // Open the panel first so the click always has visible feedback.
         openFromTrigger("history");
-        void hist.loadHistory();
+        void hist.loadHistory(true);
       },
     },
     ...(lastReport
@@ -503,7 +514,7 @@ export function MorePage({
     if (openTool === "restore") rest.closeRestore();
     if (openTool === "history") hist.closeHistory();
     openFromTrigger(next);
-    if (next === "history") void hist.loadHistory();
+    if (next === "history") void hist.loadHistory(true);
     if (next === "restore") void rest.loadRestore(undefined, restoreArea);
   };
 
@@ -553,6 +564,7 @@ export function MorePage({
           setHistQ={hist.setHistQ}
           onDelete={(id) => void hist.deleteHistory(id)}
           onClearAll={() => void hist.clearHistory()}
+          exporting={hist.historyExporting}
           onExport={() => void hist.exportCsv()}
           onClose={returnToRoot}
         />
@@ -566,7 +578,7 @@ export function MorePage({
           onRetryPreview={rest.retryPreview}
           loading={rest.restoreLoading}
           loadError={rest.restoreLoadError}
-          onReload={() => void rest.loadRestore(undefined, restoreArea)}
+          onReload={() => void rest.reloadRestore()}
           pick={rest.restorePick}
           setPick={rest.setRestorePick}
           busy={rest.restoreBusy}

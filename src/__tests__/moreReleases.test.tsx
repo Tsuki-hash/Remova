@@ -140,8 +140,10 @@ for(const lang of ["zh","en"] as const) {
     status.mockResolvedValueOnce("corrupt");
     if (state==="unknown") status.mockRejectedValueOnce("unavailable");
     else status.mockResolvedValueOnce(state);
-    if (state==="clear") repair.mockResolvedValueOnce(false);
-    else repair.mockRejectedValueOnce(state==="corrupt" ? "reboot:gate_rename_failed" : "reboot:gate_not_corrupt");
+    const { watchPendingWrite } = await import("../lib/pendingSources");
+    repair.mockImplementationOnce(() => watchPendingWrite("clear_corrupt_reboot_gate",
+      state === "clear" ? Promise.resolve(false) :
+        Promise.reject(Error(state === "corrupt" ? "reboot:gate_rename_failed" : "reboot:gate_not_corrupt"))));
     render(<Toolbox selected={null} monitoring={false} monitorDiff={null} lastReport={null} closeMode={null}
       onCloseModeChange={vi.fn()} onIgnorePublisher={vi.fn()} onToggleMonitor={vi.fn()}
       onMonitorToCleanup={vi.fn()} onDismissMonitor={vi.fn()} onExportReport={vi.fn()} onError={error}

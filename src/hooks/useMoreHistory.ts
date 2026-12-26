@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { api } from "../lib/api";
+import { readHistoryList } from "../lib/activityReads";
 import { formatError } from "../lib/format";
 import { requestConfirm } from "../lib/confirm";
 import { toast } from "../lib/toast";
@@ -18,6 +19,12 @@ function historyResult(result: HistoryEntry[] | HistoryRead): HistoryRead {
 
 // A native history write outlives the toolbox that initiated it.
 let pendingWrite: Promise<void> | null = null;
+let exporting = false;
+const isExporting = () => exporting;
+function setExporting(value: boolean) {
+  exporting = value;
+  listeners.forEach(notify => notify());
+}
 const listeners = new Set<() => void>();
 const isWriting = () => pendingWrite !== null;
 const subscribe = (listener: () => void) => {
@@ -52,6 +59,7 @@ export function useMoreHistory(onError: (msg: string) => void, ignoredNames?: re
   const [historyLoadError, setHistoryLoadError] = useState<string | null>(null);
   /** True while a delete/clear is in flight; the list controls stay disabled. */
   const historyMutating = useSyncExternalStore(subscribe, isWriting);
+  const historyExporting = useSyncExternalStore(subscribe, isExporting);
   const loadSequence = useRef(0);
   /**
    * True from the first read of an opening until the panel is closed. A read
@@ -73,7 +81,8 @@ export function useMoreHistory(onError: (msg: string) => void, ignoredNames?: re
    * on screen until the new list arrives. Either way a newer read or write
    * makes this one's answer obsolete.
    */
-  const readHistory = useCallback(async (clear: boolean) => {
+  const projection = JSON.stringify(ignoredNames);
+  const readHistory = useCallback(async (clear: boolean, reuse = false) => {
     const sequence = ++loadSequence.current;
     if (clear) {
       setHistory([]);
@@ -86,7 +95,7 @@ export function useMoreHistory(onError: (msg: string) => void, ignoredNames?: re
         await pendingWrite;
         if (sequence !== loadSequence.current) return;
       }
-      const h = historyResult(await api.history(true));
+      const h = historyResult(await readHistoryList(JSON.stringify([getHistoryRevision(), projection]), !reuse));
       if (sequence !== loadSequence.current) return;
       setHistory(h.entries);
       setHistoryCorruptRows(h.corrupt_rows);
@@ -104,11 +113,11 @@ export function useMoreHistory(onError: (msg: string) => void, ignoredNames?: re
     } finally {
       if (sequence === loadSequence.current) setHistoryLoading(false);
     }
-  }, [onError]);
+  }, [onError, projection]);
 
-  const loadHistory = useCallback(async () => {
+  const loadHistory = useCallback(async (reuse = false) => {
     viewing.current = true;
-    await readHistory(true);
+    await readHistory(true, reuse);
   }, [readHistory]);
 
   // A cleanup that finished elsewhere appended a record. A panel that is open,
@@ -225,7 +234,8 @@ export function useMoreHistory(onError: (msg: string) => void, ignoredNames?: re
   }, [onError, announceChange]);
 
   const exportCsv = useCallback(async () => {
-    if (isWriting()) return;
+    if (isWriting() || isExporting()) return;
+    setExporting(true);
     const L = t();
     try {
       const csv = await api.exportHistoryCsv();
@@ -235,14 +245,18 @@ export function useMoreHistory(onError: (msg: string) => void, ignoredNames?: re
       a.href = url;
       a.download = "remova-history.csv";
       document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
+      try { a.click(); }
+      finally {
+        a.remove();
+        URL.revokeObjectURL(url);
+      }
       const partial = csv.match(/\n# skipped_unreadable_rows,(\d+)\n?$/);
       if (partial) toast.info(L.historyPartial(Number(partial[1])));
       else toast.success(L.exportCsv);
     } catch (e) {
       onError(formatError(e));
+    } finally {
+      setExporting(false);
     }
   }, [onError]);
 
@@ -259,6 +273,7 @@ export function useMoreHistory(onError: (msg: string) => void, ignoredNames?: re
     historyLoading,
     historyLoadError,
     historyMutating,
+    historyExporting,
     histQ,
     setHistQ,
     openHistory,

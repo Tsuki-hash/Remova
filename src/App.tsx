@@ -86,7 +86,6 @@ const blocksBatchControls = (page: NavId) => page !== "home" && page !== "softwa
 export default function App() {
   const requestedBackup = useBackupSessionRequest();
   const core = useAppCoreState();
-  const restore = useMoreRestore(core.setError);
   const {
     apps,
     loading,
@@ -157,6 +156,7 @@ export default function App() {
   } = shell;
   const ignoreRules = useMemo(() => ({publishers: ignorePub, names: ignoreName, paths: ignorePaths}),
     [ignorePub, ignoreName, ignorePaths]);
+  const restore = useMoreRestore(core.setError, ignoreRules);
   const [historyRulesReady, setHistoryRulesReady] = useState(false);
   // A delayed initial read cannot overwrite a saved rule change.
   const savedRules = useRef(false);
