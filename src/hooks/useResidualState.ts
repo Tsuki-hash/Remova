@@ -28,7 +28,7 @@ export function useResidualState() {
     dispatch({ type: "selection/defaultItems", items });
   }, []);
   const clearSelection = useCallback(() => dispatch({ type: "selection/clear" }), []);
-  const clearIgnoreSuggestions = useCallback(() => dispatch({ type: "ignore/clear" }), []);
+  const clearIgnoreSuggestions = useCallback((expected?: IgnoreSuggestion[]) => dispatch({ type: "ignore/clear", expected }), []);
   const clearResidualScan = useCallback(() => dispatch({ type: "scanChrome/clear" }), []);
   const setEvidence = useCallback((value: string | null) => {
     dispatch({ type: "evidence/set", value });

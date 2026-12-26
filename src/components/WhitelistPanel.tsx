@@ -52,9 +52,9 @@ export function WhitelistPanel({
   useEffect(() => {
     let alive = true;
     setLoadError(null);
-    void orderedIgnoreRequest(() => api.loadIgnore())
+    void orderedIgnoreRequest(async () => alive ? api.loadIgnore() : undefined)
       .then(next => {
-        if (!alive) return;
+        if (!alive || !next) return;
         setLists(next);
         onListsChange?.(next);
       })

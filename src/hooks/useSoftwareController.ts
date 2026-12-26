@@ -106,7 +106,7 @@ export type SoftwareControllerInput = {
     setReport: (r: CleanupReport | FullCleanupReport | null) => void;
   };
   residualActions: {
-    clearIgnoreSuggestions: () => void;
+    clearIgnoreSuggestions: (expected?: IgnoreSuggestion[]) => void;
   };
   shell: {
     setCheckupOpen: (v: boolean) => void;
@@ -196,9 +196,9 @@ export function useSoftwareController(input: SoftwareControllerInput): SoftwareP
         ignoreSuggestions: input.ignoreSuggestions,
         onIgnoreApplied: (pubs: string[], names: string[], paths:string[]) => {
           core.setIgnoreLists({publishers:pubs,names,paths});
-          residualActions.clearIgnoreSuggestions();
+          residualActions.clearIgnoreSuggestions(input.ignoreSuggestions);
         },
-        onDismissIgnore: () => residualActions.clearIgnoreSuggestions(),
+        onDismissIgnore: () => residualActions.clearIgnoreSuggestions(input.ignoreSuggestions),
         residualFromUninstall: input.residualFromUninstall,
         ignoreRules: input.ignoreRules,
         uninstallReviews: input.uninstallReviews,

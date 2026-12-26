@@ -29,7 +29,7 @@ export type ResidualAction =
   | { type: "selection/clear" }
   | { type: "evidence/set"; value: string | null }
   | { type: "ignore/set"; value: IgnoreSuggestion[] }
-  | { type: "ignore/clear" }
+  | { type: "ignore/clear"; expected?: IgnoreSuggestion[] }
   | { type: "monitoring/set"; value: boolean }
   | { type: "monitorDiff/set"; value: MonitorDiffState }
   | { type: "uninstallReview/set"; value: UninstallReview }
@@ -73,6 +73,7 @@ export function residualReducer(state: ResidualState, action: ResidualAction): R
     case "ignore/set":
       return { ...state, ignoreSuggestions: action.value };
     case "ignore/clear":
+      if (action.expected && action.expected !== state.ignoreSuggestions) return state;
       return { ...state, ignoreSuggestions: [] };
     case "monitoring/set":
       return { ...state, monitoring: action.value };
