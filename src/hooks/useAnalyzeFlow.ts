@@ -6,6 +6,7 @@ import { api } from "../lib/api";
 import type { CleanupReport, FullCleanupReport, InstalledApp, OfficialUninstallResult, ScanResult } from "../types";
 import { t } from "../i18n";
 import { formatError } from "../lib/format";
+import { vendorChanged } from "../lib/pendingSources";
 import { notifyUninstall, observeVendor } from "../lib/uninstallFeedback";
 import { uninstallNeedsRestart } from "../lib/backendText";
 import { requestConfirm, requestConfirmEx } from "../lib/confirm";
@@ -253,6 +254,7 @@ export function useAnalyzeFlow({
         const isLatest = r.had_command && (r.ok || r.message.startsWith("vendor:") ||
           r.reboot_initiated || uninstallNeedsRestart(r.message)) ? claimVendor?.(app) : undefined;
         outcome = r;
+        vendorChanged();
         setUninstallStage("idle");
         notifyUninstall(r);
         rememberUninstall(app, r);

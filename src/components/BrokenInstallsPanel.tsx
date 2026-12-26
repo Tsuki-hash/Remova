@@ -122,9 +122,9 @@ export function BrokenInstallsPanel({
       // must not replace a restart warning or turn it into an uninstall error.
       // The write is over. Only the current inventory request owns the
       // loading state, whichever order the two follow-up reads finish in.
-      void afterWrite()?.then(next => {
+      afterWrite(next => {
         if (uninstallFeedback(result).kind === "error" && !result.reboot_initiated &&
-            next?.items.some(r => sameRecord(r,row)) && publish(true)) {
+            next.items.some(r => sameRecord(r,row)) && publish(true)) {
           toast.info(t().brokenInstallsStillBroken);
         }
       });
@@ -178,7 +178,7 @@ export function BrokenInstallsPanel({
       } else {
         toast.success(L.brokenInstallsRemoveOk, { detail: report.backup_dir });
       }
-      await afterWrite();
+      afterWrite();
     } catch (e) {
       // Match the raw refusal — formatError would already localize it away.
       const raw = typeof e === "string" ? e : e instanceof Error ? e.message : String(e);

@@ -105,7 +105,7 @@ export function FirewallRulesPanel({
       } else {
         toast.success(L.firewallDeleteOk, { detail: report.backup_dir });
       }
-      await afterWrite();
+      afterWrite();
     } catch (e) {
       if (isCurrentRemoval(id) && needsAdminRights(e)) {
         await offerElevatedRestart(L.firewallNeedAdmin);

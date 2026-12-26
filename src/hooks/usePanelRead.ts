@@ -73,10 +73,12 @@ export function usePanelRead<T>(
     };
   }, [invalidate, scan, source]);
 
-  const afterWrite = useCallback(() => {
-    if (mounted.current) return scan();
-    source.refresh();
-  }, [mounted, source, scan]);
+  // Writing ends at the native response. The read owns its own sequence
+  // and busy flag. Do not hold a completed write on a superseded read.
+  const afterWrite = useCallback((onCurrent?: (value:T) => void): void => {
+    if (!mounted.current) { source.refresh(); return; }
+    void scan().then(value => { if (value !== undefined) onCurrent?.(value); });
+  }, [source, scan]);
 
   return {result, setResult, loadError, setLoadError, mounted, reading, scan, afterWrite};
 }

@@ -504,6 +504,29 @@ it.each(["variable","variableRule","short"])("uses native visibility for retaine
   expect(native.fullCleanup).toHaveBeenCalledOnce();
 });
 
+it.each(["variable","short","rule"])("retires an existing scan when the native path decision hides its app (%s)",async mode=>{
+  const target={...demo,install_location:mode==="variable"?"%APPS%\\Demo":mode==="short"?"C:\\APPFOL~1\\Demo":"C:\\Apps\\Demo"};
+  const rule=mode==="rule"?"%APPS%\\Demo":mode==="short"?"C:\\App Folder":"C:\\Apps\\Demo";
+  native.listApps.mockResolvedValueOnce(inventory(target)).mockResolvedValue(inventory());
+  native.ignoredPathFlags.mockImplementation(async (paths:string[])=>paths.map(()=>true));
+  await mount();
+  act(()=>software().listAnalyze(target));
+  await waitFor(()=>expect(software().scan).toEqual(scan));
+  expect(software().selectedPaths.size).toBeGreaterThan(0);
+  await nav("more");
+  await act(async()=>more().onIgnoreListsChange?.({names:[],publishers:[],paths:[rule]}));
+  await nav("software");
+  expect(software().scan).toBeNull();
+  expect(software().selectedPaths.size).toBe(0);
+  act(()=>software().onCleanup());
+  expect(native.fullCleanup).not.toHaveBeenCalled();
+  await nav("more");
+  await act(async()=>more().onIgnoreListsChange?.({names:[],publishers:[],paths:[]}));
+  await nav("software");
+  expect(software().scan).toBeNull();
+  expect(software().selectedPaths.size).toBe(0);
+});
+
 it("rechecks variable installation paths natively on a new path rule", async()=>{
   const neighbor={...other,install_location:"C:\\Apps\\DemoLite"};
   const variable={...demo, install_location:"%APPS%\\Demo"};
@@ -1615,6 +1638,26 @@ describe("App orchestration", () => {
       expect(native.fullCleanup.mock.calls[1]?.[2]).toMatchObject({skip_official_uninstall:true,uninstall_review:42});
       expect(native.officialUninstall).not.toHaveBeenCalled();
     });
+
+  it.each(["separate","combined"])("signals direct vendor completion to open inventory panels (%s)",async entry=>{
+    const pending=await import("../lib/pendingSources");
+    const refresh=vi.fn();
+    const stop=pending.onVendorChange(refresh);
+    try {
+      saveRescanAfterUninstall(false);
+      native.requestConfirmEx.mockResolvedValue({ok:true,checked:false});
+      native.officialUninstall.mockResolvedValue({had_command:true,ok:true,message:"done",uninstall_review:42});
+      await mount();
+      if(entry==="combined") {
+        await analyzeDemo();
+        act(()=>software().onCleanup());
+      } else act(()=>software().listStartUninstall(demo));
+      await waitFor(()=>expect(software().uninstallReviews[0]?.receipt).toBe(42));
+      expect(refresh).toHaveBeenCalledOnce();
+      expect(native.inspectCleanupRequest).not.toHaveBeenCalled();
+      expect(native.officialUninstall.mock.calls.length+native.fullCleanup.mock.calls.length).toBe(1);
+    } finally {stop();}
+  });
 
   it("accepts late official-only delivery once without automatically scanning or running cleanup", async()=>{
     native.requestConfirmEx.mockResolvedValue({ok:true,checked:true});

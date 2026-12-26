@@ -132,6 +132,29 @@ it.each([true,false])("releases the panel when the newest scan returns first (su
   expect(officialUninstall).toHaveBeenCalledOnce();
 });
 
+it.each([true,false])("frees the completed registration write regardless of scan order (old first=%s)",async oldFirst=>{
+  let old!:()=>void, latest!:()=>void;
+  brokenInstalls.mockResolvedValueOnce(complete([row]))
+    .mockImplementationOnce(()=>new Promise(resolve=>{old=()=>resolve(complete([row]));}))
+    .mockImplementationOnce(()=>new Promise(resolve=>{latest=()=>resolve(complete([]));}));
+  cleanupBrokenInstall.mockResolvedValueOnce({removed:["key"],failed:[],backup_dir:"C:/vault/session"});
+  panel();
+  await screen.findByText(row.app.name);
+  fireEvent.click(action(t().brokenInstallsRemove));
+  await waitFor(()=>expect(brokenInstalls).toHaveBeenCalledTimes(2));
+  const {vendorChanged}=await import("../lib/pendingSources");
+  act(()=>vendorChanged());
+  expect(brokenInstalls).toHaveBeenCalledTimes(3);
+  await act(async()=>oldFirst?old():latest());
+  const reload=()=>screen.getByRole("button",{name:t().manageReload});
+  expect(reload()).toHaveProperty("disabled",oldFirst);
+  await act(async()=>oldFirst?latest():old());
+  expect(reload()).toHaveProperty("disabled",false);
+  expect(screen.getByText(t().brokenInstallsEmpty)).toBeTruthy();
+  expect(cleanupBrokenInstall).toHaveBeenCalledOnce();
+  expect(officialUninstall).not.toHaveBeenCalled();
+});
+
 it("refreshes an open tool when a different entry receives the vendor exit",async()=>{
   brokenInstalls.mockResolvedValueOnce(complete([{...row,observing:true}])).mockResolvedValue(complete([]));
   panel();

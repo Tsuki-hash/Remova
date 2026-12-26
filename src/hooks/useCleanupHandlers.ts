@@ -209,6 +209,7 @@ export function useCleanupHandlers({
       const isLatest = !options.skip_official_uninstall && (report.uninstall_ok || report.reboot_pending ||
         report.uninstall_status === "observing" || report.uninstall_message.startsWith("vendor:") ||
         uninstallNeedsRestart(report.uninstall_message)) ? claimVendor?.(app) : undefined;
+      if (!options.skip_official_uninstall) vendorChanged();
       beginReview(report);
       return { report, id, isLatest };
     } catch (error) {
