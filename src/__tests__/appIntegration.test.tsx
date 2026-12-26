@@ -230,6 +230,8 @@ beforeEach(() => {
   native.showRealOrphanPage = false;
   native.listApps.mockResolvedValue(inventory(demo, other));
   native.analyze.mockResolvedValue(scan);
+  native.suggestIgnoreRules.mockReset().mockResolvedValue([]);
+  native.applyIgnoreSuggestions.mockReset();
   native.dryRun.mockResolvedValue(dryReport);
   native.fullCleanup.mockResolvedValue(report);
   native.prepareBatch.mockImplementation(async (targets: unknown[]) => ({states: targets.map(() => "ready"), stamps: targets.map(() => "133900000000000001"), account:"current", rules:"unchanged"}));
@@ -369,6 +371,103 @@ it.each([false,true])("checks pending panel requests on repeated navigation, fir
   await last.findByText("Recovered");
   read.mockResolvedValue({names:[],publishers:[]});
   expect(read).toHaveBeenCalledTimes(2);
+});
+
+it.each(["reply","error"])("discards a late suggestion %s after a path is hidden", async outcome => {
+  const a = "C:\\Program Files\\Common Files", b = "C:\\Windows\\assembly";
+  let finish!: () => void;
+  const suggestion = (value:string) => ({kind:"path",value,reason:"shared_root"});
+  native.analyze.mockResolvedValue({...scan,items:[a,b].map(path=>({...scan.items[0]!,path:path+"\\Data",shared:true}))});
+  native.suggestIgnoreRules.mockImplementationOnce(()=>new Promise((resolve,reject)=>{
+    finish=()=>outcome==="reply" ? resolve([suggestion(a),suggestion(b)]) : reject(new Error("read failed"));
+  })).mockResolvedValue([suggestion(b)]);
+  await mount();
+  act(()=>software().listAnalyze(demo));
+  await waitFor(()=>expect(native.suggestIgnoreRules).toHaveBeenCalledOnce());
+  await act(async()=>software().onIgnoreApplied([],[],[a]));
+  await waitFor(()=>expect(software().ignoreSuggestions).toEqual([suggestion(b)]));
+  expect(native.suggestIgnoreRules).toHaveBeenLastCalledWith(demo.publisher,[b+"\\Data"]);
+  act(()=>software().onDismissIgnore());
+  await act(async()=>finish());
+  expect(software().ignoreSuggestions).toEqual([]);
+  expect(native.applyIgnoreSuggestions).not.toHaveBeenCalled();
+});
+
+it.each(["same","shared"])("checks shrinking suggestions after an earlier save completes %s",async mode=>{
+ const {IgnoreSuggestBar}=await import("../components/IgnoreSuggestBar");
+ const target={...demo,install_location:"D:\\Apps\\A"};
+ const next={...other,install_location:"D:\\Apps\\B",publisher:"Second"};
+ const a="C:\\Program Files\\Microsoft Shared";
+ const b="C:\\Windows\\assembly";
+ let finish!:()=>void;
+ native.suggestIgnoreRules.mockImplementation(async (pub:string,paths:string[])=>{
+   const list=[a,b].filter(root=>paths.some(path=>path.startsWith(root)));
+   return [...list.map(value=>({kind:"path",value,reason:"shared_root"})),
+     ...(list.length>1?[{kind:"publisher",value:pub,reason:"publisher_shared_paths"}]:[])];
+ });
+ native.applyIgnoreSuggestions.mockImplementationOnce(()=>new Promise(ok=>{finish=()=>ok({names:[],publishers:[],paths:[a]});}));
+ native.listApps.mockResolvedValue(inventory(target,next));
+ native.analyze.mockImplementation(async (app:InstalledApp)=>({...scan,app_name:app.name,app_key:appKey(app),items:(app.name===target.name||mode==="same"?[a]:[a,b]).map(path=>({...scan.items[0]!,path:path+"\\Data",shared:true}))}));
+ await mount();
+ act(()=>software().listAnalyze(target));
+ await waitFor(()=>expect(software().ignoreSuggestions[0]?.value).toBe(a));
+ const expected = software().ignoreRules;
+ const view=render(<IgnoreSuggestBar expected={expected} suggestions={software().ignoreSuggestions} onApplied={software().onIgnoreApplied} onDismiss={vi.fn()}/>);
+ fireEvent.click(view.getByText(i18n.t().ignoreSuggestApply));
+ view.unmount();
+ await act(async()=>software().onBack());
+ act(()=>software().listAnalyze(next));
+ await waitFor(()=>expect(software().ignoreSuggestions).toHaveLength(mode==="same"?1:3));
+ await act(async()=>finish());
+ expect(native.applyIgnoreSuggestions).toHaveBeenCalledOnce();
+ expect(native.applyIgnoreSuggestions.mock.calls[0]?.[1]).toEqual(expected);
+ expect(software().ignoreRules?.paths).toEqual([a]);
+ expect(software().scan?.app_name).toBe(next.name);
+
+ await waitFor(()=>expect(software().ignoreSuggestions.map(s=>s.value)).toEqual(mode==="same"?[]:[b]));
+});
+
+it.each(["retry","cancel","new"] as const)("checks removing one row from this run only (%s)",async mode=>{
+  const b={...other,publisher:"Fixture",install_location:"D:\\Other",uninstall_string:"other.exe"};
+  native.listApps.mockResolvedValue(inventory(demo,b));
+  native.analyze.mockImplementation(async (app:InstalledApp)=>({...scan,app_key:appKey(app),app_name:app.name,items:[{...scan.items[0]!,path:app.install_location+"\\Cache"}]}));
+  native.requestConfirmEx.mockImplementation(async (options:{toggle?:{onChange:(stop:boolean)=>void}})=>{options.toggle?.onChange(false);return {ok:true,checked:false};});
+  native.fullCleanup.mockImplementation(async(app:InstalledApp,_items,options)=>({...report,app_key:appKey(app),app_name:app.name,
+    uninstall_ok:!options.skip_official_uninstall,uninstall_review:app.name===demo.name?42:43,failed:options.skip_official_uninstall?0:1,deleted:1}));
+  await mount();
+  const defer=()=>native.requestConfirmEx.mockImplementationOnce(async (spec:{remove:{label:string;run:()=>void}[]})=>{
+    const first=spec.remove.find(x=>x.label.includes(demo.name))!;
+    first.run(); return {ok:false,checked:false};
+  }).mockImplementationOnce(async()=>({ok:mode!=="cancel",checked:false}));
+  if(mode==="new") defer();
+  act(()=>{software().toggleMulti(appKey(demo));software().toggleMulti(appKey(b));});
+  await act(async()=>software().batchCleanup());
+  await waitFor(()=>expect(software().batching).toBe(false));
+  if(mode!=="new") {
+    expect(native.fullCleanup).toHaveBeenCalledTimes(2);
+    defer();
+    await act(async()=>software().retryFailedBatch());
+    await waitFor(()=>expect(software().batching).toBe(false));
+  }
+  const held = software().batchResults.find(r=>r.app?.name===demo.name)!;
+  const {eligible}=await import("../lib/batchSession");
+  if(mode==="new"){
+    expect(held).toMatchObject({status:"skipped",skipReason:"excluded"});
+    expect(native.fullCleanup.mock.calls[0]?.[0].name).toBe(b.name);
+    expect(native.fullCleanup).toHaveBeenCalledTimes(1);
+  }else{
+    expect(held.uninstallReview).toBe(42);
+    expect(eligible(held,"retry")).toBe(true);
+    expect(native.fullCleanup).toHaveBeenCalledTimes(mode==="cancel"?2:3);
+    if(mode==="retry"){
+      expect(native.fullCleanup.mock.calls[2]?.[0].name).toBe(b.name);
+      expect(native.fullCleanup.mock.calls[2]?.[2]).toMatchObject({uninstall_review:43,skip_official_uninstall:true});
+      await act(async()=>software().retryFailedBatch());
+      await waitFor(()=>expect(software().batching).toBe(false));
+      expect(native.fullCleanup).toHaveBeenCalledTimes(4);
+      expect(native.fullCleanup.mock.calls[3]?.[2]).toMatchObject({uninstall_review:42,skip_official_uninstall:true});
+    }
+  }
 });
 
 it("checks independent suggestions after an earlier save completes",async()=>{
