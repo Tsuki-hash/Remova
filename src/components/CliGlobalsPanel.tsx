@@ -11,6 +11,7 @@ import { backendErrorText, NPM_BACKUP_FAILURE_PREFIX } from "../lib/backendText"
 import { requestConfirmEx } from "../lib/confirm";
 import { toast } from "../lib/toast";
 import type { CliGlobalItem, CliGlobalScanResult, CliResidueEntry, CliResidueReport, ScanCompleteness } from "../types";
+import { scanCoverage, LEGACY_SCAN } from "../lib/scopedScan";
 import { ScanCompletenessNotice } from "./ScanCompletenessNotice";
 import { useRequestSeq } from "../hooks/useRequestSeq";
 import { useAssociationScan } from "../hooks/useAssociationScan";
@@ -166,7 +167,7 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
       scanInventory(api.cliGlobals, data => data.items.length).then(data => {
         if (!isCurrent(request)) return;
         setLoadError(null);
-        setCompleteness(data.completeness ?? { status: "unknown", roots_scanned: 0, failed_roots: ["legacy_payload"] });
+        setCompleteness(scanCoverage(data.completeness ?? LEGACY_SCAN, data.omitted, "cli"));
         setResult(data);
         const selection = selectedYarn.current;
         const refreshed = selection && data.items.find(item => item.yarn_direct && packageIdentity(item) === packageIdentity(selection));
@@ -428,8 +429,8 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
         </p>
       )}
 
-      {result && !inventoryLoading && !loadError && !result.items.some(item => manager === "all" || item.manager === manager) && (
-        <ToolEmpty>{completeness.status === "complete" ? L.cliEmpty : L.scanEmptyNone}</ToolEmpty>
+      {result && !inventoryLoading && !loadError && completeness.status === "complete" && !result.items.some(item => manager === "all" || item.manager === manager) && (
+        <ToolEmpty>{L.cliEmpty}</ToolEmpty>
       )}
       {result && !inventoryLoading && !loadError && <ScanCompletenessNotice completeness={completeness} />}
 

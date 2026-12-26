@@ -22,11 +22,28 @@ export function normalizeScan<T>(raw: { items: T[]; omitted?: number; completene
   };
 }
 
+export type ScanCoverage = ScanCompleteness & {
+  limit?: { count: number; source: "orphan" | "firewall" | "cli" };
+};
+
+/** Inventory completeness and the number of candidates actually inspected
+ * are independent. Either can prevent a final count or an empty verdict. */
+export function scanCoverage(completeness: ScanCompleteness, omitted: number,
+  source: NonNullable<ScanCoverage["limit"]>["source"]): ScanCoverage {
+  const status = completeness.status === "complete" && (omitted > 0 || completeness.failed_roots.length > 0)
+    ? "partial" : completeness.status;
+  return { ...completeness, status, ...(omitted > 0 ? {limit:{count:omitted, source}} : {}) };
+}
+
 export function normalizeOrphanScan(raw: OrphanScanResult | CleanupItem[] | null | undefined) {
+  const { items, omitted, completeness } = normalizeScan<CleanupItem>(raw);
+  const coverage = scanCoverage(completeness, omitted, "orphan");
+  const approved = !Array.isArray(raw) && raw?.cleanup_allowed === true
+    && (coverage.status === "complete" || coverage.status === "partial");
   return {
-    ...normalizeScan<CleanupItem>(raw),
-    scopeRevision: !Array.isArray(raw) ? raw?.scope_revision : undefined,
-    cleanupAllowed: !Array.isArray(raw) && raw?.cleanup_allowed === true,
+    items, omitted, completeness: coverage,
+    scopeRevision: approved ? raw?.scope_revision : undefined,
+    cleanupAllowed: approved,
   };
 }
 

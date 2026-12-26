@@ -1216,6 +1216,8 @@ export const dict: EnDict = {
     restorePointOk: "Restore point created",
     restorePointFail: "Restore point not created (System Restore may be off)",
     orphanScanEmpty: "No orphan leftovers found",
+    orphanUnreadable: "Some folders could not be read. Scan again later.",
+    orphanProbeLimit: "Some folders have more entries than can be checked. Leftovers may be missing.",
     orphanReadOnly: "Ownership evidence is incomplete. Review the results and scan again before cleanup.",
     orphanScanDone: (total: number, suggest: number, keep: number) =>
       `Orphan scan: ${total} item(s) (review ${suggest} · skip by default ${keep})`,

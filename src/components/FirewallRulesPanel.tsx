@@ -14,6 +14,7 @@ import { requestConfirmEx } from "../lib/confirm";
 import { panelSource, usePanelRead } from "../hooks/usePanelRead";
 import { useRequestSeq } from "../hooks/useRequestSeq";
 import type { ItemDetail, ScanCompleteness } from "../types";
+import { scanCoverage } from "../lib/scopedScan";
 import { ScanCompletenessNotice } from "./ScanCompletenessNotice";
 import { CleanupResultDetails } from "./CleanupResultDetails";
 
@@ -44,8 +45,7 @@ export function FirewallRulesPanel({
   const clearSelection = useCallback(() => setSelected(new Set()), []);
   const {result, loadError, reading: busy, scan, afterWrite} = usePanelRead(firewallSource, onError, clearSelection);
   const rows = result?.rules ?? (loadError ? [] : null);
-  const completeness = result?.completeness ?? unknownScan;
-  const omitted = result?.omitted ?? 0;
+  const completeness = scanCoverage(result?.completeness ?? unknownScan, result?.omitted ?? 0, "firewall");
   const [removing, setRemoving] = useState(false);
   const { next: nextRemoval, isCurrent: isCurrentRemoval, invalidate: invalidateRemoval } = useRequestSeq();
   const hintId = useId();
@@ -183,7 +183,7 @@ export function FirewallRulesPanel({
       ) : rows === null ? (
         <div role="status" style={{ ...css.muted, padding: "10px 0" }}>{L.loadingGeneric}</div>
       ) : rows.length === 0 ? (
-        <ToolEmpty>{completeness.status === "complete" ? L.firewallEmpty : L.scanEmptyNone}</ToolEmpty>
+        completeness.status === "complete" && <ToolEmpty>{L.firewallEmpty}</ToolEmpty>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 10 }}>
           {rows.map((row) => (
@@ -222,9 +222,6 @@ export function FirewallRulesPanel({
             </label>
           ))}
         </div>
-      )}
-      {omitted > 0 && (
-        <div style={{ ...css.muted, marginTop: 6, fontSize: 12 }}>{L.firewallOmitted(omitted)}</div>
       )}
     </section>
   );

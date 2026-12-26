@@ -1202,6 +1202,8 @@ export const dict = {
     restorePointOk: "还原点已创建",
     restorePointFail: "还原点未创建（系统还原可能已关闭）",
     orphanScanEmpty: "未发现孤立残留",
+    orphanUnreadable: "部分目录无法读取，请稍后重新扫描。",
+    orphanProbeLimit: "部分目录的文件数量超过检查上限，无法确认是否有残留。",
     orphanReadOnly: "归属证据不足。可查看扫描结果，清理前需重新扫描。",
     orphanScanDone: (total: number, suggest: number, keep: number) =>
       `孤儿扫描：${total} 项（建议确认 ${suggest} · 默认跳过 ${keep}）`,

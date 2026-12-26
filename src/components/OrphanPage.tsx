@@ -50,7 +50,6 @@ export function OrphanPage({
   const [cleanupAllowed, setCleanupAllowed] = useState(false);
   const [scopeRevision, setScopeRevision] = useState<number>();
   const [lastScanCount, setLastScanCount] = useState<number | null>(null);
-  const [omitted, setOmitted] = useState(0);
   const [completeness, setCompleteness] = useState<import("../types").ScanCompleteness>({
     status: "unknown",
     roots_scanned: 0,
@@ -79,7 +78,8 @@ export function OrphanPage({
     setCleanupAllowed(false);
     setScopeRevision(undefined);
     setLastScanCount(null);
-    setOmitted(0);
+    setConverged(null);
+    setConvergenceRounds(0);
     setCompleteness({ status: "unknown", roots_scanned: 0, failed_roots: ["not_scanned"] });
   };
 
@@ -88,8 +88,6 @@ export function OrphanPage({
     clearScan();
     setExtended(enabled);
     roundsRef.current = [];
-    setConvergenceRounds(0);
-    setConverged(null);
   };
 
   const scan = async (quiet = false) => {
@@ -98,14 +96,14 @@ export function OrphanPage({
     setBusy(true);
     clearScan();
     // One channel for the whole run — no sticky pile-up.
-    if (!quiet) toast.info(L.orphanScanProgress, { channel: ORPHAN_CHANNEL });
+    const progressToast = quiet ? undefined : toast.info(L.orphanScanProgress, { channel: ORPHAN_CHANNEL });
     try {
       const raw = await runReadOnly(
         (id: number) => api.orphanScan(id, extended),
         (r) => normalizeOrphanScan(r).items.length,
       );
       if (!isCurrentScanRound(round)) return;
-      const { items: list, omitted: leftOut, completeness, cleanupAllowed, scopeRevision } = normalizeOrphanScan(raw);
+      const { items: list, completeness, cleanupAllowed, scopeRevision } = normalizeOrphanScan(raw);
       setCompleteness(completeness);
       setCleanupAllowed(cleanupAllowed);
       setScopeRevision(scopeRevision);
@@ -116,7 +114,6 @@ export function OrphanPage({
       const conv = compareConvergence(roundsRef.current);
       setConvergenceRounds(conv.rounds);
       setConverged(conv.converged);
-      setOmitted(leftOut);
       setItems(list);
       setSelected(new Set());
       setLastScanCount(list.length);
@@ -133,6 +130,7 @@ export function OrphanPage({
       }
     } catch (e) {
       if (!isCurrentScanRound(round)) return;
+      roundsRef.current = [];
       if (scanCancelled(e)) {
         if (!quiet) toast.info(L.scanCancelledIncomplete, { channel: ORPHAN_CHANNEL });
         return;
@@ -141,6 +139,7 @@ export function OrphanPage({
       onError?.(msg);
       toast.error(msg, { channel: quiet ? `${ORPHAN_CHANNEL}-refresh` : ORPHAN_CHANNEL });
     } finally {
+      if (progressToast !== undefined) toast.dismiss(progressToast);
       if (isCurrentScanRound(round)) setBusy(false);
     }
   };
@@ -247,7 +246,7 @@ export function OrphanPage({
         <div className="remova-orphan-toolbar">
           <div className="remova-orphan-intro">
             <p>{L.orphanPageHint}</p>
-            {!busy && lastScanCount !== null && !(lastScanCount === 0 && completeness.status === "complete") && (
+            {!busy && lastScanCount !== null && lastScanCount > 0 && completeness.status === "complete" && (
               <span>{`${L.orphanJustScanned} · ${lastScanCount}`}</span>
             )}
           </div>
@@ -266,7 +265,7 @@ export function OrphanPage({
         </div>
         <ScanProgressBar progress={progress} onCancel={cancel} stages={ORPHAN_SCAN_STAGES} />
         {items && <ScanCompletenessNotice completeness={completeness} />}
-        {items && !cleanupAllowed && (
+        {items && items.length > 0 && !cleanupAllowed && (
           <div style={css.muted} role="note">{L.orphanReadOnly}</div>
         )}
         {convergenceRounds >= 2 && converged === true && (
@@ -277,13 +276,6 @@ export function OrphanPage({
         {convergenceRounds >= 2 && converged === false && (
           <div style={{ ...css.muted, fontSize: 12 }} role="status">
             {L.orphanNotConverged}
-          </div>
-        )}
-        {omitted > 0 && (
-          <div style={{ ...css.muted, marginTop: 6, fontSize: 12 }} role="status">
-            {/* regression fix: the cap is applied before the shape probe, so the dropped
-                set is candidates, not confirmed rows — say so. */}
-            {L.orphanOmitted(omitted)}
           </div>
         )}
       </header>
@@ -297,7 +289,7 @@ export function OrphanPage({
           <CleanupResultDetails items={lastReport.item_details || []} title={L.cleanupReportDetails} />
         </section>
       )}
-      {items && (
+      {items && (items.length > 0 || completeness.status === "complete") && (
         <section className="remova-orphan-results" aria-label={L.orphanResults}>
           {items.length > 0 && (
             <div className="remova-orphan-summary">
@@ -317,7 +309,7 @@ export function OrphanPage({
             {items.length === 0 ? (
               <div className="remova-orphan-empty">
                 <ToolGlyph name="folder" size={30} />
-                <p>{completeness.status === "complete" ? L.orphanScanEmpty : L.scanEmptyNone}</p>
+                <p>{L.orphanScanEmpty}</p>
               </div>
             ) : (
               <OrphanOriginGroups
