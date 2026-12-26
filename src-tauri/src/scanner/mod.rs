@@ -608,6 +608,33 @@ pub fn analyze_associations(
     registry_key: &str,
     source: &str,
 ) -> ScanResult {
+    let Ok(rules) = crate::ignore::load_checked() else {
+        return ScanResult {
+            scope_revision: None,
+            app_name: name.into(),
+            app_key: format!("{source}\0{registry_key}\0{name}"),
+            items: Vec::new(),
+            degraded: vec!["inventory:rules".into()],
+        };
+    };
+    analyze_with_rules(
+        name,
+        install_location,
+        publisher,
+        registry_key,
+        source,
+        &rules,
+    )
+}
+
+pub(crate) fn analyze_with_rules(
+    name: &str,
+    install_location: &str,
+    publisher: &str,
+    registry_key: &str,
+    source: &str,
+    rules: &crate::ignore::IgnoreList,
+) -> ScanResult {
     let name_slugs = slugify(name);
     // Publisher slug matching lives in association.rs (no dead local table).
     let _ = publisher;
@@ -968,8 +995,7 @@ pub fn analyze_associations(
 
     // drop leftovers under user-ignored path prefixes (no silent re-appearance).
     phase!("finalizing");
-    let ignore = crate::ignore::load();
-    items.retain(|it| !crate::ignore::should_skip_leftover_path(&ignore, &it.path));
+    items.retain(|it| !crate::ignore::should_skip_leftover_path(rules, &it.path));
 
     ScanResult {
         scope_revision: None,

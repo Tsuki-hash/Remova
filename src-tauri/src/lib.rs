@@ -1237,13 +1237,15 @@ async fn analyze_associations(
         } else {
             resolve_analysis_app(app, scan_id, crate::sysops::is_elevated_for_gate())?
         };
-        if let Err(error) =
-            ignore::load_checked().and_then(|list| ignore::require_visible_app(&list, &app))
-        {
-            release_scan_reservation(scan_id);
-            return Err(error);
-        }
         let work = || {
+            let key = executor::uninstall_review::analysis_key(&app, uninstall_review);
+            let rules = ignore::load_checked()
+                .map_err(|_| "inventory:rules".to_string())
+                .and_then(|rules| {
+                    ignore::require_visible_app(&rules, &app)?;
+                    Ok(rules)
+                })
+                .inspect_err(|_| scan_allow::retire_scan(&key))?;
             if uninstall_review.is_some() {
                 scanner::fs_scans::clear_scan_caches();
                 scanner::refresh_named_roots();
@@ -1252,33 +1254,36 @@ async fn analyze_associations(
                 regscan::invalidate_default_value_cache();
                 regscan::invalidate_subkey_cache();
             }
-            let mut result = scanner::analyze_associations(
+            let mut result = scanner::analyze_with_rules(
                 &app.name,
                 &app.install_location,
                 &app.publisher,
                 &app.registry_key,
                 &app.source,
+                &rules,
             );
             if result.app_key.is_empty() {
                 result.app_key = apps::app_key(&app);
             }
-            let key = executor::uninstall_review::analysis_key(&app, uninstall_review);
-            result.scope_revision = if uninstall_review.is_some() {
+            if uninstall_review.is_some() {
                 // A removal receipt proves the primary key is gone. The scanner
                 // also supports force cleanup and always proposes that key.
                 result.items.retain(|it| {
                     !(it.kind == scanner::ItemKind::Registry
                         && it.path.eq_ignore_ascii_case(&app.registry_key))
                 });
-                scan_allow::remember_for_display(&key, &mut result.items)
-            } else {
-                scan_allow::remember_app(&app, &mut result.items)
-            };
-            result
+            }
+            result.scope_revision = scan_allow::remember_checked(
+                &key,
+                uninstall_review.is_none().then_some(&app),
+                &mut result.items,
+                &rules,
+            )?;
+            Ok(result)
         };
         match scan_id {
-            Some(id) => scan_task::run(id, work),
-            None => Ok(work()),
+            Some(id) => scan_task::run(id, work)?,
+            None => work(),
         }
     })
     .await

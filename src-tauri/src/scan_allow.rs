@@ -167,22 +167,53 @@ fn item_key(path: &str, item: &CleanupItem) -> String {
 /// cleanup request.
 #[cfg(test)]
 pub fn remember_uninstall_items(app_key: &str, items: &[CleanupItem]) -> Option<u64> {
-    observe(app_key, &mut items.to_vec(), false, None)
+    observe(app_key, &mut items.to_vec(), false, None, None).unwrap()
 }
 
+#[cfg(test)]
 pub(crate) fn remember_for_display(app_key: &str, items: &mut [CleanupItem]) -> Option<u64> {
-    observe(app_key, items, true, None)
+    observe(app_key, items, true, None, None).unwrap()
 }
 
+#[cfg(test)]
 pub(crate) fn remember_app(
     app: &crate::apps::InstalledApp,
     items: &mut [CleanupItem],
 ) -> Option<u64> {
-    let registration = Registration {
+    observe(
+        &crate::apps::app_key(app),
+        items,
+        true,
+        Some(registration(app)),
+        None,
+    )
+    .unwrap()
+}
+
+fn registration(app: &crate::apps::InstalledApp) -> Registration {
+    Registration {
         app: app.clone(),
         stamp: crate::apps::registration_stamp(app),
-    };
-    observe(&crate::apps::app_key(app), items, true, Some(registration))
+    }
+}
+
+pub(crate) fn retire_scan(key: &str) {
+    crate::scan_task::publish(|| {
+        if let Ok(mut maps) = app_maps().lock() {
+            maps.remove(key);
+        }
+    });
+}
+
+/// Orphan, ordinary and post-uninstall results share one publication boundary.
+/// An unavailable or revised policy retires the old scope without granting a new one.
+pub(crate) fn remember_checked(
+    key: &str,
+    app: Option<&crate::apps::InstalledApp>,
+    items: &mut [CleanupItem],
+    rules: &crate::ignore::IgnoreList,
+) -> Result<Option<u64>, String> {
+    observe(key, items, true, app.map(registration), Some(rules))
 }
 
 fn observe(
@@ -190,7 +221,8 @@ fn observe(
     items: &mut [CleanupItem],
     display: bool,
     registration: Option<Registration>,
-) -> Option<u64> {
+    expected: Option<&crate::ignore::IgnoreList>,
+) -> Result<Option<u64>, String> {
     let mut budget = Budget::new();
     let mut registry = Registry::new();
     let normalized = items
@@ -230,6 +262,10 @@ fn observe(
             Some((authorized_item_key(item)?, identity))
         })
         .collect();
+    let _rules = expected
+        .map(crate::ignore::hold_scan_rules)
+        .transpose()
+        .inspect_err(|_| retire_scan(app_key))?;
     let mut revision = None;
     crate::scan_task::publish(|| {
         let generation = APP_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
@@ -256,7 +292,38 @@ fn observe(
             }
         }
     });
-    revision
+    Ok(revision)
+}
+
+#[cfg(test)]
+#[test]
+fn publication_refuses_an_old_policy_for_an_app_or_receipt() {
+    let _guard = test_lock();
+    let tmp = crate::test_support::TempDir::new("policy-observed");
+    let path = tmp.join("rules.json");
+    crate::ignore::with_test_ignore_path(path.clone(), || {
+        for key in ["app-with-rules", "review:4242"] {
+            let original = crate::ignore::IgnoreList::default();
+            crate::ignore::save(&original).unwrap();
+            let ok = remember_checked(key, None, &mut [], &original)
+                .unwrap()
+                .unwrap();
+            assert_eq!(app_revision(key), Some(ok));
+            crate::ignore::add_name("Now hidden").unwrap();
+            assert!(remember_checked(key, None, &mut [], &original).is_err());
+            assert_eq!(app_revision(key), None);
+            let current = crate::ignore::load_checked().unwrap();
+            assert!(remember_checked(key, None, &mut [], &current)
+                .unwrap()
+                .is_some());
+            std::fs::write(&path, b"{").unwrap();
+            assert!(remember_checked(key, None, &mut [], &current).is_err());
+            assert_eq!(app_revision(key), None);
+            let result = crate::scanner::analyze_associations("Now hidden", "", "", "", "test");
+            assert_eq!(result.degraded, ["inventory:rules"]);
+            assert!(result.items.is_empty());
+        }
+    });
 }
 
 #[cfg(test)]

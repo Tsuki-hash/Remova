@@ -451,6 +451,16 @@ pub(crate) fn scan_orphans_with_install_owners(
     )
 }
 
+fn rules_unavailable() -> OrphanScanResult {
+    OrphanScanResult {
+        items: Vec::new(),
+        omitted: 0,
+        completeness: crate::scan_contract::ScanCompleteness::failed("inventory:rules".into()),
+        cleanup_allowed: false,
+        scope_revision: None,
+    }
+}
+
 fn scan_orphans_with_install_roots<'a>(
     installed: &[InstalledApp],
     install_roots: impl IntoIterator<Item = &'a str>,
@@ -466,8 +476,10 @@ fn scan_orphans_with_install_roots<'a>(
             scope_revision: None,
         };
     }
-    // Load ignore rules once. An opt-in audit adds fixed-drive roots and home dot-directories.
-    let ignore = crate::ignore::load();
+    let Ok(ignore) = crate::ignore::load_checked() else {
+        crate::scan_allow::retire_scan(crate::scan_allow::ORPHAN_SCAN_KEY);
+        return rules_unavailable();
+    };
     let mut roots = orphan_roots();
     let mut home_dotdirs = Vec::new();
     if extended {
@@ -483,7 +495,7 @@ fn scan_orphans_with_install_roots<'a>(
         );
     }
     let index = build_match_index(installed, install_roots);
-    scan_orphans_in_roots_with(&index, &ignore, roots, &home_dotdirs, inventory)
+    scan_candidates(&index, &ignore, roots, &home_dotdirs, inventory, true)
 }
 
 #[cfg(test)]
@@ -513,6 +525,7 @@ pub(crate) fn review_candidates(
 /// `home_dotdirs` lists roots whose candidates are shared-vendor tooling —
 /// those rows are marked `shared` (never default-select; the dot-dir also
 /// carries the tool's own config/history).
+#[cfg(test)]
 fn scan_orphans_in_roots_with(
     index: &InstalledMatch,
     rules: &crate::ignore::IgnoreList,
@@ -520,7 +533,11 @@ fn scan_orphans_in_roots_with(
     home: &[PathBuf],
     coverage: &crate::scan_contract::ScanCompleteness,
 ) -> OrphanScanResult {
-    scan_candidates(index, rules, roots, home, coverage, true)
+    let tmp = crate::test_support::TempDir::new("orphan-snapshot");
+    crate::ignore::with_test_ignore_path(tmp.join("rules.json"), || {
+        crate::ignore::save(rules).unwrap();
+        scan_candidates(index, rules, roots, home, coverage, true)
+    })
 }
 
 fn scan_candidates(
@@ -770,10 +787,15 @@ fn scan_candidates(
     // Replace the previous allow-list too: an older complete scan cannot
     // authorize a request after this scan encountered unreadable owners.
     let scope_revision = if publish {
-        crate::scan_allow::remember_for_display(
+        match crate::scan_allow::remember_checked(
             crate::scan_allow::ORPHAN_SCAN_KEY,
+            None,
             if cleanup_allowed { &mut out } else { &mut [] },
-        )
+            ignore,
+        ) {
+            Ok(revision) => revision,
+            Err(_) => return rules_unavailable(),
+        }
     } else {
         None
     };
@@ -931,6 +953,100 @@ mod tests {
         assert!(was_recent_orphan_path(r"C:/Program Files/SomeVendor/App"));
         assert!(!was_recent_orphan_path(r"C:\Program Files\Other\App"));
         assert!(!was_recent_orphan_path(r"C:\Program Files\SomeVendor"));
+    }
+
+    #[test]
+    fn unavailable_ignore_rules_revoke_orphan_scope_until_a_fresh_read() {
+        use crate::scan_contract::{ScanCompleteness, ScanStatus};
+        let _guard = crate::scan_allow::test_lock();
+        let tmp = crate::test_support::TempDir::new("orphan-rule-state");
+        let file = tmp.join("rules.json");
+        let root = tmp.subdir("apps");
+        let candidate = root.join("ZetaWidget");
+        std::fs::create_dir(&candidate).unwrap();
+        let sentinel = candidate.join("app.exe");
+        std::fs::write(&sentinel, b"kept").unwrap();
+        let _roots = use_test_roots(vec![root]);
+        let rules = crate::ignore::IgnoreList {
+            paths: vec![candidate.to_string_lossy().into_owned()],
+            ..Default::default()
+        };
+        crate::ignore::with_test_ignore_path(file.clone(), || {
+            let scan = || {
+                let id = crate::scan_task::begin().unwrap();
+                crate::scan_task::run_scoped(id, "orphan-rules-test", || {
+                    scan_orphans(&[], &ScanCompleteness::complete(), false)
+                })
+                .unwrap()
+            };
+            crate::ignore::save(&Default::default()).unwrap();
+            let initial = scan();
+            assert_eq!(initial.items.len(), 1);
+            let item = &initial.items[0];
+            assert!(was_recent_orphan_item(item));
+            std::fs::write(&file, b"{").unwrap();
+            let blocked = scan();
+            assert!(
+                blocked.items.is_empty(),
+                "unreadable rules exposed a directory"
+            );
+            assert_eq!(blocked.completeness.status, ScanStatus::Failed);
+            assert!(!blocked.cleanup_allowed);
+            assert!(blocked.scope_revision.is_none());
+            assert!(!was_recent_orphan_item(item));
+            assert!(crate::scan_allow::resolve_app_files(
+                crate::scan_allow::ORPHAN_SCAN_KEY,
+                initial.scope_revision,
+                &initial.items
+            )
+            .is_err());
+            assert_eq!(std::fs::read(&file).unwrap(), b"{");
+            std::fs::write(&file, serde_json::to_vec(&rules).unwrap()).unwrap();
+            let restored = scan();
+            assert_eq!(restored.completeness.status, ScanStatus::Complete);
+            assert!(restored.items.is_empty());
+            assert!(!was_recent_orphan_item(item));
+            std::fs::remove_file(&file).unwrap();
+            std::fs::create_dir(&file).unwrap();
+            let denied = scan();
+            assert_eq!(denied.completeness.status, ScanStatus::Failed);
+            assert!(!denied.cleanup_allowed && denied.items.is_empty());
+            std::fs::remove_dir(&file).unwrap();
+            let visible = scan();
+            assert_eq!(visible.items.len(), 1);
+            assert!(visible.cleanup_allowed && was_recent_orphan_item(item));
+            assert_ne!(visible.scope_revision, initial.scope_revision);
+            assert_eq!(std::fs::read(sentinel).unwrap(), b"kept");
+        });
+    }
+
+    #[test]
+    fn orphan_rules_changed_before_publication_never_issue_a_new_scope() {
+        let _guard = crate::scan_allow::test_lock();
+        let tmp = crate::test_support::TempDir::new("orphan-live-edit");
+        let path = tmp.subdir("PrivateApp");
+        let sentinel = path.join("app.exe");
+        std::fs::write(&sentinel, b"safe").unwrap();
+        let _roots = use_test_roots(vec![tmp.path().to_path_buf()]);
+        let complete = crate::scan_contract::ScanCompleteness::complete();
+        crate::ignore::with_test_ignore_path(tmp.join("ignore.json"), || {
+            let original = scan_orphans(&[], &complete, false);
+            assert_eq!(original.items.len(), 1);
+            let saved = crate::ignore::load_checked().unwrap();
+            let index = build_match_index(&[], []);
+            crate::ignore::save(&crate::ignore::IgnoreList {
+                paths: vec![path.to_string_lossy().into_owned()],
+                ..Default::default()
+            })
+            .unwrap();
+            let stale = scan_candidates(&index, &saved, orphan_roots(), &[], &complete, true);
+            assert!(
+                stale.items.is_empty() && !stale.cleanup_allowed && stale.scope_revision.is_none()
+            );
+            assert_eq!(stale.completeness.failed_roots, ["inventory:rules"]);
+            assert!(!was_recent_orphan_item(&original.items[0]));
+            assert_eq!(std::fs::read(sentinel).unwrap(), b"safe");
+        });
     }
 
     #[test]

@@ -3,7 +3,6 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IgnoreList {
@@ -51,26 +50,17 @@ pub(crate) fn with_test_ignore_path<T>(path: PathBuf, work: impl FnOnce() -> T) 
     work()
 }
 
-/// Batch scans call `load()` once per analyzed app. The file is tiny, but the
-/// read + parse still repeated hundreds of times; a short TTL keeps it fresh
-/// enough for an edit and makes a batch pay for one read.
-static READ_CACHE: Mutex<Option<(Instant, IgnoreList)>> = Mutex::new(None);
-const READ_TTL: Duration = Duration::from_secs(5);
-
-pub fn load() -> IgnoreList {
-    // Read-only scan compatibility. Mutations and cleanup must use load_checked.
-    if let Ok(cache) = READ_CACHE.lock() {
-        if let Some((at, list)) = cache.as_ref() {
-            if at.elapsed() < READ_TTL {
-                return list.clone();
-            }
-        }
+/// A visibility decision is valid only for the saved list that informed it.
+/// Take this guard after expensive observations, through in-memory publication.
+pub(crate) fn hold_scan_rules(
+    expected: &IgnoreList,
+) -> Result<std::sync::MutexGuard<'static, ()>, String> {
+    let guard = FILE_LOCK.lock().map_err(|_| "inventory:rules")?;
+    let actual = read_ignore_file(&ignore_path()).map_err(|_| "inventory:rules")?;
+    if actual != *expected {
+        return Err("inventory:rules".into());
     }
-    let list = load_checked().unwrap_or_default();
-    if let Ok(mut cache) = READ_CACHE.lock() {
-        *cache = Some((Instant::now(), list.clone()));
-    }
-    list
+    Ok(guard)
 }
 
 pub fn load_checked() -> Result<IgnoreList, String> {
@@ -252,12 +242,7 @@ pub fn save(list: &IgnoreList) -> Result<(), String> {
 }
 
 fn save_unlocked(list: &IgnoreList) -> Result<(), String> {
-    let p = ignore_path();
-    write_ignore_file(&p, list)?;
-    if let Ok(mut cache) = READ_CACHE.lock() {
-        *cache = None;
-    }
-    Ok(())
+    write_ignore_file(&ignore_path(), list)
 }
 
 fn write_ignore_file(p: &std::path::Path, list: &IgnoreList) -> Result<(), String> {
@@ -290,12 +275,6 @@ fn update_checked(
     let mut l = read_ignore_file(p)?;
     f(&mut l)?;
     write_ignore_file(p, &l)?;
-    // Every add/remove/apply goes through here. Without this, a read that
-    // populated the TTL cache before the edit keeps serving the old rules for
-    // up to five seconds, so the item the user just ignored still appears.
-    if let Ok(mut cache) = READ_CACHE.lock() {
-        *cache = None;
-    }
     Ok(l)
 }
 
@@ -988,11 +967,19 @@ mod tests {
                 r"C:\Windows\Microsoft.NET2",
                 r"C:\Windows\assembly\..\assembly-copy",
             ] {
-                let suggestions =
-                    suggest_from_leftovers("Vendor", &[path.into(), SHARED_ROOTS[0].into()])
-                        .unwrap();
-                assert_eq!(suggestions.len(), 1, "{path}: {suggestions:?}");
-                assert_eq!(suggestions[0].value, SHARED_ROOTS[0]);
+                assert!(
+                    suggest_from_leftovers("Vendor", &[path.into()])
+                        .unwrap()
+                        .is_empty(),
+                    "{path}"
+                );
+                // A real, independent root cannot mask a false match by deduplication.
+                for root in SHARED_ROOTS {
+                    let suggestions =
+                        suggest_from_leftovers("Vendor", &[path.into(), (*root).into()]).unwrap();
+                    assert_eq!(suggestions.len(), 1, "{path} + {root}: {suggestions:?}");
+                    assert_eq!(suggestions[0].value, *root);
+                }
             }
             let paths = [
                 r#""C:/PROGRAM files/Microsoft Shared/.""#.into(),
@@ -1067,12 +1054,7 @@ mod tests {
     fn apply_suggestions_persists_paths() {
         let tmp = crate::test_support::TempDir::new("ignore-apply");
         let p = tmp.path().join("ignore.json");
-        // A read before the edit primes the TTL cache; the edit must invalidate
-        // it, otherwise the next load still reports the old rules.
         assert!(super::read_ignore_file(&p).unwrap().paths.is_empty());
-        if let Ok(mut cache) = super::READ_CACHE.lock() {
-            *cache = Some((std::time::Instant::now(), IgnoreList::default()));
-        }
         let updated = super::update_file(&p, |l| {
             l.paths.push(r"C:\ProgramData\Package Cache".into());
         })
@@ -1095,20 +1077,20 @@ mod tests {
     }
 
     #[test]
-    fn an_edit_invalidates_the_read_cache() {
-        if let Ok(mut cache) = super::READ_CACHE.lock() {
-            *cache = Some((std::time::Instant::now(), IgnoreList::default()));
-        }
+    fn scan_reads_see_edits_and_reject_errors_immediately() {
         let tmp = crate::test_support::TempDir::new("ignore-cache");
-        super::update_file(&tmp.path().join("ignore.json"), |l| {
-            l.names.push("FreshlyIgnored".into());
-        })
-        .unwrap();
-        let cached = super::READ_CACHE
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .is_none();
-        assert!(cached, "an edit must drop the cached read");
+        let file = tmp.join("ignore.json");
+        with_test_ignore_path(file.clone(), || {
+            let old = load_checked().unwrap();
+            add_name("FreshlyIgnored").unwrap();
+            assert!(hold_scan_rules(&old).is_err());
+            let fresh = load_checked().unwrap();
+            assert_eq!(fresh.names, ["FreshlyIgnored"]);
+            drop(hold_scan_rules(&fresh).unwrap());
+            std::fs::write(file, b"{").unwrap();
+            assert!(load_checked().is_err());
+            assert!(hold_scan_rules(&fresh).is_err());
+        });
     }
 
     #[cfg(windows)]
