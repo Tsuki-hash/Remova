@@ -58,6 +58,26 @@ export function withholdLocation(row: ItemDetail) {
 
 // Project only fixed native messages. The original diagnostic may contain a
 // different row's location. Keep the distinction between both PATH outcomes.
+/** Only fixed outcome codes may survive display projection. Never pass
+ * through the path appended to a vendor success or restart message. */
+export function safeUninstallOutcome(report: FullCleanupReport) {
+  const message = report.uninstall_message ?? "";
+  if ([
+    "cleanup cancelled", "cleanup cancelled during backup", "vendor:timeout", "vendor:wait",
+    "uninstall requires reboot before verification", "system reboot pending; uninstall skipped",
+    "system reboot pending; residual cleanup postponed", "official uninstaller initiated reboot; residual cleanup skipped",
+    "uninstall registration still present", "uninstall registration could not be verified",
+    "uninstall review expired", "uninstall review could not verify installation", "uninstall review found an installed application",
+    "uninstall launch failed", "uninstall wait failed", "no uninstall string",
+  ].includes(message)) return message;
+  switch (uninstallStatus(report)) {
+    case "reboot_required": return "uninstaller finished (reboot required): ";
+    case "reboot_initiated": return "official uninstaller initiated reboot; residual cleanup skipped";
+    case "observing": return "vendor:wait";
+    default: return safeDiagnostic(message);
+  }
+}
+
 export function safeDiagnostic(message: string) {
   if (message === "PATH entry removed" || message === "not found in PATH" ||
       message === "partial removal; ownership changed" || message === "partial removal; cleanup interrupted") return message;

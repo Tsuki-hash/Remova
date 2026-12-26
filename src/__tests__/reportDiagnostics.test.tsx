@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import {visibleReport} from "../lib/reportVisibility";
 import {backendText} from "../lib/backendText";
 import { afterEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
@@ -502,4 +503,27 @@ it.each(["zh", "en"] as const)("uses translated evidence in both leftover surfac
   const technical = screen.getByText(t().backendTechnicalDetails).closest("details")!;
   expect(technical.open).toBe(false);
   expect(technical.textContent).toContain(evidence[0]!.detail);
+});
+
+it.each(["zh","en"] as const)("keeps accurate masked report outcomes in %s",lang=>{
+  setLang(lang);
+  const L=t();
+  const props={aiEnabled:false,aiReportBusy:false,aiReportNote:null,onDismiss:()=>{},onRegenerate:()=>{}};
+  for(const [state,msg,expected] of [
+    ["ok","cleanup cancelled",L.backendCleanupCancelled],
+    ["reboot_required","uninstaller finished (reboot required): PrivateFile.exe",L.backendRebootRequired],
+    ["reboot_initiated","official uninstaller initiated reboot; residual cleanup skipped",L.backendRebootInitiated],
+    ["observing","vendor:timeout",L.batchMonitor],
+    ["unknown","vendor:wait",L.batchUnclear],
+  ] as const){
+    const raw:FullCleanupReport={app_name:"HiddenCaption",dry_run:false,backup_dir:"",uninstall_ok:state!=="observing"&&state!=="unknown",uninstall_status:state,
+      uninstall_message:msg,deleted:0,failed:0,skipped:0,delayed:0,aborted:true,
+      errors:[],item_details:[],restore_point_ok:false,restore_point_msg:""};
+    const result=visibleReport(raw,[],null,[],["HiddenCaption"],[],L.backendAppIgnored)!;
+    const view=render(<ReportPanel {...props} report={result}/>);
+    expect(JSON.stringify(result)).not.toMatch(/PrivateFile|HiddenCaption/);
+    expect(screen.getAllByRole("status").map(el=>el.textContent)).toContain(expected);
+    expect(screen.queryAllByText(L.uninstallOk)).toHaveLength(state==="ok"?1:0);
+    view.unmount();
+  }
 });

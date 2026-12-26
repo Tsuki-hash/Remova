@@ -3,7 +3,7 @@ import { findReportApp } from "./appKey";
 import { isAppIgnored, ignoredPath } from "./ignoreApps";
 import { reviewSessionFor } from "./rescanRounds";
 
-import { hasPartialRemoval, safeDiagnostic, uninstallStatus, withholdLocation } from "./reportPrivacy";
+import { hasPartialRemoval, safeDiagnostic, safeUninstallOutcome, uninstallStatus, withholdLocation } from "./reportPrivacy";
 
 import { linkProjection, reviewSource } from "./reportSource";
 export { projectionOf, reviewSource } from "./reportSource";
@@ -48,7 +48,7 @@ export function visibleReport<T extends CleanupReport | FullCleanupReport>(
     report_id: undefined,
     uninstall_review: undefined,
     uninstall_status: uninstallStatus(report),
-    uninstall_message: safeDiagnostic(report.uninstall_message),
+    uninstall_message: safeUninstallOutcome(report),
     restore_point_msg: safeDiagnostic(report.restore_point_msg),
     backup_dir: "",
   };
