@@ -330,8 +330,8 @@ export const api = {
     invoke<AiExplainOutput[]>("ai_explain_items", { appName, publisher, items, target, scopeRevision, locale: currentLang() }),
   aiSummarizeReport: (request: ReportBriefRequest, target?: InstalledApp, reportId?: string) =>
     invoke<string | null>("ai_summarize_report", { request, target, reportId, locale: currentLang() }),
-  aiParseIntent: (text: string, appNames: string[]) =>
-    invoke<NlIntent>("ai_parse_intent", { text, appNames, locale: currentLang() }),
+  aiParseIntent: (text: string, appNames: string[], target: import("./modelTarget").ModelTarget) =>
+    invoke<NlIntent>("ai_parse_intent", { text, appNames, target, locale: currentLang() }),
   history: (all = false) => invoke<HistoryEntry[] | HistoryRead>("list_cleanup_history", all ? { all } : undefined),
   exportHistoryCsv: () => invoke<string>("export_history_csv"),
   deleteHistory: (ids: string[]) => invoke<number>("delete_cleanup_history", { ids }),

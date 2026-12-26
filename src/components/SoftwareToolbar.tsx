@@ -126,13 +126,18 @@ export function SoftwareToolbar({
           }
         }}>
           <summary aria-label={L.moreBrowseTools} title={L.moreBrowseTools}>•••</summary>
-          <div onClick={() => { if (menu.current) menu.current.open = false; }}>
+          <div onClickCapture={event => {
+            const root = menu.current;
+            if (!root || !(event.target instanceof Element) || !event.target.closest("button")) return;
+            root.querySelector("summary")?.focus({ preventScroll: true });
+            root.open = false;
+          }}>
             {onShowOverview && <button type="button" onClick={onShowOverview}><ToolGlyph name="apps" />{L.checkupTitle}</button>}
             {onShowInventory && <button type="button" onClick={onShowInventory}><ToolGlyph name="compare" />{L.inventoryTitle}</button>}
             {onOpenMonitor && <button type="button" onClick={onOpenMonitor}><ToolGlyph name="monitor" />{L.monitorInstall}</button>}
             {onInspectFolder && <button type="button" onClick={onInspectFolder}><ToolGlyph name="folder" />{L.spaceFiles}</button>}
             {onOpenRadar && <button type="button" onClick={onOpenRadar}><ToolGlyph name="disk" />{L.diskRadarShortcut}</button>}
-            <button type="button" onClick={onOpenAi} aria-label={aiEnabled ? L.aiEnabledChip : L.aiDisabledChip} title={aiEnabled ? L.aiEnabledChip : L.aiDisabledChip}>
+            <button type="button" onClick={onOpenAi} aria-description={aiEnabled ? L.aiEnabledChip : L.aiDisabledChip} title={aiEnabled ? L.aiEnabledChip : L.aiDisabledChip}>
               <ToolGlyph name="ai" />{L.aiSettings}
             </button>
           </div>

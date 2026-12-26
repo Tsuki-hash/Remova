@@ -19,6 +19,32 @@ fn check_target(
     ignore::require_visible_app(&ignore::load_checked()?, &live)
 }
 
+#[test]
+fn filter_recipient_is_bound_to_enabled_model_and_endpoint() {
+    let mut cfg = ai::AiConfig::default();
+    cfg.enabled = true;
+    cfg.provider = "ollama".into();
+    cfg.base_url = "http://localhost:11434/v1".into();
+    cfg.model = "sample".into();
+    let target = FilterTarget {
+        provider: cfg.provider.clone(),
+        base_url: cfg.base_url.clone(),
+        model: cfg.model.clone(),
+    };
+    assert!(target.matches(&cfg));
+    cfg.enabled = false;
+    assert!(!target.matches(&cfg));
+    cfg.enabled = true;
+    cfg.model = "other".into();
+    assert!(!target.matches(&cfg));
+    cfg.model = target.model.clone();
+    cfg.base_url = "http://localhost:11435/v1".into();
+    assert!(!target.matches(&cfg));
+    cfg.base_url = target.base_url.clone();
+    cfg.provider = "openai".into();
+    assert!(!target.matches(&cfg));
+}
+
 fn check_monitor(target: &apps::InstalledApp, name: &str, publisher: &str) -> Result<(), String> {
     if !matches!(name, "安装变更" | "Install changes")
         || name != target.name
@@ -255,15 +281,35 @@ pub async fn ai_summarize_report(
     .map_err(|e| format!("ai:summarize_failed::{e}"))
 }
 
+#[derive(serde::Deserialize)]
+pub(crate) struct FilterTarget {
+    provider: String,
+    base_url: String,
+    model: String,
+}
+
+impl FilterTarget {
+    fn matches(&self, cfg: &ai::AiConfig) -> bool {
+        ai::AiConfigView::from(cfg).ready
+            && self.provider == cfg.provider
+            && self.base_url == cfg.base_url
+            && self.model == cfg.model
+    }
+}
+
 #[tauri::command]
-pub async fn ai_parse_intent(
+pub(crate) async fn ai_parse_intent(
     text: String,
     app_names: Vec<String>,
+    target: FilterTarget,
     locale: Option<String>,
 ) -> Result<ai::NlIntent, String> {
     let cfg = ai::load_config()?;
     if !cfg.enabled {
         return Err("ai:parse_intent_failed::ai disabled".into());
+    }
+    if !target.matches(&cfg) {
+        return Err("ai:filter_target_changed".into());
     }
     let locale = locale.unwrap_or_default();
     tauri::async_runtime::spawn_blocking(move || {

@@ -1,3 +1,4 @@
+import { credentialSource } from "../lib/modelTarget";
 import { ToolPageHeader } from "./ToolPage";
 import { BackButton } from "./ui/BackButton";
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
@@ -48,20 +49,6 @@ const PRESETS: Preset[] = [
     needsKey: false,
   },
 ];
-
-function credentialSource(provider: string, raw: string) {
-  const value = raw.trim() || (PRESETS.find(p => p.id === provider) ?? PRESETS[0]!).base;
-  try {
-    const url = new URL(value);
-    const authority = value.split("://")[1]?.split(/[/?#]/, 1)[0];
-    const hasControl = Array.from(value).some(c => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127);
-    if (!/^https?:\/\//i.test(value) || value.includes("\\") || hasControl ||
-        url.username || url.password || authority?.includes("@")) return null;
-    const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-    if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) return null;
-    return provider.trim().toLowerCase() + "|" + url.origin;
-  } catch { return null; }
-}
 
 function Label({
   children,

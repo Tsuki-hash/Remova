@@ -1496,6 +1496,8 @@ export const dict = {
     relatedRecords: "相关设置与记录",
     legacyVectors: "安装向量清册",
     legacyFirewall: "孤儿网络规则",
+    filterDisclosure: (origin: string, count: number) => `提交时发送到 ${origin} · 指令和当前列表中最多 ${count} 个软件名（上限 40）`,
+    filterTargetChanged: "模型设置已变化，请重新打开智能筛选。",
     regenUnverified: (count: number) => `${count} 个缓存位置无法核实，已保留。`,
     cleanupReviewList: (count: number) => `核对所选位置（${count}）`,
     cleanupLowRisk: "选中低风险项",

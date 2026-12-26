@@ -1511,6 +1511,8 @@ export const dict: EnDict = {
     relatedRecords: "Related settings and activity",
     legacyVectors: "Installation vectors",
     legacyFirewall: "Orphan network rules",
+    filterDisclosure: (origin: string, count: number) => `On submit, ${origin} receives your query and up to ${count} names from this list (limit 40).`,
+    filterTargetChanged: "Model settings changed. Reopen smart filters.",
     regenUnverified: (count: number) => `Could not verify ${count} cache locations. They were kept.`,
     cleanupReviewList: (count: number) => `Review selected locations (${count})`,
     cleanupLowRisk: "Select low-risk items",

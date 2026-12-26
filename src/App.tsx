@@ -1244,6 +1244,7 @@ export default function App() {
                 categoryStats={searchStats}
                 smartFiltered={copilotList !== null}
                 initialBatch={batchRequested}
+                onBatchOpened={() => setBatchRequested(false)}
                 openFilter={filterRequested}
                 onFilterOpened={() => setFilterRequested(false)}
                 onShowInventory={() => { if (!taskNavigationBlocked()) setShowInventory(true); }}

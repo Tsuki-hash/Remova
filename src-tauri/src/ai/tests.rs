@@ -63,10 +63,7 @@ fn cleartext_remote_endpoints_are_refused_before_any_request() {
         "http://localhost.evil.com/v1",
         "http://127.0.0.1.evil.com/v1",
     ] {
-        assert!(
-            secure_base_url(bad, "openai").is_err(),
-            "{bad} must be refused"
-        );
+        assert!(secure_base_url(bad).is_err(), "{bad} must be refused");
     }
     for ok in [
         "https://api.example.com/v1",
@@ -74,14 +71,12 @@ fn cleartext_remote_endpoints_are_refused_before_any_request() {
         "http://localhost:11434/v1",
         "http://[::1]:11434/v1",
     ] {
-        assert!(
-            secure_base_url(ok, "openai").is_ok(),
-            "{ok} must be allowed"
-        );
+        assert!(secure_base_url(ok).is_ok(), "{ok} must be allowed");
     }
-    // An empty base falls back to the provider preset, which is HTTPS.
+    // Presets initialize new profiles. Clearing a configured endpoint cannot redirect traffic.
+    assert!(secure_base_url("").is_err());
     assert_eq!(
-        secure_base_url("", "openai").unwrap(),
+        secure_base_url(&AiConfig::default().base_url).unwrap(),
         provider_preset("openai").0
     );
 }
@@ -957,7 +952,7 @@ fn credential_bearing_settings_stay_out_of_disk_views_and_debug() {
     let loaded = load_config_file(&path).unwrap();
     assert_eq!(loaded.model, "preserved-model");
     assert_eq!(loaded.base_url, REDACTED_ENDPOINT);
-    assert!(secure_base_url(&loaded.base_url, &loaded.provider).is_err());
+    assert!(secure_base_url(&loaded.base_url).is_err());
     assert!(!std::fs::read_to_string(&path)
         .unwrap()
         .contains("example-only"));
@@ -989,10 +984,7 @@ fn ai_endpoint_query_and_fragment_are_rejected_and_scrubbed() {
         let refused = "ai:endpoint_query_or_fragment";
         assert_eq!(validate_setting_endpoint(address).unwrap_err(), refused);
         assert_eq!(save_config_file(&path, &config).unwrap_err(), refused);
-        assert_eq!(
-            secure_base_url(address, &config.provider).unwrap_err(),
-            refused
-        );
+        assert_eq!(secure_base_url(address).unwrap_err(), refused);
         assert_eq!(std::fs::read(&path).unwrap(), original);
         assert_eq!(AiConfigView::from(&config).base_url, REDACTED_ENDPOINT);
         assert!(!format!("{config:?}").contains(address));
@@ -1033,8 +1025,14 @@ fn filter_readiness_checks_endpoint_credentials_and_model_without_sending() {
     cfg.base_url.clear();
     assert!(!AiConfigView::from(&cfg).ready);
     cfg.provider = "ollama".into();
-    cfg.base_url = "http://127.0.0.1:11434/v1".into();
     cfg.api_key.clear();
+    for bad in [" ", "/", "///", " / ", "unknown"] {
+        cfg.base_url = bad.into();
+        assert!(!AiConfigView::from(&cfg).ready, "{bad}");
+        assert!(secure_base_url(bad).is_err());
+        assert!(validate_setting_endpoint(bad).is_err());
+    }
+    cfg.base_url = "http://127.0.0.1:11434/v1/".into();
     assert!(AiConfigView::from(&cfg).ready);
     cfg.model.clear();
     assert!(!AiConfigView::from(&cfg).ready);

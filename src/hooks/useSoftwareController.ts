@@ -254,7 +254,7 @@ export function useSoftwareController(input: SoftwareControllerInput): SoftwareP
         riskFilter: input.riskFilter,
         setRiskFilter: input.setRiskFilter,
         detailPanel: input.detailPanel,
-        onOpenSettings: () => input.goNav("more"),
+        onOpenSettings: input.openAiSettings,
         onCopilotApplyFilter: (list: InstalledApp[]) => {
           input.setCopilotList(list);
           input.setQ("");

@@ -61,6 +61,10 @@ pub fn validate_setting_endpoint(raw: &str) -> Result<(), String> {
     if raw.trim() == REDACTED_ENDPOINT {
         return Err("ai:endpoint_userinfo".into());
     }
+    // An explicitly cleared setting can be saved, but cannot be used.
+    if !raw.is_empty() {
+        secure_base_url(raw)?;
+    }
     Ok(())
 }
 
@@ -94,9 +98,9 @@ impl Default for AiConfig {
             enabled: false,
             revision: 0,
             provider: default_provider(),
-            base_url: "https://api.openai.com/v1".into(),
+            base_url: provider_preset(&default_provider()).0.into(),
             api_key: String::new(),
-            model: "gpt-4o-mini".into(),
+            model: provider_preset(&default_provider()).1.into(),
             allow_cloud_paths: false,
         }
     }
@@ -114,7 +118,7 @@ pub fn provider_preset(provider: &str) -> (&'static str, &'static str) {
 /// Stable credential binding key: credentials belong to a provider and origin,
 /// never to a UI preset or an arbitrary path spelling.
 fn credential_source(provider: &str, base_url: &str) -> Option<String> {
-    let base = secure_base_url(base_url, provider).ok()?;
+    let base = secure_base_url(base_url).ok()?;
     let url = tauri::Url::parse(&base).ok()?;
     let provider = provider.trim().to_ascii_lowercase();
     Some(format!("{provider}|{}", url.origin().ascii_serialization()))
@@ -162,7 +166,7 @@ impl From<&AiConfig> for AiConfigView {
             ready: c.enabled
                 && !c.model.trim().is_empty()
                 && !c.base_url.trim().is_empty()
-                && secure_base_url(&c.base_url, &c.provider)
+                && secure_base_url(&c.base_url)
                     .and_then(|url| {
                         parse_endpoint(&url).map(|endpoint| {
                             !requires_key(&c.provider, &endpoint.host)
@@ -675,13 +679,8 @@ fn requires_key(provider: &str, host: &str) -> bool {
 /// loopback host, which is how local model servers are addressed. Rejecting
 /// here — before any request is built — means a refused endpoint performs no
 /// network I/O at all.
-fn secure_base_url(raw: &str, provider: &str) -> Result<String, String> {
-    let trimmed = raw.trim().trim_end_matches('/').to_string();
-    let effective = if trimmed.is_empty() {
-        provider_preset(provider).0.to_string()
-    } else {
-        trimmed
-    };
+fn secure_base_url(raw: &str) -> Result<String, String> {
+    let effective = raw.trim().trim_end_matches('/').to_string();
     let endpoint = parse_endpoint(&effective)?;
     if endpoint.has_userinfo {
         return Err("ai endpoint must not contain user information".into());
@@ -721,7 +720,7 @@ fn chat_anthropic(cfg: &AiConfig, system: &str, user: &str) -> Result<String, St
     }
     // The key is about to be sent: refuse a cleartext remote endpoint before
     // building the request.
-    let base = secure_base_url(&cfg.base_url, "anthropic")?;
+    let base = secure_base_url(&cfg.base_url)?;
     // Accept either ".../v1" or full host.
     let url = if base.ends_with("/v1") {
         format!("{base}/messages")
@@ -763,7 +762,7 @@ fn chat_anthropic(cfg: &AiConfig, system: &str, user: &str) -> Result<String, St
 
 /// OpenAI-compatible `/chat/completions`. Ollama uses the same shape.
 fn chat_openai_compat(cfg: &AiConfig, system: &str, user: &str) -> Result<String, String> {
-    let base = secure_base_url(&cfg.base_url, &cfg.provider)?;
+    let base = secure_base_url(&cfg.base_url)?;
     let endpoint = parse_endpoint(&base)?;
     let needs_key = requires_key(&cfg.provider, &endpoint.host);
     if needs_key && cfg.api_key.trim().is_empty() {

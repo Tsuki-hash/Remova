@@ -105,18 +105,23 @@ export function ruleParseFilter(apps: InstalledApp[], text: string): {
 
 export function CopilotPanel({
   apps,
+  recipient, sampleApps = apps, onLocal,
   inventory = apps,
-  aiEnabled,
+  aiEnabled: useModel,
   onApplyFilter,
   onAnalyze,
 }: {
   apps: InstalledApp[];
   inventory?: InstalledApp[];
+  recipient?: import("../lib/modelTarget").ModelTarget | null;
+  sampleApps?: InstalledApp[];
+  onLocal?: () => void;
   aiEnabled: boolean;
   onApplyFilter: (list: InstalledApp[], intent: NlIntent) => void;
   onAnalyze: (app: InstalledApp) => void;
 }) {
   const L = t();
+  const aiEnabled = useModel && !!recipient;
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState(false);
   const [unsupported, setUnsupported] = useState(false);
@@ -140,7 +145,7 @@ export function CopilotPanel({
     setIntent(null);
     setMatches([]);
     return invalidateRequest;
-  }, [apps, inventory, aiEnabled, invalidateRequest]);
+  }, [apps, inventory, aiEnabled, recipient, sampleApps, invalidateRequest]);
 
   const priorHidden = useRef(new Set<string>());
   const parse = async () => {
@@ -170,9 +175,10 @@ export function CopilotPanel({
       // across a filtered refresh while their rule is still in force.
       if (!rules.names.length && !rules.publishers.length && !rules.paths?.length) priorHidden.current.clear();
       for (const name of hidden) priorHidden.current.add(name);
-      const sample = visible.filter(a => !a.sampleBlocked && !hidden.has(a.name.trim().toLowerCase()) &&
+      const sample = sampleApps.filter(a => allowed.has(a) && !a.sampleBlocked && !hidden.has(a.name.trim().toLowerCase()) &&
         (a.sampleBlocked === false || !priorHidden.current.has(a.name.trim().toLowerCase()))).slice(0, 40);
-      const parsed = await api.aiParseIntent(text, sample.map(a => a.name));
+      const names = sample.map(a => a.name);
+      const parsed = await api.aiParseIntent(text, names, recipient);
       if (!isCurrentRequest(seq)) return;
       const hit = applyFilter(visible, parsed.filter || {});
       setIntent({ ...parsed, action: parsed.action === "analyze" ? "analyze" : "list" });
@@ -213,7 +219,10 @@ export function CopilotPanel({
           value={q}
           onChange={(e) => changeQuery(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") void parse();
+            if (e.key !== "Enter" || e.defaultPrevented || e.repeat ||
+                e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+            e.preventDefault();
+            void parse();
           }}
           aria-label={L.smartFilter}
         />
@@ -237,6 +246,10 @@ export function CopilotPanel({
           </button>
         )}
       </div>
+      {aiEnabled && recipient && <div className="filter-disclosure">
+        <span role="status">{L.filterDisclosure(new URL(recipient.base_url).origin, Math.min(40, sampleApps.length))}</span>
+        <button type="button" style={css.btnGhost} onClick={onLocal}>{L.filterLocal}</button>
+      </div>}
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8, alignItems: "center" }}>
         <span style={{ ...css.muted, fontSize: 11.5 }}>{L.smartFilterExamplesTitle}</span>
         {[

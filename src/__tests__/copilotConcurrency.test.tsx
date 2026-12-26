@@ -7,14 +7,67 @@ import { t } from "../i18n";
 import type { InstalledApp, NlIntent } from "../types";
 vi.mock("../lib/api", () => ({ api: { loadIgnore: vi.fn(), aiParseIntent: vi.fn() } }));
 vi.mock("../lib/toast", () => ({ toast: { info: vi.fn(), error: vi.fn() } }));
+const endpoint = {provider:"ollama", base_url:"http://localhost:11434/v1", model:"demo"};
 beforeEach(() => { vi.mocked(api.loadIgnore).mockResolvedValue({publishers:[],names:[]}); });
 afterEach(() => { cleanup(); vi.resetAllMocks(); });
+it("never sends a model request without a disclosed recipient", async () => {
+  render(<CopilotPanel apps={[]} aiEnabled recipient={null} onApplyFilter={vi.fn()} onAnalyze={vi.fn()} />);
+  const field=screen.getByRole("textbox");
+  fireEvent.change(field,{target:{value:"Editor"}});
+  await act(async()=>{fireEvent.keyDown(field,{key:"Enter"});});
+  expect(api.aiParseIntent).not.toHaveBeenCalled();
+});
+
+it("submits only explicit Enter, never IME selection, held or consumed keys", async () => {
+  const apps = [{ name: "Editor", publisher: "" }] as InstalledApp[];
+  vi.mocked(api.aiParseIntent).mockResolvedValue({action:"list",filter:{}} as NlIntent);
+  render(<CopilotPanel apps={apps} recipient={endpoint} aiEnabled onApplyFilter={vi.fn()} onAnalyze={vi.fn()} />);
+  const input = screen.getByRole("textbox");
+  fireEvent.change(input, { target: { value: "拼音" } });
+  for (const init of [{isComposing:true}, {keyCode:229}, {repeat:true}, {cancelable:true}]) {
+    const key = new KeyboardEvent("keydown", {key:"Enter", bubbles:true, ...init});
+    if (key.cancelable) key.preventDefault();
+    await act(async () => {fireEvent(input, key);});
+  }
+  expect(api.aiParseIntent).not.toHaveBeenCalled();
+  await act(async () => {fireEvent.keyDown(input, {key:"Enter"});});
+  expect(api.aiParseIntent).toHaveBeenCalledTimes(1);
+});
+
+it("sends only visible names still allowed by the current rules to the disclosed target", async () => {
+  const apps = ["Visible", "Now ignored", "Outside search"].map(name => ({name, publisher:""} as InstalledApp));
+  const recipient = {provider:"ollama", base_url:"http://localhost:11434/v1", model:"sample"};
+  vi.mocked(api.loadIgnore).mockResolvedValue({ names:["Now ignored"], publishers:[], paths:[] });
+  vi.mocked(api.aiParseIntent).mockResolvedValue({action:"list",filter:{}} as NlIntent);
+  render(<CopilotPanel apps={apps} sampleApps={apps.slice(0,2)} recipient={recipient}
+    aiEnabled onApplyFilter={vi.fn()} onAnalyze={vi.fn()} />);
+  expect(screen.getByText(t().filterDisclosure("http://localhost:11434", 2))).toBeTruthy();
+  const input = screen.getByRole("textbox");
+  fireEvent.change(input, {target:{value:"Visible"}});
+  await act(async () => {fireEvent.keyDown(input,{key:"Enter"});});
+  expect(api.aiParseIntent).toHaveBeenCalledWith("Visible",["Visible"],recipient);
+});
+
+it.each([0,1,41])("binds explicit submissions to at most forty visible names (%i)", async count=>{
+  const apps=Array.from({length:count},(_,i)=>({name:"Visible "+i,publisher:""} as InstalledApp));
+  const target={provider:"ollama",base_url:"http://localhost:11434/v1",model:"fixture"};
+  vi.mocked(api.aiParseIntent).mockResolvedValue({action:"list",filter:{}} as NlIntent);
+  render(<CopilotPanel apps={apps} recipient={target} aiEnabled onApplyFilter={vi.fn()} onAnalyze={vi.fn()}/>);
+  expect(screen.getByText(t().filterDisclosure("http://localhost:11434", Math.min(40,count)))).toBeTruthy();
+  const input=screen.getByRole("textbox");
+  fireEvent.change(input,{target:{value:"find"}});
+  expect(api.aiParseIntent).not.toHaveBeenCalled();
+  await act(async()=>{fireEvent.keyDown(input,{key:"Enter"});});
+  expect(api.aiParseIntent).toHaveBeenCalledOnce();
+  expect(api.aiParseIntent).toHaveBeenCalledWith("find",apps.slice(0,40).map(a=>a.name),target);
+});
+
 it("guards repeated Enter and ignores a superseded response", async () => {
   const apps = ["Alpha", "Beta"].map(name => ({ name, publisher: "" } as InstalledApp));
   const resolvers: ((value: NlIntent) => void)[] = [];
   vi.mocked(api.aiParseIntent).mockImplementation(() => new Promise(resolve => resolvers.push(resolve)));
   const apply = vi.fn();
-  render(<CopilotPanel apps={apps} aiEnabled onApplyFilter={apply} onAnalyze={vi.fn()} />);
+  render(<CopilotPanel apps={apps} recipient={endpoint} aiEnabled onApplyFilter={apply} onAnalyze={vi.fn()} />);
   const input = screen.getByRole("textbox");
   fireEvent.change(input, { target: { value: "Alpha" } });
   fireEvent.keyDown(input, { key: "Enter" });
@@ -66,7 +119,7 @@ it("applies the AI date filter across every install-date shape", async () => {
   let resolveIntent!: (value: NlIntent) => void;
   vi.mocked(api.aiParseIntent).mockImplementation(() => new Promise<NlIntent>(resolve => { resolveIntent = resolve; }));
   const apply = vi.fn();
-  render(<CopilotPanel apps={apps} aiEnabled onApplyFilter={apply} onAnalyze={vi.fn()} />);
+  render(<CopilotPanel apps={apps} recipient={endpoint} aiEnabled onApplyFilter={apply} onAnalyze={vi.fn()} />);
   fireEvent.change(screen.getByRole("textbox"), { target: { value: "recently installed" } });
   fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
   await act(async () => {});
@@ -83,7 +136,7 @@ it("fails closed when the AI date filter cannot be parsed", async () => {
   let resolveIntent!: (value: NlIntent) => void;
   vi.mocked(api.aiParseIntent).mockImplementation(() => new Promise<NlIntent>(resolve => { resolveIntent = resolve; }));
   const apply = vi.fn();
-  render(<CopilotPanel apps={apps} aiEnabled onApplyFilter={apply} onAnalyze={vi.fn()} />);
+  render(<CopilotPanel apps={apps} recipient={endpoint} aiEnabled onApplyFilter={apply} onAnalyze={vi.fn()} />);
   fireEvent.change(screen.getByRole("textbox"), { target: { value: "installed recently" } });
   fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
   await act(async () => {});
@@ -102,7 +155,7 @@ it.each([true,false])("offers only filtering for destructive intent (online=%s)"
   vi.mocked(api.aiParseIntent).mockResolvedValue({action:"batch_uninstall",filter:{name_like:"Alpha"}} as unknown as NlIntent);
   const apply=vi.fn();
   const analyze=vi.fn();
-  render(<CopilotPanel apps={apps} aiEnabled={online} onApplyFilter={apply} onAnalyze={analyze} />);
+  render(<CopilotPanel apps={apps} recipient={endpoint} aiEnabled={online} onApplyFilter={apply} onAnalyze={analyze} />);
   const input=screen.getByRole("textbox");
   fireEvent.change(input,{target:{value:"force Alpha"}});
   fireEvent.keyDown(input,{key:"Enter"});
@@ -118,12 +171,12 @@ it.each([true,false])("checks fresh visibility before sampling or matching (onli
   const apply = vi.fn();
   vi.mocked(api.loadIgnore).mockResolvedValueOnce({names:["App 0"], publishers:["other"],paths:["C:\\hidden"]});
   vi.mocked(api.aiParseIntent).mockResolvedValue({action:"list",filter:{}} as NlIntent);
-  render(<CopilotPanel apps={apps} aiEnabled={online} onApplyFilter={apply} onAnalyze={vi.fn()} />);
+  render(<CopilotPanel apps={apps} recipient={endpoint} aiEnabled={online} onApplyFilter={apply} onAnalyze={vi.fn()} />);
   const input = screen.getByRole("textbox");
   fireEvent.change(input,{target:{value:"all apps"}});
   const parse = async () => { await act(async()=>{fireEvent.keyDown(input,{key:"Enter"});}); };
   await parse();
-  if (online) expect(api.aiParseIntent).toHaveBeenCalledWith("all apps",apps.slice(4,44).map(a=>a.name));
+  if (online) expect(api.aiParseIntent).toHaveBeenCalledWith("all apps",apps.slice(4,44).map(a=>a.name),endpoint);
   else expect(api.aiParseIntent).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", {name:t().copilotApply}));
   expect(apply.mock.calls[0]![0]).toEqual(apps.slice(3,45));
@@ -142,11 +195,11 @@ it("omits a name shared with an already hidden publisher from the IPC sample", a
   vi.mocked(api.loadIgnore).mockResolvedValueOnce({ publishers: ["Hidden"], names: [] });
   vi.mocked(api.aiParseIntent).mockResolvedValue({ action: "list", filter: {} } as NlIntent);
   const apply = vi.fn();
-  render(<CopilotPanel apps={visible} inventory={inventory} aiEnabled onApplyFilter={apply} onAnalyze={vi.fn()} />);
+  render(<CopilotPanel apps={visible} inventory={inventory} recipient={endpoint} aiEnabled onApplyFilter={apply} onAnalyze={vi.fn()} />);
   const input = screen.getByRole("textbox");
   fireEvent.change(input, { target: { value: "all apps" } });
   fireEvent.keyDown(input, { key: "Enter" });
   fireEvent.click(await screen.findByRole("button", { name: t().copilotApply }));
-  expect(api.aiParseIntent).toHaveBeenCalledWith("all apps", ["Public"]);
+  expect(api.aiParseIntent).toHaveBeenCalledWith("all apps", ["Public"],endpoint);
   expect(apply).toHaveBeenCalledWith(visible, expect.anything());
 });

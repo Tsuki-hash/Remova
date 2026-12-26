@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanupItemKey } from "../lib/cleanupPlan";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { api } from "../lib/api";
 import type { ComponentProps } from "react";
 import type { FullCleanupReport, InstalledApp } from "../types";
@@ -410,6 +410,35 @@ describe("SoftwarePage report identity", () => {
   });
 });
 
+it("returns focus to the visible trigger before a menu action opens a dialog", () => {
+  const open = vi.fn();
+  render(<SoftwarePage {...props({ onShowInventory:open })}/>);
+  const summary = screen.getByLabelText(t().moreBrowseTools);
+  fireEvent.click(summary);
+  const item = screen.getByRole("button", { name:t().inventoryTitle });
+  item.focus();
+  fireEvent.click(item);
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(document.activeElement === summary).toBe(true);
+  fireEvent.click(summary);
+  expect(screen.getByRole("button", {name:t().aiSettings})).toBeTruthy();
+});
+
+it("indexes inventory once across a long review session and disambiguates equal names", () => {
+  const apps = Array.from({length:1000}, (_, i) => ({...demo, registry_key:String(i)}));
+  let reads = 0;
+  const uninstallReviews = Array.from({length:100}, (_, i) => ({
+    app: {...demo, registry_key:"gone"+i, version:String(i), get name() { reads++; return i < 2 ? "Both" : "Unique"+i; }},
+    receipt:i+1, rescan:{phase:"not_started" as const}
+  }));
+  const key = vi.fn(appKey);
+  render(<SoftwarePage {...props({apps, filtered:[], appKey:key, uninstallReviews})}/>);
+  expect(screen.getByText(/Both · 1 ·/)).toBeTruthy();
+  expect(screen.getByText(/Unique99$/)).toBeTruthy();
+  expect(key.mock.calls.length).toBeLessThan(3000);
+  expect(reads).toBeLessThan(1500);
+});
+
 afterEach(cleanup);
 
 function sizeInventory() {
@@ -450,11 +479,16 @@ it("checks the saved model before offering a query and opens its settings", asyn
   fireEvent.click(screen.getByRole("button",{name:t().smartFilter}));
   await waitFor(()=>expect(api.getAiConfig).toHaveBeenCalledOnce());
   expect(screen.queryByRole("textbox",{name:t().smartFilter})).toBeNull();
-  fireEvent.click(await screen.findByRole("button",{name:t().aiSettings}));
+  const setup = await screen.findByText(t().filterSetup);
+  fireEvent.click(within(setup.closest<HTMLElement>(".filter-setup")!).getByRole("button",{name:t().aiSettings}));
   expect(settings).toHaveBeenCalledOnce();
   fireEvent.click(screen.getByRole("button",{name:t().smartFilter}));
   expect(await screen.findByRole("textbox",{name:t().smartFilter})).toBe(document.activeElement);
   expect(api.getAiConfig).toHaveBeenCalledTimes(2);
+  expect(screen.getByText(/example\.org/).textContent).toMatch(/40/);
+  fireEvent.click(screen.getByRole("button", {name:t().filterLocal}));
+  expect(screen.getByText(t().localFilterTitle)).toBeTruthy();
+  expect(screen.queryByText(/example\.org/)).toBeNull();
 });
 
 it("keeps offline filters opt-in and never sends a query on a config error",async()=>{

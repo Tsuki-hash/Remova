@@ -273,6 +273,69 @@ it("keeps home first and sends a home search to the full inventory without autho
   expect(native.fullCleanup).not.toHaveBeenCalled();
 });
 
+it("consumes a batch shortcut once even when switching via keyboard and the guide", async () => {
+  native.showRealSoftwarePage = true;
+  await mount();
+  await nav("more");
+  act(() => more().onShortcut!("batch"));
+  fireEvent.click(await screen.findByRole("button", { name: i18n.t().batchExit }));
+  fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+  await screen.findByTestId("more");
+  expect(more().focusSearch).toBeGreaterThan(0);
+  act(() => more().onSearchFocused!());
+  expect(more().focusSearch).toBe(0);
+  act(() => more().onStartGuide!());
+  await screen.findByTestId("software");
+  expect(screen.queryByRole("button", { name: i18n.t().batchExit })).toBeNull();
+  expect(software().initialBatch).toBe(false);
+  expect(native.fullCleanup).not.toHaveBeenCalled();
+});
+
+it("opens model settings from a scan and retains the scan on return", async () => {
+  await mount();
+  await analyzeDemo();
+  act(() => software().onOpenSettings());
+  await screen.findByTestId("more");
+  expect(more().settingsOnly).toBe(true);
+  expect(more().toolRequest).toEqual({tool:"ai"});
+  act(() => more().onPreviewLaunch!("software"));
+  await screen.findByTestId("software");
+  expect(software().scan).toEqual(scan);
+  expect(native.fullCleanup).not.toHaveBeenCalled();
+});
+
+it("routes each records action without turning an entry request into a write", async () => {
+  await mount();
+  await nav("more");
+  for (const tool of ["restore", "pending", "history", "report"] as const) {
+    act(() => more().onOpenRecord!(tool));
+    expect(more().area).toBe("records");
+    expect(more().toolRequest).toEqual({tool});
+    act(() => more().onToolRequestHandled!(more().toolRequest!));
+    expect(more().toolRequest).toBeNull();
+  }
+  act(() => more().onHistory!());
+  expect(more().toolRequest?.tool).toBe("history");
+  act(() => more().onShortcut!("settings"));
+  expect(more().settingsOnly).toBe(true);
+  act(() => more().onTheme!("dark"));
+  expect(more().theme).toBe("dark");
+  act(() => more().onShortcut!("startup"));
+  await screen.findByTestId("startup");
+  await nav("more");
+  act(() => more().onShortcut!("filter"));
+  await screen.findByTestId("software");
+  expect(software().openFilter).toBe(true);
+  act(() => software().onFilterOpened!());
+  expect(software().openFilter).toBe(false);
+  await nav("more");
+  act(() => more().onShortcut!("software"));
+  await screen.findByTestId("software");
+  expect(software().openFilter).toBe(false);
+  expect(native.officialUninstall).not.toHaveBeenCalled();
+  expect(native.fullCleanup).not.toHaveBeenCalled();
+});
+
 it("opens the chosen task home and routes directly to disk overview", async () => {
   saveLaunchPage("home");
   const L = i18n.t();

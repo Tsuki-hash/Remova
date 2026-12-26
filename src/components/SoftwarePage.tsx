@@ -1,7 +1,7 @@
 import { cachedReportApp, cacheReportApp } from "../lib/reportAppCache";
 import { cleanupItemKey } from "../lib/cleanupPlan";
 import type { ReactNode } from "react";
-import { memo, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
   CleanupReport,
   FullCleanupReport,
@@ -37,6 +37,7 @@ import { BatchProgress, BatchSummaryPanel } from "./BatchPanels";
 import { ScanLeftoversView } from "./ScanLeftoversView";
 import { api } from "../lib/api";
 import { CopilotPanel } from "./CopilotPanel";
+import { filterTarget, type ModelTarget } from "../lib/modelTarget";
 import { SoftwareListTable } from "./SoftwareListTable";
 import { BatchActionBar } from "./BatchActionBar";
 
@@ -44,6 +45,7 @@ export type SoftwarePageProps = {
   categoryStats?: { total: number; recent: number; large: number };
   smartFiltered?: boolean;
   initialBatch?: boolean;
+  onBatchOpened?: () => void;
   openFilter?: boolean;
   onFilterOpened?: () => void;
   onOpenMonitor?: () => void;
@@ -170,10 +172,17 @@ export type SoftwarePageProps = {
 /** Software nav page: toolbar + scan/cleanup + list (extracted from App). */
 export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
   const L = t();
+  const [recipient, setRecipient] = useState<ModelTarget | null>(null);
   const [filterMode, setFilterMode] = useState<"closed" | "checking" | "setup" | "error" | "model" | "local">("closed");
   const [selecting, setSelecting] = useState(Boolean(p.initialBatch));
   const batchMode = selecting || p.multi.size > 0;
-  const { openFilter, onFilterOpened } = p;
+  const { initialBatch, onBatchOpened, openFilter, onFilterOpened } = p;
+  useEffect(() => {
+    if (initialBatch) {
+      setSelecting(true);
+      onBatchOpened?.();
+    }
+  }, [initialBatch, onBatchOpened]);
   useEffect(() => {
     if (openFilter) {
       setFilterMode("checking");
@@ -185,7 +194,10 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
     if (filterMode !== "checking") return;
     let active = true;
     void api.getAiConfig().then(config => {
-      if (active) setFilterMode(config.enabled && config.ready ? "model" : "setup");
+      if (!active) return;
+      const target = filterTarget(config);
+      setRecipient(target);
+      setFilterMode(target ? "model" : "setup");
     }).catch(() => { if (active) setFilterMode("error"); });
     return () => { active = false; };
   }, [filterMode]);
@@ -300,10 +312,26 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
       cacheReportApp(reportIdentity, liveReportApp);
     }
   }, [liveReportApp, reportIdentity]);
-  const visibleReviews = p.uninstallReviews.filter(review =>
-    review !== reportReview &&
-    (review.restart || review.rescan.phase !== "complete" || review.rescan.count > 0 ||
-      (p.selected ? sameReviewApp(review.app, p.selected) : review.receipt !== undefined && p.scanReviewReceipt === review.receipt)));
+  const { apps, appKey, uninstallReviews, selected, scanReviewReceipt } = p;
+  const liveByKey = useMemo(() => {
+    const byKey = new Map<string, InstalledApp>();
+    if (uninstallReviews.length) {
+      for (const app of apps) {
+        const key = appKey(app);
+        if (!byKey.has(key)) byKey.set(key, app);
+      }
+    }
+    return byKey;
+  }, [apps, appKey, uninstallReviews.length]);
+  const { visibleReviews, names } = useMemo(() => {
+    const visibleReviews = uninstallReviews.filter(review =>
+      review !== reportReview &&
+      (review.restart || review.rescan.phase !== "complete" || review.rescan.count > 0 ||
+        (selected ? sameReviewApp(review.app, selected) : review.receipt !== undefined && scanReviewReceipt === review.receipt)));
+    const names = new Map<string, number>();
+    for (const {app} of visibleReviews) names.set(app.name, (names.get(app.name) ?? 0) + 1);
+    return { visibleReviews, names };
+  }, [uninstallReviews, reportReview, selected, scanReviewReceipt]);
   return (
     <>
       <SoftwareToolbar
@@ -363,6 +391,9 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
               apps={p.apps}
               inventory={p.inventory}
               aiEnabled={filterMode === "model"}
+              recipient={recipient}
+              sampleApps={p.filtered}
+              onLocal={() => setFilterMode("local")}
               onApplyFilter={p.onCopilotApplyFilter}
               onAnalyze={(app) => p.listAnalyze(app)}
             />}
@@ -374,10 +405,10 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
         <section aria-label={L.uninstallReviewList} style={{ ...css.card, maxHeight: 224, overflowY: "auto", padding: 12, marginBottom: 10, lineHeight: 1.6 }}>
           {visibleReviews.map(review => {
             const waiting = review.restart === "before_verification";
-            const live = p.apps.find(app => p.appKey(app) === p.appKey(review.app));
+            const live = liveByKey.get(appKey(review.app));
             const replaced = !!live && !sameReviewApp(live, review.app);
             const name = prettyAppName(review.app.name, review.app.source);
-            const label = visibleReviews.some(other => other !== review && other.app.name === review.app.name)
+            const label = (names.get(review.app.name) ?? 0) > 1
               ? [name, review.app.version, review.app.install_location || review.app.source].filter(Boolean).join(" · ") : name;
             const alreadyVisible = review.receipt === p.scanReviewReceipt && review.rescan.phase === "complete";
             const retry = !replaced && canRescanReview(review) && !alreadyVisible &&
