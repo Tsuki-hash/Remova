@@ -102,6 +102,14 @@ Get-ItemProperty "HKCU:\$uninstall\*", "HKLM:\$uninstall\*" -ErrorAction Silentl
 
 ## 5. 异常状态下的数据保全
 
+请按当前正在运行的版本进入相应工具。回退后仍须用创建备份的版本处理该版本专有的恢复步骤。
+
+| 操作 | 1.5.3（升级前或回退后） | 1.6.0 |
+|---|---|---|
+| 找回备份 | 1.5.3 工具箱 → 还原备份（Toolbox → Restore backup） | 操作记录 → 还原备份（Activity → Restore backup） |
+| Yarn Classic | 1.5.3 工具箱 → 全局 CLI 包（Toolbox → Global CLI packages） | 全部工具 → 开发 → 全局命令行工具（All tools → Developer → Global command-line tools） |
+| 重启保护 | 1.5.3 工具箱 → 修复安装（Toolbox → Repair installs），先清空工具搜索 | 全部工具 → 修复安装（All tools → Repair installs） |
+
 ### 5.1 目录迁移处于 `cutover`
 
 - 源路径是指向目标盘的联接点，`<源>.bak` 仍在。
@@ -142,14 +150,14 @@ Get-ItemProperty "HKCU:\$uninstall\*", "HKLM:\$uninstall\*" -ErrorAction Silentl
 
 ### 5.5 清理后需要找回文件
 
-- 有备份时，在「操作记录 → 还原备份」重新选择同一会话。如果预览显示「可继续还原」，重试会在 Remova 创建且身份一致的目录中补齐缺失项。原备份和现有文件会保留。已修改的文件、替换的目录和链接会跳过并报告。若要恢复这些冲突项，先将它们移到安全位置，再打开预览重试。
+- 有备份时，按本节开头的版本表打开「还原备份」，重新选择同一会话。如果预览显示「可继续还原」，重试会在 Remova 创建且身份一致的目录中补齐缺失项。原备份和现有文件会保留。已修改的文件、替换的目录和链接会跳过并报告。若要恢复这些冲突项，先将它们移到安全位置，再打开预览重试。
 - 安全库会在 Remova 启动时尝试清理超过 7 天的可验证备份。若要跨过保留期，提前将整份会话目录复制到安全库之外，并核对副本能读取。若原会话已被回收，对应续还原记录也会随之清理。请保留现有恢复结果，参考上节从副本手工复制到新的空目录。
 - 如果旧版本留下的目录只显示「已存在」，先检查并保留已写入的内容。将占用目标移到安全位置后可从同一份备份重试。
 - 无备份：再生缓存清理不创建备份，删除内容无法找回；其余清理若未启用备份，同样无法恢复。
 
 ### 5.6 恢复 Yarn Classic 全局包
 
-- 在普通权限下打开「全部工具 → 开发 → 全局命令行工具」，在 Yarn Classic 卸载备份中选择「还原」。最好在运行其他 Yarn 命令前恢复，当前目录有变化时 Remova 会保留现有文件并停止。
+- 在普通权限下按本节开头的版本表打开全局包工具，在 Yarn Classic 卸载备份中选择「还原」。最好在运行其他 Yarn 命令前恢复，当前目录有变化时 Remova 会保留现有文件并停止。
 - 一次保留一份备份。还原会把 `%LOCALAPPDATA%\Yarn.Remova-backup` 中的原始目录移回 `%LOCALAPPDATA%\Yarn`。确认丢弃会删除备份，保留移除包之后的当前目录。
 - 遇到中断或校验失败，保留备份、`Yarn.Remova-receipt.json` 和 `Yarn.Remova-staging-<编号>`。旧版暂存目录名为 `Yarn.Remova-staging`。如果无法核实暂存目录归属，恢复会保留该目录供检查。
 - 备份上限为 10,000 个对象和 128 MiB，含默认 Yarn 目录下的缓存。自定义目录、依赖关系或无法核对的 Windows 属性会保留原目录，并可按全局 CLI 包页的终端指引处理。降级前先处理 Yarn 备份，因为早期版本没有这个恢复入口。
@@ -166,7 +174,7 @@ Get-ItemProperty "HKCU:\$uninstall\*", "HKLM:\$uninstall\*" -ErrorAction Silentl
 
 ### 5.8 重启后仍被损坏的重启保护记录阻断
 
-打开「全部工具」（**All tools**），查看工具列表下方的「修复安装」。若看到「重启保护记录已损坏」（**The restart-protection record is damaged**），先确认 Windows 已完成待处理的重启，再点「修复并解除阻断」（**Repair and unblock**）。Remova 会先独占重读 `%LOCALAPPDATA%\Remova\reboot-pending.json`，按当前状态处理。
+按本节开头的版本表打开「修复安装」（**Repair installs**）。若看到「重启保护记录已损坏」（**The restart-protection record is damaged**），先确认 Windows 已完成待处理的重启，再点「修复并解除阻断」（**Repair and unblock**）。Remova 会先独占重读 `%LOCALAPPDATA%\Remova\reboot-pending.json`，按当前状态处理。
 
 - 记录有效且仍待重启时，清理继续受保护。请完成 Windows 重启，勿手动删除记录。
 - 文件已不存在或记录已过期时，解除阻断，不会新增归档。
@@ -202,7 +210,7 @@ Get-ItemProperty "HKCU:\$uninstall\*", "HKLM:\$uninstall\*" -ErrorAction Silentl
 如需移除个人账户的数据，按用途处理：
 
 - **软件变化清单。** 在原账户中打开「软件变化」，选择保留，或点「清除记录」并核对提示。需要以后继续比较时，请保留 `%LOCALAPPDATA%\Remova\inventory-baseline.v1.json`。程序已移除时，只将这份文件移到个人保留目录。它含软件名称和安装路径。
-- **重启复查。** 先完成 Windows 重启，再核对「操作记录 → 待处理事项」中的提醒并点「移除提醒」。未处理时保留 `%LOCALAPPDATA%\Remova\pending-uninstall-reviews.v1.json`。重置损坏提醒会在该目录留下 `pending-uninstall-reviews.corrupt-<时间>.json`，核对后可单独移走。重启保护另存于 `reboot-pending.json`。若保护记录损坏，请按第 5.8 节处理，若有归档再核对同目录的 `reboot-pending.json.corrupt` 或带编号的副本。请勿通过删除保护记录跳过重启。
+- **重启复查。** 先完成 Windows 重启。1.5.3 打开「软件 → 卸载后待复查」（Software → Uninstall follow-up），1.6.0 打开「操作记录 → 待处理事项」（Activity → Pending tasks）。核对后再点「移除提醒」。未处理时保留 `%LOCALAPPDATA%\Remova\pending-uninstall-reviews.v1.json`。重置损坏提醒会在该目录留下 `pending-uninstall-reviews.corrupt-<时间>.json`，核对后可单独移走。重启保护另存于 `reboot-pending.json`。若保护记录损坏，请按第 5.8 节处理，若有归档再核对同目录的 `reboot-pending.json.corrupt` 或带编号的副本。请勿通过删除保护记录跳过重启。
 - 以上文件按实际操作账户分别保存。程序关闭后再逐个处理，保留其他文件及迁移收据。详见[本地配置与数据位置](./CONFIGURATION.md)。
 - **AI 凭据和设置。** 仍能打开 Remova 时，在 AI 设置中清除密钥并保存。卸载后可以移除实际操作账户的 `%LOCALAPPDATA%\Remova\ai-config.json`。这个文件包含经 DPAPI 保护的密钥。
 - **安装追踪。** 在开始追踪的账户及权限模式下查看或放弃快照。三个独立文件同在实际操作账户的 `%LOCALAPPDATA%\Remova` 目录：`install-monitor.v1` 是待比较快照，`install-trials.v1` 是普通权限的试用历史，`install-trials-admin.v1` 是管理员权限的试用历史。关闭 Remova 后，仅将要清除或损坏的那一个文件移到保留目录；另两个文件无需移动。若用另一管理员账户提权，须检查那个账户的 LocalAppData。旧历史保留在移出的文件中；下一次成功保存会在原目录建立新历史。

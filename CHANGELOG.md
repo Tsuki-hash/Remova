@@ -8,12 +8,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [1.6.0] - Unreleased
 
-- Check product arguments before handing off to a vendor uninstaller. Respect current ignore rules during cache cleanup and flag unreadable locations.
-- Show the model endpoint before submitting smart filters and keep input method confirmation local.
-- Start cache and leftover selection empty. Show selected paths before cleanup and modification dates for installer candidates.
-- Show restart protection in pending tasks. Refresh history, delete selected records and return to an available live report.
-- Improve keyboard focus, restore navigation, feedback privacy and upgrade instructions.
-
 本版提供未签名 Windows 安装包。Windows 可能显示发布者或 SmartScreen 提示。
 
 ### 下载与校验
@@ -30,6 +24,12 @@ Get-FileHash -LiteralPath '.\Remova_1.6.0_x64-setup.exe' -Algorithm SHA256
 
 ### 中文
 
+- 卸载前核对软件与产品参数。缓存目录或忽略规则变更时请重新扫描，未能读取的位置会单独提示。
+- 智能筛选在提交前显示接收地址，输入法选词不会发送请求。
+- 缓存和残留需主动选择，确认前可核对位置。安装包候选显示修改日期。
+- 待处理事项提示重启状态。清理历史支持刷新、多选删除和返回仍可用的报告。
+- 改进键盘操作、备份导航、反馈隐私提示和升级说明。
+
 - 新用户直接进入「卸载软件」，已保存的启动页设置继续生效。可从首页按名称、发布者或窗口查找软件。批量勾选需主动开启。
 - 「清理空间」「开机启动」「操作记录」集中相关操作。按 Ctrl K 可查找全部工具。缓存复查后需手动选择，清理报告分别显示执行结果和复核状态。
 
@@ -39,7 +39,7 @@ Get-FileHash -LiteralPath '.\Remova_1.6.0_x64-setup.exe' -Algorithm SHA256
 
 #### 新增
 
-- 在「软件变化」中预览并手动保存一份本机桌面软件清单。下次比较时可查看新增、未再发现、版本或位置有变化的软件。软件在外部卸载后，可用旧位置筛选一次新的只读扫描。清理前仍需在「孤儿残留」中核对。
+- 在「软件变化」中预览并手动保存一份本机桌面软件清单。下次比较时可查看新增、未再发现、版本或位置有变化的软件。软件在外部卸载后，可用旧位置筛选一次新的只读扫描。清理前仍需在「清理空间 → 卸载残留」中核对。
 - 在本次会话中重新打开批量任务汇总，核对软件身份后只继续未执行项。失败和结果未知的项目分开显示。
 - 拖动准星或用键盘选择可见窗口，核对它的可执行文件和本机安装记录。遇到共享宿主，可查看引用关系。
 - 在软件详情中对照同名安装的版本、账户范围和目录，查看登记冲突或信息缺失的情况。
@@ -55,7 +55,7 @@ Get-FileHash -LiteralPath '.\Remova_1.6.0_x64-setup.exe' -Algorithm SHA256
 - 缓存清理在选择前标出无法核实的项目，各目录独立检查。确认框集中显示目标、大小、风险和备份选项。
 - 首页集中展示常用任务、软件数量、磁盘可用空间和最近一次清理。窄窗口下导航自动收起，鼠标悬停或键盘聚焦时显示名称。
 - 软件列表分开排列搜索、筛选和排序，显示版本和安装来源。详情页把占用、操作和同名安装对照集中在一起。
-- 系统管理、工具箱、设置和清理报告统一了图标、状态标记与深浅色样式。系统盘概览增加用量条，文件夹反查可并排核对多份安装。
+- 系统管理、全部工具、设置和清理报告统一了图标、状态标记与深浅色样式。系统盘概览增加用量条，文件夹反查可并排核对多份安装。
 - 软件清单加载期间即可打开窗口列表。用方向键浏览时会跳过已关闭的窗口，取消卸载核对后会保留原来的选择。
 - 卸载前集中显示目标版本、保留的数据、无法核实的位置和备份范围。联合卸载与清理时，如已勾选备份，会先备份符合条件的残留，再启动厂商卸载器。卸载核实成功后会自动清理仍符合条件的已选项。
 - 卸载器响应较慢时继续等待，不强行结束进程。MSI 要求重启时延后处理当前项，已经发起重启时停止队列。
@@ -81,7 +81,7 @@ Get-FileHash -LiteralPath '.\Remova_1.6.0_x64-setup.exe' -Algorithm SHA256
 - 卸载器移走原先受保护的文件夹后，报告不会把它计入保留或释放空间。同名目录被重建时，容量会标为未核实。
 - 安装追踪仍显示无法核实的登记差异，但不会把这些条目加入清理选择。其他有效项目可继续处理。
 - 启用或禁用启动文件前会核对所列文件。文件已替换、移走或无法读取时，保留当前设置并提示重新核对。
-- 损坏的启动标识不会解除重启保护。工具箱会重新读取记录，区分仍需重启、保护已解除、已归档和无法确认，并防止重复提交。
+- 损坏的启动标识不会解除重启保护。「全部工具 → 修复安装」会重新读取记录，区分仍需重启、保护已解除、已归档和无法确认，并防止重复提交。
 - 忽略部分路径后，JSON、Markdown 和 HTML 明细仍会遮挡个人资料和未核实的位置，并保留其他行的操作范围、结果与原因。
 - 忽略软件或路径后，报告仍保留备份状态、复核结果和复扫次数。隐藏提示不会再被当作软件名发起注册表核查。
 - 批次预检期间禁用提权入口。取消确认后焦点回到当前可用的操作。长软件名不会挤走取消按钮。返回清单后，刷新和排序会按安装记录保持键盘位置。
@@ -133,6 +133,12 @@ Get-FileHash -LiteralPath '.\Remova_1.6.0_x64-setup.exe' -Algorithm SHA256
 
 ### English
 
+- Check product arguments before handing off to a vendor uninstaller. Respect current ignore rules during cache cleanup and flag unreadable locations.
+- Show the model endpoint before submitting smart filters and keep input method confirmation local.
+- Start cache and leftover selection empty. Show selected paths before cleanup and modification dates for installer candidates.
+- Show restart protection in pending tasks. Refresh history, delete selected records and return to an available live report.
+- Improve keyboard focus, restore navigation, feedback privacy and upgrade instructions.
+
 - New profiles start on Uninstall apps. Saved startup choices are preserved. Search from Home by name, publisher or window. Enable batch selection explicitly.
 - Free up space, Startup & services and Activity group related tasks. Press Ctrl K to find tools. Rechecked caches require a fresh selection. Cleanup reports separate actions from verification.
 
@@ -154,7 +160,7 @@ Updates require a manual download. Before upgrading, let any uninstaller finish,
 
 #### Added
 
-- Use **Software changes** to preview and save a local desktop software inventory. Compare it later to see new or missing registrations and changes to versions or locations. After an external uninstall, filter a new read-only scan by the old location. Review the results in **Orphans** before cleaning up.
+- Use **Software changes** to preview and save a local desktop software inventory. Compare it later to see new or missing registrations and changes to versions or locations. After an external uninstall, filter a new read-only scan by the old location. Review the results in **Free up space → Leftovers** before cleaning up.
 - Reopen a batch summary in the same session and resume only unstarted items after checking their identities again. Failures and unknown outcomes appear separately.
 - Identify a visible window with the keyboard or a drag crosshair. Match its executable to local installations and inspect references to shared hosts.
 - Compare versions, account scope, and directories for installations with the same name. App details flag conflicting or incomplete registrations.
@@ -196,7 +202,7 @@ Updates require a manual download. Before upgrading, let any uninstaller finish,
 - Folders removed by the vendor no longer count toward protected or reclaimed space. The size is marked unknown if a folder is recreated at the same path.
 - Install tracking keeps unverified registry changes visible in the comparison and excludes them from cleanup, so verified selections can proceed.
 - Startup changes now verify the listed file. If it was replaced, moved or cannot be read, Remova leaves the setting unchanged and asks you to review it again.
-- Malformed boot identifiers keep restart protection active. Toolbox rechecks the record, distinguishes a pending restart, a cleared block, an archived file and an unknown state, and prevents duplicate requests.
+- Malformed boot identifiers keep restart protection active. **All tools → Repair installs** rechecks the record, distinguishes a pending restart, a cleared block, an archived file and an unknown state, and prevents duplicate requests.
 - After a path is ignored, JSON, Markdown and HTML details still withhold personal and unverified locations and retain the scope, outcome and reason for other entries.
 - Reports retain backup status, verification results and rescan counts after exclusions change. Registry checks no longer use a hidden app’s placeholder as a search term.
 - The elevation button stays disabled during batch checks. Dismissing confirmation returns focus to an available action. Long names leave room for Cancel. List refreshes keep keyboard focus on the same installation.
