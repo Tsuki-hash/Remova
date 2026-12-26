@@ -91,6 +91,36 @@ it.each(["zh", "en"] as const)("brings planned and skipped counts into view with
   }
 });
 
+it.each(["zh","en"] as const)("keeps vendor exit facts separate from cleanup cancellation in masked reports (%s)",lang=>{
+  setLang(lang);
+  const L=t();
+  const props={aiEnabled:false,aiReportBusy:false,aiReportNote:null,onDismiss:()=>{},onRegenerate:()=>{}};
+  for (const [exit,expected] of [
+    ["Some(1602) [user_cancelled]",L.uninstallCancelled],
+    ["Some(1602) [vendor_failure]",L.backendUninstallExit("1602")],
+    ["Some(1602)",L.backendUninstallExit("1602")],
+    ["Some(1605) [product_absent]",L.backendUninstallExitReason("1605",L.backendExitProductAbsent)],
+    ["Some(1618) [another_install_running]",L.backendUninstallExitReason("1618",L.backendExitAnotherInstall)],
+    ["Some(-1) [unknown_failure]",L.backendUninstallExit("-1")],
+    ["None [no_exit_code]",L.backendUninstallExit("?")],
+  ] as const) {
+    const raw:FullCleanupReport={app_name:"HiddenCaption",dry_run:false,backup_dir:"",uninstall_ok:false,uninstall_status:"failed",
+      uninstall_message:"uninstaller exited with "+exit,deleted:0,failed:0,skipped:0,delayed:0,aborted:true,
+      errors:["official uninstaller failed; leftover cleanup skipped"],item_details:[],restore_point_ok:false,restore_point_msg:""};
+    const masked=visibleReport(raw,[],null,[],["HiddenCaption"],[],L.backendAppIgnored)!;
+    expect(JSON.stringify(masked)).not.toContain("HiddenCaption");
+    for(const report of [raw,masked]){
+      const view=render(<ReportPanel {...props} report={report}/>);
+      expect(view.container.textContent).toContain(expected);
+      if(expected!==L.uninstallCancelled) expect(view.container.textContent).not.toContain(L.uninstallCancelled);
+      view.unmount();
+    }
+    const invalid={...raw,uninstall_message:raw.uninstall_message+" C:\\PrivateFile.exe"};
+    const projected=visibleReport(invalid,[],null,[],["HiddenCaption"],[],L.backendAppIgnored)!;
+    expect(JSON.stringify(projected)).not.toMatch(/PrivateFile|HiddenCaption|user_cancelled/);
+  }
+});
+
 it.each(["zh", "en"] as const)("separates official success from remaining scan status in %s", lang => {
   setLang(lang);
   const report: FullCleanupReport = { app_name: "sample", dry_run: false, backup_dir: "", uninstall_ok: true,

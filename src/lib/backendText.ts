@@ -6,8 +6,30 @@ export function isNamedStreamRefusal(raw: string) {
   return raw.trimEnd().endsWith("named data streams cannot be backed up or restored");
 }
 
+// Only the native status grammar is safe to project. Unknown vendor classes
+// may describe private details, so keep just the numeric code in that case.
+// A vendor may return an MSI number without having MSI semantics.
+const installerClasses = new Map<string,string>([
+  ["1602","user_cancelled"], ["1603","fatal_or_source_missing"],
+  ["1605","product_absent"], ["1610","config_corrupt"],
+  ["1612","install_source_missing"], ["1614","product_not_installed"],
+  ["1618","another_install_running"],
+]);
+
+export function uninstallExit(raw: string) {
+  const match = /^uninstaller exited with (?:Some\((-?\d{1,10})\)|None)(?: \[([a-z_]+)\])?$/.exec(raw);
+  if (!match || match[0] !== raw) return;
+  const code = match[1];
+  if (code !== undefined && (String(Number(code)) !== code ||
+      Number(code) < -2147483648 || Number(code) > 2147483647)) return;
+  const cls = code !== undefined && installerClasses.get(code) === match[2] ? match[2] : undefined;
+  const value = code === undefined ? "None" : "Some(" + code + ")";
+  const message = "uninstaller exited with " + value + (cls ? " [" + cls + "]" : "");
+  return {code: code ?? "?", cls, message};
+}
+
 export function uninstallWasCancelled(raw: string) {
-  return raw === "uninstaller exited with Some(1602) [user_cancelled]";
+  return uninstallExit(raw)?.cls === "user_cancelled";
 }
 
 export function uninstallNeedsRestart(raw: string) {
@@ -148,11 +170,9 @@ export function backendText(raw: string, context: "cleanup" | "scan" = "cleanup"
   if (raw.startsWith("specialty cleanup scan expired") || raw.startsWith("specialty cleanup item not authorized") ||
       raw.startsWith("specialty cleanup object changed")) return L.specialtyCleanupRescan;
   if (raw.startsWith("uninstaller timed out (5m): ")) return L.backendTimeout;
-  if (uninstallWasCancelled(raw)) return L.uninstallCancelled;
   if (raw.startsWith("uninstaller exited with ")) {
-    const code = raw.match(/Some\((-?\d+)\)/)?.[1] ?? "?";
-    const classMatch = raw.match(/\[([a-z_]+)\]$/);
-    const cls = classMatch?.[1] ?? "";
+    const { code, cls } = uninstallExit(raw) ?? {code:"?", cls:undefined};
+    if (cls === "user_cancelled") return L.uninstallCancelled;
     const reasons: Record<string, string> = {
       product_absent: L.backendExitProductAbsent,
       config_corrupt: L.backendExitConfigCorrupt,

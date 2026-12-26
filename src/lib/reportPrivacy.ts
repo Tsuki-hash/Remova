@@ -1,3 +1,4 @@
+import { uninstallExit } from "./backendText";
 import type { FullCleanupReport, ItemDetail } from "../types";
 
 export function hasPartialRemoval(report: FullCleanupReport) {
@@ -56,12 +57,12 @@ export function withholdLocation(row: ItemDetail) {
   return ["personal_data", "unverified", "ignored"].includes(detailReason(row));
 }
 
-// Project only fixed native messages. The original diagnostic may contain a
-// different row's location. Keep the distinction between both PATH outcomes.
 /** Only fixed outcome codes may survive display projection. Never pass
  * through the path appended to a vendor success or restart message. */
 export function safeUninstallOutcome(report: FullCleanupReport) {
   const message = report.uninstall_message ?? "";
+  const exit = uninstallExit(message);
+  if (exit) return exit.message;
   if ([
     "cleanup cancelled", "cleanup cancelled during backup", "vendor:timeout", "vendor:wait",
     "uninstall requires reboot before verification", "system reboot pending; uninstall skipped",
