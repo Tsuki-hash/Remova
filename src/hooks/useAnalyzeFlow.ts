@@ -130,8 +130,10 @@ export function useAnalyzeFlow({
       try {
         const r = await runScan(app, receipt);
         if (seq !== analyzeSeqRef.current) return false;
-        const force = opts?.force && !afterUninstall;
-        const bound = force ? app : opts?.reviewSession?.target;
+        // Preserve the reviewed action as well as the original installation.
+        // A post-uninstall receipt still owns its separate residual-only flow.
+        const force = (opts?.force || opts?.reviewSession?.forceOnly) && !afterUninstall;
+        const bound = opts?.reviewSession?.target ?? (force ? app : undefined);
         const expected = bound && installIdentity(bound);
         const current = inventory.current?.find(row => appKey(row) === appKey(app));
         if (expected && (installIdentity(app) !== expected || (current && installIdentity(current) !== expected))) {

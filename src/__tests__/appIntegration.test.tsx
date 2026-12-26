@@ -1114,6 +1114,50 @@ describe("App orchestration", () => {
     expect(native.fullCleanup.mock.calls[1]?.[2].uninstall_review).toBe(42);
   });
 
+  for (const lang of ["zh","en"] as const) {
+    it.each(["preview","complete","direct","normal"] as const)("keeps "+lang+" cleanup mode through a report rescan (%s)", async mode => {
+      native.showRealSoftwarePage = true;
+      saveRescanAfterUninstall(false);
+      native.dryRun.mockResolvedValue({...dryReport, app_key:appKey(demo)});
+      native.fullCleanup.mockResolvedValue({...report,uninstall_ok:false,uninstall_message:"skipped",uninstall_review:undefined});
+      native.requestConfirmEx.mockResolvedValue({ok:true,checked:false});
+      await mount();
+      if(i18n.currentLang()!==lang) fireEvent.click(screen.getByRole("button",{name:i18n.t().langToggle}));
+      if(mode==="direct"||mode==="normal") {
+        await analyzeDemo();
+        if(mode==="direct") act(()=>software().setUseOfficial(false));
+      } else {
+        act(()=>software().listForceClean(demo));
+        await waitFor(()=>expect(software().scan?.forceOnly).toBe(true));
+      }
+      const select=()=>act(()=>software().setSelectedPaths(new Set(scan.items.map(cleanupItemKey))));
+      select();
+      if(mode==="complete") act(()=>software().onCleanup());
+      else act(()=>software().onDryRun());
+      const rescan=await screen.findByRole("button",{name:i18n.t().reportRescanApp});
+      await waitFor(()=>expect(software().busy).toBe(false));
+      fireEvent.click(rescan);
+      await waitFor(()=>expect(native.analyze).toHaveBeenCalledTimes(2));
+      await waitFor(()=>expect(software().scan).not.toBeNull());
+      expect(software().selectedPaths.size).toBe(0);
+      expect(software().useOfficial).toBe(mode==="normal");
+      expect(!!software().scan?.forceOnly).toBe(mode!=="normal");
+      select();
+      native.requestConfirmEx.mockClear();
+      native.fullCleanup.mockClear();
+      act(()=>software().onCleanup());
+      await waitFor(()=>expect(native.fullCleanup).toHaveBeenCalledOnce());
+      expect(native.fullCleanup.mock.calls[0]![2]).toMatchObject({
+        cleanup_source:mode==="normal"?"uninstall":"force", skip_official_uninstall:mode!=="normal"
+      });
+      if(mode!=="normal"){
+        expect(native.requestConfirmEx).toHaveBeenCalledOnce();
+        expect(native.requestConfirmEx.mock.calls[0]![0]).toMatchObject({title:i18n.t().forceClean});
+        expect(native.requestConfirmEx.mock.calls[0]![0].holdMs).not.toBe(0);
+      }
+    });
+  }
+
   it("only skips official uninstall explicitly and resets the choice on a new scan", async () => {
     saveRescanAfterUninstall(false);
     native.requestConfirmEx.mockResolvedValue({ ok: true, checked: false });
@@ -1123,8 +1167,9 @@ describe("App orchestration", () => {
     act(() => software().onCleanup());
     await waitFor(() => expect(native.fullCleanup).toHaveBeenCalled());
     expect(native.requestConfirmEx).toHaveBeenCalledWith(expect.objectContaining({
-      danger: true, holdMs: 0,
+      danger: true, title:i18n.t().forceClean, message:expect.stringContaining(i18n.t().forceCleanHint),
     }));
+    expect(native.requestConfirmEx.mock.calls[0]![0].holdMs).not.toBe(0);
     expect(native.fullCleanup).toHaveBeenCalledWith(expect.anything(), expect.anything(),
       expect.objectContaining({ skip_official_uninstall: true }), 51);
     await waitFor(() => expect(software().busy).toBe(false));

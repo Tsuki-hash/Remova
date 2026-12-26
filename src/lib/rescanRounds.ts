@@ -3,18 +3,18 @@ import { compareConvergence, type ConvergenceRound } from "./residueConvergence"
 import { projectionOf, reviewSource } from "./reportSource";
 
 const MAX_ROUNDS = 3;
-export type ReviewSession = { readonly rounds: ConvergenceRound[]; readonly target?: InstalledApp };
-const reviewByReport = new WeakMap<FullCleanupReport, ReviewSession>();
+export type ReviewSession = { readonly rounds: ConvergenceRound[]; readonly target?: InstalledApp; readonly forceOnly?: boolean };
+const reviewByReport = new WeakMap<FullCleanupReport | CleanupReport, ReviewSession>();
 
 /** Each cleanup report owns its evidence even when a later run has the same app key. */
-export function startReportReview(report: FullCleanupReport, app?: InstalledApp): void {
+export function startReportReview(report: FullCleanupReport | CleanupReport, app?: InstalledApp, forceOnly = false): void {
   if (projectionOf(report)) return;
-  reviewByReport.set(report, { rounds: [], target: app && {...app} });
+  reviewByReport.set(report, { rounds: [], target: app && {...app}, forceOnly });
 }
 
 export function reviewSessionFor(report: CleanupReport | FullCleanupReport): ReviewSession | undefined {
-  if (!("deleted" in report) || projectionOf(report)?.hidden) return undefined;
-  return reviewByReport.get(reviewSource(report));
+  if (projectionOf(report)?.hidden) return undefined;
+  return reviewByReport.get("deleted" in report ? reviewSource(report) : report);
 }
 
 export function recordReviewRound(session: ReviewSession, round: ConvergenceRound): void {

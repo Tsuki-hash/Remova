@@ -231,6 +231,7 @@ export function useCleanupHandlers({
         cleanup_source: source,
       });
       if (seq !== dryRunSeqRef.current) return;
+      startReportReview(r, selected, source === "force");
       setPreviewSelection({ scan, keys: selectedPaths });
       setReport(r);
       setAiReportNote(null);
@@ -277,7 +278,7 @@ export function useCleanupHandlers({
         restore_point: loadRestorePointPref(),
         cleanup_source: source,
       }, undefined, current);
-      startReportReview(r, selected);
+      startReportReview(r, selected, source === "force");
       setReport(r);
       const review = runOfficial && uninstallReviewFromResult(selected, {
         ok: r.uninstall_ok, message: r.uninstall_message, reboot: r.reboot_pending, receipt: r.uninstall_review,
@@ -428,14 +429,15 @@ export function useCleanupHandlers({
       busyRef.current = false;
       return;
     }
+    const direct = source === "force";
     const risk = riskTierLabel(maxRiskOf(picked), L);
     const size = summarizeScanTotal(picked);
     const estimate = size.knownKb ? (size.unknown || picked.some(item => item.size_capped) ? "≥ " : "") + formatSize(size.knownKb) : "";
     const name = prettyAppName(selected.name, selected.source);
     let message = [
       name,
-      scan.forceOnly && L.forceCleanHint,
-      [scan.forceOnly ? L.confirmForceRiskPrefix(risk) : L.riskTierPrefix(risk), estimate].filter(Boolean).join(" · "),
+      direct && L.forceCleanHint,
+      [direct ? L.confirmForceRiskPrefix(risk) : L.riskTierPrefix(risk), estimate].filter(Boolean).join(" · "),
       L.cleanupConfirmOptionalBackup(n, runOfficial),
     ].filter(Boolean).join("\n");
     // Keep all risk warnings visible even with a collapsed target list.
@@ -458,7 +460,7 @@ export function useCleanupHandlers({
     const targets = picked.map(item => cleanupKindLabel(item, L) + " · " + item.path);
     const highRiskCount = picked.filter(isKeepItem).length;
     const { ok, checked } = await requestConfirmEx({
-      title: scan.forceOnly ? L.forceClean : L.cleanup,
+      title: direct ? L.forceClean : L.cleanup,
       targets,
       targetContext: [name, selected.version, sourceLabel(selected.source,L), selected.install_location,
         selected.registry_key].filter(Boolean).join(" · "),
@@ -466,7 +468,7 @@ export function useCleanupHandlers({
         .map(item => leftoverReasonLine(item,L) + " · " + item.path),
       message,
       confirmLabel: runOfficial ? L.uninstallAndCleanup : L.confirmCleanupCount(n),
-      holdMs: highRiskCount || scan.forceOnly ? undefined : 0,
+      holdMs: highRiskCount || direct ? undefined : 0,
       holdLabel: highRiskCount ? L.holdToConfirmCleanupCount(highRiskCount) : undefined,
       danger: true,
       checkbox: { label: L.confirmBackupBeforeCleanup, defaultChecked: false, status: L.cleanupBackupStatus },
@@ -501,6 +503,7 @@ export function useCleanupHandlers({
     execReal,
     busyRef,
     intent,
+    source,
   ]);
 
   const startBatch = useCallback(async (intent: Intent, includeOutside = false) => {
