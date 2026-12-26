@@ -213,6 +213,9 @@ pub(crate) fn remember_checked(
     items: &mut [CleanupItem],
     rules: &crate::ignore::IgnoreList,
 ) -> Result<Option<u64>, String> {
+    if crate::scan_task::cancelled() {
+        return Err("scan:cancelled".into());
+    }
     observe(key, items, true, app.map(registration), Some(rules))
 }
 
@@ -262,6 +265,11 @@ fn observe(
             Some((authorized_item_key(item)?, identity))
         })
         .collect();
+    // Cancellation can arrive while observing a tree. Leave the prior
+    // scope alone and avoid another lock and parse after cancellation.
+    if crate::scan_task::cancelled() {
+        return Ok(None);
+    }
     let _rules = expected
         .map(crate::ignore::hold_scan_rules)
         .transpose()

@@ -1077,6 +1077,42 @@ mod tests {
     }
 
     #[test]
+    fn cancelled_analysis_skips_rule_reads_without_replacing_the_previous_scope() {
+        let _guard = crate::scan_allow::test_lock();
+        let tmp = crate::test_support::TempDir::new("cancel-rule-check");
+        with_test_ignore_path(tmp.join("rules.json"), || {
+            let rules = IgnoreList::default();
+            save(&rules).unwrap();
+            for key in ["cancelled-app", "review:44444"] {
+                let publish = || crate::scan_allow::remember_checked(key, None, &mut [], &rules);
+                let before = PARSES.get();
+                let revision = publish().unwrap().unwrap();
+                let after_normal = PARSES.get();
+                assert!(after_normal > before);
+                let id = crate::scan_task::begin().unwrap();
+                let result = crate::scan_task::run(id, || {
+                    assert!(crate::scan_task::cancel(id).unwrap());
+                    assert!(crate::scan_task::cancelled());
+                    let _ = publish();
+                });
+                assert_eq!(result.unwrap_err(), "scan:cancelled");
+                assert!(crate::scan_task::progress(id).is_none());
+                assert_eq!(crate::scan_allow::app_revision(key), Some(revision));
+                eprintln!(
+                    "normal={} cancelled={}",
+                    after_normal - before,
+                    PARSES.get() - after_normal
+                );
+                assert_eq!(
+                    PARSES.get(),
+                    after_normal,
+                    "cancelled scans must not acquire and parse the rules"
+                );
+            }
+        });
+    }
+
+    #[test]
     fn scan_reads_see_edits_and_reject_errors_immediately() {
         let tmp = crate::test_support::TempDir::new("ignore-cache");
         let file = tmp.join("ignore.json");
