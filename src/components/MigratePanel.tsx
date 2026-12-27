@@ -61,6 +61,15 @@ const REJECTION_TEXT: Record<string, string> = {
 const CLEANUP_PENDING_PREFIX = "migrate:cleanup_pending:";
 const ADMISSION_PREFIXES = ["admission refused:", "refusing to finish:", "refusing to roll back:"];
 
+// Match the spelling rules of migration_path_key for ordinary local paths.
+// This key is only for in-memory notices. File operations and confirmations
+// always use the user's original pair and the backend's identity checks.
+function migrationChannel(source: string, target: string) {
+  const key = (path: string) => path.trim().split(/[\\/]+/)
+    .filter(segment => segment !== ".").join("\\").replace(/\\+$/, "").toLowerCase();
+  return JSON.stringify(["migration", key(source), key(target)]);
+}
+
 type MigrationOperation = {
   source: string;
   target: string;
@@ -156,7 +165,7 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
   const waiting = handedOver && operation !== null;
   const source = handedOver ? sourceInput : operation?.source ?? sourceInput;
   const target = handedOver ? targetInput : operation?.target ?? targetInput;
-  const recoveryChannel = JSON.stringify(["migration", source, target]);
+  const recoveryChannel = migrationChannel(source, target);
   const [plan, setPlan] = useState<MigrationPlan | null>(null);
   const [state, setState] = useState<MigrationState | null>(null);
   const [statusFailed, setStatusFailed] = useState(false);
@@ -329,22 +338,23 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
       if (activeMigration) setActiveMigration({ ...activeMigration, phase: "copying" });
       copying = true;
       const r = await api.migrateCopy(copyId);
-      toast.success(
-        L.migrateCopyDone(r.files, formatSize(r.source_kb)),
-        r.reparse_skipped.length ? { detail: L.migrateCopySkipped(r.reparse_skipped.length) } : undefined,
-      );
+      const labels = t();
+      toast.success(labels.migrateCopyDone(r.files, formatSize(r.source_kb)), {
+        channel: recoveryChannel,
+        detail: r.reparse_skipped.length ? labels.migrateCopySkipped(r.reparse_skipped.length) : undefined,
+      });
     } catch (e) {
       // A cancel is the user's own choice, not a failure. Check the raw error:
       // formatError would already localize it, hiding the token.
       const raw = typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
       if (raw === "migrate:cancelled") {
         released = true;
-        toast.info(L.migrateCancelled);
+        toast.info(t().migrateCancelled);
       }
       else {
         // A transport failure can arrive before the native worker claims the ID.
         copying = false;
-        toast.error(migrationErrorText(L, e, true));
+        toast.error(migrationErrorText(t(), e, true));
       }
     } finally {
       if (!copying && !released && copyId !== null) {
@@ -352,10 +362,10 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
           await api.cancelMigrateCopy(copyId);
           released = true;
         } catch (error) {
-          toast.error(migrationErrorText(L, error, true));
+          toast.error(migrationErrorText(t(), error, true));
         }
       }
-      if (cancelledBeforeCopy && released) toast.info(L.migrateCancelled);
+      if (cancelledBeforeCopy && released) toast.info(t().migrateCancelled);
       if (activeMigration) setActiveMigration({ ...activeMigration, copyId: null, phase: "action" });
     }
     await refreshState(source, target);
@@ -371,7 +381,7 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
     void request.catch((e) => {
       if (activeMigration?.copyId !== copyId || activeMigration.phase !== "copying") return;
       setActiveMigration({ ...activeMigration, cancelRequested: false, cancelRequest: undefined });
-      toast.error(migrationErrorText(L, e, true));
+      toast.error(migrationErrorText(t(), e, true));
     });
   };
 
@@ -390,22 +400,20 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
     if (!ok) return;
     try {
       const r = await api.migrateCutover(source, target);
+      const labels = t();
       if (r.ok) {
-        toast.success(L.migrateCutoverDone);
-      } else if (r.rolled_back) {
-        toast.error(L.migrateRolledBack, {
-          detail: r.error ? migrationErrorText(L, r.error) : undefined,
-        });
+        toast.success(labels.migrateCutoverDone, { channel: recoveryChannel });
       } else {
-        toast.error(L.migrateCutoverFailed, {
-          detail: r.error ? migrationErrorText(L, r.error) : undefined,
+        toast.error(r.rolled_back ? labels.migrateRolledBack : labels.migrateCutoverFailed, {
+          detail: r.error ? migrationErrorText(labels, r.error) : undefined,
+          ...(r.rolled_back ? { channel: recoveryChannel } : {}),
         });
       }
     } catch (e) {
       // An IPC-level rejection (worker died, command unavailable) must say so
       // and still leave the panel on a fresh state, or the user is stuck on a
       // stale step with no way forward.
-      toast.error(migrationErrorText(L, e, true));
+      toast.error(migrationErrorText(t(), e, true));
     }
     await refreshState(source, target);
   };
@@ -423,9 +431,9 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
       const r = await api.migrateFinish(source, target, true);
       if (r.removed_bak) {
         fallback = "finished";
-        toast.success(L.migrateFinishDone);
+        toast.success(t().migrateFinishDone, { channel: recoveryChannel });
       } else {
-        toast.error(L.migrateFinishRefused, {
+        toast.error(t().migrateFinishRefused, {
           detail: r.missing_in_target.slice(0, 10).join("\n"),
         });
       }
@@ -433,9 +441,13 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
       const raw = typeof e === "string" ? e : e instanceof Error ? e.message : "";
       if (raw.startsWith(CLEANUP_PENDING_PREFIX)) {
         fallback = "cleanup_pending";
-        toast.error(L.migrateCleanupPending, { detail: raw.slice(CLEANUP_PENDING_PREFIX.length).trim() });
+        toast.error(t().migrateCleanupPending, {
+          channel: recoveryChannel,
+          sticky: true,
+          detail: raw.slice(CLEANUP_PENDING_PREFIX.length).trim(),
+        });
       } else {
-        toast.error(migrationErrorText(L, e, true));
+        toast.error(migrationErrorText(t(), e, true));
       }
     }
     if (fallback) setState(fallback);

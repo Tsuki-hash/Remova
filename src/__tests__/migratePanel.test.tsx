@@ -7,7 +7,7 @@ import { MigratePanel } from "../components/MigratePanel";
 import { api } from "../lib/api";
 import { requestConfirmEx } from "../lib/confirm";
 import { toast } from "../lib/toast";
-import { setLang, t } from "../i18n";
+import { formatSize, setLang, t } from "../i18n";
 import type { MigrationState } from "../types";
 import migrationWire from "./fixtures/migration-state-wire.json";
 
@@ -73,6 +73,144 @@ function type(src = "C:\\src", dst = "D:\\dst") {
   fireEvent.change(screen.getByLabelText(t().migrateSource), { target: { value: src } });
   fireEvent.change(screen.getByLabelText(t().migrateTarget), { target: { value: dst } });
 }
+
+it.each(["finish", "retry", "pending", "different"] as const)("retires only the matching migration notice on %s", async mode => {
+  const L = t();
+  vi.mocked(api.migrateStatus).mockResolvedValue(cutoverWire);
+  vi.mocked(api.migrateRollback)
+    .mockResolvedValueOnce({ok:false,message:null,recovery:{restored:true,backup:"C:\\src.bak",target:"D:\\dst"}})
+    .mockResolvedValueOnce({ok:true,message:null});
+  if (mode === "pending") vi.mocked(api.migrateFinish).mockRejectedValueOnce("migrate:cleanup_pending: C:\\src.bak.removing");
+  else vi.mocked(api.migrateFinish).mockResolvedValueOnce({removed_bak:true,missing_in_target:[]});
+  const view=render(<MigratePanel onClose={vi.fn()}/>);
+  const click=async (name:string)=>{
+    await waitFor(()=>expect(screen.getByRole("button",{name})).toHaveProperty("disabled",false));
+    fireEvent.click(screen.getByRole("button",{name}));
+  };
+  type("  C:\\src   ","D:\\\\DST\\");
+  await click(L.migrateRollback);
+  await waitFor(()=>expect(toast.error).toHaveBeenCalledOnce());
+  const first=vi.mocked(toast.error).mock.calls[0]![1];
+  expect(first?.sticky).toBe(true);
+  expect(first?.channel).toBeTruthy();
+  await waitFor(()=>expect(screen.getByRole("button",{name:L.migrateFinish})).toHaveProperty("disabled",false));
+  view.unmount();
+  render(<MigratePanel onClose={vi.fn()}/>);
+  const nextSource=mode==="different" ? "C:\\src copy" : "c:/src";
+  type(nextSource,"D:/dst");
+  await click(mode==="retry" ? L.migrateRollback : L.migrateFinish);
+  if (mode==="pending") await waitFor(()=>expect(toast.error).toHaveBeenCalledTimes(2));
+  else await waitFor(()=>expect(toast.success).toHaveBeenCalledOnce());
+  const last=vi.mocked(mode==="pending" ? toast.error : toast.success).mock.calls.at(-1)![1];
+  expect(last?.channel).toBeTruthy();
+  if(mode==="different") expect(last?.channel).not.toBe(first?.channel);
+  else expect(last?.channel).toBe(first?.channel);
+  if(mode!=="retry") expect(api.migrateFinish).toHaveBeenCalledWith(nextSource,"D:/dst",true);
+});
+
+it.each(["zh","en"] as const)("formats a pending migration switch result in the current language from %s",async lang=>{
+  setLang(lang);
+  vi.mocked(api.migrateStatus).mockResolvedValue("copied");
+  let finish!:()=>void;
+  vi.mocked(api.migrateCutover).mockImplementationOnce(()=>new Promise(resolve=>{
+    finish=()=>resolve({ok:false,junction:"",backup:"",rolled_back:false,error:"migrate:transition_receipt_failed: fixture"});
+  }));
+  const view=render(<MigratePanel onClose={vi.fn()}/>);
+  type();
+  await waitFor(()=>expect(screen.getByRole("button",{name:t().migrateCutover})).toHaveProperty("disabled",false));
+  fireEvent.click(screen.getByRole("button",{name:t().migrateCutover}));
+  await waitFor(()=>expect(api.migrateCutover).toHaveBeenCalledOnce());
+  setLang(lang==="zh"?"en":"zh");
+  view.rerender(<MigratePanel onClose={vi.fn()}/>);
+  await act(async()=>finish());
+  expect(toast.error).toHaveBeenCalledWith(t().migrateCutoverFailed, {detail:t().migrateTransitionReceiptFailed("fixture")});
+  expect(api.migrateCutover).toHaveBeenCalledOnce();
+});
+
+it.each(["zh", "en"] as const)("keeps recovery paths through a refused or cancelled finish and retires them on retry in %s", async lang => {
+  const {toast: live, getToasts} = await vi.importActual<typeof import("../lib/toast")>("../lib/toast");
+  setLang(lang);
+  const L=t();
+  const status=vi.mocked(api.migrateStatus);
+  status.mockResolvedValue(cutoverWire);
+  const backup="C:\\Old  App.bak";
+  const pending="C:\\Old  App.pending";
+  vi.mocked(api.migrateRollback).mockResolvedValueOnce({ok:false,message:null,
+    recovery:{restored:true,backup,target:"D:\\Data"}});
+  vi.mocked(api.migrateFinish)
+    .mockResolvedValueOnce({removed_bak:false,missing_in_target:["kept.txt"]})
+    .mockRejectedValueOnce("migrate:cleanup_pending: " + pending)
+    .mockResolvedValueOnce({removed_bak:true,missing_in_target:[]});
+  vi.useFakeTimers();
+  vi.mocked(toast.error).mockImplementation(live.error);
+  vi.mocked(toast.success).mockImplementation(live.success);
+  const step=async (name:string)=>{
+    const button=screen.getByRole("button",{name});
+    expect(button).toHaveProperty("disabled",false);
+    await act(async()=>{ fireEvent.click(button); });
+    await act(async()=>{ await vi.advanceTimersByTimeAsync(8500); });
+  };
+  try {
+    live.clear();
+    const keep=live.error("Other pair",{sticky:true,channel:"another"});
+    render(<MigratePanel onClose={vi.fn()}/>);
+    type("C:\\Old  App","D:/Data/");
+    await act(async()=>{await vi.advanceTimersByTimeAsync(350);});
+    await step(L.migrateRollback);
+    const original=getToasts().find(item=>item.detail?.includes(backup));
+    expect(original?.sticky).toBe(true);
+    vi.mocked(requestConfirmEx).mockResolvedValueOnce({ok:false,checked:false});
+    await step(L.migrateFinish);
+    expect(api.migrateFinish).not.toHaveBeenCalled();
+    expect(getToasts()).toContain(original);
+    await step(L.migrateFinish);
+    expect(getToasts()).toContain(original);
+    status.mockResolvedValue("cleanup_pending");
+    await step(L.migrateFinish);
+    expect(getToasts()).not.toContain(original);
+    expect(getToasts().find(item=>item.channel===original?.channel)?.detail).toBe(pending);
+    status.mockResolvedValue("finished");
+    await step(L.migrateRetryCleanup);
+    expect(api.migrateFinish).toHaveBeenCalledTimes(3);
+    expect(getToasts().map(item=>item.id)).toEqual([keep]);
+  } finally {
+    vi.mocked(toast.error).mockReset();
+    vi.mocked(toast.success).mockReset();
+    live.clear();
+    vi.useRealTimers();
+  }
+});
+
+it.each(["completed", "cancelled"] as const)("uses the current language when a copy settles after leaving the panel (%s)", async outcome => {
+  setLang("zh");
+  const settle = await runCopy(outcome);
+  setLang("en");
+  await settle();
+  if (outcome === "cancelled") expect(toast.info).toHaveBeenCalledWith(t().migrateCancelled);
+  else expect(vi.mocked(toast.success).mock.calls[0]?.[0]).toBe(t().migrateCopyDone(1,formatSize(1)));
+  expect(api.migrateCopy).toHaveBeenCalledOnce();
+});
+
+it.each(["success","refused","pending"] as const)("uses the current language for a delayed finish (%s)",async outcome=>{
+  setLang("en");
+  vi.mocked(api.migrateStatus).mockResolvedValue(cutoverWire);
+  let finish!:()=>void;
+  vi.mocked(api.migrateFinish).mockImplementationOnce(()=>new Promise((resolve,reject)=>{
+    finish=()=>{
+      if(outcome==="pending")reject(new Error("migrate:cleanup_pending: saved"));
+      else resolve({removed_bak:outcome==="success",missing_in_target:outcome==="refused"?["kept"]:[]});
+    };
+  }));
+  render(<MigratePanel onClose={vi.fn()}/>);
+  type();
+  fireEvent.click(await screen.findByRole("button",{name:t().migrateFinish}));
+  await waitFor(()=>expect(api.migrateFinish).toHaveBeenCalledOnce());
+  setLang("zh");
+  await act(async()=>finish());
+  if(outcome==="success") expect(vi.mocked(toast.success).mock.calls[0]?.[0]).toBe(t().migrateFinishDone);
+  else expect(vi.mocked(toast.error).mock.calls[0]?.[0]).toBe(outcome==="pending"?t().migrateCleanupPending:t().migrateFinishRefused);
+  expect(api.migrateFinish).toHaveBeenCalledOnce();
+});
 
 it("keeps migration notices separate across retries and clears the recovered pair", async () => {
   const L=t();
@@ -399,7 +537,7 @@ it("finish confirms, verifies and reports the removed backup", async () => {
   });
   fireEvent.click(screen.getByRole("button", { name: L.migrateFinish }));
   await waitFor(() => expect(api.migrateFinish).toHaveBeenCalledWith("C:\\src", "D:\\dst", true));
-  await waitFor(() => expect(toast.success).toHaveBeenCalledWith(L.migrateFinishDone));
+  await waitFor(() => expect(toast.success).toHaveBeenCalledWith(L.migrateFinishDone, { channel:JSON.stringify(["migration","c:\\src","d:\\dst"]) }));
 });
 
 it("finish reports the verification refusal with the missing files", async () => {
@@ -448,7 +586,7 @@ it("rollback reports a restored source", async () => {
   fireEvent.click(screen.getByRole("button", { name: L.migrateRollback }));
   await waitFor(() => expect(api.migrateRollback).toHaveBeenCalledWith("C:\\src", "D:\\dst"));
   await waitFor(() => expect(toast.success).toHaveBeenCalledWith(L.migrateRollbackDone,
-    { channel:JSON.stringify(["migration","C:\\src","D:\\dst"]) }));
+    { channel:JSON.stringify(["migration","c:\\src","d:\\dst"]) }));
 });
 
 it("restores an interrupted migration only through the recovery action", async () => {
@@ -685,7 +823,7 @@ it("shows remaining old files after an interrupted finish and retries without of
   fireEvent.click(retry);
   await waitFor(() => expect(api.migrateFinish).toHaveBeenCalledTimes(2));
   expect(requestConfirmEx).toHaveBeenLastCalledWith(expect.objectContaining({ confirmLabel: L.migrateRetryCleanup }));
-  expect(toast.success).toHaveBeenCalledWith(L.migrateFinishDone);
+  expect(toast.success).toHaveBeenCalledWith(L.migrateFinishDone, { channel:JSON.stringify(["migration","c:\\src","d:\\dst"]) });
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
 });
 
@@ -910,7 +1048,7 @@ it.each([
   );
   fireEvent.click(await screen.findByRole("button", { name: L.migrateFinish }));
   if (interrupted) expect((await screen.findByRole("alert")).textContent).toBe(L.migrateCleanupPending);
-  else await waitFor(() => expect(toast.success).toHaveBeenCalledWith(L.migrateFinishDone));
+  else await waitFor(() => expect(toast.success).toHaveBeenCalledWith(L.migrateFinishDone, { channel:JSON.stringify(["migration","c:\\picked","d:\\picked"]) }));
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 400)); });
   expect(status.mock.calls.filter(([source]) => source === picked.source)).toHaveLength(2);
   expect(screen.queryByText(L.migrateStatusUnavailable)).toBeNull();
