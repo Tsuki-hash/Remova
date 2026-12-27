@@ -80,9 +80,11 @@ export function BrokenInstallsPanel({
     if (!ok || signal.aborted || !mounted.current) return;
     const show = results.begin();
     setRunning(recordKey(row));
+    const current = () => !signal.aborted && mounted.current;
+    let dispatched = false;
     try {
       const latest = await scanBroken();
-      if (!mounted.current) return;
+      if (!current()) return;
       setResult(latest);
       // A scan that cannot confirm the record no longer proves the directory is
       // missing, so the entry stays closed until a clean scan says otherwise.
@@ -92,7 +94,7 @@ export function BrokenInstallsPanel({
       const confirmed = latest.items.filter((r) => sameRecord(r, row));
       const candidate = confirmed.length === 1 ? confirmed[0] : undefined;
       const inventory = candidate && !candidate.observing ? await readInventory() : undefined;
-      if (!mounted.current) return;
+      if (!current()) return;
       if (latest.completeness.status !== "complete" || latest.completeness.failed_roots.length ||
           !candidate || inventory?.completeness.status !== "complete" || inventory.completeness.failed_roots.length ||
           inventory.apps.filter(app => appKey(app) === appKey(candidate.app)).length !== 1 ||
@@ -102,8 +104,9 @@ export function BrokenInstallsPanel({
         toast.info(t().brokenInstallsRerunStale);
         return;
       }
-      const review = await confirmVendor(candidate.app, false, undefined, () => mounted.current, undefined, signal);
-      if (!review || signal.aborted || !mounted.current) return;
+      const review = await confirmVendor(candidate.app, false, undefined, current, undefined, signal);
+      if (!review || !current()) return;
+      dispatched = true;
       const result = await api.officialUninstall(candidate.app, review);
       const publish = (remains: boolean, resultToShow = result) => show(labels => {
         const result = resultToShow;
@@ -134,6 +137,9 @@ export function BrokenInstallsPanel({
         }
       });
     } catch (e) {
+      // Preparation belongs to the open panel. Only a dispatched action
+      // can deliver its outcome to a panel opened later.
+      if (!dispatched && !current()) return;
       show(labels => ({subject:row.app.name,message:formatError(e),error:true,
         detail:labels.brokenInstallsTarget(row.app.install_location, row.guid)}));
       if (!mounted.current) return;

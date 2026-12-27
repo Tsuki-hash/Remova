@@ -495,6 +495,42 @@ it("does not launch when the re-check no longer lists the record", async () => {
   await screen.findByText(t().brokenInstallsEmpty);
 });
 
+it.each(["broken", "inventory"] as const)("retired verification never publishes %s errors on a reopened page", async stage => {
+  let rejectRead!: (error: Error) => void;
+  const stale = () => new Promise((_resolve,reject) => { rejectRead = reject; });
+  brokenInstalls.mockResolvedValue(complete([row]));
+  if (stage === "broken") brokenInstalls.mockResolvedValueOnce(complete([row])).mockImplementationOnce(stale);
+  else listApps.mockImplementationOnce(stale);
+  const first = panel();
+  await screen.findByText(row.app.name);
+  fireEvent.click(action(t().brokenInstallsRerun));
+  await waitFor(() => expect(rejectRead).toBeTypeOf("function"));
+  first.unmount();
+  panel();
+  await screen.findByText(row.app.name);
+  await act(async () => rejectRead(new Error("abandoned-verification")));
+  expect(officialUninstall).not.toHaveBeenCalled();
+  expect(cleanupBrokenInstall).not.toHaveBeenCalled();
+  expect(document.body.textContent).not.toContain("abandoned-verification");
+  expect(action(t().brokenInstallsRerun)).toHaveProperty("disabled", false);
+});
+
+it("keeps a dispatched uninstaller error visible after the panel reopens", async () => {
+  let fail!: (error: Error) => void;
+  brokenInstalls.mockResolvedValue(complete([row]));
+  officialUninstall.mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
+  const first = panel();
+  await screen.findByText(row.app.name);
+  fireEvent.click(action(t().brokenInstallsRerun));
+  await waitFor(() => expect(officialUninstall).toHaveBeenCalledOnce());
+  first.unmount();
+  panel();
+  await screen.findByText(row.app.name);
+  await act(async () => fail(new Error("dispatched-failure")));
+  expect(screen.getByLabelText(t().actionResult).textContent).toContain("dispatched-failure");
+  expect(officialUninstall).toHaveBeenCalledOnce();
+});
+
 it("drops the rows when the re-check cannot be read", async () => {
   brokenInstalls
     .mockResolvedValueOnce(complete([row]))
