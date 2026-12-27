@@ -516,6 +516,77 @@ it("offers regenerable cleanup with a no-backup confirm and reports the result",
   expect(vi.mocked(toast.success).mock.calls[0]![0]).toBe(L.regenDone(1, formatSize(1200)));
 });
 
+
+it.each(["permission","granted","refused","confirm"] as const)("retires DISM prompts on a tab change during %s",async mode=>{
+  mockLoads();
+  const L=t();
+  let finish!:()=>void;
+  if(mode==="permission" || mode==="granted"){
+    vi.mocked(api.isElevated).mockReturnValueOnce(new Promise(resolve=>{finish=()=>resolve(mode==="granted");}));
+  }else if(mode==="refused"){
+    vi.mocked(api.analyzeComponentStore).mockReturnValueOnce(new Promise((_,reject)=>{
+      finish=()=>reject(new Error("administrator privileges are required to analyze the component store"));
+    }));
+  }else{
+    vi.mocked(api.isElevated).mockResolvedValueOnce(false);
+    vi.mocked(requestConfirmEx).mockReturnValueOnce(new Promise(resolve=>{finish=()=>resolve({ok:true,checked:false});}));
+  }
+  render(<DiskOverviewPanel onClose={vi.fn()}/>);
+  const components=await screen.findByRole("tab",{name:L.diskOverviewTabComponents});
+  fireEvent.click(components);
+  fireEvent.click(screen.getByRole("button",{name:L.diskOverviewAnalyze}));
+  await waitFor(()=>expect(finish).toBeTypeOf("function"));
+  fireEvent.click(screen.getByRole("tab",{name:L.diskOverviewTabCleanup}));
+  // Leaving and coming back does not restore approval from an earlier visit.
+  fireEvent.click(components);
+  await act(async()=>finish());
+  expect.soft(requestConfirmEx).toHaveBeenCalledTimes(Number(mode==="confirm"));
+  expect.soft(api.elevateRestart).not.toHaveBeenCalled();
+  expect.soft(api.analyzeComponentStore).toHaveBeenCalledTimes(Number(mode==="refused"));
+  if(mode==="confirm")expect.soft(vi.mocked(requestConfirmEx).mock.calls[0]?.[0].signal?.aborted).toBe(true);
+  expect(screen.getByRole("button",{name:L.diskOverviewAnalyze})).toHaveProperty("disabled",false);
+});
+
+it.each(["tab","migration","prompt","sent"] as const)("bounds disk cleanup to the current view (%s)",async mode=>{
+  mockLoads();
+  const L=t();
+  const path="C:\\Windows\\Temp";
+  let finish!:()=>void;
+  if(mode==="sent")vi.mocked(api.deleteRegenerableLayouts).mockReturnValueOnce(new Promise(resolve=>{
+    finish=()=>resolve({cleaned:[path],skipped:[],reclaimed_kb:1200});
+  }));
+  else if(mode==="prompt")vi.mocked(requestConfirmEx).mockReturnValueOnce(new Promise(resolve=>{
+    finish=()=>resolve({ok:true,checked:false});
+  }));
+  else vi.mocked(api.loadIgnore).mockImplementationOnce(()=>new Promise(resolve=>{
+    finish=()=>resolve({names:[],publishers:[],paths:[]});
+  }));
+  const migrate=vi.fn();
+  const page=(active:boolean)=><div hidden={!active}>
+    <DiskOverviewPanel onClose={vi.fn()} onMigrate={migrate} active={active}/>
+  </div>;
+  const view=render(page(true));
+  const cleanupTab=await screen.findByRole("tab",{name:L.diskOverviewTabCleanup});
+  fireEvent.click(cleanupTab);
+  fireEvent.click(await screen.findByRole("button",{name:L.triageActionClean+": "+path}));
+  await waitFor(()=>expect(finish).toBeTypeOf("function"));
+  if(mode==="migration"){
+    fireEvent.click(screen.getByRole("button",{name:L.triageActionMigrate+": C:\\Program Files\\Lenovo"}));
+    expect(migrate).toHaveBeenCalledOnce();
+    view.rerender(page(false));
+    view.rerender(page(true));
+  }else{
+    fireEvent.click(screen.getByRole("tab",{name:L.diskOverviewTabOverview}));
+    fireEvent.click(cleanupTab);
+  }
+  await act(async()=>finish());
+  expect.soft(requestConfirmEx).toHaveBeenCalledTimes(Number(mode==="prompt" || mode==="sent"));
+  expect.soft(api.deleteRegenerableLayouts).toHaveBeenCalledTimes(Number(mode==="sent"));
+  if(mode==="prompt")expect.soft(vi.mocked(requestConfirmEx).mock.calls[0]?.[0].signal?.aborted).toBe(true);
+  if(mode==="sent")await waitFor(()=>expect(api.regenerableLayouts).toHaveBeenCalledTimes(2));
+  else expect(api.regenerableLayouts).toHaveBeenCalledOnce();
+});
+
 it("acts from the triage rows: clean a regenerable layout and hand a migration candidate over", async () => {
   mockLoads();
   const onMigrate = vi.fn();

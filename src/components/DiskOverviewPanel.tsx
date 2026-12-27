@@ -1,6 +1,6 @@
 import { ToolPageHeader } from "./ToolPage";
 import { BackButton } from "./ui/BackButton";
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { panelWrites, usePanelWrites } from "../hooks/usePanelWrites";
 import { api } from "../lib/api";
 import { t, formatSize } from "../i18n";
@@ -203,12 +203,14 @@ export function DiskOverviewPanel({
   onMigrate,
   focusCachePath,
   initialCleanup,
+  active = true,
   onCacheBusy,
 }: {
   onClose: () => void;
   onMigrate?: (path: string) => void;
   focusCachePath?: string;
   initialCleanup?: boolean;
+  active?: boolean;
   onCacheBusy?: (busy: boolean) => void;
 }) {
   const L = t();
@@ -229,8 +231,12 @@ export function DiskOverviewPanel({
   const regenSel = picked && picked.scan === regenScan.data ? picked.paths : new Set<string>();
   const setRegenSel = (paths: Set<string>) => setPicked({ scan: regenScan.data, paths });
   const { next: beginReview, isCurrent: stillReviewing, invalidate: endReview } = useRequestSeq();
-  useEffect(() => endReview, [endReview, focusCachePath, regenScan.data]);
-  const writes = usePanelWrites(cacheWrites, JSON.stringify([focusCachePath, cacheOnly]));
+  const writes = usePanelWrites(cacheWrites, JSON.stringify([focusCachePath, cacheOnly, tab, active]));
+  const {retire} = writes;
+  useLayoutEffect(() => () => {
+    endReview();
+    retire();
+  }, [endReview, regenScan.data, retire]);
   const regenBusy = writes.busy;
   const [dismChecking, setDismChecking] = useState(false);
   const [dismBusy, setDismBusy] = useState(() => Boolean(scanComponentStore.pending()));
@@ -255,14 +261,30 @@ export function DiskOverviewPanel({
     : failed.length || dismError ? "failed" : scans.some(scan => !scan.data) ? "unknown"
     : incomplete ? "partial" : "complete";
 
-  const receiveDism = useCallback(async (request?: Promise<ComponentStoreAnalysis>) => {
+  // Keep a dispatched read joinable across visits. A permission dialog,
+  // however, belongs only to the visit that requested the analysis.
+  const visit = useRef<AbortController | null>(null);
+  useLayoutEffect(() => {
+    if (!active || cacheOnly || tab !== "components") {
+      setDismChecking(false);
+      return;
+    }
+    const controller = new AbortController();
+    visit.current = controller;
+    return () => {
+      visit.current = null;
+      controller.abort();
+    };
+  }, [active, cacheOnly, tab]);
+
+  const receiveDism = useCallback(async (request?: Promise<ComponentStoreAnalysis>, signal?: AbortSignal) => {
     const id = nextDism();
     try {
       if (!request) {
         const needsRestart = await isKnownNonElevated();
-        if (!isCurrentDism(id)) return;
+        if (!isCurrentDism(id) || !signal || signal.aborted) return;
         if (needsRestart) {
-          await offerElevatedRestart(t().diskOverviewElevateHint);
+          await offerElevatedRestart(t().diskOverviewElevateHint, signal);
           return;
         }
         setDismChecking(false);
@@ -281,7 +303,11 @@ export function DiskOverviewPanel({
       if (!isCurrentDism(id)) return;
       const strings = t();
       if (needsAdminRights(e)) {
-        await offerElevatedRestart(strings.diskOverviewElevateHint);
+        if (signal && !signal.aborted) {
+          await offerElevatedRestart(strings.diskOverviewElevateHint, signal);
+        } else {
+          setDismError("admin");
+        }
       } else {
         // Native tokens are matched before the generic formatter, which would
         // otherwise turn them into a generic invoke failure.
@@ -310,9 +336,9 @@ export function DiskOverviewPanel({
   }, [cacheOnly, invalidateDism, receiveDism]);
 
   const runDism = () => {
-    if (dismChecking || dismBusy) return;
+    if (dismChecking || dismBusy || !visit.current) return;
     setDismChecking(true);
-    void receiveDism();
+    void receiveDism(undefined, visit.current.signal);
   };
 
   const toggleRegen = (path: string) => {
@@ -364,7 +390,7 @@ export function DiskOverviewPanel({
     const requested = chosenPaths ?? [...regenSel];
     const selected = deletableItems.filter(item => requested.includes(item.path));
     const chosen = selected.map(item => item.path);
-    if (!chosen.length || regenBusy || regenScan.pending) return;
+    if (!active || tab !== "cleanup" || !chosen.length || regenBusy || regenScan.pending) return;
     const stamp = regenScan.data?.rules_stamp;
     if (!stamp) { toast.error(L.inventoryRules); return; }
     const totalKb = selected.reduce((sum, item) => sum + item.size_kb, 0);
@@ -816,7 +842,7 @@ export function DiskOverviewPanel({
           )}
           {dismError && (
             <div role="alert" style={{ ...css.muted, marginBottom: 6, color: "var(--danger)" }}>
-              {dismError}
+              {dismError === "admin" ? L.diskOverviewElevateHint : dismError}
             </div>
           )}
           <p className="remova-tool-note">{L.diskOverviewWindowsCleanupGuide}</p>

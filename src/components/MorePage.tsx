@@ -640,7 +640,7 @@ export function MorePage({
       )}
       {(diskView === "diskoverview" || diskView === "regen") && (
         <div hidden={openTool === "migrate"}>
-          <DiskOverviewPanel key={diskView} initialCleanup={diskView === "regen"}
+          <DiskOverviewPanel key={diskView} active={openTool !== "migrate"} initialCleanup={diskView === "regen"}
             onClose={returnToRoot}
             onMigrate={(path) => {
               setMigrateSeed(path);
