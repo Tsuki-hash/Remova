@@ -1,8 +1,14 @@
 # Remova Release Status
 
+## 1.6.0 (published 2026-12-27)
+
+- **Downloads.** [Remova 1.6.0](https://github.com/Tsuki-hash/Remova/releases/tag/v1.6.0) is the latest public release. Windows x64 users can download the unsigned NSIS installer, MSI installer or portable ZIP. The release includes `SHA256SUMS.txt` and a CycloneDX software bill of materials.
+- **Verification.** Tag `v1.6.0` points to `546c1e1d5fc13c9f308e9d7bfe69cd9c8aec2158`. [CI](https://github.com/Tsuki-hash/Remova/actions/runs/52117989798) and the [release build](https://github.com/Tsuki-hash/Remova/actions/runs/52120573817) passed. The same portable executable reached the navigation screen with both standard and administrator privileges. [Publication verification](https://github.com/Tsuki-hash/Remova/actions/runs/52123083765) confirmed the public release and its Latest designation. All five downloads matched the reviewed SHA-256 digests.
+- **Upgrades.** Download the package for your current installation channel and verify it against the checksums from the same release. Use separate directories for current-user and machine-wide installations. See the [upgrade and recovery guide](RECOVERY.md) before switching channels or rolling back.
+
 ## 1.5.3 (published 2026-12-18)
 
-- **Status.** The latest public release is `v1.5.3`, tagged at `fb4a3f1e2a22c2848b99bf1de44d20d2d94bfd60`. The NSIS installer, MSI installer, and portable ZIP are available for Windows x64 as unsigned downloads. The release also includes `SHA256SUMS.txt` and `SBOM.cdx.json`. [GitHub release](https://github.com/Tsuki-hash/Remova/releases/tag/v1.5.3)
+- **Status.** Tag `v1.5.3` points to `fb4a3f1e2a22c2848b99bf1de44d20d2d94bfd60`. The NSIS installer, MSI installer, and portable ZIP are available for Windows x64 as unsigned downloads. The release also includes `SHA256SUMS.txt` and `SBOM.cdx.json`. [GitHub release](https://github.com/Tsuki-hash/Remova/releases/tag/v1.5.3)
 - **Validation.** The tagged commit passed CI testing, packaging, the release build, and publication approval. Manual acceptance of the published release was completed with no issues reported. [CI](https://github.com/Tsuki-hash/Remova/actions/runs/50256847356) · [Release build](https://github.com/Tsuki-hash/Remova/actions/runs/50261793384) · [Publication approval](https://github.com/Tsuki-hash/Remova/actions/runs/50266614402)
 - **Upgrades.** Download the package for your existing installation channel and verify its SHA-256 against `SHA256SUMS.txt` from the same release. The current-user NSIS and per-machine MSI installations require separate directories when both are installed. [Recovery guide](RECOVERY.md)
 
