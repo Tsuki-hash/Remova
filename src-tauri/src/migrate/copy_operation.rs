@@ -76,7 +76,13 @@ pub(crate) fn cancel(id: u32) -> Result<(), String> {
 }
 
 pub(crate) fn plan(id: u32, source: &str, target: &str) -> Result<MigrationPlan, String> {
-    plan_with(id, source, target, || super::plan(source, target))
+    let result = plan_with(id, source, target, || super::read_plan(source, target));
+    match &result {
+        Ok(plan) => super::record_plan(plan),
+        Err(reason) if reason == CANCELLED => super::ledger(source, target, "plan", "cancelled"),
+        Err(_) => {}
+    }
+    result
 }
 
 fn plan_with(

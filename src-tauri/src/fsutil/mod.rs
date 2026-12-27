@@ -3580,13 +3580,47 @@ fn retry_file_operation<T>(
 /// Write bytes to a unique tmp sibling, fsync, then rename over `p` — a
 /// crash mid-write never tears `p`, and a failed write leaves no tmp.
 pub fn write_bytes_atomic(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    publish_bytes(p, bytes, rename_with_retry)
+}
+
+/// Publish the first record for a directory without replacing a concurrent claim.
+pub(crate) fn write_bytes_new(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    publish_bytes(p, bytes, |from, to| {
+        #[cfg(windows)]
+        {
+            use windows::core::PCWSTR;
+            use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_WRITE_THROUGH};
+            let from = wide_path_for_security(from);
+            let to = wide_path_for_security(to);
+            unsafe {
+                MoveFileExW(
+                    PCWSTR(from.as_ptr()),
+                    PCWSTR(to.as_ptr()),
+                    MOVEFILE_WRITE_THROUGH,
+                )
+            }
+            .map_err(std::io::Error::from)
+        }
+        #[cfg(not(windows))]
+        {
+            std::fs::hard_link(from, to)?;
+            std::fs::remove_file(from)
+        }
+    })
+}
+
+fn publish_bytes(
+    p: &Path,
+    bytes: &[u8],
+    publish: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     use std::io::Write as _;
     let (tmp, mut f) = create_atomic_tmp_with(|| atomic_tmp_path(p))?;
     let result = (|| -> std::io::Result<()> {
         f.write_all(bytes)?;
         f.sync_all()?;
         drop(f);
-        rename_with_retry(&tmp, p)
+        publish(&tmp, p)
     })();
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);

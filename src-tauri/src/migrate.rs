@@ -938,6 +938,21 @@ fn check_copy_space(required_kb: u64, free_kb: Option<i64>) -> Result<(), &'stat
 
 /// Phase 1: admission, sizes, free space. Leaves both trees untouched.
 pub fn plan(source: &str, target: &str) -> MigrationPlan {
+    let planned = read_plan(source, target);
+    record_plan(&planned);
+    planned
+}
+
+fn record_plan(plan: &MigrationPlan) {
+    ledger(
+        &plan.source,
+        &plan.target,
+        "plan",
+        if plan.ok { "ok" } else { "refused" },
+    );
+}
+
+fn read_plan(source: &str, target: &str) -> MigrationPlan {
     let source = PathBuf::from(source.trim());
     let target = PathBuf::from(target.trim());
     plan_with_free(&source, &target, || free_kb_for_target(&target))
@@ -1003,7 +1018,7 @@ fn plan_with_free(
             display_source = original;
         }
     }
-    let plan = MigrationPlan {
+    MigrationPlan {
         source: display_source.to_string_lossy().into_owned(),
         target: target.to_string_lossy().into_owned(),
         ok: rejections.is_empty(),
@@ -1014,14 +1029,7 @@ fn plan_with_free(
         target_free_kb: free.unwrap_or(0),
         free_space_known: free.is_some(),
         root_permissions_pending,
-    };
-    ledger(
-        &plan.source,
-        &plan.target,
-        "plan",
-        if plan.ok { "ok" } else { "refused" },
-    );
-    plan
+    }
 }
 
 #[cfg(windows)]
@@ -1389,21 +1397,18 @@ fn copy_phase_before_pin(
         .transpose()
         .map_err(|err| err.to_string())?;
     let result = (|| {
-        let mut receipt = match receipt {
-            Some(_) => {
-                receipt::Receipt::for_copy(&source, &target)?.ok_or("migrate:copy_required")?
+        let held = receipt::Receipt::new(&source, &target).map_err(|err| err.to_string())?;
+        if let Some(previous) = receipt {
+            if !previous.same_owner(&held) {
+                return Err("migrate:copy_required".into());
             }
-            None => {
-                if std::fs::read_dir(&target)
-                    .map_err(|err| err.to_string())?
-                    .next()
-                    .is_some()
-                {
-                    return Err("admission refused: target_not_empty".into());
-                }
-                receipt::Receipt::new(&source, &target).map_err(|err| err.to_string())?
-            }
-        };
+        } else if std::fs::read_dir(&target)
+            .map_err(|err| err.to_string())?
+            .next()
+            .is_some()
+        {
+            return Err("admission refused: target_not_empty".into());
+        }
         let (source_kb, required, _) = match initial_estimate {
             Some(estimate) => estimate,
             None => copy_space(&source, &target, resuming)?,
@@ -1412,8 +1417,30 @@ fn copy_phase_before_pin(
         if let Some(free_space) = free_space {
             check_copy_space(required, free_space(&target))?;
         }
+        // Resolve ownership under both directory pins, after the last
+        // capacity query and before writing either a receipt or payload.
+        // A new child created by this request has no legacy owner.
+        check_copy_active()?;
+        let ownership = if initial_estimate.is_some() {
+            None
+        } else {
+            held.copy_owner(&target)?
+        };
+        let mut receipt = match (resuming, ownership) {
+            (true, Some(verified)) => verified,
+            (true, None) => return Err("migrate:copy_required".into()),
+            (false, Some(_)) => return Err("target_migration_conflict".into()),
+            (false, None) => held,
+        };
         check_copy_active()?;
         if !resuming {
+            if std::fs::read_dir(&target)
+                .map_err(|err| err.to_string())?
+                .next()
+                .is_some()
+            {
+                return Err("admission refused: target_not_empty".into());
+            }
             receipt.save(&target).map_err(|err| err.to_string())?;
             #[cfg(windows)]
             {

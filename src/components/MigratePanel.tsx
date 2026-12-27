@@ -37,6 +37,8 @@ const REJECTION_TEXT: Record<string, string> = {
   target_parent_missing: "migrateRejTargetParent",
   target_is_reparse: "migrateRejTargetReparse",
   target_not_empty: "migrateRejTargetNotEmpty",
+  target_migration_conflict: "migrateRejTargetClaimed",
+  target_migration_unverified: "migrateRejTargetUnverified",
   source_too_many_files: "migrateRejTooMany",
   source_tree_too_deep: "migrateRejTreeTooDeep",
   target_directory_permissions_differ: "migrateRejDirectoryPermissionsDiffer",
@@ -414,6 +416,12 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
       const raw = typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
       if (raw === "migrate:cancelled") {
         released = true;
+        // Planning is read-only. A cancelled plan has no disk changes to
+        // inspect. Once copying started we must still recheck its result.
+        if (!copying) {
+          cancelledBeforeCopy = true;
+          return;
+        }
         toast.info(t().migrateCancelled);
       }
       else {

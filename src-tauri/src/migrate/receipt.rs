@@ -16,6 +16,8 @@ pub(super) struct Receipt {
     pub(super) complete: bool,
     #[serde(default)]
     cleanup_pending: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    restored: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     transition: Option<Transition>,
 }
@@ -58,6 +60,8 @@ fn comparison_key(path: &str) -> String {
 
 type DirectoryId = (u32, u64);
 const LEGACY_LIMIT: usize = 4096;
+const OCCUPIED: &str = "target_migration_conflict";
+const UNVERIFIED: &str = "target_migration_unverified";
 
 // A spelling is interchangeable only while both local paths open as
 // the recorded directory. Neither the ID alone nor a UI notice authorizes a
@@ -323,11 +327,14 @@ fn pending_entries(
         let saved = match candidate {
             Candidate::Current(current) => current,
             Candidate::Legacy(id, key) => {
-                let Some(selected) = Receipt::resolve(root, id, &key, || {
+                let Ok(Some(selected)) = Receipt::resolve(root, id, &key, || {
                     if !complete {
-                        return None;
+                        return Err(UNVERIFIED);
                     }
-                    aliases.remove(&(id, key.clone()))?.finish()
+                    Ok(aliases
+                        .remove(&(id, key.clone()))
+                        .ok_or(UNVERIFIED)?
+                        .finish())
                 }) else {
                     result.incomplete = true;
                     continue;
@@ -424,6 +431,231 @@ thread_local! {
 
 #[cfg(all(test, windows))]
 #[test]
+fn empty_targets_remain_bound_to_their_live_migration_and_recovery_records() {
+    use super::{
+        backup_path, copy_phase, cutover, finish, pending_path, plan, recover, rollback, state_of,
+    };
+    let mut results = Vec::new();
+    for phase in [
+        "cutover",
+        "finished",
+        "interrupted",
+        "pending",
+        "copied",
+        "incomplete",
+        "restored",
+    ] {
+        let tmp = crate::test_support::TempDir::new("migration-owner");
+        let old = tmp.subdir("original source");
+        let new = tmp.subdir("unrelated source");
+        let target = tmp.subdir("Original destination");
+        std::fs::write(new.join("marker"), b"new").unwrap();
+        let (src, other, dst) = (
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            target.to_str().unwrap(),
+        );
+        let original = Receipt::new(&old, &target).unwrap();
+        let id = original.target_id;
+        let root = receipt_root(&target).unwrap();
+        let path = root.join(identity_filename(id));
+        if phase == "incomplete" {
+            original.save(&target).unwrap();
+        } else {
+            copy_phase(src, dst).unwrap();
+        }
+        if phase == "interrupted" {
+            Receipt::prepare_transition(&old, &target, original.source_id, id, Transition::Cutover)
+                .unwrap();
+            std::fs::rename(&old, backup_path(&old)).unwrap();
+            assert_eq!(state_of(&old, &target), MigrationState::RecoveryPending);
+        } else if phase != "copied" && phase != "incomplete" {
+            assert!(cutover(src, dst).ok);
+            if phase == "finished" {
+                finish(src, dst, true).unwrap();
+            }
+            if phase == "pending" {
+                Receipt::prepare_cleanup(&old, &target, original.source_id, id).unwrap();
+                std::fs::rename(backup_path(&old), pending_path(&old)).unwrap();
+                assert_eq!(state_of(&old, &target), MigrationState::CleanupPending);
+            }
+            if phase == "restored" {
+                assert!(rollback(src, dst).ok);
+            }
+        }
+        let bytes = std::fs::read(&path).unwrap();
+        let before = state_of(&old, &target);
+        let alias = fsutil::short_path_form(&target).unwrap_or_else(|| dst.to_string());
+        let allowed = plan(other, dst).ok;
+        let alt = plan(other, &alias).ok;
+        let changed = copy_phase(other, &alias).is_ok();
+        let seen = old.join("marker").exists();
+        let same = std::fs::read(&path).unwrap() == bytes;
+        let after = state_of(&old, &target);
+        let empty = std::fs::read_dir(&target).unwrap().next().is_none();
+        let previous_works = match phase {
+            "cutover" => rollback(src, dst).ok,
+            "interrupted" => recover(src, dst).ok,
+            "pending" => finish(src, dst, true).is_ok(),
+            "copied" | "incomplete" => Receipt::load(&old, &target).is_some(),
+            _ => true,
+        };
+        eprintln!("{phase} before={before:?} plan={allowed}/{alt} write={changed} visible_through_old={seen} same_receipt={same} after={after:?} empty={empty} original_action={previous_works}");
+        assert_eq!(std::fs::read(new.join("marker")).unwrap(), b"new");
+        assert_eq!(fsutil::local_directory_id(&target).unwrap(), id);
+        let passed = if phase == "restored" {
+            allowed
+                && alt
+                && changed
+                && !seen
+                && std::fs::read(target.join("marker")).unwrap() == b"new"
+        } else {
+            !allowed
+                && !alt
+                && !changed
+                && !seen
+                && same
+                && before == after
+                && empty
+                && previous_works
+        };
+        if !passed {
+            results.push(phase);
+        }
+    }
+    assert!(results.is_empty(), "{results:?}");
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn resumed_copy_rechecks_the_target_owner_after_the_last_slow_probe() {
+    let tmp = crate::test_support::TempDir::new("migration-resume-claim");
+    let source = tmp.subdir("source");
+    let other = tmp.subdir("owner");
+    let target = tmp.subdir("target");
+    std::fs::write(source.join("payload"), b"original").unwrap();
+    let initial = Receipt::new(&source, &target).unwrap();
+    initial.save(&target).unwrap();
+    let path = receipt_root(&target)
+        .unwrap()
+        .join(identity_filename(initial.target_id));
+    let foreign = serde_json::to_vec(&Receipt::new(&other, &target).unwrap()).unwrap();
+    let result = super::copy_phase_before_pin(
+        source.to_str().unwrap(),
+        target.to_str().unwrap(),
+        || {},
+        |_| {
+            std::fs::write(&path, &foreign).unwrap();
+            Some(8192)
+        },
+    );
+    assert!(result.is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), foreign);
+    assert_eq!(std::fs::read(source.join("payload")).unwrap(), b"original");
+    assert!(!target.join("payload").exists());
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn initial_publication_cannot_replace_a_claim_or_leave_a_temporary_file() {
+    let tmp = crate::test_support::TempDir::new("migration-publish-claim");
+    let path = tmp.join("receipt");
+    fsutil::write_bytes_new(&path, b"first").unwrap();
+    assert!(fsutil::write_bytes_new(&path, b"second").is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), b"first");
+    assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn empty_target_claims_require_readable_unambiguous_current_ownership() {
+    use super::{copy_phase, copy_phase_before_pin, plan};
+    let mut wrong = Vec::new();
+    for case in [
+        "damaged",
+        "late",
+        "last",
+        "legacy",
+        "conflict",
+        "moved",
+        "new_identity",
+        "fresh",
+    ] {
+        let tmp = crate::test_support::TempDir::new("migration-new-claim");
+        let old = tmp.subdir("old-app");
+        let new = tmp.subdir("new-app");
+        let target = tmp.subdir("target");
+        let root = tmp.subdir("receipts");
+        std::fs::write(new.join("marker"), b"keep").unwrap();
+        let previous = Receipt::new(&old, &target).unwrap();
+        let path = root.join(identity_filename(previous.target_id));
+        let entry = serde_json::to_vec(&previous).unwrap();
+        let publish = || std::fs::write(&path, &entry).unwrap();
+        let legacy = root.join(receipt_filename(&previous.target));
+        match case {
+            "damaged" => std::fs::write(&path, b"invalid").unwrap(),
+            "legacy" | "conflict" => {
+                std::fs::write(&legacy, &entry).unwrap();
+                if case == "conflict" {
+                    let mut other = Receipt::new(&new, &target).unwrap();
+                    other.target = other.target.replace('\\', "/");
+                    std::fs::write(
+                        root.join(receipt_filename(&other.target)),
+                        serde_json::to_vec(&other).unwrap(),
+                    )
+                    .unwrap();
+                }
+            }
+            "moved" | "new_identity" => {
+                publish();
+                std::fs::rename(&target, tmp.join("other")).unwrap();
+                std::fs::create_dir(&target).unwrap();
+            }
+            _ => {}
+        }
+        let dst = if case == "moved" {
+            tmp.join("other")
+        } else {
+            target.clone()
+        };
+        let (src, dst_text) = (new.to_str().unwrap(), dst.to_str().unwrap());
+        let ok = plan(src, dst_text).ok;
+        let wrote = match case {
+            "late" => copy_phase_before_pin(src, dst_text, publish, |_| Some(8192)).is_ok(),
+            "last" => copy_phase_before_pin(
+                src,
+                dst_text,
+                || {},
+                |_| {
+                    publish();
+                    Some(8192)
+                },
+            )
+            .is_ok(),
+            _ => copy_phase(src, dst_text).is_ok(),
+        };
+        let original = match case {
+            "damaged" => std::fs::read(&path).unwrap() == b"invalid",
+            "legacy" | "conflict" => !path.exists() && std::fs::read(legacy).unwrap() == entry,
+            "fresh" => true,
+            _ => std::fs::read(&path).unwrap() == entry,
+        };
+        eprintln!("{case} plan={ok} write={wrote} retained={original}");
+        let allow = matches!(case, "new_identity" | "fresh");
+        assert_eq!(std::fs::read(new.join("marker")).unwrap(), b"keep");
+        if wrote != allow
+            || ok != (allow || matches!(case, "late" | "last"))
+            || !original
+            || dst.join("marker").exists() != allow
+        {
+            wrong.push(case);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+#[cfg(all(test, windows))]
+#[test]
 fn cancelled_plans_and_copies_stop_old_receipt_reads_before_reusing_any_result() {
     use super::copy_operation::{begin, plan, Operation, CANCELLED};
 
@@ -444,6 +676,7 @@ fn cancelled_plans_and_copies_stop_old_receipt_reads_before_reusing_any_result()
     let target = tmp.join("target-0");
     let src = source.to_str().unwrap();
     let dst = target.to_str().unwrap();
+    super::TEST_LEDGER.with_borrow_mut(|rows| rows.clear());
     let mut actual = Vec::new();
     for (planning, at) in [(true, 1), (false, 1), (false, COUNT + 1)] {
         let id = begin(src.into(), dst.into()).unwrap();
@@ -472,6 +705,14 @@ fn cancelled_plans_and_copies_stop_old_receipt_reads_before_reusing_any_result()
     assert_eq!(RECEIPT_READS.get(), COUNT);
     let report = Operation::claim(normal).unwrap().run().unwrap();
     assert_eq!(report.files, 1);
+    assert!(!super::plan(src, src).ok);
+    let outcomes = super::TEST_LEDGER.with_borrow(|rows| {
+        rows.iter()
+            .filter(|(phase, _)| phase == "plan")
+            .map(|(_, outcome)| outcome.clone())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(outcomes, ["cancelled", "ok", "refused"]);
     assert_eq!(std::fs::read(target.join("payload")).unwrap(), b"verified");
     assert_eq!(super::state_of(&source, &target), MigrationState::Copied);
     assert_eq!(
@@ -832,23 +1073,27 @@ impl Receipt {
         target_key(Path::new(&self.target), self.target_id)
     }
 
-    fn read(path: &Path) -> io::Result<Self> {
+    fn parse(path: &Path) -> io::Result<Self> {
         let saved: Self = serde_json::from_str(&fsutil::read_local_scan_text(path)?)?;
-        if path.file_name().is_some_and(|name| {
-            name == std::ffi::OsStr::new(&identity_filename(saved.target_id))
-                || name == std::ffi::OsStr::new(&receipt_filename(&saved.target))
-        }) {
-            #[cfg(test)]
-            {
-                let reads = RECEIPT_READS.get() + 1;
-                RECEIPT_READS.set(reads);
-                if let Some((at, id)) = CANCEL_ON_READ.get() {
-                    if reads == at {
-                        super::copy_operation::cancel(id).unwrap();
-                    }
+        #[cfg(test)]
+        {
+            let reads = RECEIPT_READS.get() + 1;
+            RECEIPT_READS.set(reads);
+            if let Some((at, id)) = CANCEL_ON_READ.get() {
+                if reads == at {
+                    super::copy_operation::cancel(id).unwrap();
                 }
             }
-            Ok(saved)
+        }
+        Ok(saved)
+    }
+
+    fn check_name(&self, path: &Path) -> io::Result<()> {
+        if path.file_name().is_some_and(|name| {
+            name == std::ffi::OsStr::new(&identity_filename(self.target_id))
+                || name == std::ffi::OsStr::new(&receipt_filename(&self.target))
+        }) {
+            Ok(())
         } else {
             Err(io::Error::other(
                 "migration receipt does not match its name",
@@ -856,48 +1101,94 @@ impl Receipt {
         }
     }
 
-    fn authoritative(target: &Path, target_id: DirectoryId) -> Option<Self> {
-        let root = receipt_root(target).ok()?;
+    fn read(path: &Path) -> io::Result<Self> {
+        let saved = Self::parse(path)?;
+        saved.check_name(path)?;
+        Ok(saved)
+    }
+
+    fn authoritative(target: &Path, target_id: DirectoryId) -> Result<Option<Self>, &'static str> {
+        let root = receipt_root(target).map_err(|_| UNVERIFIED)?;
         let key = target_key(target, target_id);
         Self::resolve(&root, target_id, &key, || {
-            // A single operation must inspect the current directory again.
-            let _pins = fsutil::pin_local_scan_path(&root).ok()?;
+            let _pins = match fsutil::pin_local_scan_path(&root) {
+                Ok(pins) => pins,
+                Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+                Err(_) => return Err(UNVERIFIED),
+            };
             let mut legacy = LegacyChoice::default();
-            for (index, entry) in std::fs::read_dir(&root).ok()?.enumerate() {
-                if index >= LEGACY_LIMIT || super::copy_cancelled() {
-                    return None;
+            let mut unreadable = false;
+            for (index, entry) in std::fs::read_dir(&root)
+                .map_err(|_| UNVERIFIED)?
+                .enumerate()
+            {
+                super::check_copy_active()?;
+                if index >= LEGACY_LIMIT {
+                    return Err(UNVERIFIED);
                 }
-                let entry = entry.ok()?;
+                let entry = entry.map_err(|_| UNVERIFIED)?;
                 if !receipt_name(&entry.file_name()) {
                     continue;
                 }
-                let Ok(saved) = Self::read(&entry.path()) else {
+                let Ok(saved) = Self::parse(&entry.path()) else {
+                    // An unreadable record cannot establish ownership. Never
+                    // let it count as proof of an unclaimed existing target.
+                    unreadable = true;
                     continue;
                 };
-                if super::copy_cancelled() {
-                    return None;
-                }
-                if saved.target_id == target_id && saved.location_key() == key {
+                super::check_copy_active()?;
+                // An older entry for a different directory ID cannot
+                // acquire this directory, even with the same path text.
+                if saved.target_id == target_id {
+                    saved.check_name(&entry.path()).map_err(|_| UNVERIFIED)?;
+                    if saved.location_key() != key {
+                        return Err(OCCUPIED);
+                    }
                     legacy.add(saved);
                 }
             }
-            legacy.finish()
+            if legacy.ambiguous || unreadable {
+                return Err(UNVERIFIED);
+            }
+            Ok(legacy.finish())
         })
     }
 
-    // A damaged or mismatched current record must never fall back to an
-    // older spelling. Only a missing identity file permits legacy lookup.
+    // Absence is the only outcome that authorizes a new claim. Never
+    // turn a conflicting owner, failed read or partial search into absence.
     fn resolve(
         root: &Path,
         id: DirectoryId,
         key: &str,
-        legacy: impl FnOnce() -> Option<Self>,
-    ) -> Option<Self> {
+        legacy: impl FnOnce() -> Result<Option<Self>, &'static str>,
+    ) -> Result<Option<Self>, &'static str> {
         match Self::read(&root.join(identity_filename(id))) {
-            Ok(saved) => (saved.target_id == id && saved.location_key() == key).then_some(saved),
+            Ok(saved) if saved.target_id == id && saved.location_key() == key => Ok(Some(saved)),
+            Ok(_) => Err(OCCUPIED),
             Err(error) if error.kind() == io::ErrorKind::NotFound => legacy(),
-            Err(_) => None,
+            Err(_) => Err(UNVERIFIED),
         }
+    }
+
+    pub(super) fn same_owner(&self, current: &Self) -> bool {
+        self.source_id == current.source_id
+            && self.target_id == current.target_id
+            && self.location_key() == current.location_key()
+            && self.origin_key() == source_key(&current.source)
+    }
+
+    // A completed copy and a completed rollback both leave two directories.
+    // Only a verified return to the original source can free an empty target.
+    fn reusable(&self, target: &Path) -> bool {
+        if !self.restored || !self.complete || self.transition.is_some() || self.cleanup_pending {
+            return false;
+        }
+        let source = Path::new(&self.source);
+        fsutil::local_directory_id(source).ok() == Some(self.source_id)
+            && [super::backup_path(source), super::pending_path(source)]
+                .iter()
+                .all(|p| matches!(super::metadata_or_absent(p), Ok(None)))
+            && std::fs::read_dir(target).is_ok_and(|mut entries| entries.next().is_none())
     }
 
     pub(super) fn new(source: &Path, target: &Path) -> io::Result<Self> {
@@ -908,6 +1199,7 @@ impl Receipt {
             target_id: fsutil::local_directory_id(target)?,
             complete: false,
             cleanup_pending: false,
+            restored: false,
             transition: None,
         })
     }
@@ -916,9 +1208,31 @@ impl Receipt {
     // a fresh copy or as a missing receipt when the target is checked again.
     pub(super) fn for_copy(source: &Path, target: &Path) -> Result<Option<Self>, &'static str> {
         super::check_copy_active()?;
-        let receipt = Self::load(source, target);
+        let Ok(current) = Self::new(source, target) else {
+            // Missing targets are created only under the held parent.
+            // Admission independently rejects inaccessible or linked roots.
+            return Ok(None);
+        };
+        current.copy_owner(target)
+    }
+
+    pub(super) fn copy_owner(&self, target: &Path) -> Result<Option<Self>, &'static str> {
         super::check_copy_active()?;
-        Ok(receipt)
+        let ownership = Self::authoritative(target, self.target_id);
+        super::check_copy_active()?;
+        let Some(mut saved) = ownership? else {
+            return Ok(None);
+        };
+        if saved.same_owner(self) && !saved.cleanup_pending {
+            saved.source.clone_from(&self.source);
+            saved.target.clone_from(&self.target);
+            saved.restored = false;
+            return Ok(Some(saved));
+        }
+        if saved.reusable(target) {
+            return Ok(None);
+        }
+        Err(OCCUPIED)
     }
 
     pub(super) fn load(source: &Path, target: &Path) -> Option<Self> {
@@ -938,6 +1252,7 @@ impl Receipt {
             target_id,
             complete: true,
             cleanup_pending: true,
+            restored: false,
             transition: None,
         }
         .save(target)
@@ -958,6 +1273,7 @@ impl Receipt {
             target_id,
             complete: true,
             cleanup_pending: false,
+            restored: false,
             transition: Some(transition),
         };
         receipt.save(target)?;
@@ -970,10 +1286,22 @@ impl Receipt {
         self.save(target)
     }
 
+    #[cfg(windows)]
+    pub(super) fn complete_rollback(mut self, target: &Path) -> io::Result<()> {
+        self.restored = std::fs::read_dir(target).is_ok_and(|mut entries| entries.next().is_none());
+        self.complete_transition(target)
+    }
+
     pub(super) fn save(&self, target: &Path) -> io::Result<()> {
         let root = receipt_root(target)?;
         let _pins = fsutil::create_dirs_pinned(&root)?;
         let path = root.join(identity_filename(self.target_id));
+        let replace = match Self::read(&path) {
+            Ok(old) if old.same_owner(self) || (!self.complete && old.reusable(target)) => true,
+            Ok(_) => return Err(io::Error::other(OCCUPIED)),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => false,
+            Err(_) => return Err(io::Error::other(UNVERIFIED)),
+        };
         // Persist a verified long spelling when possible, so a subsequent
         // reassignment of the short name cannot redirect a pending record.
         let target = verified_long_directory(Path::new(&self.target), self.target_id);
@@ -990,7 +1318,11 @@ impl Receipt {
             }
             serde_json::to_vec(&normalized)?
         };
-        fsutil::write_bytes_atomic(&path, &bytes)
+        if replace {
+            fsutil::write_bytes_atomic(&path, &bytes)
+        } else {
+            fsutil::write_bytes_new(&path, &bytes)
+        }
     }
 }
 
@@ -1005,7 +1337,7 @@ impl Lookup<'_> {
     fn find(&self, target: &Path, matches: impl Fn(&Receipt) -> bool) -> Option<Receipt> {
         let id = fsutil::local_directory_id(target).ok()?;
         let saved = match self {
-            Self::Live => Receipt::authoritative(target, id)?,
+            Self::Live => Receipt::authoritative(target, id).ok()??,
             Self::Listed(saved) => {
                 if saved.target_id != id || saved.location_key() != target_key(target, id) {
                     return None;
@@ -1017,14 +1349,8 @@ impl Lookup<'_> {
     }
     pub(super) fn load(&self, source: &Path, target: &Path) -> Option<Receipt> {
         let current = Receipt::new(source, target).ok()?;
-        let origin_key = source_key(&source.to_string_lossy());
-        let target_key = current.location_key();
         let mut saved = self.find(target, |saved| {
-            !saved.cleanup_pending
-                && saved.origin_key() == origin_key
-                && saved.location_key() == target_key
-                && saved.source_id == current.source_id
-                && saved.target_id == current.target_id
+            !saved.cleanup_pending && saved.same_owner(&current)
         })?;
         saved.source = source.to_string_lossy().into_owned();
         saved.target = current.target;

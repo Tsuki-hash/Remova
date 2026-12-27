@@ -178,7 +178,7 @@ pub(super) fn switch(
 
     match verify_renamed_archive(&archive, source, &target, &identities) {
         Ok((_published, _target_pins)) => transition
-            .complete_transition(target.path())
+            .complete_rollback(target.path())
             .map_err(receipt_failed),
         Err(err) => {
             let detail =
@@ -235,7 +235,7 @@ pub(super) fn recover_interrupted(
     rename_to_sibling(archive.root_pin(), backup, source).map_err(verification_refused)?;
     match verify_renamed_archive(&archive, source, &target, &identities) {
         Ok((_published, _pins)) => transition
-            .complete_transition(target.path())
+            .complete_rollback(target.path())
             .map_err(receipt_failed),
         Err(error) => {
             if let Err(rename) = rename_to_sibling(archive.root_pin(), source, backup) {

@@ -754,6 +754,36 @@ it("offers manual guidance when migration paths conflict", async () => {
   expect(screen.getByRole("button", { name: L.migrateStart })).toHaveProperty("disabled", true);
 });
 
+it.each(["zh","en"] as const)("blocks a second claim on a migration destination in %s", async lang => {
+  setLang(lang);
+  const src="C:\\Other";
+  const dst="D:\\Used";
+  vi.mocked(api.migrateStatus).mockResolvedValue("idle");
+  const blocked={source:src,target:dst,ok:false,source_kb:0,source_kb_capped:false,file_count:0,
+    target_free_kb:0,free_space_known:false};
+  const cases = [
+    ["target_migration_conflict",lang==="zh"?"目标已用于另一项迁移":"Another move uses this folder"],
+    ["target_migration_unverified",lang==="zh"?"无法核实目标的迁移记录":"Could not verify the move history"],
+  ] as const;
+  render(<MigratePanel onClose={vi.fn()}/>);
+  type(src,dst);
+  for (const [code, message] of cases) {
+    vi.mocked(api.migratePlan).mockResolvedValueOnce({...blocked,rejections:[code]});
+    const button=await screen.findByRole("button",{name:t().migrateStart});
+    await waitFor(()=>expect(button).toHaveProperty("disabled",false));
+    fireEvent.click(button);
+    await waitFor(()=>expect(screen.getByRole("alert").textContent).toContain(message));
+    expect(screen.getByLabelText(t().migrateTarget)).toHaveProperty("disabled",false);
+    expect(api.migrateCopy).not.toHaveBeenCalled();
+    expect(api.migrateCutover).not.toHaveBeenCalled();
+    expect(api.migrateFinish).not.toHaveBeenCalled();
+  }
+  expect(api.cancelMigrateCopy).toHaveBeenCalledTimes(2);
+  fireEvent.change(screen.getByLabelText(t().migrateTarget),{target:{value:"D:\\Independent"}});
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(await screen.findByRole("button",{name:t().migrateStart})).toBeTruthy();
+});
+
 it("cancels a pending plan before dispatching a copy", async () => {
   vi.mocked(api.migrateStatus).mockResolvedValue("idle");
   let rejectPlan!: (error: Error) => void;
@@ -770,6 +800,7 @@ it("cancels a pending plan before dispatching a copy", async () => {
   rejectPlan(new Error("migrate:cancelled"));
   await waitFor(() => expect(toast.info).toHaveBeenCalledWith(t().migrateCancelled));
   expect(api.migrateCopy).not.toHaveBeenCalled();
+  expect(api.migrateStatus).toHaveBeenCalledOnce();
 });
 
 it("releases an unstarted copy when the plan wins the race with a failed cancel request", async () => {
