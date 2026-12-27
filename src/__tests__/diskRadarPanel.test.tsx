@@ -7,7 +7,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { DiskRadarPanel } from "../components/DiskRadarPanel";
 import { ScanProgressBar } from "../components/ScanProgressBar";
 import { api } from "../lib/api";
-import { t, formatSize } from "../i18n";
+import { t, formatSize, setLang } from "../i18n";
 
 vi.mock("../lib/api", () => ({
   api: {
@@ -85,7 +85,37 @@ it.each(["refresh","another","close"])("retires outdated radar open failures aft
     expect.soft(onError).not.toHaveBeenCalled();
   }
   expect(screen.queryByRole("alert")).toBeNull();
-  expect(api.openPath).toHaveBeenCalledTimes(mode==="another"?2:1);
+  expect(vi.mocked(api.openPath).mock.calls).toEqual(mode==="another"?[[first.path],[last.path]]:[[first.path]]);
+});
+
+it.each(["zh","en"] as const)("names each radar row action and sends the exact folder in %s",async language=>{
+  setLang(language);
+  try {
+    mockDrives();
+    const paths=["C:\\Test\\Folder A","C:\\Test\\Folder  A"];
+    const rows=paths.map((path,i)=>({path,parent:"C:\\Test",name:path.slice(8),size_kb:220-i}));
+    vi.mocked(api.listTopDirSizes).mockResolvedValueOnce(rows);
+    vi.mocked(api.listDirChildren).mockResolvedValueOnce({rows:[],capped:false,omitted:0});
+    vi.mocked(api.openPath).mockResolvedValue(undefined);
+    const inspect=vi.fn();
+    render(<DiskRadarPanel onInspect={inspect}/>);
+    await screen.findAllByRole("button",{name:new RegExp("^"+t().openLocation)});
+    for(const label of [t().openLocation,t().folderInspectAction,t().detailShow]){
+      const names:string[]=[];
+      const actions=screen.getAllByRole("button",{name:(value)=>{
+        if(!value.startsWith(label))return false;
+        names.push(value);
+        return true;
+      }});
+      expect(actions).toHaveLength(2);
+      expect.soft(new Set(names).size).toBe(2);
+      for(const name of names)expect.soft(name).toContain(paths[0]!);
+      fireEvent.click(actions[1]!);
+    }
+    await waitFor(()=>expect(api.listDirChildren).toHaveBeenCalledExactlyOnceWith(paths[1],1));
+    expect(api.openPath).toHaveBeenCalledExactlyOnceWith(paths[1]);
+    expect(inspect).toHaveBeenCalledExactlyOnceWith(rows[1],expect.any(HTMLButtonElement));
+  }finally{setLang("zh");}
 });
 
 describe("DiskRadarPanel", () => {

@@ -37,6 +37,8 @@ function chipStyle(c: DecisionChip) {
 type Props = {
   app: InstalledApp;
   rowKey: string;
+  labels?: ReturnType<typeof t>;
+  multipleRows?: boolean;
   selected: boolean;
   checked: boolean;
   batchMode?: boolean;
@@ -61,12 +63,14 @@ type Props = {
 
 function RowMenu({
   app,
+  target,
   onAnalyze,
   onForceClean,
   onIgnoreApp,
   onIgnorePub,
 }: {
   app: InstalledApp;
+  target?: string;
   onAnalyze: (a: InstalledApp) => void;
   onForceClean: (a: InstalledApp) => void;
   onIgnoreApp: (a: InstalledApp) => void;
@@ -135,7 +139,7 @@ function RowMenu({
           color: "var(--muted)",
         }}
         title={L.rowMore}
-        aria-label={L.rowMore}
+        aria-label={target ? L.rowMore + " · " + target : L.rowMore}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={(e) => {
@@ -200,6 +204,8 @@ function RowMenu({
 
 function AppRowImpl({
   app,
+  labels,
+  multipleRows,
   rowKey,
   selected,
   checked,
@@ -220,11 +226,14 @@ function AppRowImpl({
   index,
   rowRef,
 }: Props) {
-  const L = t();
+  const L = labels ?? t();
   const a = app;
+  const name = variantCount > 1 ? targetLabel(a) : prettyAppName(a.name, a.source);
+  const target = multipleRows || variantCount > 1 ? (index + 1) + " · " + name : undefined;
   const hasUninstall = Boolean(
     (a.quiet_uninstall_string || a.uninstall_string || "").trim(),
   );
+  const action = uninstalling ? L.uninstalling : hasUninstall ? L.uninstall : L.inspectApp;
   const chips = decisionChips(a, sizeKb, L, { compact: true }).filter(chip => chip.id !== "large" && chip.id !== "recent");
   return (
     <tr
@@ -270,7 +279,7 @@ function AppRowImpl({
           }}
           onClick={(e) => e.stopPropagation()}
           style={{ accentColor: "var(--accent)", cursor: "pointer", margin: 0 }}
-          aria-label={variantCount > 1 ? targetLabel(a) : prettyAppName(a.name, a.source)}
+          aria-label={variantCount > 1 ? target : name}
         />
       </td>}
       <td style={{ ...css.td, paddingTop: 9, paddingBottom: 9 }}>
@@ -346,6 +355,7 @@ function AppRowImpl({
         <div style={{ display: "inline-flex", gap: 4, alignItems: "center" }}>
           <button
             className="remova-row-uninstall"
+            aria-label={target ? action + " · " + target : action}
             style={{
               ...css.btnSm,
               height: 28,
@@ -363,10 +373,11 @@ function AppRowImpl({
               else onSelect(a);
             }}
           >
-            {uninstalling ? L.uninstalling : hasUninstall ? L.uninstall : L.inspectApp}
+            {action}
           </button>
           <RowMenu
             app={a}
+            target={target}
             onAnalyze={(x) => {
               onAnalyze(x);
             }}

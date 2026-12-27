@@ -185,6 +185,8 @@ export function SoftwareListTable({
         key={key}
         index={index}
         rowRef={rowVirtualizer.measureElement}
+        labels={L}
+        multipleRows={filtered.length > 1}
         app={a}
         rowKey={key}
         selected={selectedKey === key}

@@ -3,7 +3,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { SoftwareListTable } from "../components/SoftwareListTable";
 import { appKey } from "../lib/appKey";
-import { t } from "../i18n";
+import { t, setLang } from "../i18n";
 import type { InstalledApp } from "../types";
 
 function app(n: number): InstalledApp {
@@ -174,6 +174,35 @@ describe("SoftwareListTable", () => {
     );
     expect(container.querySelectorAll(".remova-skeleton").length).toBeGreaterThan(0);
   });
+});
+
+it.each(["zh","en"] as const)("names every software action by the actual installation in %s", language=>{
+  setLang(language);
+  try{
+    const machine={...app(1),registry_key:"Registered App"};
+    const user={...machine,source:"HKCU"};
+    const other={...machine,registry_key:"Registered  App"};
+    const startUninstall=vi.fn(),analyze=vi.fn();
+    const filtered=[machine,user,other,app(3)];
+    render(<SoftwareListTable {...props({filtered,appKey,startUninstall,analyze})}/>);
+    for(const label of [t().uninstall,t().rowMore]){
+      const names:string[]=[];
+      const buttons=screen.getAllByRole("button",{name:name=>{
+        if(!name.startsWith(label))return false;
+        names.push(name);
+        return true;
+      }});
+      expect(buttons).toHaveLength(4);
+      expect.soft(new Set(names).size).toBe(4);
+      names.forEach((name,i)=>expect.soft(name).toContain(filtered[i]!.name));
+      expect.soft(names[0]).toContain(t().sourceHklm64);
+      expect.soft(names[1]).toContain(t().sourceHkcu);
+      fireEvent.click(buttons[1]!);
+      if(label===t().rowMore)fireEvent.click(screen.getByText(t().rowAnalyze));
+    }
+    expect(startUninstall).toHaveBeenCalledExactlyOnceWith(user);
+    expect(analyze).toHaveBeenCalledExactlyOnceWith(user);
+  }finally{setLang("zh");}
 });
 
 it("highlights only the selected installation when the name and registry path coincide", () => {

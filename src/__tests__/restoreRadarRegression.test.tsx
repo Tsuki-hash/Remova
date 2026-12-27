@@ -254,7 +254,7 @@ it("rejects old sibling rows while loading and commits navigation only with the 
   const topFloors = await screen.findAllByText((_c, el) =>
     (el?.textContent ?? "").includes(t().diskRadarFloor(formatSize(1), 12345)));
   expect(topFloors.length).toBeGreaterThan(0);
-  const drill = screen.getAllByRole("button", { name: t().detailShow });
+  const drill = ["A","B"].map(path => screen.getByRole("button", { name: t().detailShow + " · " + path }));
   fireEvent.click(drill[0]!);
   fireEvent.click(drill[1]!);
   await waitFor(() => expect(native.listDirChildren).toHaveBeenCalledTimes(1));

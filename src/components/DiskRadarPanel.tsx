@@ -50,6 +50,8 @@ export function DiskRadarPanel({
   const { open, error: openError, clear: clearOpen } = useOpenLocation(null, onError);
   const [rows, setRows] = useState<DirSizeRow[] | null>(null);
   const locationLabel = useLocationLabel(rows);
+  const rowAction = (label: string, row: DirSizeRow, index: number) =>
+    rows && rows.length > 1 ? label + " · " + locationLabel(row.path, index) : label;
   const [partial, setPartial] = useState<PartialInfo | null>(null);
   const [drives, setDrives] = useState<DriveInfo[]>([]);
   const [drive, setDrive] = useState<string>("");
@@ -330,6 +332,7 @@ export function DiskRadarPanel({
             <button
               style={{ ...css.btnGhost, height: 26, padding: "0 8px", flexShrink: 0 }}
               disabled={busy}
+              aria-label={rowAction(L.detailShow, r, index)}
               onClick={() => {
                 void load(r.path, drive, [...crumbs, r]);
               }}
@@ -337,13 +340,14 @@ export function DiskRadarPanel({
               {L.detailShow}
             </button>
             {onInspect && (
-              <button type="button" style={css.btnGhost} onClick={event => onInspect(r, event.currentTarget)}>
+              <button type="button" style={css.btnGhost} aria-label={rowAction(L.folderInspectAction, r, index)}
+                onClick={event => onInspect(r, event.currentTarget)}>
                 {L.folderInspectAction}
               </button>
             )}
             <button
               style={{ ...css.btnGhost, height: 26, padding: "0 8px", flexShrink: 0 }}
-              aria-label={rows && rows.length > 1 ? L.openLocation + " · " + locationLabel(r.path, index) : undefined}
+              aria-label={rowAction(L.openLocation, r, index)}
               onClick={() => void open(r.path)}
             >
               {L.openLocation}
