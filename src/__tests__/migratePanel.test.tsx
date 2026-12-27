@@ -300,7 +300,9 @@ it("cancels the delayed probe when a waiting pair is refreshed immediately",asyn
   }
 });
 
-it.each(["finish","retry","pending"] as const)("correlates a verified native target alias during %s without changing dispatch",async mode=>{
+it.each([["finish","zh"],["retry","zh"],["pending","zh"],["finish","en"],["retry","en"],["pending","en"]] as const)(
+  "correlates a verified native target alias during %s in %s without changing dispatch",async (mode,lang)=>{
+  setLang(lang);
   const L=t();
   const source="C:\\From";
   const target="D:\\Original Destination";
@@ -327,8 +329,24 @@ it.each(["finish","retry","pending"] as const)("correlates a verified native tar
   fireEvent.click(await screen.findByRole("button",{name:mode==="retry"?L.migrateRollback:L.migrateFinish}));
   if(mode==="retry") await waitFor(()=>expect(api.migrateRollback).toHaveBeenCalledWith(source,alias));
   else await waitFor(()=>expect(api.migrateFinish).toHaveBeenCalledWith(source,alias,true));
-  const last=vi.mocked(mode==="pending"?toast.error:toast.success).mock.calls.at(-1)?.[1];
-  expect(last?.channel).toBe(channel);
+  const pending = mode === "pending";
+  await waitFor(() => expect(pending ? toast.error : toast.success).toHaveBeenCalledTimes(pending ? 2 : 1));
+  expect(api.migrateRollback).toHaveBeenCalledTimes(mode === "retry" ? 2 : 1);
+  expect(api.migrateFinish).toHaveBeenCalledTimes(mode === "retry" ? 0 : 1);
+  expect(toast.error).toHaveBeenCalledTimes(pending ? 2 : 1);
+  expect(toast.success).toHaveBeenCalledTimes(pending ? 0 : 1);
+  if (pending) {
+    const pendingCall = vi.mocked(toast.error).mock.calls[1];
+    if (!pendingCall) throw new Error("Missing pending cleanup notification");
+    const [title, options] = pendingCall;
+    expect(title).toBe(L.migrateCleanupPending);
+    expect(options).toMatchObject({ channel, sticky: true });
+    expect(options?.detail?.split("\n")).toEqual([
+      L.migratePendingFolder, source + ".bak.cleanup", L.migrateTarget, alias, "busy",
+    ]);
+  } else {
+    expect(toast.success).toHaveBeenCalledWith(mode === "retry" ? L.migrateRollbackDone : L.migrateFinishDone, { channel });
+  }
 });
 
 it("keeps migration notices separate across retries and clears the recovered pair", async () => {
