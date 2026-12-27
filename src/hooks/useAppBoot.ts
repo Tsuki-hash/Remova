@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { api } from "../lib/api";
 import { formatError } from "../lib/format";
+import { diagnostic, type Diagnostic } from "./useDiagnostic";
 import { requestConfirm } from "../lib/confirm";
 import { toast } from "../lib/toast";
 import { t } from "../i18n";
@@ -33,7 +34,7 @@ export function useAppBoot({
   startInventoryRequest: () => () => boolean;
   setInventory: (inventory: InstalledAppsSnapshot) => void;
   setLoading: (v: boolean) => void;
-  setError: (e: string | null) => void;
+  setError: (text: string, message: Diagnostic) => void;
   setAdmin: (v: boolean) => void;
   setAiEnabled: (v: boolean, config: import("../types").AiConfigView) => void;
   setIgnoreLists: (lists: import("../lib/api").IgnoreLists) => void;
@@ -72,7 +73,11 @@ export function useAppBoot({
         const inventory = await api.listApps();
         if (!cancelled && isCurrentInventory()) setInventory(inventory);
       } catch (e) {
-        if (!cancelled && isCurrentInventory()) { onInventoryFailure?.(); setError(formatError(e)); }
+        if (!cancelled && isCurrentInventory()) {
+          onInventoryFailure?.();
+          const message = diagnostic(e);
+          setError(message(), message);
+        }
       } finally {
         if (!cancelled && isCurrentInventory()) setLoading(false);
       }

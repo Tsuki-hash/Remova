@@ -3,7 +3,7 @@ import { api, type DiskUsage, type IgnoreLists } from "./lib/api";
 import { useBackupSessionRequest } from "./lib/backupSessionNavigation";
 import type { CleanupReport, FullCleanupReport, InstalledApp, InstalledAppsSnapshot } from "./types";
 import { loadLang, currentLang, t } from "./i18n";
-import { formatError } from "./lib/format";
+import { diagnostic, useDiagnostic } from "./hooks/useDiagnostic";
 import { applyTheme, type NavId } from "./lib/theme";
 import { OnboardingCard } from "./components/OnboardingCard";
 import { useOnboarding } from "./hooks/useOnboarding";
@@ -182,11 +182,11 @@ export default function App() {
     return () => { live = false; };
   }, [ruleStatus,publishRules]);
   const historyNames = historyRulesReady ? ignoreName : null;
-  const [inventoryError, setInventoryError] = useState<string | null>(null);
+  const [inventoryError, setInventoryError] = useDiagnostic();
   const setPageError = useCallback((message:string|null) => {
     if (message === null && !error) setInventoryError(null);
     coreSetError(message);
-  }, [coreSetError,error]);
+  }, [coreSetError,error,setInventoryError]);
   const setCloseMode = useCallback(
     (m: CloseMode) => {
       shellActions.persistCloseMode(m);
@@ -422,7 +422,7 @@ export default function App() {
     coreSetApps(inventory.sample_exclusions
       ? inventory.apps.map(app => ({ ...app, sampleBlocked: excluded.has(appKey(app)) }))
       : inventory.apps);
-  }, [coreSetApps]);
+  }, [coreSetApps, setInventoryError]);
   const inventoryRequest = useRef(0);
   useEffect(() => () => { inventoryRequest.current++; }, []);
   const startInventoryRequest = useCallback(() => {
@@ -437,11 +437,11 @@ export default function App() {
       setInventory(inventory);
       return inventory;
     } catch (e) {
-      if (isCurrent()) { setInventoryIncomplete(true); setInventoryError(formatError(e)); }
+      if (isCurrent()) { setInventoryIncomplete(true); setInventoryError(diagnostic(e)); }
     } finally {
       if (isCurrent()) setInventoryLoading(false);
     }
-  }, [startInventoryRequest, setInventory, setInventoryLoading]);
+  }, [startInventoryRequest, setInventory, setInventoryLoading, setInventoryError]);
   const refreshApps = useCallback(async () => { await readInventory(); }, [readInventory]);
 
   // Native inventory is already filtered. A less restrictive rule set can
@@ -725,7 +725,7 @@ export default function App() {
     startInventoryRequest,
     setInventory,
     setLoading: core.setLoading,
-    setError: setInventoryError,
+    setError: (_, message) => setInventoryError(message),
     setAdmin: core.setAdmin,
     setAiEnabled: bootModel,
     setIgnoreLists: lists => publishRules(lists,true),

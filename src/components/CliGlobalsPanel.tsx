@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { api } from "../lib/api";
 import { t, formatSize } from "../i18n";
 import { cssStyles as css } from "../styles";
+import { diagnostic, useDiagnostic } from "../hooks/useDiagnostic";
 import { formatError } from "../lib/format";
 import { backendErrorText, NPM_BACKUP_FAILURE_PREFIX } from "../lib/backendText";
 import { requestConfirmEx } from "../lib/confirm";
@@ -76,8 +77,8 @@ function rootOf(item: CliGlobalItem): string {
 export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
   const L = t();
   const [result, setResult] = useState<CliGlobalScanResult | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [yarnError, setYarnError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useDiagnostic();
+  const [yarnError, setYarnError] = useDiagnostic();
   const [completeness, setCompleteness] = useState<ScanCompleteness>({
     status: "unknown",
     roots_scanned: 0,
@@ -189,7 +190,7 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
         setResult(null);
         selectedYarn.current = null;
         setYarnPackage(null);
-        setLoadError(formatError(error));
+        setLoadError(diagnostic(error));
       }).finally(() => {
         if (isCurrent(request)) setInventoryLoading(false);
       }),
@@ -198,11 +199,11 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
         if (!isCurrent(request)) return;
         setYarnState(state);
         setYarnError(null);
-      }, error => { if (isCurrent(request)) setYarnError(formatError(error)); }).finally(() => {
+      }, error => { if (isCurrent(request)) setYarnError(diagnostic(error)); }).finally(() => {
         if (isCurrent(request)) setYarnChecking(false);
       }),
     ]);
-  }, [invalidateMeasure, isCurrent, next, reloadResidue, scanInventory]);
+  }, [invalidateMeasure, isCurrent, next, reloadResidue, scanInventory, setLoadError, setYarnError]);
 
   useEffect(() => {
     mounted.current = true;

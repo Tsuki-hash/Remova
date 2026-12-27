@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { t, formatSize } from "../i18n";
 import { cssStyles as css } from "../styles";
+import { diagnostic, useDiagnostic } from "../hooks/useDiagnostic";
 import { formatError } from "../lib/format";
 import { backendErrorText } from "../lib/backendText";
 import { ScanCompletenessNotice } from "./ScanCompletenessNotice";
@@ -70,7 +71,7 @@ export function VectorsPanel({ onClose }: { onClose: () => void }) {
   const families = result?.items;
   const [page, setPage] = useState(0);
   const pageCount = Math.ceil((families?.length ?? 0) / FAMILIES_PER_PAGE);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useDiagnostic();
   const { next, isCurrent, invalidate } = usePanelRequest();
 
   const load = useCallback(async () => {
@@ -82,9 +83,9 @@ export function VectorsPanel({ onClose }: { onClose: () => void }) {
       const raw = await api.installVectors(request);
       if (isCurrent(request)) setResult({...normalizeScan(raw),rulesUnavailable: !Array.isArray(raw) && raw?.rules_unavailable});
     } catch (e) {
-      if (isCurrent(request)) setLoadError(formatError(e));
+      if (isCurrent(request)) setLoadError(diagnostic(e));
     }
-  }, [next, isCurrent]);
+  }, [next, isCurrent, setLoadError]);
   useEffect(() => {
     void load();
     return invalidate;
@@ -137,7 +138,7 @@ export function VectorsPanel({ onClose }: { onClose: () => void }) {
 export function MsiPanel({ onClose }: { onClose: () => void }) {
   const L = t();
   const [report, setReport] = useState<MsiConsistencyReport | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useDiagnostic();
   const [page, setPage] = useState(0);
   const { next, isCurrent, invalidate } = usePanelRequest();
 
@@ -154,9 +155,9 @@ export function MsiPanel({ onClose }: { onClose: () => void }) {
       const response = await api.msiConsistency(request);
       if (isCurrent(request)) setReport(response);
     } catch (e) {
-      if (isCurrent(request)) setLoadError(backendErrorText(formatError(e)));
+      if (isCurrent(request)) setLoadError(() => backendErrorText(formatError(e)));
     }
-  }, [next, isCurrent]);
+  }, [next, isCurrent, setLoadError]);
   useEffect(() => {
     void scan();
     return invalidate;

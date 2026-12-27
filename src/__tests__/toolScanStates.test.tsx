@@ -66,3 +66,21 @@ it.each(["zh","en"] as const)("initial toolchain scan shows a localized loading 
   expect(screen.getByRole("status").textContent).toBe(t().loadingGeneric);
   expect(screen.queryByRole("note")).toBeNull();
 });
+
+it.each(["traces","toolchain"])("retranslates a retained %s read in place",async mode=>{
+  const traces=mode==="traces";
+  const load=traces?core.portableCandidates:core.auditToolchains;
+  load.mockRejectedValueOnce(new Error("inventory:rules"));
+  const page=()=>traces?<TracesPanel onClose={noop}/>:<ToolchainPanel onClose={noop}/>;
+  const view=render(page());
+  const alert=await screen.findByRole("alert");
+  expect(alert.textContent).toContain(t().inventoryRules);
+  const retry=alert.querySelector("button");
+  retry?.focus();
+  setLang("en");
+  view.rerender(page());
+  expect(screen.getByRole("alert")).toBe(alert);
+  if (retry) expect(document.activeElement).toBe(retry);
+  expect(alert.textContent).toContain(t().inventoryRules);
+  expect(load).toHaveBeenCalledOnce();
+});

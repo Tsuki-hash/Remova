@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { t } from "../i18n";
 import { cssStyles as css } from "../styles";
 import { api, type IgnoreLists } from "../lib/api";
+import { diagnostic, useDiagnostic } from "../hooks/useDiagnostic";
 import { formatError } from "../lib/format";
 import { toast } from "../lib/toast";
 
@@ -24,7 +25,7 @@ export function WhitelistPanel({
 }) {
   const L = t();
   const [lists, setLists] = useState<IgnoreLists | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useDiagnostic();
   const [filter, setFilter] = useState("");
   const [kind, setKind] = useState<"all" | "publisher" | "name" | "path">("all");
   const [retry, setRetry] = useState(0);
@@ -60,10 +61,10 @@ export function WhitelistPanel({
       })
       .catch((e) => {
         if (!alive) return;
-        setLoadError(formatError(e));
+        setLoadError(diagnostic(e));
       });
     return () => { alive = false; };
-  }, [onListsChange, retry]);
+  }, [onListsChange, retry, setLoadError]);
 
   const rows: { kind: "publisher" | "name" | "path"; value: string }[] = [
     ...(lists?.publishers ?? []).map((value) => ({ kind: "publisher" as const, value })),

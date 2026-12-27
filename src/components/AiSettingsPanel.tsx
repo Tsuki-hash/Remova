@@ -5,6 +5,7 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { api } from "../lib/api";
 import { t } from "../i18n";
 import { cssStyles as css } from "../styles";
+import { diagnostic, useDiagnostic } from "../hooks/useDiagnostic";
 import { formatError } from "../lib/format";
 import { toast } from "../lib/toast";
 import type { AiConfigView } from "../types";
@@ -95,7 +96,7 @@ export function AiSettingsPanel({ onClose, onEnabledChange }: {
   const [busy, setBusy] = useState(false);
   const [dirtyPreset, setDirtyPreset] = useState(false);
   const [loaded, setLoaded] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useDiagnostic();
   const [loadAttempt, setLoadAttempt] = useState(0);
 
   useEffect(() => {
@@ -108,9 +109,9 @@ export function AiSettingsPanel({ onClose, onEnabledChange }: {
         setLoaded(true);
         setLoadError(null);
       })
-      .catch((e) => { if (!cancelled) setLoadError(formatError(e)); });
+      .catch((e) => { if (!cancelled) setLoadError(diagnostic(e)); });
     return () => { cancelled = true; };
-  }, [loadAttempt]);
+  }, [loadAttempt, setLoadError]);
 
   const applyPreset = (p: Preset) => {
     setApiKey("");

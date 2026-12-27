@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { t } from "../i18n";
 import { cssStyles as css } from "../styles";
+import { diagnostic, type Diagnostic } from "../hooks/useDiagnostic";
 import { formatError } from "../lib/format";
 import { toast } from "../lib/toast";
 import { LocalItemIcon } from "./AppIcon";
@@ -12,7 +13,7 @@ import { loadPortableCatalog, portableCatalogKey, savePortableCatalog } from "..
 import { ScanCompletenessNotice } from "./ScanCompletenessNotice";
 
 function useTraceSource<T>(read: (signal: AbortSignal) => Promise<T>) {
-  const [state, setState] = useState<{ result: T | null; loading: boolean; error?: string }>({ result: null, loading: true });
+  const [state, setState] = useState<{ result: T | null; loading: boolean; error?: Diagnostic }>({ result: null, loading: true });
   const { next, isCurrent, invalidate } = usePanelRequest();
   const refresh = useCallback(async () => {
     const request = next();
@@ -21,11 +22,11 @@ function useTraceSource<T>(read: (signal: AbortSignal) => Promise<T>) {
       const result = await read(request);
       if (isCurrent(request)) setState({ result, loading: false });
     } catch (error) {
-      if (isCurrent(request)) setState({ result: null, loading: false, error: formatError(error) });
+      if (isCurrent(request)) setState({ result: null, loading: false, error: diagnostic(error) });
     }
   }, [read, next, isCurrent]);
   useEffect(() => { void refresh(); return invalidate; }, [refresh, invalidate]);
-  return { ...state, refresh };
+  return { ...state, error: state.error?.(), refresh };
 }
 
 /**
@@ -83,10 +84,10 @@ export function TracesPanel({ onClose }: { onClose: () => void }) {
       </p>
 
       {[
-        { source: candidates, label: L.tracesPortable },
-        { source: associations, label: L.shellAssocFailed },
-      ].map(({ source, label }) => source.error !== undefined && (
-        <div key={label} role="alert" style={{ color: "var(--danger-text)", marginBottom: 8 }}>
+        { id: "portable", source: candidates, label: L.tracesPortable },
+        { id: "associations", source: associations, label: L.shellAssocFailed },
+      ].map(({ id, source, label }) => source.error !== undefined && (
+        <div key={id} role="alert" style={{ color: "var(--danger-text)", marginBottom: 8 }}>
           <span>{label}</span>{" "}{source.error}{" "}
           <button type="button" style={css.btnGhost} aria-label={`${L.manageReload} · ${label}`} onClick={event => {
             if (document.activeElement === event.currentTarget) heading.current?.focus();

@@ -2,6 +2,7 @@ import { AppStack } from "./AppStack";
 import { ToolGlyph } from "./ToolIcons";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useDiagnostic } from "../hooks/useDiagnostic";
 import { useAssociationScan } from "../hooks/useAssociationScan";
 import { useRequestSeq } from "../hooks/useRequestSeq";
 import { currentLang, t } from "../i18n";
@@ -81,7 +82,7 @@ export function InventoryWorkspace({ onBack, onOrphans, onSelect, apps, backLabe
   const installations = useMemo(() => currentInstallations(apps, view), [apps, view]);
   const [match, setMatch] = useState<{ row: number; result: PreviousMatch }>();
   const [busy, setBusy] = useState<"read" | "match" | "write" | null>("read");
-  const [error, setError] = useState("");
+  const [error, setError] = useDiagnostic();
   const { runReadOnly } = useAssociationScan();
   const { next, isCurrent, invalidate } = useRequestSeq();
   useDialogFocus(true, dialog, dialogLayer.overview, () => { if (!writing.current) onBack(); });
@@ -93,7 +94,7 @@ export function InventoryWorkspace({ onBack, onOrphans, onSelect, apps, backLabe
     const seq = next();
     retire();
     setView(undefined);
-    setError("");
+    setError(null);
     setLimit(50);
     setSnapshotLimit(50);
     setShowStorage(false);
@@ -108,11 +109,11 @@ export function InventoryWorkspace({ onBack, onOrphans, onSelect, apps, backLabe
       }, result => result.items.length);
       if (isCurrent(seq)) { setShowSnapshot(false); setView(data); }
     } catch (e) {
-      if (isCurrent(seq)) setError(message(e));
+      if (isCurrent(seq)) setError(() => message(e));
     } finally {
       if (isCurrent(seq)) setBusy(null);
     }
-  }, [isCurrent, next, retire, runReadOnly]);
+  }, [isCurrent, next, retire, runReadOnly, setError]);
   useEffect(() => {
     void refresh();
     return () => { invalidate(); retire(); };
@@ -136,7 +137,7 @@ export function InventoryWorkspace({ onBack, onOrphans, onSelect, apps, backLabe
       await api.updateBaseline(view.id, clear);
       if (isCurrent(seq)) void refresh();
     } catch (e) {
-      if (isCurrent(seq)) { retire(); setView(undefined); setError(message(e)); setBusy(null); }
+      if (isCurrent(seq)) { retire(); setView(undefined); setError(() => message(e)); setBusy(null); }
     } finally { writing.current = false; }
   }
   async function check(row: number) {
@@ -148,7 +149,7 @@ export function InventoryWorkspace({ onBack, onOrphans, onSelect, apps, backLabe
       const result = await runReadOnly(id => api.matchPrevious(view.id, row, id), () => 0);
       if (isCurrent(seq)) setMatch({ row, result });
     } catch (e) {
-      if (isCurrent(seq)) { retire(); setView(undefined); setError(message(e)); }
+      if (isCurrent(seq)) { retire(); setView(undefined); setError(() => message(e)); }
     } finally { if (isCurrent(seq)) setBusy(null); }
   }
   const labels = { new: L.inventoryNew, changed: L.inventoryChanged, missing: L.inventoryMissing,

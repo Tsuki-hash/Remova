@@ -6,7 +6,8 @@ import { VirtualList } from "./ui/VirtualList";
 import { api, type DriveInfo } from "../lib/api";
 import { t, formatSize } from "../i18n";
 import { cssStyles as css } from "../styles";
-import { formatError } from "../lib/format";
+import { diagnostic, useDiagnostic } from "../hooks/useDiagnostic";
+import { useReadFailure } from "../hooks/useReadFailure";
 import type { DirSizeRow } from "../types";
 import { useAssociationScan, scanCancelled } from "../hooks/useAssociationScan";
 import { useRequestSeq } from "../hooks/useRequestSeq";
@@ -43,8 +44,10 @@ export function DiskRadarPanel({
   onInspect?: RadarInspectHandler;
 }) {
   const L = t();
-  const [openError, setOpenError] = useState<string | null>(null);
-  const [scanError, setScanError] = useState<string | null>(null);
+  const [openError, setOpenError] = useDiagnostic();
+  const [scanError, setScanError] = useDiagnostic();
+  const reportScan = useReadFailure(onError);
+  const reportOpen = useReadFailure(onError);
   const [rows, setRows] = useState<DirSizeRow[] | null>(null);
   const [partial, setPartial] = useState<PartialInfo | null>(null);
   const [drives, setDrives] = useState<DriveInfo[]>([]);
@@ -102,6 +105,7 @@ export function DiskRadarPanel({
       );
       if (isCurrentRequest(seq)) {
         setScanError(null);
+        reportScan(null);
         setRows(result.rows);
         setPartial(result.partial);
         setCrumbs(nextCrumbs);
@@ -114,9 +118,9 @@ export function DiskRadarPanel({
         // A cancel must not throw away what the user was already looking at;
         // the progress bar says the scan was stopped.
         if (!scanCancelled(e)) {
-          const message = formatError(e);
+          const message = diagnostic(e);
           setScanError(message);
-          onError?.(message);
+          reportScan(message);
         }
       }
     } finally {
@@ -339,10 +343,11 @@ export function DiskRadarPanel({
               style={{ ...css.btnGhost, height: 26, padding: "0 8px", flexShrink: 0 }}
               onClick={() => {
                 setOpenError(null);
+                reportOpen(null);
                 void api.openPath(r.path).catch(e => {
-                  const message = formatError(e);
+                  const message = diagnostic(e);
                   setOpenError(message);
-                  onError?.(message);
+                  reportOpen(message);
                 });
               }}
             >

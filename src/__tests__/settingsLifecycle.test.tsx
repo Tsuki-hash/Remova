@@ -123,3 +123,24 @@ it("binds saved and newly entered credentials to the draft provider and origin",
   fireEvent.change(url, {target: { value: "https://api.openai.com/v1" }});
   expect(screen.queryByLabelText(L.aiApiKeyClear)).toBeNull();
 });
+
+it.each(["ai","ignore"])("retranslates a retained %s read without refetching or saving",async mode=>{
+  const {setLang}=await import("../i18n");
+  const ai=mode==="ai";
+  const load=ai?vi.mocked(api.getAiConfig):vi.mocked(api.loadIgnore);
+  load.mockRejectedValueOnce(new Error(ai?"ai:config_read_failed":"inventory:rules"));
+  const message=()=>ai?t().aiErrConfigStorage:t().inventoryRules;
+  const page=()=>ai?<AiSettingsPanel onClose={vi.fn()}/>:<WhitelistPanel onClose={vi.fn()} onError={vi.fn()}/>;
+  setLang("zh");
+  const view=render(page());
+  try{
+    await waitFor(()=>expect(view.container.textContent).toContain(message()));
+    const previous=message();
+    setLang("en");
+    view.rerender(page());
+    expect.soft(view.container.textContent).toContain(message());
+    expect.soft(view.container.textContent).not.toContain(previous);
+    expect(load).toHaveBeenCalledOnce();
+    expect(api.saveAiConfig).not.toHaveBeenCalled();
+  }finally{setLang("zh");}
+});

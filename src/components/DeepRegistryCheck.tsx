@@ -2,7 +2,7 @@ import { useState } from "react";
 import { api } from "../lib/api";
 import { t } from "../i18n";
 import { cssStyles as css } from "../styles";
-import { formatError } from "../lib/format";
+import { diagnostic, useDiagnostic } from "../hooks/useDiagnostic";
 import type { RegistryCheckResult } from "../types";
 
 /** Explicit, read-only deep key search. Never offers a delete control. */
@@ -10,7 +10,7 @@ export function DeepRegistryCheck({ appName }: { appName: string }) {
   const L = t();
   const [result, setResult] = useState<RegistryCheckResult | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useDiagnostic();
 
   const run = async () => {
     setBusy(true);
@@ -19,14 +19,13 @@ export function DeepRegistryCheck({ appName }: { appName: string }) {
     try {
       setResult(await api.deepRegistryCheck(appName));
     } catch (e) {
-      const message = formatError(e);
-      setError(
-        message.includes("deep_registry_too_generic")
-          ? L.deepRegistryTooGeneric
-          : message.includes("deep_registry_invalid_name")
-            ? L.deepRegistryInvalidName
-            : message,
-      );
+      const message = diagnostic(e);
+      setError(() => {
+        const reason = message();
+        if (reason.includes("deep_registry_too_generic")) return t().deepRegistryTooGeneric;
+        if (reason.includes("deep_registry_invalid_name")) return t().deepRegistryInvalidName;
+        return reason;
+      });
     } finally {
       setBusy(false);
     }

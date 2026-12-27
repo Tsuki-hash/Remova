@@ -1209,6 +1209,24 @@ it("keeps the inventory total off home when an installation source is unavailabl
   expect(software().inventoryIncomplete).toBe(true);
 });
 
+it.each(["boot","refresh"])("retranslates a retained inventory failure from %s without retrying", async mode=>{
+  if(mode==="boot")native.listApps.mockRejectedValueOnce("inventory:rules");
+  await mount();
+  if(mode==="refresh"){
+    native.listApps.mockRejectedValueOnce(new Error("inventory:rules"));
+    await act(async()=>software().refreshInventory?.());
+  }
+  const reads=native.listApps.mock.calls.length;
+  const previous=i18n.t().inventoryRules;
+  expect(software().error).toBe(previous);
+  fireEvent.click(screen.getByRole("button",{name:i18n.t().langToggle}));
+  await waitFor(()=>expect(i18n.t().inventoryRules).not.toBe(previous));
+  expect.soft(software().error).toBe(i18n.t().inventoryRules);
+  expect(native.listApps).toHaveBeenCalledTimes(reads);
+  await act(async()=>software().refreshInventory?.());
+  expect(software().error).toBeNull();
+});
+
 it("counts visible installations after rule changes and keeps an unavailable total unknown", async ()=>{
   vi.mocked((await import("../lib/api")).api.loadIgnore).mockResolvedValueOnce({names:[other.name],publishers:[],paths:[]});
   await mount();

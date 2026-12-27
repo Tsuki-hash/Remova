@@ -6,6 +6,7 @@ import { api } from "../lib/api";
 import { LocalItemIcon } from "./AppIcon";
 import { t, formatSize } from "../i18n";
 import { cssStyles as css } from "../styles";
+import { diagnostic, useDiagnostic } from "../hooks/useDiagnostic";
 import { formatError } from "../lib/format";
 import { toast } from "../lib/toast";
 import { ScanCompletenessNotice } from "./ScanCompletenessNotice";
@@ -19,7 +20,7 @@ import { ScanCompletenessNotice } from "./ScanCompletenessNotice";
 export function ToolchainPanel({ onClose }: { onClose: () => void }) {
   const L = t();
   const [result, setResult] = useState<import("../types").ToolchainAuditResult | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useDiagnostic();
   const [busy, setBusy] = useState(true);
   const [rootsText, setRootsText] = useState("");
   const [consumers, setConsumers] = useState<import("../types").ConsumerSearchResult | null>(null);
@@ -35,11 +36,11 @@ export function ToolchainPanel({ onClose }: { onClose: () => void }) {
       const r = await api.auditToolchains(request);
       if (currentScan(request)) setResult(r);
     } catch (e) {
-      if (currentScan(request)) setLoadError(formatError(e));
+      if (currentScan(request)) setLoadError(diagnostic(e));
     } finally {
       if (currentScan(request)) setBusy(false);
     }
-  }, [nextScan, currentScan]);
+  }, [nextScan, currentScan, setLoadError]);
 
   useEffect(() => {
     void scan();

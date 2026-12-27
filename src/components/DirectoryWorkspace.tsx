@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { formatSize, t } from "../i18n";
 import { api } from "../lib/api";
 import { appKey } from "../lib/appKey";
-import { formatError } from "../lib/format";
+import { diagnostic, useDiagnostic } from "../hooks/useDiagnostic";
 import { dialogLayer, useDialogFocus } from "../lib/useDialogFocus";
 import { scanCancelled, useAssociationScan } from "../hooks/useAssociationScan";
 import { cssStyles as css } from "../styles";
@@ -52,7 +52,7 @@ export function DirectoryWorkspace({
   const backButton = useRef<HTMLButtonElement>(null);
   const radarPosition = useRef<ReturnPosition | null>(null);
   const referencePosition = useRef<ReturnPosition | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useDiagnostic();
   const [opened, setOpened] = useState<OpenedDetail | null>(null);
   const [cacheBusy, setCacheBusy] = useState(false);
   const detail = opened?.inspection === inspection ? opened : null;
@@ -82,7 +82,7 @@ export function DirectoryWorkspace({
 
   const openPath = (path: string) => {
     setError(null);
-    void api.openPath(path).catch(error => setError(formatError(error)));
+    void api.openPath(path).catch(error => setError(diagnostic(error)));
   };
   return createPortal(
     <div className="directory-backdrop" style={{ zIndex: dialogLayer.overview }}>
