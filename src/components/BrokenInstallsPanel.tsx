@@ -58,7 +58,9 @@ export function BrokenInstallsPanel({
   const rows = result?.items;
   const canRemove = (row: BrokenInstall) => !row.observing && !!row.cleanup?.length &&
     result?.completeness.status === "complete" && !result.completeness.failed_roots.length;
-  const [running, setRunning] = useState<string | null>(null);
+  const [running, setRunning] = useState<{
+    key: string; name: string; phase: "review" | "vendor" | "remove";
+  } | null>(null);
   const busy = reading || running !== null;
 
   const rerun = async (row: BrokenInstall) => {
@@ -78,10 +80,9 @@ export function BrokenInstallsPanel({
       danger: true,
     });
     if (!ok || signal.aborted || !mounted.current) return;
-    const show = results.begin();
-    setRunning(recordKey(row));
     const current = () => !signal.aborted && mounted.current;
-    let dispatched = false;
+    setRunning({key:recordKey(row),name:row.app.name,phase:"review"});
+    let dispatched: ReturnType<typeof results.begin> | undefined;
     try {
       const latest = await scanBroken();
       if (!current()) return;
@@ -99,14 +100,18 @@ export function BrokenInstallsPanel({
           !candidate || inventory?.completeness.status !== "complete" || inventory.completeness.failed_roots.length ||
           inventory.apps.filter(app => appKey(app) === appKey(candidate.app)).length !== 1 ||
           !inventory.apps.some(app => installIdentity(app) === installIdentity(candidate.app))) {
-        show(labels => ({subject:row.app.name, message:labels.brokenInstallsRerunStale, error:true,
+        results.show(labels => ({subject:row.app.name, message:labels.brokenInstallsRerunStale, error:true,
           detail:labels.brokenInstallsTarget(row.app.install_location, row.guid)}));
         toast.info(t().brokenInstallsRerunStale);
         return;
       }
       const review = await confirmVendor(candidate.app, false, undefined, current, undefined, signal);
       if (!review || !current()) return;
-      dispatched = true;
+      // Starting a check must not retire an earlier vendor observation.
+      // Commit ownership only when this exact uninstaller is dispatched.
+      const show = results.begin();
+      dispatched = show;
+      setRunning({key:recordKey(row),name:row.app.name,phase:"vendor"});
       const result = await api.officialUninstall(candidate.app, review);
       const publish = (remains: boolean, resultToShow = result) => show(labels => {
         const result = resultToShow;
@@ -140,7 +145,7 @@ export function BrokenInstallsPanel({
       // Preparation belongs to the open panel. Only a dispatched action
       // can deliver its outcome to a panel opened later.
       if (!dispatched && !current()) return;
-      show(labels => ({subject:row.app.name,message:formatError(e),error:true,
+      (dispatched ?? results.show)(labels => ({subject:row.app.name,message:formatError(e),error:true,
         detail:labels.brokenInstallsTarget(row.app.install_location, row.guid)}));
       if (!mounted.current) return;
       onError(formatError(e));
@@ -170,7 +175,7 @@ export function BrokenInstallsPanel({
     });
     if (!ok || signal.aborted || !mounted.current) return;
     const show = results.begin();
-    setRunning(recordKey(row));
+    setRunning({key:recordKey(row),name:row.app.name,phase:"remove"});
     try {
       const report = await api.cleanupBrokenInstall(row);
       show(labels => ({
@@ -222,6 +227,10 @@ export function BrokenInstallsPanel({
           </button>
         </div>
       </ToolPageHeader>
+      {running && <div role="status" style={css.muted}>
+        {running.name} · {running.phase === "review" ? L.brokenInstallsVerifying
+          : running.phase === "remove" ? L.brokenInstallsRemoving : L.brokenInstallsRunning}
+      </div>}
       <ActionResult source={results}/>
       {result && <ScanCompletenessNotice completeness={result.completeness} />}
       {loadError ? (
@@ -264,7 +273,7 @@ export function BrokenInstallsPanel({
                   aria-label={L.brokenInstallsActionFor(L.brokenInstallsRerun, row.app.name, row.app.install_location, row.guid)}
                   onClick={() => void rerun(row)}
                 >
-                  {running === recordKey(row) ? L.brokenInstallsRunning : L.brokenInstallsRerun}
+                  {running?.key === recordKey(row) && running.phase === "vendor" ? L.brokenInstallsRunning : L.brokenInstallsRerun}
                 </button>
                 <button
                   style={{ ...css.btnGhost, height: 28, color: "var(--danger-text)" }}

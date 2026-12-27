@@ -531,6 +531,63 @@ it("keeps a dispatched uninstaller error visible after the panel reopens", async
   expect(officialUninstall).toHaveBeenCalledOnce();
 });
 
+it.each(["remove","check","vendor"] as const)("identifies the actual pending operation on a broken record (%s)", async phase => {
+  let finish!: () => void;
+  brokenInstalls.mockResolvedValue(complete([row]));
+  if(phase==="check") brokenInstalls.mockResolvedValueOnce(complete([row])).mockImplementationOnce(()=>new Promise(resolve=>{
+    finish=()=>resolve(complete([]));
+  }));
+  if(phase==="remove") cleanupBrokenInstall.mockImplementationOnce(()=>new Promise(resolve=>{
+    finish=()=>resolve({removed:["broken"],failed:[],backup_dir:"backup"});
+  }));
+  if(phase==="vendor") officialUninstall.mockImplementationOnce(()=>new Promise(resolve=>{
+    finish=()=>resolve({ok:true,had_command:true,message:"done"});
+  }));
+  panel();
+  await screen.findByText(row.app.name);
+  const launch=action(t().brokenInstallsRerun);
+  const remove=action(t().brokenInstallsRemove);
+  fireEvent.click(phase==="remove"?remove:launch);
+  await waitFor(()=>expect(finish).toBeTypeOf("function"));
+  try {
+    expect(launch).toHaveProperty("disabled",true);
+    expect(remove).toHaveProperty("disabled",true);
+    expect(officialUninstall).toHaveBeenCalledTimes(Number(phase==="vendor"));
+    expect(cleanupBrokenInstall).toHaveBeenCalledTimes(Number(phase==="remove"));
+    expect(launch.textContent).toBe(phase==="vendor"?t().brokenInstallsRunning:t().brokenInstallsRerun);
+    const progress=()=>phase==="vendor"?t().brokenInstallsRunning:
+      phase==="remove"?t().brokenInstallsRemoving:t().brokenInstallsVerifying;
+    expect(screen.getByText(row.app.name+" · "+progress())).toBeTruthy();
+  } finally { await act(async()=>finish()); }
+});
+it("keeps a previous terminal result through an abandoned preflight", async () => {
+  const vendor = await import("../lib/vendorReview");
+  const confirm = vi.spyOn(vendor,"confirmVendor").mockResolvedValueOnce("reviewed").mockResolvedValueOnce(undefined);
+  const finish=observeExit();
+  brokenInstalls.mockResolvedValueOnce(complete([row])).mockResolvedValueOnce(complete([row]))
+    .mockResolvedValueOnce(complete([{...row,observing:true}])).mockResolvedValue(complete([row]));
+  panel();
+  try {
+    await screen.findByText(row.app.name);
+    fireEvent.click(action(t().brokenInstallsRerun));
+    await waitFor(()=>expect(brokenInstalls).toHaveBeenCalledTimes(3));
+    expect(screen.getByLabelText(t().actionResult).textContent).toContain(t().batchMonitor);
+    const reload=screen.getByRole("button",{name:t().manageReload});
+    await waitFor(()=>expect(reload).toHaveProperty("disabled",false));
+    fireEvent.click(reload);
+    await waitFor(()=>expect(action(t().brokenInstallsRerun)).toHaveProperty("disabled",false));
+    let resume!:()=>void;
+    brokenInstalls.mockImplementationOnce(()=>new Promise(resolve=>{ resume=()=>resolve(complete([row])); }));
+    fireEvent.click(action(t().brokenInstallsRerun));
+    await waitFor(()=>expect(resume).toBeTypeOf("function"));
+    await act(async()=>finish(true));
+    await act(async()=>resume());
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(officialUninstall).toHaveBeenCalledOnce();
+    expect(screen.getByLabelText(t().actionResult).textContent).toContain(t().brokenInstallsRerunOk);
+  } finally { confirm.mockRestore(); }
+});
+
 it("drops the rows when the re-check cannot be read", async () => {
   brokenInstalls
     .mockResolvedValueOnce(complete([row]))
