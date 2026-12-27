@@ -1,4 +1,5 @@
 import { useLocationLabel, useOpenLocation } from "../hooks/useOpenLocation";
+import { panelWrites, usePanelWrites } from "../hooks/usePanelWrites";
 import { useReadFailure } from "../hooks/useReadFailure";
 import { diagnostic, publishDiagnostic } from "../hooks/useDiagnostic";
 import { ToolEmpty } from "./MoreToolCard";
@@ -47,6 +48,14 @@ function modifiedTime(item: CleanupItem, unknown: string) {
 }
 
 /** A rendered row is either a bucket header or one cleanup candidate. */
+const cleanupSlots = { installer: panelWrites(), toolcache: panelWrites() };
+
+type ConfirmedScope = {
+  picked: CleanupItem[];
+  backup: boolean;
+  revision: number | undefined;
+};
+
 type Row =
   | { kind: "header"; key: string; bucket: string; count: number }
   | { kind: "item"; key: string; item: CleanupItem; index: number };
@@ -99,18 +108,18 @@ export function ScopedScanPanel({
   const scanError = failure === "cancelled" ? L.scanCancelledIncomplete : failure ? L.scanFailedIncomplete : null;
   const [omitted, setOmitted] = useState(0);
   const [degraded, setDegraded] = useState<string[]>([]);
-  const [busy, setBusy] = useState<boolean>(false);
+  const slot = cleanupSlots[cleanupSource];
+  const writes = usePanelWrites(slot, cleanupSource);
+  const [pending, setBusy] = useState(false);
+  const busy = pending || writes.busy;
   const [manualChoice, setManualChoice] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const scopeRevision = useRef<number | undefined>(undefined);
   /** Kept on screen after the toast fades so failures stay actionable. */
-  const [result, setResult] = useState<FullCleanupReport | null>(null);
-  const [retryBusy, setRetryBusy] = useState(false);
+  const [outcome, setResult] = useState<{report: FullCleanupReport; scope: ConfirmedScope} | null>(null);
+  const result = outcome?.report;
   // the toast disappears in seconds; the header keeps the finding.
   const [lastScanCount, setLastScanCount] = useState<number | null>(null);
-  const submitted = useRef<CleanupItem[]>([]);
-  /** Backup choice from the last confirmation — a retry must not silently flip it. */
-  const backupEnabled = useRef(false);
   const { runReadOnly, cancel, progress } = useAssociationScan();
   const { next: nextScanRound, isCurrent: isCurrentScanRound, invalidate: invalidateScanRound } = useRequestSeq();
   const summary = useMemo(() => summarizeLeftovers(items || []), [items]);
@@ -164,7 +173,6 @@ export function ScopedScanPanel({
     // The internal post-cleanup refresh must keep them on screen.
     if (!quiet) {
       setResult(null);
-      submitted.current = [];
     }
     if (!quiet) toast.info(L.scanInProgress, { channel });
     try {
@@ -209,9 +217,16 @@ export function ScopedScanPanel({
       setBusy, setManualChoice, setItems, setFailure, setLastScanCount, setSelected, setOmitted, setDegraded, setResult]);
 
   useEffect(() => {
-    void runScan();
-    // Unmounting retires every in-flight round so a late scan cannot publish.
-    return invalidateScanRound;
+    // A previous instance may still be waiting for a native write.
+    // Start the next view's scan only once that request has settled.
+    const start = () => {
+      if (slot.snapshot().busy) return;
+      unsubscribe();
+      void runScan();
+    };
+    const unsubscribe = slot.subscribe(start);
+    start();
+    return () => { unsubscribe(); invalidateScanRound(); };
  // Mount-only: the scan starts once; a later prop change must not restart it.
  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -240,31 +255,30 @@ export function ScopedScanPanel({
    * toast destroyed and replaced with "已重试 N 项".
    */
   const runCleanup = useCallback(async (
-    picked: CleanupItem[],
-    backupEnabled: boolean,
+    scope: ConfirmedScope,
     quiet = false,
   ): Promise<boolean> => {
-    if (picked.length === 0 || busy) return false;
+    const { picked, backup, revision } = scope;
+    if (!picked.length || !slot.snapshot().busy) return false;
     const round = nextScanRound();
-    submitted.current = picked;
     setBusy(true);
     try {
       const report = await api.fullCleanup(buildApp(), picked, {
         dry_run: false,
         skip_official_uninstall: true,
-        backup_enabled: backupEnabled,
+        backup_enabled: backup,
         // the user can decline a restore point; the backend still
         // owns the decision when this is absent.
         restore_point: loadRestorePointPref(),
         cleanup_source: cleanupSource,
-        ...(scopeRevision.current !== undefined && { scope_revision: scopeRevision.current }),
+        ...(revision !== undefined && { scope_revision: revision }),
       });
       onLastReport(report);
       const current = isCurrentScanRound(round);
       const feedbackChannel = current ? (quiet ? `${channel}-refresh` : channel) : `${channel}-cleanup`;
       cleanupFeedback(report, t(), feedbackChannel);
       if (!current) return false;
-      setResult(report);
+      setResult({report, scope});
       if (report.aborted) {
         const {uninstall_message, errors} = report;
         publishDiagnostic(onError, () => cleanupAbortText({uninstall_message, errors}, t()));
@@ -281,7 +295,6 @@ export function ScopedScanPanel({
       const current = isCurrentScanRound(round);
       if (current) {
         setResult(null);
-        submitted.current = [];
         publishDiagnostic(onError, msg);
       }
       toast.error(msg(), { channel: current ? channel : `${channel}-cleanup` });
@@ -289,12 +302,11 @@ export function ScopedScanPanel({
     } finally {
       if (isCurrentScanRound(round)) setBusy(false);
     }
-  }, [busy, buildApp, cleanupSource, onError, onLastReport, runScan, channel,
+  }, [slot, buildApp, cleanupSource, onError, onLastReport, runScan, channel,
       nextScanRound, isCurrentScanRound, setBusy, setResult]);
 
   const cleanSelected = async () => {
     if (!items || selected.size === 0 || busy) return;
-    const round = nextScanRound();
     const picked = chosenItems(items, selected);
     if (!picked.length) return;
     const riskNote = formatRiskNote(buildCleanupRiskBits(picked, L), L.riskNoteTitle);
@@ -303,36 +315,38 @@ export function ScopedScanPanel({
       ? (plan.unknown || picked.some(it=>it.size_capped) ? "≥ " : "") + formatSize(plan.knownKb) : "";
     const summary = [L.cleanupConfirmOptionalBackup(picked.length, false), size,
       riskTierLabel(maxRiskOf(picked), L)].filter(Boolean).join(" · ");
-    const { ok, checked } = await requestConfirmEx({
-      title: cleanupSource === "toolcache" ? L.cacheOnlyTitle : L.cleanup,
-      message: [target, summary, cleanupSource === "toolcache" && L.cacheOnly].filter(Boolean).join("\n") + riskNote,
-      targets: picked.map(item => item.path),
-      confirmLabel: L.cleanup,
-      danger: true,
-      checkbox: { label: L.confirmBackupBeforeCleanup, defaultChecked: false, status: L.cleanupBackupStatus },
-    });
-    if (!ok || !isCurrentScanRound(round)) return;
-    backupEnabled.current = checked;
-    await runCleanup(picked, checked);
+    const attempt = writes.begin();
+    if (!attempt) return;
+    const revision = scopeRevision.current;
+    const round = nextScanRound();
+    try {
+      const { ok, checked } = await requestConfirmEx({
+        signal: attempt.signal,
+        title: cleanupSource === "toolcache" ? L.cacheOnlyTitle : L.cleanup,
+        message: [target, summary, cleanupSource === "toolcache" && L.cacheOnly].filter(Boolean).join("\n") + riskNote,
+        targets: picked.map(item => item.path),
+        confirmLabel: L.cleanup,
+        danger: true,
+        checkbox: { label: L.confirmBackupBeforeCleanup, defaultChecked: false, status: L.cleanupBackupStatus },
+      });
+      if (!ok || !isCurrentScanRound(round) || !attempt.dispatch()) return;
+      await runCleanup({picked, backup: checked, revision});
+    } finally {
+      attempt.finish();
+    }
   };
 
   const retryFailed = async (paths: string[]) => {
-    const byPath = new Map(submitted.current.map((it) => [it.path, it]));
+    // Never borrow a later selection's items, options or scan revision.
+    if (!outcome || outcome.report.aborted) return;
+    const byPath = new Map(outcome.scope.picked.map(it => [it.path, it]));
     const picked = paths.map((path) => byPath.get(path)).filter((it): it is CleanupItem => !!it && canSelectCleanup(it));
     if (picked.length === 0) {
       toast.info(L.cleanupRetryNothing, { channel });
       return;
     }
-    setRetryBusy(true);
-    try {
-      const done = await runCleanup(picked, backupEnabled.current, true);
-      // only report a successful retry when the retry actually deleted
-      // something. An error toast on this same channel was previously cancelled
-      // and replaced by this success toast.
-      if (done) toast.success(L.cleanupRetriedDone(picked.length), { channel, ttl: 2500 });
-    } finally {
-      setRetryBusy(false);
-    }
+    const done = await runCleanup({...outcome.scope, picked}, true);
+    if (done) toast.success(t().cleanupRetriedDone(picked.length), { channel, ttl: 2500 });
   };
 
   /** Bucket headers use the same localized bucket names as the report view. */
@@ -373,7 +387,7 @@ export function ScopedScanPanel({
 
   return (
     <section className="scope-results"
-      data-scan-state={busy || retryBusy ? "pending" : failure ?? (items === null ? "unknown"
+      data-scan-state={busy ? "pending" : failure ?? (items === null ? "unknown"
         : incompleteScope(omitted, degraded) ? "partial" : "complete")}
       style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }}>
       <ToolPageHeader tool={cleanupSource === "installer" ? "installers" : "toolcache"}
@@ -523,7 +537,7 @@ export function ScopedScanPanel({
               </div>}
             </span>
           </label>
-          {scopeBlock(row.item) && <button type="button" style={css.btnGhost} disabled={busy || retryBusy}
+          {scopeBlock(row.item) && <button type="button" style={css.btnGhost} disabled={busy}
             title={L.scopeCheckHint} onClick={() => void runScan(false, true)}>{L.scopeCheckAgain}</button>}
           <button
             type="button"
@@ -557,7 +571,8 @@ export function ScopedScanPanel({
           items={result.item_details}
           title={L.cleanupResultTitle}
           onRetry={result.aborted ? undefined : (paths) => retryFailed(paths)}
-          retryBusy={busy || retryBusy}
+          beginRetry={() => writes.begin()}
+          retryBusy={busy}
         />
       )}
     </section>

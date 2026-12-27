@@ -45,12 +45,16 @@ function safeOwnerPath(path: string): string | undefined {
   return pathDepth(path) >= 3 ? path : undefined;
 }
 
+// The parent owns the whole retry, including any pending process stop.
+type BeginRetry = () => { dispatch(): boolean; finish(): void } | null;
+
 function ResultGroup({
   label,
   items,
   outcome,
   expanded,
   onRetry,
+  beginRetry,
   onRescan,
   retryBusy,
   lockRoot,
@@ -63,6 +67,7 @@ function ResultGroup({
   onRetry?: (paths: string[]) => void | Promise<void>;
   onRescan?: () => void;
   retryBusy?: boolean;
+  beginRetry?: BeginRetry;
   lockRoot?: string;
   allowElevatedRestart?: boolean;
 }) {
@@ -116,6 +121,8 @@ function ResultGroup({
   const endAndContinue = async (itemPath: string, proc: LockingProcess, root: string | undefined) => {
     if (!root || !proc.path || !followUp || retryBusy || stopping.current ||
         diagnosing.current.has(itemPath) || !lockInfo[itemPath]?.procs.includes(proc)) return;
+    const attempt = beginRetry?.();
+    if (attempt === null) return;
     const controller = new AbortController();
     const { signal } = controller;
     stopping.current = controller;
@@ -132,7 +139,7 @@ function ResultGroup({
         holdMs: 600,
         signal,
       });
-      if (!ok.ok || signal.aborted) return;
+      if (!ok.ok || signal.aborted || (attempt && !attempt.dispatch())) return;
       await api.endLockingProcess(proc.pid, proc.path, itemPath);
       // A new report or closing the view retires the old continuation.
       if (signal.aborted) return;
@@ -148,6 +155,7 @@ function ResultGroup({
       const failure = lockFailure(error, ended ? followUp.failure : "lockEndFailed");
       setLockInfo(prev => ({ ...prev, [itemPath]: { procs: [], error: failure } }));
     } finally {
+      attempt?.finish();
       if (stopping.current === controller) {
         stopping.current = null;
         if (!signal.aborted) setEnding(false);
@@ -155,6 +163,16 @@ function ResultGroup({
     }
   };
   const failed = items.filter((item) => item.status === "failed");
+  const retry = async () => {
+    if (!onRetry || retryBusy || stopping.current) return;
+    const attempt = beginRetry?.();
+    if (attempt === null) return;
+    try {
+      if (!attempt || attempt.dispatch()) await onRetry(failed.map(item => item.path));
+    } finally {
+      attempt?.finish();
+    }
+  };
   return <details data-cleanup-outcome={outcome} open={expanded} style={{ marginTop: 8 }}>
     <summary>{label} · {items.length}</summary>
     {openError && <p role="alert" style={css.exactTarget}>{openError}</p>}
@@ -163,7 +181,7 @@ function ResultGroup({
         type="button"
         style={{ ...css.btnGhost, height: 26, fontSize: 12, marginTop: 4 }}
         disabled={retryBusy || ending}
-        onClick={() => { void onRetry(failed.map((item) => item.path)); }}
+        onClick={() => void retry()}
       >
         {L.retryFailedItems} ({failed.length})
       </button>
@@ -257,6 +275,7 @@ export function CleanupResultDetails({
   items,
   title,
   onRetry,
+  beginRetry,
   onRescan,
   retryBusy,
   lockRoot,
@@ -273,6 +292,7 @@ export function CleanupResultDetails({
   /** Safe fallback after ending a process when the caller cannot retry directly. */
   onRescan?: () => void;
   retryBusy?: boolean;
+  beginRetry?: BeginRetry;
   /** Install directory that bounds which locking processes may be ended. */
   lockRoot?: string;
   expandSkipped?: boolean;
@@ -295,6 +315,7 @@ export function CleanupResultDetails({
       const entries = items.filter(item => item.status === status);
       return entries.length ? <ResultGroup key={status} label={label} items={entries} outcome={status}
         expanded={status === "failed" || (expandSkipped && status === "skipped")}
+        beginRetry={status === "failed" ? beginRetry : undefined}
         onRetry={status === "failed" ? onRetry : undefined}
         onRescan={status === "failed" ? onRescan : undefined}
         allowElevatedRestart={allowElevatedRestart}

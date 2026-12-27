@@ -375,6 +375,103 @@ it("shows a capped size as a floor (≥ N), never as an exact number", async () 
   expect(screen.getByText(`· ${formatSize(512)}`, { exact: false })).toBeTruthy();
 });
 
+it.each(["cancel","close","failure","remount"] as const)(
+  "releases or retains the scoped cleanup claim at the right time (%s)",async mode=>{
+    const {requestConfirmEx}=await import("../lib/confirm");
+    const L=t();
+    const path="C:\\Fixture\\One";
+    const scan=vi.fn(async()=>result([toolCache(path,"dev",64)],{scope_revision:17}));
+    const completed=vi.fn(), banner=vi.fn();
+    const show=()=>render(<ScopedScanPanel title={L.toolcacheTitle} hint="" appName={L.toolcacheTitle}
+      scan={scan} cleanupSource="toolcache" onClose={vi.fn()} onError={banner} onLastReport={completed}/>);
+    let reply!:(ok:boolean)=>void;
+    vi.mocked(requestConfirmEx).mockImplementationOnce(()=>new Promise(resolve=>{
+      reply=ok=>resolve({ok,checked:false});
+    }));
+    const write=vi.mocked(api.fullCleanup);
+    let finish!:()=>void;
+    if(mode==="failure")write.mockRejectedValueOnce(new Error("inventory:rules"));
+    if(mode==="remount")write.mockImplementationOnce(()=>new Promise(resolve=>{finish=()=>resolve(report());}));
+    const view=show();
+    fireEvent.click(await screen.findByText(path));
+    const button=screen.getByRole("button",{name:L.cleanup+" (1)"});
+    fireEvent.click(button);
+    await waitFor(()=>expect(reply).toBeTypeOf("function"));
+    expect(button).toHaveProperty("disabled",true);
+    expect(screen.getByRole("button",{name:L.clearSelection})).toHaveProperty("disabled",true);
+    fireEvent.click(button);
+    expect(requestConfirmEx).toHaveBeenCalledOnce();
+    if(mode==="close"){view.unmount();show();}
+    await act(async()=>reply(mode!=="cancel"));
+    if(mode==="remount"){
+      await waitFor(()=>expect(finish).toBeTypeOf("function"));
+      view.unmount();
+      show();
+      expect(scan).toHaveBeenCalledOnce();
+      expect(screen.getByRole("button",{name:L.scanStart})).toHaveProperty("disabled",true);
+      await act(async()=>finish());
+      expect(completed).toHaveBeenCalledOnce();
+    }
+    if(mode==="close"||mode==="remount"){
+      await screen.findByText(path);
+      expect(scan).toHaveBeenCalledTimes(2);
+    }else expect(button).toHaveProperty("disabled",false);
+    if(mode==="failure")expect(banner).toHaveBeenCalledOnce();
+    expect(write).toHaveBeenCalledTimes(Number(mode==="failure"||mode==="remount"));
+    expect(screen.getByRole("button",{name:L.scanStart})).toHaveProperty("disabled",false);
+  },
+);
+
+it.each(["installer","toolcache"] as const)(
+  "binds a process continuation to one cleanup even when a new selection is ready (%s)",async source=>{
+    const {requestConfirmEx}=await import("../lib/confirm");
+    const L=t();
+    const a="C:\\Fixture\\CacheA",b="C:\\Fixture\\CacheB";
+    const items=[a,b].map(path=>source==="installer"?updaterDir(path,50):toolCache(path,"dev",50));
+    const scan=vi.fn(async()=>result(items,{scope_revision:81}));
+    const completed=vi.fn();
+    const failed=(path:string,id:string)=>report({report_id:id,deleted:0,failed:1,item_details:[
+      {path,kind:"dir",status:"failed",message:"os error 32"},
+    ]});
+    const first=failed(a,"initial");
+    const retry=failed(a,"retry");
+    const next=failed(b,"both");
+    let finish!:()=>void;
+    vi.mocked(api.diagnoseLockedPath).mockResolvedValueOnce([{name:"Fixture",pid:900,path:a+"\\helper.exe"}]);
+    vi.mocked(api.endLockingProcess).mockImplementationOnce(()=>new Promise(resolve=>{finish=()=>resolve();}));
+    vi.mocked(requestConfirmEx).mockResolvedValueOnce({ok:true,checked:true});
+    let release!:()=>void;
+    const write=vi.mocked(api.fullCleanup).mockResolvedValueOnce(first).mockImplementationOnce((_app,picked)=>
+      new Promise(resolve=>{release=()=>resolve(picked.length===1?retry:next);})).mockResolvedValueOnce(next);
+    render(<ScopedScanPanel title={L.toolcacheTitle} hint="" appName={L.toolcacheTitle}
+      scan={scan} cleanupSource={source} onClose={vi.fn()} onLastReport={completed} onError={vi.fn()}/>);
+    fireEvent.click(await screen.findByText(a));
+    fireEvent.click(screen.getByRole("button",{name:L.cleanup+" (1)"}));
+    fireEvent.click(await screen.findByRole("button",{name:L.lockDiagnose}));
+    fireEvent.click(screen.getByText(b));
+    const clean=screen.getByRole("button",{name:L.cleanup+" (2)"});
+    fireEvent.click(await screen.findByRole("button",{name:L.lockEndRetry}));
+    await waitFor(()=>expect(finish).toBeTypeOf("function"));
+    expect.soft(clean).toHaveProperty("disabled",true);
+    expect.soft(screen.getByRole("button",{name:L.scanStart})).toHaveProperty("disabled",true);
+    await act(async()=>fireEvent.click(clean));
+    expect.soft(write).toHaveBeenCalledTimes(1);
+    await act(async()=>finish());
+    await waitFor(()=>expect(release).toBeTypeOf("function"));
+    await act(async()=>release());
+    const calls=()=>write.mock.calls.map(([,picked,options])=>[picked.map(it=>it.path),options.backup_enabled,options.scope_revision]);
+    expect(calls()).toEqual([[[a],true,81],[[a],true,81]]);
+    expect(completed.mock.calls).toEqual([[first],[retry]]);
+    expect(api.endLockingProcess).toHaveBeenCalledExactlyOnceWith(900,a+"\\helper.exe",a);
+    expect(clean).toHaveProperty("disabled",false);
+    fireEvent.click(clean);
+    await waitFor(()=>expect(completed).toHaveBeenLastCalledWith(next));
+    expect(calls()).toEqual([[[a],true,81],[[a],true,81],[[a,b],false,81]]);
+    expect(screen.getByRole("button",{name:L.openLocation+": "+b})).toBeTruthy();
+    expect(scan).toHaveBeenCalledOnce();
+  },
+);
+
 it.each([true,false])("retires the previous lock result even when a retry returns identical details (id=%s)",async withId=>{
   const L=t();
   const path="C:\\cache\\cargo";
