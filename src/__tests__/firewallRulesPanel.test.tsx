@@ -404,6 +404,35 @@ it("retains ambiguous native rule names instead of attaching the reason to anoth
   expect(screen.queryByText(raw)).toBeNull();
 });
 
+
+it.each(["decline","away","failed"] as const)("does not promise a restart after a firewall refusal (%s)", async mode=>{
+  firewallOrphans.mockResolvedValue({rules:[rule], omitted:0});
+  isElevated.mockRejectedValueOnce(new Error("token unavailable"));
+  const refused=new Error("administrator privileges are required to delete firewall rules");
+  let finish!:()=>void;
+  deleteFirewallRules.mockImplementationOnce(()=>new Promise((_,reject)=>{finish=()=>reject(refused);}));
+  requestConfirmEx.mockResolvedValueOnce({ok:true,checked:false});
+  if(mode!=="away")requestConfirmEx.mockResolvedValueOnce({ok:mode==="failed",checked:false});
+  if(mode==="failed")elevateRestart.mockRejectedValueOnce(new Error("cancelled"));
+  const open=()=> <FirewallRulesPanel onClose={vi.fn()} onError={vi.fn()}/>;
+  let view=render(open());
+  fireEvent.click(await screen.findByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button",{name:new RegExp(t().firewallDeleteSelected)}));
+  await waitFor(()=>expect(deleteFirewallRules).toHaveBeenCalledOnce());
+  if(mode==="away"){view.unmount();view=render(open());await screen.findByRole("checkbox");}
+  await act(async()=>finish());
+  expect(elevateRestart).toHaveBeenCalledTimes(Number(mode==="failed"));
+  expect(requestConfirmEx).toHaveBeenCalledTimes(mode==="away"?1:2);
+  for(const lang of ["zh","en"] as const){
+    setLang(lang);
+    view.rerender(open());
+    const alert=screen.getByRole("alert").textContent;
+    expect.soft(alert).toMatch(lang==="zh"?/管理员权限/:/administrator/i);
+    expect.soft(alert).not.toMatch(/将以管理员身份重启|will restart elevated/i);
+  }
+  expect(deleteFirewallRules).toHaveBeenCalledOnce();
+});
+
 it("keeps the failed rules on screen after the list refreshes", async () => {
   firewallOrphans.mockResolvedValue({ rules: [rule], omitted: 0, completeness: { status: "complete", roots_scanned: 1, failed_roots: [] } });
   deleteFirewallRules.mockResolvedValue({

@@ -137,7 +137,7 @@ export function FirewallRulesPanel({
       if (!signal.aborted && needsAdminRights(e)) {
         await offerElevatedRestart(t().firewallNeedAdmin, signal);
       } else {
-        toast.error(t().firewallDeleteFailed(backendErrorText(formatError(e))));
+        toast.error(needsAdminRights(e) ? t().firewallNeedAdmin : t().firewallDeleteFailed(backendErrorText(formatError(e))));
       }
     } finally {
       operation.finish();

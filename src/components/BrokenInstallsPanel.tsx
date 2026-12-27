@@ -27,7 +27,7 @@ import { ScanCompletenessNotice } from "./ScanCompletenessNotice";
  * share a product code, so neither alone names the record the user chose. */
 const results = actionResults();
 const recordWrites = panelWrites<{
-  key: string; name: string; phase: "review" | "vendor" | "remove";
+  row: BrokenInstall; phase: "review" | "vendor" | "remove";
 }>();
 const scanBroken = async () => normalizeScan(await api.brokenInstalls());
 // Opening a panel may join another initial read. Confirmation, explicit
@@ -64,6 +64,12 @@ export function BrokenInstallsPanel({
   const canRemove = (row: BrokenInstall) => !row.observing && !!row.cleanup?.length &&
     result?.completeness.status === "complete" && !result.completeness.failed_roots.length;
   const running = writes.progress;
+  // A new inventory can reuse both the registration key and product code.
+  // Only the unique, confirmed record may inherit a row-level activity label.
+  const activeRow = running && rows?.filter(row => sameRecord(running.row,row));
+  const identified = activeRow?.length === 1 ? activeRow[0] : undefined;
+  const showIdentity = running && (!identified ||
+    rows?.some(row => row !== identified && row.app.name === running.row.app.name));
   const busy = reading || writes.busy;
 
   const prepare = async (options: Parameters<typeof requestConfirmEx>[0]) => {
@@ -95,7 +101,7 @@ export function BrokenInstallsPanel({
     if (!operation || operation.signal.aborted) return;
     const {signal} = operation;
     const current = () => !signal.aborted && mounted.current;
-    operation.describe({key:recordKey(row),name:row.app.name,phase:"review"});
+    operation.describe({row,phase:"review"});
     let dispatched: ReturnType<typeof results.begin> | undefined;
     try {
       const latest = await scanBroken();
@@ -120,7 +126,7 @@ export function BrokenInstallsPanel({
         return;
       }
       const review = await confirmVendor(candidate.app, false, undefined, current, undefined, signal);
-      if (!review || !current() || !operation.dispatch({key:recordKey(row),name:row.app.name,phase:"vendor"})) return;
+      if (!review || !current() || !operation.dispatch({row,phase:"vendor"})) return;
       // Starting a check must not retire an earlier vendor observation.
       // Commit ownership only when this exact uninstaller is dispatched.
       const show = results.begin();
@@ -184,7 +190,7 @@ export function BrokenInstallsPanel({
       confirmLabel: L.brokenInstallsRemove,
       danger: true,
     });
-    if (!operation || !operation.dispatch({key:recordKey(row),name:row.app.name,phase:"remove"})) return;
+    if (!operation || !operation.dispatch({row,phase:"remove"})) return;
     const {signal} = operation;
     const show = results.begin();
     try {
@@ -239,8 +245,13 @@ export function BrokenInstallsPanel({
         </div>
       </ToolPageHeader>
       {running && <div role="status" style={css.muted}>
-        {running.name} · {running.phase === "review" ? L.brokenInstallsVerifying
-          : running.phase === "remove" ? L.brokenInstallsRemoving : L.brokenInstallsRunning}
+        <span>{running.row.app.name} · {running.phase === "review" ? L.brokenInstallsVerifying
+          : running.phase === "remove" ? L.brokenInstallsRemoving : L.brokenInstallsRunning}</span>
+        {showIdentity && <div style={{overflowWrap:"anywhere"}}>
+          {[running.row.app.version, running.row.app.publisher, running.row.app.install_date,
+            running.row.app.source, running.row.app.registry_key,
+            L.brokenInstallsTarget(running.row.app.install_location,running.row.guid)].filter(Boolean).join(" · ")}
+        </div>}
       </div>}
       <ActionResult source={results}/>
       {result && <ScanCompletenessNotice completeness={result.completeness} />}
@@ -284,7 +295,7 @@ export function BrokenInstallsPanel({
                   aria-label={L.brokenInstallsActionFor(L.brokenInstallsRerun, row.app.name, row.app.install_location, row.guid)}
                   onClick={() => void rerun(row)}
                 >
-                  {running?.key === recordKey(row) && running.phase === "vendor" ? L.brokenInstallsRunning : L.brokenInstallsRerun}
+                  {row === identified && running?.phase === "vendor" ? L.brokenInstallsRunning : L.brokenInstallsRerun}
                 </button>
                 <button
                   style={{ ...css.btnGhost, height: 28, color: "var(--danger-text)" }}

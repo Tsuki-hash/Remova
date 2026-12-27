@@ -593,6 +593,38 @@ it.each(["vendor","remove"] as const)("keeps the dispatched broken record progre
   if(phase==="remove")expect(screen.getByText("resume-copy")).toBeTruthy();
 });
 
+
+it.each(["version","install_location","publisher","install_date"] as const)(
+  "keeps dispatched progress on the confirmed record when %s changes",async field=>{
+    let finish!:()=>void;
+    brokenInstalls.mockResolvedValue(complete([row]));
+    officialUninstall.mockImplementationOnce(()=>new Promise(resolve=>{
+      finish=()=>resolve({ok:true,had_command:true,message:"done"});
+    }));
+    const first=panel();
+    await screen.findByText(row.app.name);
+    fireEvent.click(action(t().brokenInstallsRerun));
+    await waitFor(()=>expect(officialUninstall).toHaveBeenCalledOnce());
+    first.unmount();
+    const newer=sameCode({[field]:field==="install_location"?"D:\\Other":"changed"});
+    brokenInstalls.mockResolvedValue(complete([newer]));
+    const next=panel();
+    try {
+      await screen.findByText(newer.app.name);
+      const button=action(t().brokenInstallsRerun,newer);
+      expect.soft(button.textContent).toBe(t().brokenInstallsRerun);
+      expect(button).toHaveProperty("disabled",true);
+      fireEvent.click(button);
+      const active=next.container.querySelector('[role="status"]');
+      expect.soft(active?.textContent).toContain(row.app.install_location);
+      expect.soft(active?.textContent).toContain(row.app.version);
+      expect.soft(active?.textContent).toContain(row.guid);
+    } finally {await act(async()=>finish());}
+    expect(officialUninstall).toHaveBeenCalledOnce();
+    expect(cleanupBrokenInstall).not.toHaveBeenCalled();
+  },
+);
+
 it.each(["empty", "failed"] as const)("never revives a stale review after a newer %s scan",async mode=>{
   const vendor = await import("../lib/vendorReview");
   const confirm = vi.spyOn(vendor,"confirmVendor").mockResolvedValueOnce("reviewed").mockResolvedValueOnce("would-confirm");

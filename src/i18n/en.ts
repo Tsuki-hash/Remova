@@ -895,7 +895,7 @@ export const dict: EnDict = {
     firewallDeletePartial: (n: number) => `${n} rule(s) could not be removed; the backup is kept`,
     firewallDeleteFailed: (msg: string) => `Could not delete firewall rules: ${msg}`,
     firewallNeedAdmin:
-      "Deleting the selected firewall rules needs administrator rights. Remova will restart elevated (the window briefly closes and reopens); select and delete them again afterwards.",
+      "Deleting firewall rules requires administrator rights. To continue, reopen Remova as administrator and select the rules again.",
     lockDiagnose: "Show locking processes",
     lockDiagnoseEmpty: "No process is holding this path",
     lockDiagnoseFailed: (msg: string) => `Could not query locking processes: ${msg}`,
