@@ -699,3 +699,53 @@ it.each(["success", "partial", "error"] as const)("refreshes the current panel a
   if (outcome === "partial") expect(receipt.textContent).toContain("other");
   if (outcome === "error") expect(receipt.textContent).toContain("fixture error");
 });
+
+it("does not hold the package action while refreshing the former view",async()=>{
+  const pkg={manager:"npm", name:"tool", version:"1", path:"C:/fixture/tool",object_id:"fixture1",size_kb:1,size_capped:false};
+  vi.mocked(api.cliGlobals).mockResolvedValue({items:[pkg],omitted:0,notes:[],completeness:complete});
+  vi.mocked(api.removeNpmGlobals).mockResolvedValue({removed:[],failed:["tool"],backup_dir:"backup"});
+  let release!:()=>void;
+  const done={entries:[],completeness:complete};
+  vi.mocked(api.cliResidue).mockResolvedValueOnce(done).mockImplementationOnce(()=>new Promise(resolve=>{
+    release=()=>resolve(done);
+  })).mockResolvedValue(done);
+  const first = render(<CliGlobalsPanel onClose={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole("checkbox",{name:"tool"}));
+  fireEvent.click(screen.getByRole("button",{name:t().cliRemove}));
+  await waitFor(()=>expect(release).toBeTypeOf("function"));
+  first.unmount();
+  render(<CliGlobalsPanel onClose={vi.fn()}/>);
+  const button=await screen.findByRole("checkbox",{name:"tool"});
+  const disabled=button.hasAttribute("disabled");
+  await act(async()=>{release();});
+  expect(api.removeNpmGlobals).toHaveBeenCalledOnce();
+  expect.soft(disabled).toBe(false);
+  expect.soft(api.cliResidue).toHaveBeenCalledTimes(3);
+  expect(api.cliGlobals).toHaveBeenCalledTimes(3);
+});
+
+it("releases the Yarn action while refreshing the former view",async()=>{
+  const pkg={manager:"npm", name:"tool", version:"1", path:"C:/fixture/tool",object_id:"fixture1",size_kb:1,size_capped:false};
+  const yarn={...pkg,manager:"yarn",name:"yarn-tool",path:"C:/Yarn/node_modules/yarn-tool",yarn_direct:true};
+  vi.mocked(api.manageYarnClassic).mockResolvedValueOnce("ready").mockResolvedValueOnce("backup").mockResolvedValue("backup");
+  vi.mocked(api.cliGlobals).mockResolvedValue({items:[pkg,yarn],omitted:0,notes:[],completeness:complete});
+  vi.mocked(api.removeNpmGlobals).mockResolvedValue({removed:[],failed:["tool"],backup_dir:"backup"});
+  let release!:()=>void;
+  const done={entries:[],completeness:complete};
+  vi.mocked(api.cliResidue).mockResolvedValueOnce(done).mockImplementationOnce(()=>new Promise(resolve=>{
+    release=()=>resolve(done);
+  })).mockResolvedValue(done);
+  const first = render(<CliGlobalsPanel onClose={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole("button",{name:t().cliYarnReview("yarn-tool")}));
+  fireEvent.click(screen.getByRole("button",{name:t().cliYarnBackupRemove}));
+  await waitFor(()=>expect(release).toBeTypeOf("function"));
+  first.unmount();
+  render(<CliGlobalsPanel onClose={vi.fn()}/>);
+  const button=await screen.findByRole("checkbox",{name:"tool"});
+  const disabled=button.hasAttribute("disabled");
+  await act(async()=>{release();});
+  expect(vi.mocked(api.manageYarnClassic).mock.calls.filter(([action])=>action.kind==="remove")).toHaveLength(1);
+  expect.soft(disabled).toBe(false);
+  expect.soft(api.cliResidue).toHaveBeenCalledTimes(3);
+  expect(api.cliGlobals).toHaveBeenCalledTimes(3);
+});

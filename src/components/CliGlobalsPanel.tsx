@@ -274,11 +274,20 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
   const yarnCommand = yarnPackage ? `yarn global remove ${yarnPackage.name} --ignore-scripts` : null;
   const showYarnInstructions = !inventoryLoading && !packageAction && !yarnChecking && !yarnError && !loadError
     && (yarnState === "ready" || yarnState === "unavailable");
+  // Release the shared write as soon as its outcome is known. Open panels
+  // own their refreshes and retire those reads independently on close.
+  const finishPackageAction = (checkYarn = true) => {
+    setPackageAction(null);
+    ownsPackageAction.current = false;
+    if (mounted.current) void reload(checkYarn);
+  };
+
   const changeYarn = async (action: Parameters<typeof api.manageYarnClassic>[0], label: PackageActionLabel, message: string, opener: HTMLButtonElement) => {
     if (busy || activePackageAction || yarnChecking || yarnError || !yarnState) return;
     const subject = (labels: ReturnType<typeof t>) => action.kind === "remove" ? action.name
       : action.kind === "discard" ? labels.cliYarnDiscard : labels.restore;
     let acquired = false;
+    let checkYarn = true;
     setBusy(true);
     try {
       const { ok } = await requestConfirmEx({ title:L[label], message, confirmLabel:L[label], danger: true });
@@ -301,7 +310,7 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
         setYarnState(state);
         setYarnChecking(false);
         setYarnError(null);
-        await reload(false);
+        checkYarn = false;
       }
     } catch (error) {
       const raw = typeof error === "string" ? error : error instanceof Error ? error.message : null;
@@ -309,13 +318,9 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
       results.show(labels => ({ subject:subject(labels), message:labels.cliYarnActionFailed, error:true,
         detail:raw ? backendErrorText(raw) : formatError(error) }));
       toast.error(t().cliYarnActionFailed, { detail });
-      if (mounted.current) await reload();
     } finally {
-      if (acquired) {
-        setPackageAction(null);
-        ownsPackageAction.current = false;
-      }
-      setBusy(false);
+      if (acquired) finishPackageAction(checkYarn);
+      if (mounted.current) setBusy(false);
     }
   };
 
@@ -381,15 +386,8 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
         toast.error(backendErrorText(message));
       }
     } finally {
-      if (acquired) {
-        try {
-          if (mounted.current) await reload();
-        } finally {
-          setPackageAction(null);
-          ownsPackageAction.current = false;
-        }
-      }
-      setBusy(false);
+      if (acquired) finishPackageAction();
+      if (mounted.current) setBusy(false);
     }
   };
 
