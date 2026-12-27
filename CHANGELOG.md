@@ -56,6 +56,9 @@ Get-FileHash -LiteralPath '.\Remova_1.6.0_x64-setup.exe' -Algorithm SHA256
 
 #### 改进
 
+- 软件列表可按安装日期排序，窄窗将日期移到软件名下方。无效日期不再显示或计入近期安装，未提供日期的软件按日期排序时排在最后。
+- 专项缓存和安装包扫描分别说明未核实的位置和达到上限未显示的项目。
+
 - 目录迁移显示复制、切换和收尾进度。可再生缓存可单独检查。全局命令行工具支持按 npm、pnpm 和 Yarn Classic 筛选，备份状态核实前不能还原或丢弃 Yarn 备份。
 - 操作记录可直接查看待办、本次批量和当前会话的最近清理报告。卸载与清理设置提供忽略规则、还原备份和相关记录入口。
 - 拖动定位准星时自动隐藏 Remova，松手或取消后恢复。首次使用「软件变化」时按需展开清单。智能筛选会先检查模型配置，也可选择本地筛选。
@@ -211,6 +214,9 @@ Updates require a manual download. Before upgrading, let any uninstaller finish,
 - Recheck completed deletions in the cleanup report. See separate results for user and system `PATH` entries, registry sources, and follow-up scans. Audit exports use one confirmed snapshot.
 
 #### Changed
+
+- Sort software by install date. Narrow lists show dates under names. Invalid dates are excluded from recent installs, and unavailable dates sort last in either direction.
+- Cache and installer scans distinguish unverified items kept on disk from results omitted by scan limits.
 
 - Folder moves show each step from planning through cutover and completion. Regenerable caches have a dedicated check. Filter global tools by npm, pnpm or Yarn Classic. Restoring or discarding a Yarn backup requires a current status check.
 - Activity includes pending tasks, the current batch and the latest report from this session. Uninstall and cleanup settings link to ignore rules, backups and activity.

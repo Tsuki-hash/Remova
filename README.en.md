@@ -72,6 +72,7 @@ Deep uninstall runs the app’s uninstaller first and scans for leftovers after 
 - Press **Ctrl K** to find tools by current or previous names.
 
 ### Installed apps
+- Sort by name, install date or registered size. Updates and repairs can change the date recorded by Windows. Missing or invalid dates appear as a dash in the full table and always sort last by date. In narrow lists, dates appear below app names when available.
 - Sources: HKLM64 / HKLM32 / HKCU / Microsoft Store (MSIX). Conflicting registrations remain available for review.
 - Icons come from Windows app packages, uninstall records, MSI products, or matching local shortcuts and executables.
 - Open **Uninstall apps → ••• → Software changes** to preview and save one local list of desktop registrations. Compare changes and filter a new orphan scan by a previous installation folder. Sparse, nested and custom folders may be missed. Review any cleanup independently on the Leftovers page.
@@ -117,7 +118,7 @@ Deep uninstall runs the app’s uninstaller first and scans for leftovers after 
 ### All tools
 
 Search or browse by category. System tools include startup entries, services, scheduled tasks, broken installs and orphan firewall rules.
-- Specialty cache cleanup keeps folders it could not verify. Close the relevant app and scan again. Check the target, estimated size and backup choice before confirming. Retries use the failed items and backup choice from the original request. Wait for the retry to finish before submitting a new selection. Scan limits are shown alongside the results.
+- Specialty cache cleanup keeps folders it could not verify. Close the relevant app and scan again. Check the target, estimated size and backup choice before confirming. Retries use the failed items and backup choice from the original request. Wait for the retry to finish before submitting a new selection. Cache and installer scans count items omitted by scan limits separately from unverified items kept on disk.
 - **Disk radar**: a read-only view of what takes the space; the overview pins each root's total ahead of size-ranked children (24 rows on the system drive, 12 elsewhere and when drilling down), unfinished directories show a `>=` floor with the entries checked, drill-down lists note “N more not shown”, and the system-drive overview states it covers the five known roots only  
 - **Space tracking**: when free space drops, save a Disk Radar baseline and rescan the same volume and scope. Compare the scan times, drive letters, and scopes to see which folders grew, then inspect their references. For a verified regenerable cache, open a fresh cleanup preview of just that folder. Nothing is selected by default. Growth is not an estimate of how much space you can free.
 - **C: drive space checkup**: overview (volume shape and junction ledger with dead links), cleanup & migration (action list with cleanable rows pinned and selectable, migration candidates handed off), and component store (read-only WinSxS DISM analysis)
