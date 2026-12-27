@@ -109,6 +109,19 @@ const scanDirectories = sharePendingScan(api.spaceTriage);
 const scanCaches = sharePendingScan(api.regenerableLayouts);
 const scanComponentStore = sharePendingScan(api.analyzeComponentStore);
 
+// Store the native diagnostic only. Both the scan banners and component
+// report are rendered again when the user changes the interface language.
+function diagnostic(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function componentFailure(reason: string) {
+  const L = t();
+  if (reason === "dism:timeout") return L.diskOverviewDismTimeout;
+  if (reason === "dism:output_limit") return L.diskOverviewDismOutputLimit;
+  return formatError(reason);
+}
+
 function useDiskScan<T>(scan: (() => Promise<T>) | null) {
   const [state, setState] = useState<{ data: T | null; pending: boolean; error: string | null }>({
     data: null, pending: scan !== null, error: null,
@@ -123,14 +136,14 @@ function useDiskScan<T>(scan: (() => Promise<T>) | null) {
       const data = await scan();
       if (revision === cacheWrites.revision() && isCurrent(id)) setState({ data, pending: false, error: null });
     } catch (error) {
-      if (revision === cacheWrites.revision() && isCurrent(id)) setState({ data: null, pending: false, error: formatError(error) });
+      if (revision === cacheWrites.revision() && isCurrent(id)) setState({ data: null, pending: false, error: diagnostic(error) });
     }
   }, [isCurrent, next, scan, revision]);
   useEffect(() => {
     void reload();
     return invalidate;
   }, [invalidate, reload]);
-  return { ...state, reload };
+  return { ...state, error: state.error === null ? null : formatError(state.error), reload };
 }
 
 const targetedScans = new Map<string, Promise<RegenerableScanResult>>();
@@ -238,6 +251,8 @@ export function DiskOverviewPanel({
     retire();
   }, [endReview, regenScan.data, retire]);
   const regenBusy = writes.busy;
+  // Row selection, bulk selection and dispatch share the same snapshot.
+  const selectionLocked = !active || tab !== "cleanup" || regenBusy || regenScan.pending;
   const [dismChecking, setDismChecking] = useState(false);
   const [dismBusy, setDismBusy] = useState(() => Boolean(scanComponentStore.pending()));
   const [dism, setDism] = useState<ComponentStoreAnalysis | null>(null);
@@ -258,7 +273,7 @@ export function DiskOverviewPanel({
   const incomplete = unverified > 0 || regenScan.data?.omitted || junction?.omitted ||
     junction?.degraded_roots.length || triage?.truncated || triage?.anchor_budget_exhausted;
   const scanState = pending.length || regenBusy || dismBusy || dismChecking ? "pending"
-    : failed.length || dismError ? "failed" : scans.some(scan => !scan.data) ? "unknown"
+    : failed.length || dismError !== null ? "failed" : scans.some(scan => !scan.data) ? "unknown"
     : incomplete ? "partial" : "complete";
 
   // Keep a dispatched read joinable across visits. A permission dialog,
@@ -306,19 +321,12 @@ export function DiskOverviewPanel({
         if (signal && !signal.aborted) {
           await offerElevatedRestart(strings.diskOverviewElevateHint, signal);
         } else {
-          setDismError("admin");
+          setDismError(diagnostic(e));
         }
       } else {
-        // Native tokens are matched before the generic formatter, which would
-        // otherwise turn them into a generic invoke failure.
-        const raw = typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
-        const msg = raw === "dism:timeout" ? strings.diskOverviewDismTimeout
-          : raw === "dism:output_limit" ? strings.diskOverviewDismOutputLimit
-          : formatError(e);
-        // The failure stays in the result area; a toast alone disappears and
-        // leaves the page looking like it still holds a valid analysis.
-        setDismError(strings.diskOverviewDismFailed(msg));
-        toast.error(msg);
+        const raw = diagnostic(e);
+        setDismError(raw);
+        toast.error(componentFailure(raw));
       }
     } finally {
       if (isCurrentDism(id)) {
@@ -342,6 +350,7 @@ export function DiskOverviewPanel({
   };
 
   const toggleRegen = (path: string) => {
+    if (selectionLocked) return;
     const next = new Set(regenSel);
     if (!next.delete(path)) next.add(path);
     setRegenSel(next);
@@ -390,7 +399,7 @@ export function DiskOverviewPanel({
     const requested = chosenPaths ?? [...regenSel];
     const selected = deletableItems.filter(item => requested.includes(item.path));
     const chosen = selected.map(item => item.path);
-    if (!active || tab !== "cleanup" || !chosen.length || regenBusy || regenScan.pending) return;
+    if (!chosen.length || selectionLocked) return;
     const stamp = regenScan.data?.rules_stamp;
     if (!stamp) { toast.error(L.inventoryRules); return; }
     const totalKb = selected.reduce((sum, item) => sum + item.size_kb, 0);
@@ -710,7 +719,7 @@ export function DiskOverviewPanel({
                           type="checkbox"
                           aria-label={row.path}
                           checked={regenSel.has(row.regen.path)}
-                          disabled={regenBusy || regenScan.pending || !row.regen.deletable}
+                          disabled={selectionLocked || !row.regen.deletable}
                           onChange={() => toggleRegen(row.regen!.path)}
                           style={{ margin: 0, justifySelf: "center" }}
                         />
@@ -754,7 +763,7 @@ export function DiskOverviewPanel({
                             type="button"
                             style={{ ...css.btnGhost, height: 24, padding: "0 8px", fontSize: 11, flexShrink: 0, color: "var(--danger-text)" }}
                             aria-label={`${L.triageActionClean}: ${row.path}`}
-                            disabled={regenBusy}
+                            disabled={selectionLocked}
                             onClick={() => void cleanRegen([cleanable.path])}
                           >
                             {L.triageActionClean}
@@ -800,6 +809,7 @@ export function DiskOverviewPanel({
                   type="button"
                   style={{ ...css.btnGhost, height: 30 }}
                   aria-pressed={allSelected}
+                  disabled={selectionLocked || deletableItems.length === 0}
                   onClick={() =>
                     setRegenSel(allSelected ? new Set() : new Set(deletableItems.map((i) => i.path)))
                   }
@@ -813,9 +823,9 @@ export function DiskOverviewPanel({
                     height: 30,
                     background: "var(--danger-text)",
                     color: "var(--surface)",
-                    opacity: regenBusy || regenSel.size === 0 ? 0.5 : 1,
+                    opacity: selectionLocked || regenSel.size === 0 ? 0.5 : 1,
                   }}
-                  disabled={regenBusy || regenSel.size === 0}
+                  disabled={selectionLocked || regenSel.size === 0}
                   onClick={() => void cleanRegen()}
                 >
                   {regenBusy ? L.regenCleaning : L.regenClean}
@@ -840,9 +850,9 @@ export function DiskOverviewPanel({
               )}
             </div>
           )}
-          {dismError && (
+          {dismError !== null && (
             <div role="alert" style={{ ...css.muted, marginBottom: 6, color: "var(--danger)" }}>
-              {dismError === "admin" ? L.diskOverviewElevateHint : dismError}
+              {needsAdminRights(dismError) ? L.diskOverviewElevateHint : L.diskOverviewDismFailed(componentFailure(dismError))}
             </div>
           )}
           <p className="remova-tool-note">{L.diskOverviewWindowsCleanupGuide}</p>

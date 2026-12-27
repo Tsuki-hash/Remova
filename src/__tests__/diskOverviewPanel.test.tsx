@@ -587,6 +587,87 @@ it.each(["tab","migration","prompt","sent"] as const)("bounds disk cleanup to th
   else expect(api.regenerableLayouts).toHaveBeenCalledOnce();
 });
 
+
+it.each(["overview-all","overview-one","standalone-all","standalone-one"] as const)(
+  "keeps all cache selection controls in sync during preflight and confirmation (%s)",async mode=>{
+    mockLoads();
+    const first="C:\\Windows\\Temp";
+    const second="C:\\Windows\\CbsTemp";
+    const available=[first,second].map(path=>({path,reason:"win_temp",size_kb:1200,size_capped:false,deletable:true,block_reason:null}));
+    vi.mocked(api.regenerableLayouts).mockResolvedValue({rules_stamp:"selection",items:available,omitted:0});
+    let finishCheck!:()=>void;
+    vi.mocked(api.loadIgnore).mockImplementationOnce(()=>new Promise(resolve=>{
+      finishCheck=()=>resolve({names:[],publishers:[],paths:[]});
+    }));
+    let reply!:(ok:boolean)=>void;
+    vi.mocked(requestConfirmEx).mockReturnValueOnce(new Promise(resolve=>{
+      reply=ok=>resolve({ok,checked:false});
+    }));
+    render(<DiskOverviewPanel onClose={vi.fn()} initialCleanup={mode.startsWith("standalone")}/>);
+    const L=t();
+    if (mode.startsWith("overview"))fireEvent.click(screen.getByRole("tab",{name:L.diskOverviewTabCleanup}));
+    const boxes=await screen.findAllByRole("checkbox");
+    const all=mode.endsWith("all");
+    if (all)fireEvent.click(screen.getByRole("button",{name:L.regenSelectAll}));
+    else fireEvent.click(boxes[0]!);
+    const paths=boxes.filter(b=>(b as HTMLInputElement).checked).map(b=>b.getAttribute("aria-label")!);
+    expect(paths).toHaveLength(all?2:1);
+    fireEvent.click(screen.getByRole("button",{name:L.regenClean}));
+    await waitFor(()=>expect(finishCheck).toBeTypeOf("function"));
+    const verify=()=>{
+      const toggle=screen.getByRole("button",{name:new RegExp(L.regenSelectAll+"|"+L.regenClearSelection)});
+      expect.soft(toggle).toHaveProperty("disabled",true);
+      fireEvent.click(toggle);
+      for(const box of boxes) {
+        expect.soft(box).toHaveProperty("disabled",true);
+        expect.soft(box).toHaveProperty("checked",paths.includes(box.getAttribute("aria-label")!));
+      }
+    };
+    verify();
+    await act(async()=>finishCheck());
+    await waitFor(()=>expect(reply).toBeTypeOf("function"));
+    verify();
+    expect(requestConfirmEx).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({targets:paths}));
+    await act(async()=>reply(all));
+    if(all)expect(api.deleteRegenerableLayouts).toHaveBeenCalledExactlyOnceWith(paths,"selection");
+    else {
+      expect(api.deleteRegenerableLayouts).not.toHaveBeenCalled();
+      const select=screen.getByRole("button",{name:L.regenSelectAll});
+      expect(select).toHaveProperty("disabled",false);
+      fireEvent.click(select);
+      for(const box of boxes) expect(box).toHaveProperty("checked",true);
+    }
+  },
+);
+
+it.each(["dism:timeout","dism:output_limit","inventory:rules","volume"] as const)(
+  "renders the existing disk diagnostic in the current language without rerunning %s",async token=>{
+    mockLoads();
+    setLang("zh");
+    const disk=token==="volume";
+    if(disk)vi.mocked(api.listLocalDrives).mockRejectedValueOnce(new Error("inventory:rules"));
+    else vi.mocked(api.analyzeComponentStore).mockRejectedValueOnce(new Error(token));
+    const view=render(<DiskOverviewPanel onClose={vi.fn()}/>);
+    if(!disk){
+      fireEvent.click(await screen.findByRole("tab",{name:t().diskOverviewTabComponents}));
+      fireEvent.click(screen.getByRole("button",{name:t().diskOverviewAnalyze}));
+    }
+    const reason=()=>token==="dism:timeout"?t().diskOverviewDismTimeout:token==="dism:output_limit"?t().diskOverviewDismOutputLimit:t().inventoryRules;
+    const zh=reason();
+    expect((await screen.findByRole("alert")).textContent).toContain(zh);
+    setLang("en");
+    view.rerender(<DiskOverviewPanel onClose={vi.fn()}/>);
+    const alert=screen.getByRole("alert");
+    expect.soft(alert.textContent).toContain(reason());
+    expect.soft(alert.textContent).not.toContain(zh);
+    setLang("zh");
+    view.rerender(<DiskOverviewPanel onClose={vi.fn()}/>);
+    expect(screen.getByRole("alert").textContent).toContain(zh);
+    expect(api.listLocalDrives).toHaveBeenCalledOnce();
+    expect(api.analyzeComponentStore).toHaveBeenCalledTimes(Number(!disk));
+  },
+);
+
 it("acts from the triage rows: clean a regenerable layout and hand a migration candidate over", async () => {
   mockLoads();
   const onMigrate = vi.fn();
