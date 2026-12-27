@@ -95,8 +95,8 @@ Get-FileHash -LiteralPath '.\Remova_1.6.0_x64-setup.exe' -Algorithm SHA256
 - 重叠的扫描范围只统计一次。离开只读检查页会取消当前查询。开发环境检查会区分未找到和无法核实。系统痕迹会同时显示已知省略数和扫描不完整提示。
 - 重新读取成功或切换记录页后，过期提示会自动收起。删除记录后，即使切换页面也能看到执行结果。
 - 清理与目录迁移会复查个人库位置，包括操作期间新建的目录联接。确认清单、还原预览和忽略规则保留路径中的连续空格。
-- 迁移前检查目录重叠及备份位置。长短路径指向同一位置、同一目录才可续办。源目录使用短名时，先换成完整名称再查询进度。已用于另一项迁移的空目录不能直接复用。取消规划或复制时会停止查找旧记录。
-- 损坏记录的核对、登记移除和厂商卸载分别显示进度。离页会取消未确认的复核。npm 和 Yarn 操作仍在进行时，重新打开页面可接收结果。
+- 迁移前检查目录重叠及备份位置。长短路径指向同一位置、同一目录才可续办。源目录使用短名时，先换成完整名称再查询进度。其他迁移仍在使用的目标、回退副本及待清理位置不能被占用。取消规划或复制时会停止查找旧记录。
+- 损坏记录的核对、登记移除和厂商卸载分别显示进度。离页或重新扫描会取消旧复核。npm 和 Yarn 操作仍在进行时，重新打开页面可接收结果。
 - 离开系统管理页会取消尚未派发的操作。重复点击只处理一次。清理缓存后仅刷新当前打开的视图。
 - 还原预览只在有文件明细时提供列表。需要手动恢复的文件与自动还原范围分开显示。
 - 复核期间切换语言，确认框使用当前语言。查询目录状态或检查缓存不会再被误判为正在写入。
@@ -241,8 +241,8 @@ Updates require a manual download. Before upgrading, let any uninstaller finish,
 - Overlapping scans count each item once. Leaving a read-only check cancels its query. Developer tools distinguish a failed check from a missing component. System traces report known omissions even when the scan is incomplete.
 - Successful retries and changes of view in Activity clear stale read errors. You still see the result if you leave while deleting entries.
 - Cleanup and folder moves recheck personal library locations, including newly created junctions. Confirmation lists, restore previews and ignore rules preserve consecutive spaces in paths.
-- Folder moves check for overlapping folders and reserved backup locations. Long and short destination paths must resolve to the same location and directory. Review the full source name before checking the progress of a move. An empty folder can still belong to another move. Cancelling a plan or copy stops the search for older records.
-- Checking a record, removing its registration and running the uninstaller show distinct progress. Leaving cancels pending prompts. Reopen global packages while an npm or Yarn action is running to receive its result.
+- Folder moves check for overlapping folders and reserved backup locations. Long and short destination paths must resolve to the same location and directory. Review the full source name before checking the progress of a move. Moves protect other active destinations, rollback copies and locations reserved for cleanup. Cancelling a plan or copy stops the search for older records.
+- Checking a record, removing its registration and running the uninstaller show distinct progress. Leaving or rescanning cancels an outdated check. Reopen global packages while an npm or Yarn action is running to receive its result.
 - Leaving system management cancels actions still awaiting approval. Repeated clicks during a check start one operation. Only open views refresh after cache cleanup.
 - Restore previews only offer a file list when entries are available. Files requiring manual recovery appear separately from automatic restore.
 - Confirmations use the language selected during preflight. Remova no longer treats folder status checks and cache scans as writes.
