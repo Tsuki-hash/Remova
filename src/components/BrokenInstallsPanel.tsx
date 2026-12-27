@@ -75,6 +75,18 @@ export function BrokenInstallsPanel({
   const showIdentity = running && (!identified ||
     rows?.some(row => row !== identified && row.app.name === running.row.app.name));
   const busy = reading || writes.busy;
+  const labelFor = (action: string, item: BrokenInstall) =>
+    L.brokenInstallsActionFor(action, item.app.name, item.app.install_location, item.guid);
+  const keyFor = (item: BrokenInstall) => labelFor("",item).replace(/\s+/g," ").trim();
+  const counts = new Map<string,number>();
+  for (const item of rows ?? []) {
+    const id=keyFor(item);
+    counts.set(id,(counts.get(id) ?? 0) + 1);
+  }
+  const actionName = (action:string,item:BrokenInstall) => {
+    const label=labelFor(action,item);
+    return counts.get(keyFor(item)) === 1 ? label : label+" · "+recordContext(item);
+  };
 
   const prepare = async (options: Parameters<typeof requestConfirmEx>[0]) => {
     const operation = writes.begin();
@@ -285,7 +297,7 @@ export function BrokenInstallsPanel({
                   <summary>{L.brokenInstallsGuid}</summary>
                   <span style={css.exactTarget}>{row.guid} · {recordContext(row)}</span>
                 </details>
-                {row.observing ? <span role="status">{L.batchMonitor}</span> :
+                {row.observing ? <span role="status">{L.brokenInstallsWaiting}</span> :
                   !canRemove(row) && <span style={css.muted}>{L.brokenOwnerUnverified}</span>}
               </div>
               <div className="remova-tool-actions">
@@ -294,7 +306,7 @@ export function BrokenInstallsPanel({
                 <button
                   style={{ ...css.btn, height: 28, fontSize: 12, opacity: busy ? 0.5 : 1 }}
                   disabled={busy || row.observing}
-                  aria-label={L.brokenInstallsActionFor(L.brokenInstallsRerun, row.app.name, row.app.install_location, row.guid)}
+                  aria-label={actionName(L.brokenInstallsRerun,row)}
                   onClick={() => void rerun(row)}
                 >
                   {row === identified && running?.phase === "vendor" ? L.brokenInstallsRunning : L.brokenInstallsRerun}
@@ -302,7 +314,7 @@ export function BrokenInstallsPanel({
                 <button
                   style={{ ...css.btnGhost, height: 28, color: "var(--danger-text)" }}
                   disabled={busy || !canRemove(row)}
-                  aria-label={L.brokenInstallsActionFor(L.brokenInstallsRemove, row.app.name, row.app.install_location, row.guid)}
+                  aria-label={actionName(L.brokenInstallsRemove,row)}
                   onClick={() => void remove(row)}
                 >
                   {L.brokenInstallsRemove}

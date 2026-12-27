@@ -672,6 +672,27 @@ it.each(["vendor","remove"] as const)("identifies the original broken record thr
   expect(cleanupBrokenInstall).toHaveBeenCalledTimes(Number(mode==="remove"));
 });
 
+
+it.each(["zh","en"] as const)("distinguishes duplicate record controls without inferring a timeout in %s",async lang=>{
+  setLang(lang);
+  const sibling={...sameCode({source:"HKCU",registry_key:"other-registration"}),cleanup:undefined};
+  brokenInstalls.mockResolvedValue(complete([{...row,cleanup:undefined},sibling]));
+  const view=panel();
+  const buttons=await screen.findAllByRole("button",{name:anyAction(t().brokenInstallsRerun)});
+  expect(buttons).toHaveLength(2);
+  expect.soft(new Set(buttons.map(item=>item.getAttribute("aria-label"))).size).toBe(2);
+  expect.soft(buttons[0]?.getAttribute("aria-label")).toContain(row.app.source);
+  expect.soft(buttons[1]?.getAttribute("aria-label")).toContain(sibling.app.registry_key);
+  view.unmount();
+  brokenInstalls.mockResolvedValueOnce(complete([{...row,observing:true}]));
+  panel();
+  await screen.findByText(row.app.name);
+  expect.soft(screen.queryByText(t().batchMonitor)).toBeNull();
+  expect(screen.getByRole("status").textContent).toBeTruthy();
+  expect(action(t().brokenInstallsRerun)).toHaveProperty("disabled",true);
+  expect(officialUninstall).not.toHaveBeenCalled();
+});
+
 it.each(["empty", "failed"] as const)("never revives a stale review after a newer %s scan",async mode=>{
   const vendor = await import("../lib/vendorReview");
   const confirm = vi.spyOn(vendor,"confirmVendor").mockResolvedValueOnce("reviewed").mockResolvedValueOnce("would-confirm");

@@ -858,6 +858,7 @@ export const dict = {
     rebootGateNotCorrupt: "重启保护记录并未损坏，无需修复。",
     rebootGateTooLarge: "重启保护记录超过 1 MiB，无法自动归档。请保留原文件和重启保护，联系人工支持。",
     rebootGateRenameFailed: "无法重命名损坏的重启保护记录。请保留原文件和重启保护，使用原操作账户检查 %LOCALAPPDATA%\\Remova 下的文件占用、改名权限和 reboot-pending.json.corrupt 同名冲突后重试。",
+    brokenInstallsWaiting: "厂商卸载结果待确认，暂时无法操作。",
     brokenInstallsTitle: "损坏的安装记录",
     brokenInstallsHint: "安装目录已丢失、但卸载记录仍在的 MSI 应用",
     brokenInstallsEmpty: "没有发现损坏的安装记录",
