@@ -73,7 +73,39 @@ function mountMore(records = true) {
   return view;
 }
 
-it("retires the backup open failure on retry without changing the selected backup",async()=>{
+it("keeps the selected backup during a failed open and retry of another folder",async()=>{
+  const first={...vaultSession("alpha"),folder:"C:\\Vault\\alpha"};
+  const second={...vaultSession("bravo"),folder:"C:\\Vault\\bravo"};
+  vi.mocked(api.backupSessions).mockResolvedValueOnce([first,second]);
+  vi.mocked(api.previewRestore).mockImplementation(async name=>vaultPreview(name));
+  vi.mocked(api.openPath).mockRejectedValueOnce("open_path:not_found").mockResolvedValueOnce(undefined);
+  const retire=vi.fn();
+  props.onError.mockReturnValueOnce(retire);
+  mountMore();
+  fireEvent.click(screen.getByText(t().restore).closest("button")!);
+  const radios=await screen.findAllByRole("radio");
+  await waitFor(()=>expect(api.previewRestore).toHaveBeenCalled());
+  const check=()=>{
+    expect(radios).toHaveLength(2);
+    expect.soft(radios[0]).toHaveProperty("checked",true);
+    expect.soft(radios[1]).toHaveProperty("checked",false);
+    expect.soft(vi.mocked(api.previewRestore).mock.calls.map(([name])=>name)).toEqual(["alpha"]);
+  };
+  check();
+  const buttons=screen.getAllByRole("button",{name:new RegExp(t().restoreOpenFolder)});
+  expect(buttons).toHaveLength(2);
+  fireEvent.click(buttons[1]!);
+  await waitFor(()=>expect(props.onError).toHaveBeenCalledOnce());
+  check();
+  fireEvent.click(buttons[1]!);
+  await waitFor(()=>expect(retire).toHaveBeenCalledOnce());
+  check();
+  expect(vi.mocked(api.openPath).mock.calls).toEqual([[second.folder],[second.folder]]);
+  expect(api.restoreSessionByName).not.toHaveBeenCalled();
+  expect(api.deleteBackupSession).not.toHaveBeenCalled();
+});
+
+it("retires the backup open failure on retry for a folder without metadata",async()=>{
   const name="1700000000_npm-globals_1";
   const folder="C:\\ProgramData\\Remova\\Backup\\"+name;
   vi.mocked(api.backupSessions).mockResolvedValueOnce([{name,folder,status:"missing_metadata",
@@ -90,7 +122,7 @@ it("retires the backup open failure on retry without changing the selected backu
   fireEvent.click(open);
   await waitFor(()=>expect(retire).toHaveBeenCalledOnce());
   expect(api.openPath).toHaveBeenCalledTimes(2);
-  expect(api.openPath).toHaveBeenLastCalledWith(folder);
+  expect(vi.mocked(api.openPath).mock.calls).toEqual([[folder],[folder]]);
   expect(api.restoreSessionByName).not.toHaveBeenCalled();
 });
 
