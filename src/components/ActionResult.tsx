@@ -13,8 +13,8 @@ type Outcome = {
 
 // Writes can finish in the panel that initiated them or in a newly opened
 // panel. Keep results separate from inventory reads and out of persistence.
-export function actionResults() {
-  type Content = (labels: Strings) => Outcome;
+export function actionResults<T = Outcome>() {
+  type Content = (labels: Strings) => T;
   let current: Content | null = null;
   const listeners = new Set<() => void>();
   const subscribe = (listener: () => void) => {
@@ -46,7 +46,7 @@ export function actionResults() {
   return { subscribe, show, begin, read: () => current };
 }
 
-export function ActionResult({ source }: { source: ReturnType<typeof actionResults> }) {
+export function ActionResult({ source }: { source: ReturnType<typeof actionResults<Outcome>> }) {
   const content = useSyncExternalStore(source.subscribe, source.read);
   if (!content) return null;
   const L = t();

@@ -332,6 +332,78 @@ it("reports the result of an approved deletion even after leaving the panel", as
   expect(firewallOrphans).toHaveBeenCalledOnce();
 });
 
+
+it.each(["stay","reopen","away","read-error","success","rejected"] as const)(
+  "keeps the dispatched firewall outcome and its current language (%s)", async mode=>{
+    const snapshot={rules:[rule],omitted:0,completeness:{status:"complete",roots_scanned:1,failed_roots:[]}};
+    const backup="C:\\Backup\\test-session";
+    const raw=rule.value_name+": already absent";
+    const done={removed:mode==="success"?[rule.value_name]:[],failed:mode==="success"?[]:[raw],backup_dir:backup};
+    let finish!:()=>void;
+    deleteFirewallRules.mockImplementationOnce(()=>new Promise((resolve,reject)=>{
+      finish=()=>mode==="rejected"?reject(new Error("fixture refusal")):resolve(done);
+    }));
+    firewallOrphans.mockResolvedValue(snapshot);
+    const open=()=> <FirewallRulesPanel onClose={vi.fn()} onError={vi.fn()}/>;
+    let view=render(open());
+    fireEvent.click(await screen.findByRole("checkbox"));
+    fireEvent.click(screen.getByRole("button",{name:new RegExp(t().firewallDeleteSelected)}));
+    await waitFor(()=>expect(deleteFirewallRules).toHaveBeenCalledOnce());
+    if(mode!=="stay"){
+      view.unmount();
+      if(mode!=="away"){
+        view=render(open());
+        expect(await screen.findByRole("checkbox")).toHaveProperty("disabled",true);
+        expect.soft(view.container.textContent).toContain(t().firewallDeleting(1));
+      }
+    }
+    if(mode==="read-error") firewallOrphans.mockRejectedValueOnce("fixture scan failed");
+    else firewallOrphans.mockResolvedValue({...snapshot,rules:[]});
+    await act(async()=>finish());
+    if(mode==="away") view=render(open());
+    if(mode==="read-error") expect(await screen.findByText(/fixture scan failed/)).toBeTruthy();
+    const check=()=>{
+      if(mode==="rejected"){
+        expect.soft(view.container.textContent).toContain("fixture refusal");
+        return;
+      }
+      expect.soft(view.container.textContent).toContain(backup);
+      expect.soft(view.container.textContent).toContain(mode==="success"?t().firewallDeleteOk:t().firewallDeletePartial(1));
+      if(mode!=="success"){
+        expect.soft(view.container.textContent).toContain(rule.value_name);
+        expect.soft(view.container.textContent).toContain("already absent");
+        expect.soft(view.container.textContent).toContain(t().firewallAlreadyAbsent);
+        expect.soft(view.container.textContent).not.toContain(t().backendDetailUnavailable);
+      }
+    };
+    expect(view.container.textContent).not.toContain(t().firewallDeleting(1));
+    const old=t().firewallDeletePartial(1);
+    check();
+    setLang("en");
+    view.rerender(open());
+    check();
+    expect(view.container.textContent).not.toContain(old);
+    expect(deleteFirewallRules).toHaveBeenCalledExactlyOnceWith([selection(rule)]);
+  },
+);
+
+it("retains ambiguous native rule names instead of attaching the reason to another selection",async()=>{
+  const longer={...rule,value_name:rule.value_name+": subrule",rule_name:"Other entry"};
+  const raw=longer.value_name+": already absent";
+  const snap={rules:[rule,longer],omitted:0,completeness:{status:"complete",roots_scanned:1,failed_roots:[]}};
+  firewallOrphans.mockResolvedValueOnce(snap).mockResolvedValue({...snap,rules:[]});
+  deleteFirewallRules.mockResolvedValueOnce({removed:[],failed:[rule.value_name+": already absent",raw],backup_dir:"group backup"});
+  panel();
+  for(const box of await screen.findAllByRole("checkbox")) fireEvent.click(box);
+  fireEvent.click(screen.getByRole("button",{name:new RegExp(t().firewallDeleteSelected)}));
+  expect(await screen.findByText(t().firewallDeletePartial(2))).toBeTruthy();
+  expect(screen.getByText(t().firewallAlreadyAbsent)).toBeTruthy();
+  expect(screen.getByText(raw)).toBeTruthy();
+  expect(deleteFirewallRules).toHaveBeenCalledExactlyOnceWith([selection(rule),selection(longer)]);
+  fireEvent.click(screen.getByRole("button",{name:t().actionDismiss}));
+  expect(screen.queryByText(raw)).toBeNull();
+});
+
 it("keeps the failed rules on screen after the list refreshes", async () => {
   firewallOrphans.mockResolvedValue({ rules: [rule], omitted: 0, completeness: { status: "complete", roots_scanned: 1, failed_roots: [] } });
   deleteFirewallRules.mockResolvedValue({

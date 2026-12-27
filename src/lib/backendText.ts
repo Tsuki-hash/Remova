@@ -143,6 +143,7 @@ export function backendText(raw: string, context: "cleanup" | "scan" = "cleanup"
   if (raw === "migrate:copy_required") return L.migrateCopyRequired;
   if (raw === "target_not_enough_space") return L.migrateRejNoSpace;
   if (raw === "target_space_unknown") return L.migrateRejSpaceUnknown;
+  if (raw === "target_migration_capacity") return L.migrateHistoryFull;
   if (raw === "target_publication_unsupported") return L.migrateRejPublicationUnsupported;
   if (raw === "source_directory_streams_unsupported") return L.migrateRejDirectoryStreams;
   if (raw === "source_efs_unsupported") return L.migrateRejEfs;
@@ -153,7 +154,8 @@ export function backendText(raw: string, context: "cleanup" | "scan" = "cleanup"
     if (!raw.startsWith(prefix)) continue;
     const detail = raw.slice(prefix.length);
     const owner = detail === "target_migration_conflict" ? L.migrateOwnerConflict
-      : detail === "target_migration_unverified" ? L.migrateOwnerUnknown : undefined;
+      : detail === "target_migration_unverified" ? L.migrateOwnerUnknown
+      : detail === "target_migration_capacity" ? L.migrateHistoryFull : undefined;
     if (prefix === "pre-rename verification failed: ") return owner ?? raw;
     if (owner) return L.migrateTransitionReceiptFailed(owner);
     return prefix === "finish refused: " ? L.migrateFinishConflict(detail) : L.migrateTransitionReceiptFailed(detail);
@@ -196,6 +198,7 @@ export function backendText(raw: string, context: "cleanup" | "scan" = "cleanup"
   if (raw.includes("process did not exit in time")) return L.lockExitTimeout;
   if (raw.includes("process image is outside the install directory")) return L.lockOutsideRoot;
   if (raw.includes("path is not from the latest cleanup")) return L.lockTargetStale;
+  if (raw === "already absent") return L.firewallAlreadyAbsent;
   if (raw.includes("firewall rule is no longer an orphan")) return L.firewallRuleStale;
   if (raw === "broken:unverified") return L.brokenOwnerUnverified;
   if (raw === "broken:backup_changed") return L.brokenBackupChanged;

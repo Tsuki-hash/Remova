@@ -560,6 +560,39 @@ it.each(["remove","check","vendor"] as const)("identifies the actual pending ope
     expect(screen.getByText(row.app.name+" · "+progress())).toBeTruthy();
   } finally { await act(async()=>finish()); }
 });
+
+it.each(["vendor","remove"] as const)("keeps the dispatched broken record progress after reopening (%s)",async phase=>{
+  let finish!:()=>void;
+  brokenInstalls.mockResolvedValue(complete([row]));
+  if(phase==="remove") cleanupBrokenInstall.mockImplementationOnce(()=>new Promise(resolve=>{
+    finish=()=>resolve({removed:["broken"],failed:[],backup_dir:"resume-copy"});
+  }));
+  else officialUninstall.mockImplementationOnce(()=>new Promise(resolve=>{
+    finish=()=>resolve({ok:true,had_command:true,message:"done"});
+  }));
+  const first=panel();
+  await screen.findByText(row.app.name);
+  fireEvent.click(action(phase==="vendor"?t().brokenInstallsRerun:t().brokenInstallsRemove));
+  await waitFor(()=>expect(finish).toBeTypeOf("function"));
+  first.unmount();
+  const view=panel();
+  const progress=()=>row.app.name+" · "+(phase==="vendor"?t().brokenInstallsRunning:t().brokenInstallsRemoving);
+  try {
+    await screen.findByText(row.app.name);
+    expect.soft(screen.queryByText(progress())).toBeTruthy();
+    setLang("en");
+    view.rerender(<BrokenInstallsPanel onClose={vi.fn()} onError={vi.fn()}/>);
+    expect.soft(screen.queryByText(progress())).toBeTruthy();
+    expect(action(t().brokenInstallsRemove)).toHaveProperty("disabled",true);
+    expect(action(t().brokenInstallsRerun)).toHaveProperty("disabled",true);
+    fireEvent.click(action(t().brokenInstallsRemove));
+  } finally { await act(async()=>finish()); }
+  await waitFor(()=>expect(screen.queryByText(progress())).toBeNull());
+  expect(officialUninstall).toHaveBeenCalledTimes(Number(phase==="vendor"));
+  expect(cleanupBrokenInstall).toHaveBeenCalledTimes(Number(phase==="remove"));
+  if(phase==="remove")expect(screen.getByText("resume-copy")).toBeTruthy();
+});
+
 it.each(["empty", "failed"] as const)("never revives a stale review after a newer %s scan",async mode=>{
   const vendor = await import("../lib/vendorReview");
   const confirm = vi.spyOn(vendor,"confirmVendor").mockResolvedValueOnce("reviewed").mockResolvedValueOnce("would-confirm");

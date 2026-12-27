@@ -39,6 +39,7 @@ const REJECTION_TEXT: Record<string, string> = {
   target_not_empty: "migrateRejTargetNotEmpty",
   target_migration_conflict: "migrateRejTargetClaimed",
   target_migration_unverified: "migrateRejTargetUnverified",
+  target_migration_capacity: "migrateHistoryFull",
   source_too_many_files: "migrateRejTooMany",
   source_tree_too_deep: "migrateRejTreeTooDeep",
   target_directory_permissions_differ: "migrateRejDirectoryPermissionsDiffer",

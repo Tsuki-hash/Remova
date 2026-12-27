@@ -1,7 +1,7 @@
 import { ToolPageHeader } from "./ToolPage";
 import { ToolEmpty } from "./MoreToolCard";
 import { BackButton } from "./ui/BackButton";
-import { useCallback, useId, useState } from "react";
+import { useCallback, useId, useState, useSyncExternalStore } from "react";
 import { api } from "../lib/api";
 import { LocalItemIcon } from "./AppIcon";
 import { t } from "../i18n";
@@ -17,8 +17,31 @@ import type { ItemDetail, ScanCompleteness } from "../types";
 import { scanCoverage } from "../lib/scopedScan";
 import { ScanCompletenessNotice } from "./ScanCompletenessNotice";
 import { CleanupResultDetails } from "./CleanupResultDetails";
+import { actionResults } from "./ActionResult";
 
-const firewallWrites = panelWrites();
+const firewallWrites = panelWrites<number>();
+const firewallResults = actionResults<{
+  message: string;
+  error: boolean;
+  failed?: ItemDetail[];
+  backupDir?: string;
+}>();
+
+// Native failures use the exact registry value name followed by ": "
+// and the diagnostic. A name itself can contain the separator. Never guess
+// which rule failed when two submitted names could explain the same line.
+function ruleFailure(line: string, names: Set<string>): ItemDetail {
+  const raw = { path: line, kind: "registry", status: "failed", message: "" };
+  if (names.has(line)) return raw;
+  let match = -1;
+  for (let pos=line.indexOf(": "); pos>=0; pos=line.indexOf(": ", pos+2)) {
+    if (!names.has(line.slice(0,pos))) continue;
+    if (match >= 0) return raw;
+    match = pos;
+  }
+  return match < 0 ? raw : {...raw, path:line.slice(0,match), message:line.slice(match+2)};
+}
+
 const firewallSource = panelSource(() => api.firewallOrphans());
 const unknownScan: ScanCompleteness = {status:"unknown",roots_scanned:0,failed_roots:["legacy_payload"]};
 
@@ -35,13 +58,8 @@ export function FirewallRulesPanel({
   onError: (msg: string) => void;
 }) {
   const L = t();
-  // The last destructive result stays on screen. A 3-second toast was the only
-  // record of which rules failed and why; a reload used to erase it.
-  const [lastResult, setLastResult] = useState<{
-    failed: ItemDetail[];
-    removed: string[];
-    backupDir: string;
-  } | null>(null);
+  // A scan owns the list, never the outcome of an already dispatched write.
+  const lastResult = useSyncExternalStore(firewallResults.subscribe, firewallResults.read)?.(L);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const writes = usePanelWrites(firewallWrites, "firewall");
   const {retire, busy:removing} = writes;
@@ -70,6 +88,7 @@ export function FirewallRulesPanel({
     const operation = writes.begin();
     if (!operation) return;
     const {signal} = operation;
+    let show: ReturnType<typeof firewallResults.begin> | undefined;
     try {
       const needsRestart = await isKnownNonElevated();
       if (signal.aborted) return;
@@ -90,21 +109,17 @@ export function FirewallRulesPanel({
         confirmLabel: prompt.firewallDeleteSelected,
         danger: true,
       });
-      if (!ok || !operation.dispatch()) return;
+      if (!ok || !operation.dispatch(selections.length)) return;
+      firewallResults.show(null);
+      show = firewallResults.begin();
       const report = await api.deleteFirewallRules(selections);
       const outcome = t();
-      if (!signal.aborted) {
-        setLastResult({
-          failed: report.failed.map(name => ({
-            path: name,
-            kind: "registry",
-            status: "failed",
-            message: outcome.firewallDeletePartial(report.failed.length),
-          })),
-          removed: report.removed,
-          backupDir: report.backup_dir,
-        });
-      }
+      const names = new Set(selections.map(selection => selection.value_name));
+      const failed = report.failed.map(line => ruleFailure(line, names));
+      show(labels => ({
+        message: failed.length ? labels.firewallDeletePartial(failed.length) : labels.firewallDeleteOk,
+        error: failed.length > 0, failed, backupDir: report.backup_dir,
+      }));
       if (report.failed.length > 0) {
         toast.error(outcome.firewallDeletePartial(report.failed.length), {
           detail: report.backup_dir,
@@ -114,6 +129,11 @@ export function FirewallRulesPanel({
       }
       afterWrite();
     } catch (e) {
+      if (!show && signal.aborted) return;
+      show?.(labels => ({
+        error: true,
+        message: needsAdminRights(e) ? labels.firewallNeedAdmin : labels.firewallDeleteFailed(backendErrorText(formatError(e))),
+      }));
       if (!signal.aborted && needsAdminRights(e)) {
         await offerElevatedRestart(t().firewallNeedAdmin, signal);
       } else {
@@ -166,18 +186,17 @@ export function FirewallRulesPanel({
         </div>
       </ToolPageHeader>
       {result && <ScanCompletenessNotice completeness={completeness} />}
+      {writes.progress !== null && <div role="status" style={css.muted}>{L.firewallDeleting(writes.progress)}</div>}
       {lastResult && (
         <div style={{ marginTop: 10, padding: 10, border: "1px solid var(--border)", borderRadius: 8 }}>
-          <CleanupResultDetails items={lastResult.failed} title={L.cleanupResultTitle} />
-          {lastResult.failed.length === 0 && (
-            <div style={{ ...css.muted, fontSize: 12 }}>
-              {L.firewallDeleteOk}
-              {lastResult.backupDir ? ` · ${lastResult.backupDir}` : ""}
-            </div>
+          <div role={lastResult.error ? "alert" : "status"}>
+            {lastResult.message}
+          </div>
+          {lastResult.failed && lastResult.failed.length > 0 && (
+            <CleanupResultDetails title={L.cleanupResultTitle} items={lastResult.failed} />
           )}
-          {lastResult.failed.length > 0 && lastResult.backupDir && (
-            <div style={{ ...css.muted, fontSize: 12 }}>{lastResult.backupDir}</div>
-          )}
+          {lastResult.backupDir && <div style={{ ...css.muted, fontSize: 12 }}>{lastResult.backupDir}</div>}
+          <button type="button" style={css.btnGhost} onClick={() => firewallResults.show(null)}>{L.actionDismiss}</button>
         </div>
       )}
       {loadError ? (
