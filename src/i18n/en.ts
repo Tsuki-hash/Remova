@@ -533,6 +533,7 @@ export const dict: EnDict = {
     migrateRecoverFailed: "Could not restore the original folder",
     migrateRecoveryRefused: "The migration state changed. Keep the remaining folders and verify the paths from the original Windows account.",
     migrateOwnerConflict: "Another move uses this location. Review the original move.",
+    migrateRecordStore: "Do not move the Remova move history folder or place other files inside it.",
     migrateHistoryFull: "Move history is full. Keep existing records and hold off on new moves.",
     migrateOwnerUnknown: "Could not verify the move history. Review the original move.",
     migrateTransitionReceiptFailed: (detail: string) => `Could not save the migration stage. Refresh the status and keep both copies. ${detail}`,

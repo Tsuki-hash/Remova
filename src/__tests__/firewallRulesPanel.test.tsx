@@ -433,6 +433,21 @@ it.each(["decline","away","failed"] as const)("does not promise a restart after 
   expect(deleteFirewallRules).toHaveBeenCalledOnce();
 });
 
+
+it("does not request elevation from a changed firewall rule's value name",async()=>{
+  const changed={...rule,value_name:"Vendor Administrator Privileges Helper"};
+  firewallOrphans.mockResolvedValue({rules:[changed],omitted:0,completeness:{status:"complete",roots_scanned:1,failed_roots:[]}});
+  deleteFirewallRules.mockRejectedValueOnce(new Error("firewall rule is no longer an orphan or has changed: "+changed.value_name));
+  panel();
+  fireEvent.click(await screen.findByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button",{name:new RegExp(t().firewallDeleteSelected)}));
+  const result=await screen.findByRole("alert");
+  expect.soft(result.textContent).toContain(t().firewallRuleStale);
+  expect.soft(requestConfirmEx).toHaveBeenCalledOnce();
+  expect.soft(elevateRestart).not.toHaveBeenCalled();
+  expect(deleteFirewallRules).toHaveBeenCalledExactlyOnceWith([selection(changed)]);
+});
+
 it("keeps the failed rules on screen after the list refreshes", async () => {
   firewallOrphans.mockResolvedValue({ rules: [rule], omitted: 0, completeness: { status: "complete", roots_scanned: 1, failed_roots: [] } });
   deleteFirewallRules.mockResolvedValue({

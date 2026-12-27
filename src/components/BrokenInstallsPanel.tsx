@@ -34,6 +34,10 @@ const scanBroken = async () => normalizeScan(await api.brokenInstalls());
 // reloads and post-write checks always have their own observation window.
 const brokenSource = panelSource(scanBroken);
 const recordKey = (row: BrokenInstall) => `${appKey(row.app)}\0${row.guid}`;
+const recordContext = ({app}: BrokenInstall) =>
+  [app.version, app.publisher, app.install_date, app.source, app.registry_key].filter(Boolean).join(" · ");
+const recordDetails = (row: BrokenInstall, labels: ReturnType<typeof t>) =>
+  [recordContext(row), labels.brokenInstallsTarget(row.app.install_location, row.guid)].join("\n");
 const sameRecord = (a: BrokenInstall, b: BrokenInstall) =>
   recordKey(a) === recordKey(b) && a.app.version === b.app.version &&
   a.app.install_location === b.app.install_location && a.app.publisher === b.app.publisher &&
@@ -95,6 +99,8 @@ export function BrokenInstallsPanel({
     const operation = await prepare({
       title: L.brokenInstallsRerun,
       message: L.brokenInstallsRerunConfirm(row.app.name, target),
+      targets: [recordDetails(row,L)],
+      targetsLabel: L.actionDetails,
       confirmLabel: L.brokenInstallsRerun,
       danger: true,
     });
@@ -121,7 +127,7 @@ export function BrokenInstallsPanel({
           inventory.apps.filter(app => appKey(app) === appKey(candidate.app)).length !== 1 ||
           !inventory.apps.some(app => installIdentity(app) === installIdentity(candidate.app))) {
         results.show(labels => ({subject:row.app.name, message:labels.brokenInstallsRerunStale, error:true,
-          detail:labels.brokenInstallsTarget(row.app.install_location, row.guid)}));
+          detail:recordDetails(row,labels)}));
         toast.info(t().brokenInstallsRerunStale);
         return;
       }
@@ -142,7 +148,7 @@ export function BrokenInstallsPanel({
           message:[summary, result.review_record_failed && labels.pendingReviewSaveFailed].filter(Boolean).join(" "),
           error:outcome.kind === "error" || result.review_record_failed,
           restart:result.reboot_initiated || uninstallNeedsRestart(result.message) || result.message.startsWith("vendor:"),
-          detail:[labels.brokenInstallsTarget(row.app.install_location,row.guid), remains && labels.brokenInstallsStillBroken]
+          detail:[recordDetails(row,labels), remains && labels.brokenInstallsStillBroken]
             .filter(Boolean).join("\n"),
         };
       }, resultToShow !== result);
@@ -165,7 +171,7 @@ export function BrokenInstallsPanel({
       // can deliver its outcome to a panel opened later.
       if (!dispatched && !current()) return;
       (dispatched ?? results.show)(labels => ({subject:row.app.name,message:formatError(e),error:true,
-        detail:labels.brokenInstallsTarget(row.app.install_location, row.guid)}));
+        detail:recordDetails(row,labels)}));
       if (!mounted.current) return;
       onError(formatError(e));
       // The rows are now older than the last failed read; drop them so no
@@ -186,7 +192,7 @@ export function BrokenInstallsPanel({
         L.brokenInstallsTarget(row.app.install_location, row.guid),
       ),
       targets: row.cleanup?.map(key => key.path),
-      targetContext: [row.app.source,row.app.version].filter(Boolean).join(" · "),
+      targetContext: recordContext(row),
       confirmLabel: L.brokenInstallsRemove,
       danger: true,
     });
@@ -204,7 +210,7 @@ export function BrokenInstallsPanel({
             (_, reason: string) => " · " + formatError(reason),
           )),
         },
-        detail: labels.brokenInstallsTarget(row.app.install_location, row.guid),
+        detail: recordDetails(row,labels),
       }));
       if (report.failed.length > 0) {
         toast.error(t().brokenInstallsRemovePartial(report.failed.length), {
@@ -219,7 +225,7 @@ export function BrokenInstallsPanel({
       const raw = typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
       show(labels => ({ subject:row.app.name, error:true,
         message:needsAdminRights(raw) ? labels.brokenInstallsNeedAdmin : labels.brokenInstallsRemoveFailed(backendErrorText(formatError(e))),
-        detail:labels.brokenInstallsTarget(row.app.install_location,row.guid) }));
+        detail:recordDetails(row,labels) }));
       if (needsAdminRights(raw)) {
         if (signal.aborted) toast.error(t().brokenInstallsNeedAdmin);
         else await offerElevatedRestart(t().brokenInstallsNeedAdmin, signal);
@@ -244,14 +250,10 @@ export function BrokenInstallsPanel({
           </button>
         </div>
       </ToolPageHeader>
-      {running && <div role="status" style={css.muted}>
+      {running && <div role="status" style={{...css.muted,...css.exactText}}>
         <span>{running.row.app.name} · {running.phase === "review" ? L.brokenInstallsVerifying
           : running.phase === "remove" ? L.brokenInstallsRemoving : L.brokenInstallsRunning}</span>
-        {showIdentity && <div style={{overflowWrap:"anywhere"}}>
-          {[running.row.app.version, running.row.app.publisher, running.row.app.install_date,
-            running.row.app.source, running.row.app.registry_key,
-            L.brokenInstallsTarget(running.row.app.install_location,running.row.guid)].filter(Boolean).join(" · ")}
-        </div>}
+        {showIdentity && <div style={css.exactTarget}>{recordDetails(running.row,L)}</div>}
       </div>}
       <ActionResult source={results}/>
       {result && <ScanCompletenessNotice completeness={result.completeness} />}
@@ -274,14 +276,14 @@ export function BrokenInstallsPanel({
             >
               <InstalledAppIcon app={row.app} />
               <div className="tool-record-text">
-                <div style={{ fontWeight: 600 }}>{row.app.name}</div>
+                <div style={{ ...css.exactText, fontWeight: 600 }}>{row.app.name}</div>
                 <div style={{ ...css.muted, fontSize: 11.5 }}>
                   {L.brokenInstallsMissingDir}:{" "}
-                  <span style={{ fontFamily: "var(--mono)", overflowWrap: "anywhere" }}>{row.app.install_location}</span>
+                  <span style={css.exactTarget}>{row.app.install_location}</span>
                 </div>
                 <details className="remova-tool-row-detail">
                   <summary>{L.brokenInstallsGuid}</summary>
-                  <span>{row.guid} · {row.app.source} · {row.app.version}</span>
+                  <span style={css.exactTarget}>{row.guid} · {recordContext(row)}</span>
                 </details>
                 {row.observing ? <span role="status">{L.batchMonitor}</span> :
                   !canRemove(row) && <span style={css.muted}>{L.brokenOwnerUnverified}</span>}

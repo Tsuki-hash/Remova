@@ -810,6 +810,7 @@ it.each(["zh","en"] as const)("blocks a second claim on a migration destination 
     ["target_migration_conflict",lang==="zh"?"源目录或目标目录与其他迁移重叠":"The source or destination overlaps another move"],
     ["target_migration_unverified",lang==="zh"?"无法核实迁移记录":"Could not verify the move history"],
     ["target_migration_capacity",lang==="zh"?"迁移记录已满":"Move history is full"],
+    ["migration_record_store",lang==="zh"?"迁移记录目录":"move history folder"],
   ] as const;
   render(<MigratePanel onClose={vi.fn()}/>);
   type(src,dst);

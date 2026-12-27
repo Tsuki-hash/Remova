@@ -521,6 +521,7 @@ export const dict = {
     migrateRecoverFailed: "无法恢复原目录",
     migrateRecoveryRefused: "迁移状态已变化。请保留现存目录，从原账户重新核对路径。",
     migrateOwnerConflict: "另一项迁移正在使用此位置，请核对原任务。",
+    migrateRecordStore: "不能移动 Remova 的迁移记录目录，也不能把文件迁入其中。",
     migrateHistoryFull: "迁移记录已满。请保留现有记录，暂时不要开始新迁移。",
     migrateOwnerUnknown: "无法核实迁移记录，请核对原任务。",
     migrateTransitionReceiptFailed: (detail: string) => `无法保存迁移阶段记录。请刷新状态并保留两份数据。${detail}`,

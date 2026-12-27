@@ -4,10 +4,16 @@ import { requestConfirmEx } from "./confirm";
 import { toast } from "./toast";
 import { formatError } from "./format";
 
-/** True when a backend refusal says the action needs administrator rights. */
+// Match complete backend refusals. A registry value, path or diagnostic
+// embedded in another error must never turn into an elevation offer.
+const adminRefusals = new Set([
+  "administrator privileges are required for machine-wide records",
+  "administrator privileges are required to delete firewall rules",
+  "administrator privileges are required to analyze the component store",
+]);
 export function needsAdminRights(error: unknown): boolean {
   const raw = error instanceof Error ? error.message : String(error);
-  return raw.toLowerCase().includes("administrator privileges");
+  return adminRefusals.has(raw.trim().toLowerCase());
 }
 
 /** Unknown is not a refusal; leave the decision to the backend in that case. */

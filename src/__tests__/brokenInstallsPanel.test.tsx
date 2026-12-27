@@ -625,6 +625,53 @@ it.each(["version","install_location","publisher","install_date"] as const)(
   },
 );
 
+
+it.each(["vendor","remove"] as const)("identifies the original broken record through %s completion",async mode=>{
+  let finish!:()=>void;
+  const original=sameCode({install_location:"C:\\Apps\\Broken  App",publisher:"Publisher  A"});
+  brokenInstalls.mockResolvedValue(complete([original]));
+  listApps.mockResolvedValue({apps:[original.app],completeness:complete([]).completeness});
+  if(mode==="vendor")officialUninstall.mockImplementationOnce(()=>new Promise(resolve=>{
+    finish=()=>resolve({ok:false,had_command:true,message:"1603"});
+  }));
+  else cleanupBrokenInstall.mockImplementationOnce(()=>new Promise(resolve=>{
+    finish=()=>resolve({removed:["record"],failed:[],backup_dir:"backup"});
+  }));
+  const first=panel();
+  await screen.findByText(original.app.name);
+  const button=screen.getByRole("button",{name:anyAction(mode==="vendor"?t().brokenInstallsRerun:t().brokenInstallsRemove)});
+  fireEvent.click(button);
+  await waitFor(()=>expect(finish).toBeTypeOf("function"));
+  first.unmount();
+  expect(requestConfirmEx).toHaveBeenCalledWith(expect.objectContaining(mode==="vendor"
+    ? {targets: [expect.stringContaining(original.app.version)]}
+    : {targetContext:expect.stringContaining(original.app.version)}));
+  const updated=sameCode({version:"updated",install_location:"C:\\Apps\\Broken App",publisher:"Publisher A"});
+  brokenInstalls.mockResolvedValue(complete([updated]));
+  const opened=panel();
+  try {
+    await screen.findByText(updated.app.name);
+    const oldPath=opened.container.querySelector('[role="status"] > div')!;
+    const newPath=screen.getByText(updated.app.install_location,{selector:".tool-record-text span"});
+    expect.soft(getComputedStyle(oldPath).whiteSpace).toMatch(/pre-wrap|break-spaces/);
+    expect.soft(getComputedStyle(newPath).whiteSpace).toMatch(/pre-wrap|break-spaces/);
+    expect.soft(oldPath.textContent).toContain(original.app.install_location);
+  }finally{await act(async()=>finish());}
+  for(const lang of ["zh","en"] as const){
+    setLang(lang);
+    opened.rerender(<BrokenInstallsPanel onClose={vi.fn()} onError={vi.fn()}/>);
+    const result=await screen.findByLabelText(t().actionResult);
+    const detail=result.querySelector("details")!;
+    for(const value of [original.app.version,original.app.install_location,original.app.source,original.app.registry_key,
+      original.app.publisher,original.app.install_date,original.guid]){
+      expect.soft(detail.textContent).toContain(value);
+    }
+    expect(detail.textContent).not.toContain(updated.app.version);
+  }
+  expect(officialUninstall).toHaveBeenCalledTimes(Number(mode==="vendor"));
+  expect(cleanupBrokenInstall).toHaveBeenCalledTimes(Number(mode==="remove"));
+});
+
 it.each(["empty", "failed"] as const)("never revives a stale review after a newer %s scan",async mode=>{
   const vendor = await import("../lib/vendorReview");
   const confirm = vi.spyOn(vendor,"confirmVendor").mockResolvedValueOnce("reviewed").mockResolvedValueOnce("would-confirm");

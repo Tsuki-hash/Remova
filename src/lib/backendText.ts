@@ -143,6 +143,7 @@ export function backendText(raw: string, context: "cleanup" | "scan" = "cleanup"
   if (raw === "migrate:copy_required") return L.migrateCopyRequired;
   if (raw === "target_not_enough_space") return L.migrateRejNoSpace;
   if (raw === "target_space_unknown") return L.migrateRejSpaceUnknown;
+  if (raw === "migration_record_store") return L.migrateRecordStore;
   if (raw === "target_migration_capacity") return L.migrateHistoryFull;
   if (raw === "target_publication_unsupported") return L.migrateRejPublicationUnsupported;
   if (raw === "source_directory_streams_unsupported") return L.migrateRejDirectoryStreams;
@@ -153,6 +154,7 @@ export function backendText(raw: string, context: "cleanup" | "scan" = "cleanup"
   for (const prefix of ["pre-rename verification failed: ", "migrate:transition_receipt_failed: ", "finish refused: "]) {
     if (!raw.startsWith(prefix)) continue;
     const detail = raw.slice(prefix.length);
+    if (detail === "migration_record_store") return L.migrateRecordStore;
     const owner = detail === "target_migration_conflict" ? L.migrateOwnerConflict
       : detail === "target_migration_unverified" ? L.migrateOwnerUnknown
       : detail === "target_migration_capacity" ? L.migrateHistoryFull : undefined;

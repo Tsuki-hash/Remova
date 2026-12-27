@@ -26,6 +26,18 @@ it("detects admin-rights refusals regardless of case", () => {
   expect(needsAdminRights("")).toBe(false);
 });
 
+
+it("treats only full backend permission refusals as elevation requests",()=>{
+  for(const reason of ["administrator privileges are required for machine-wide records",
+    "administrator privileges are required to delete firewall rules",
+    "administrator privileges are required to analyze the component store"]){
+    expect(needsAdminRights(new Error(reason))).toBe(true);
+    expect.soft(needsAdminRights("Entry: "+reason)).toBe(false);
+    expect.soft(needsAdminRights(reason+" service")).toBe(false);
+  }
+  expect.soft(needsAdminRights("Administrator Privileges")).toBe(false);
+});
+
 it("restarts elevated after consent and states the reason in the prompt", async () => {
   const ok = await offerElevatedRestart(t().firewallNeedAdmin);
   expect(ok).toBe(true);
