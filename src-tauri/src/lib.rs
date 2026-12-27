@@ -1586,10 +1586,13 @@ async fn scan_orphan_leftovers(
 /// vector (per-machine / per-user / Store). Read-only; grouping never merges
 /// authorization identities.
 #[tauri::command]
-async fn scan_install_vectors() -> Result<vectors::VectorInventory, String> {
-    tauri::async_runtime::spawn_blocking(vectors::scan_install_vectors)
-        .await
-        .map_err(|e| e.to_string())
+async fn scan_install_vectors(scan_id: Option<u32>) -> Result<vectors::VectorInventory, String> {
+    let id = scan_id.map_or_else(scan_task::begin, Ok)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        scan_task::run_scoped(id, "install_vectors", vectors::scan_install_vectors)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// MSI database cross-check (M4E.3): Uninstall records x Installer product
@@ -1907,10 +1910,19 @@ async fn list_pending_migrations() -> Result<migrate::PendingMigrations, String>
 
 /// Portable-app candidates from firewall rules x install records (read-only).
 #[tauri::command]
-async fn scan_portable_candidates() -> Result<portable::PortableScanResult, String> {
-    tauri::async_runtime::spawn_blocking(portable::scan_portable_candidates)
-        .await
-        .map_err(|e| e.to_string())
+async fn scan_portable_candidates(
+    scan_id: Option<u32>,
+) -> Result<portable::PortableScanResult, String> {
+    let id = scan_id.map_or_else(scan_task::begin, Ok)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        scan_task::run_scoped(
+            id,
+            "portable_candidates",
+            portable::scan_portable_candidates,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Cancel the specified queued or running migration copy.

@@ -29,6 +29,23 @@ afterEach(() => {
   toast.clear();
 });
 
+it.each(["zh", "en"] as const)("keeps both scan limits visible in %s", async lang => {
+  setLang(lang);
+  for (const incomplete of [true, false]) {
+    for (const omitted of [1, 0]) {
+      native.portableCandidates.mockResolvedValueOnce({
+        candidates:Array.from({length:100}, (_,i) => ({rule_name:"Viewer",exe_path:"D:\\Apps\\Viewer"+i+".exe"})),
+        omitted, incomplete
+      });
+      const view = render(<TracesPanel onClose={vi.fn()}/>);
+      await screen.findByText("D:\\Apps\\Viewer0.exe");
+      expect(!!screen.queryByText(t().scanIncompleteNotice)).toBe(incomplete);
+      expect(!!screen.queryByText(t().scanOmitted(1))).toBe(omitted > 0);
+      view.unmount();
+    }
+  }
+});
+
 it.each(["zh","en"] as const)("checks recovery of a partial traces view %s",async lang=>{
   setLang(lang);
   native.portableCandidates.mockResolvedValueOnce({candidates:[],omitted:0,incomplete:true});

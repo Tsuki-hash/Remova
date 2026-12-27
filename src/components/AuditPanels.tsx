@@ -11,7 +11,7 @@ import { ScanCompletenessNotice } from "./ScanCompletenessNotice";
 import { LocalItemIcon } from "./AppIcon";
 import type { InventoryScan, MsiConsistencyReport, ProductFamily, ScanCompleteness } from "../types";
 import { normalizeScan } from "../lib/scopedScan";
-import { useRequestSeq } from "../hooks/useRequestSeq";
+import { usePanelRequest } from "../hooks/useRequestSeq";
 
 const FAMILIES_PER_PAGE = 100;
 // Rows of one MSI diagnosis page. A large inventory used to mount every row,
@@ -71,7 +71,7 @@ export function VectorsPanel({ onClose }: { onClose: () => void }) {
   const [page, setPage] = useState(0);
   const pageCount = Math.ceil((families?.length ?? 0) / FAMILIES_PER_PAGE);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const { next, isCurrent, invalidate } = useRequestSeq();
+  const { next, isCurrent, invalidate } = usePanelRequest();
 
   const load = useCallback(async () => {
     const request = next();
@@ -79,7 +79,7 @@ export function VectorsPanel({ onClose }: { onClose: () => void }) {
     setPage(0);
     setLoadError(null);
     try {
-      const raw = await api.installVectors();
+      const raw = await api.installVectors(request);
       if (isCurrent(request)) setResult({...normalizeScan(raw),rulesUnavailable: !Array.isArray(raw) && raw?.rules_unavailable});
     } catch (e) {
       if (isCurrent(request)) setLoadError(formatError(e));
@@ -139,7 +139,7 @@ export function MsiPanel({ onClose }: { onClose: () => void }) {
   const [report, setReport] = useState<MsiConsistencyReport | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [page, setPage] = useState(0);
-  const { next, isCurrent, invalidate } = useRequestSeq();
+  const { next, isCurrent, invalidate } = usePanelRequest();
 
   // The loading state, the report and the error belong to one request. A
   // refresh clears the previous conclusion first, so a failed one cannot leave
@@ -151,7 +151,7 @@ export function MsiPanel({ onClose }: { onClose: () => void }) {
     setPage(0);
     setLoadError(null);
     try {
-      const response = await api.msiConsistency();
+      const response = await api.msiConsistency(request);
       if (isCurrent(request)) setReport(response);
     } catch (e) {
       if (isCurrent(request)) setLoadError(backendErrorText(formatError(e)));

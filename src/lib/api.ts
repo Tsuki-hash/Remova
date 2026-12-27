@@ -169,6 +169,31 @@ function diskChanged() {
   if (typeof window !== "undefined") window.dispatchEvent(new Event("remova:disk-changed"));
 }
 
+/** A panel owns its native reservation until the worker finishes. If it
+ * disappears before the ID arrives, cancel the unused reservation as well. */
+async function panelRead<T>(signal: AbortSignal | undefined, read: (scanId?: number) => Promise<T>): Promise<T> {
+  if (!signal) return read();
+  if (signal.aborted) throw new Error("scan:cancelled");
+  const scanId = await invoke<number>("begin_association_scan");
+  let cancellation: Promise<unknown> | undefined;
+  const cancel = () => {
+    cancellation ??= invoke<boolean>("cancel_association_scan", { scanId }).catch(() => false);
+  };
+  try {
+    signal.addEventListener("abort", cancel, { once:true });
+    if (signal.aborted) throw new Error("scan:cancelled");
+    const result = await read(scanId);
+    if (signal.aborted) throw new Error("scan:cancelled");
+    return result;
+  } catch (error) {
+    // Also retire a reservation rejected before its worker could claim it.
+    cancel();
+    throw error;
+  } finally {
+    signal.removeEventListener("abort", cancel);
+  }
+}
+
 export const api = {
   beginWindowInspection: (opening: string) => invoke<string>("begin_window_inspection", { opening }, true),
   closeWindowInspection: (opening: string, sessionId: string | null) =>
@@ -300,15 +325,15 @@ export const api = {
   migrateStatus: (source: string, target: string) =>
     invoke<MigrationState>("migrate_status", { source, target }),
   pendingMigrations: () => invoke<{ entries: { source: string; target: string; state: MigrationState; manual_only?: boolean }[]; incomplete: boolean }>("list_pending_migrations"),
-  installVectors: () => invoke<ProductFamilyInventory>("scan_install_vectors"),
-  msiConsistency: () => invoke<MsiConsistencyReport>("scan_msi_consistency"),
+  installVectors: (signal?: AbortSignal) => panelRead(signal, scanId => invoke<ProductFamilyInventory>("scan_install_vectors", { scanId })),
+  msiConsistency: (signal?: AbortSignal) => panelRead(signal, scanId => invoke<MsiConsistencyReport>("scan_msi_consistency", { scanId })),
   cliResidue: () => invoke<CliResidueReport>("scan_cli_residue"),
-  shellAssocOrphans: () => invoke<ShellAssocScanResult>("scan_shell_assoc_orphans"),
-  auditToolchains: () => invoke<ToolchainAuditResult>("audit_toolchains"),
-  findProjectConsumers: (roots: string[]) =>
-    invoke<ConsumerSearchResult>("find_project_consumers", { roots }),
+  shellAssocOrphans: (signal?: AbortSignal) => panelRead(signal, scanId => invoke<ShellAssocScanResult>("scan_shell_assoc_orphans", { scanId })),
+  auditToolchains: (signal?: AbortSignal) => panelRead(signal, scanId => invoke<ToolchainAuditResult>("audit_toolchains", { scanId })),
+  findProjectConsumers: (roots: string[], signal?: AbortSignal) =>
+    panelRead(signal, scanId => invoke<ConsumerSearchResult>("find_project_consumers", { roots, scanId })),
   /** portable-app candidates (read-only cross-reference). */
-  portableCandidates: () => invoke<PortableScanResult>("scan_portable_candidates"),
+  portableCandidates: (signal?: AbortSignal) => panelRead(signal, scanId => invoke<PortableScanResult>("scan_portable_candidates", { scanId })),
   cancelMigrateCopy: (operationId: number) => invoke<void>("cancel_migrate_copy", { operationId }),
   /** export then delete rule values (server re-verifies each orphan). */
   deleteFirewallRules: (selections: Pick<FirewallRule, "value_name" | "revision">[]) =>

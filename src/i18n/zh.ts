@@ -1118,6 +1118,7 @@ export const dict = {
     shellAssocFailed: "文件关联记录扫描失败，本区结果不可用；请点「刷新」重试。",
     toolchainSdks: "SDK 探针",
     toolchainSdkPresent: "已找到",
+    toolchainSdkUnknown: "未能核实",
     toolchainSdkAbsent: "未找到",
     toolchainPackageCache: (size: string, capped: boolean) => `共享 Package Cache：${capped ? ">=" : ""}${size}（卸载全部 VS 实例后可回收）`,
     cliResidueFailed: "CLI 残留诊断扫描失败。",

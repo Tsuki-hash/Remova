@@ -52,6 +52,8 @@ pub struct SdkProbe {
     /// `dotnet` | `rustup` | `java`
     pub tool: String,
     pub present: bool,
+    #[serde(default)]
+    pub incomplete: bool,
     /// Resolved executable path (empty when the tool is absent from PATH).
     pub detail: String,
 }
@@ -235,13 +237,28 @@ pub fn find_consumers(roots: &[String]) -> ConsumerSearchResult {
 #[cfg(windows)]
 fn probe_sdk(tool: &str, dirs: impl IntoIterator<Item = std::path::PathBuf>) -> SdkProbe {
     let executable = format!("{tool}.exe");
-    let found = dirs.into_iter().find_map(|dir| {
-        let candidate = dir.join(&executable);
-        let _pins = crate::fsutil::pin_local_scan_path(&candidate).ok()?;
-        candidate.is_file().then_some(candidate)
-    });
+    let mut unreadable = false;
+    let found = dirs
+        .into_iter()
+        .take_while(|_| !crate::scan_task::cancelled())
+        .find_map(|dir| {
+            let candidate = dir.join(&executable);
+            match crate::fsutil::pin_local_scan_path(&candidate).and_then(|pins| {
+                let leaf = pins
+                    .last()
+                    .ok_or_else(|| std::io::Error::other("missing leaf"))?;
+                crate::fsutil::pin_metadata(leaf)
+            }) {
+                Ok(metadata) => metadata.is_file().then_some(candidate),
+                Err(error) => {
+                    unreadable |= error.kind() != std::io::ErrorKind::NotFound;
+                    None
+                }
+            }
+        });
     SdkProbe {
         tool: tool.into(),
+        incomplete: found.is_none() && unreadable,
         present: found.is_some(),
         detail: found
             .map(|p| p.to_string_lossy().into_owned())
@@ -279,6 +296,16 @@ pub fn audit_toolchains() -> ToolchainAuditResult {
             .into_iter()
             .map(|tool| probe_sdk(tool, std::env::split_paths(&path)))
             .collect();
+        for sdk in result.sdks.iter().filter(|probe| probe.incomplete) {
+            result
+                .completeness
+                .failed_roots
+                .push(format!("sdk:{}", sdk.tool));
+        }
+        if crate::scan_task::cancelled() {
+            result.completeness = crate::scan_contract::ScanCompleteness::cancelled(0);
+            return result;
+        }
     }
     let (vswhere, _vswhere_pins) = match pin_vswhere(vswhere_path()) {
         Ok(found) => found,
@@ -384,13 +411,55 @@ pub fn audit_toolchains() -> ToolchainAuditResult {
         crate::dirsize::walk_size_kb_capped(std::path::Path::new(r"C:\ProgramData\Package Cache"));
     result.package_cache_kb = cache_kb;
     result.package_cache_capped = cache_capped;
-    result.completeness.status = crate::scan_contract::ScanStatus::Complete;
+    result.completeness.status = if result.completeness.failed_roots.is_empty() {
+        crate::scan_contract::ScanStatus::Complete
+    } else {
+        crate::scan_contract::ScanStatus::Partial
+    };
     result
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn locked_sdk_is_distinct_from_missing_and_retries_without_execution() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let tmp = crate::test_support::TempDir::new("sdk-state");
+        let dir = tmp.path().to_owned();
+        let other = tmp.subdir("also");
+        let path = dir.join("dotnet.exe");
+        let check = || serde_json::to_value(probe_sdk("dotnet", [dir.clone()])).unwrap();
+        let missing = check();
+        assert_eq!(missing["present"], false);
+        assert_ne!(missing["incomplete"], true);
+        std::fs::write(&path, b"not a program").unwrap();
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        let busy = check();
+        std::fs::write(other.join("dotnet.exe"), b"metadata only").unwrap();
+        let later = probe_sdk("dotnet", [dir.clone(), other.clone()]);
+        assert!(later.present);
+        assert_eq!(
+            std::path::Path::new(&later.detail),
+            other.join("dotnet.exe")
+        );
+        drop(lock);
+        let found = check();
+        assert_eq!(found["present"], true);
+        assert_ne!(found["incomplete"], true);
+        eprintln!(
+            "sdk missing={missing} occupied={busy} found={}",
+            found["present"]
+        );
+        assert_eq!(busy["present"], false);
+        assert_eq!(busy["incomplete"], true);
+    }
 
     #[cfg(windows)]
     #[test]

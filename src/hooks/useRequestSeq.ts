@@ -20,3 +20,19 @@ export function useRequestSeq() {
   }, []);
   return { next, isCurrent, invalidate };
 }
+
+/** The signal is both the freshness token and the native cancellation handle. */
+export function usePanelRequest() {
+  const active = useRef<AbortController | null>(null);
+  const invalidate = useCallback(() => {
+    active.current?.abort();
+    active.current = null;
+  }, []);
+  const next = useCallback(() => {
+    invalidate();
+    active.current = new AbortController();
+    return active.current.signal;
+  }, [invalidate]);
+  const isCurrent = useCallback((request: AbortSignal) => active.current?.signal === request && !request.aborted, []);
+  return { next, isCurrent, invalidate };
+}

@@ -89,11 +89,20 @@ pub struct VectorInventory {
 
 pub fn scan_install_vectors() -> VectorInventory {
     let (apps, completeness) = crate::apps::scan_installed_inventory_with_completeness();
+    let cancelled = || VectorInventory {
+        rules_unavailable: true,
+        items: Vec::new(),
+        completeness: crate::scan_contract::ScanCompleteness::cancelled(0),
+    };
+    if crate::scan_task::cancelled() {
+        return cancelled();
+    }
     // Group before projection. Neither a hidden installation nor an
     // unreadable rules file may turn multiple installations into one.
     let rules = crate::ignore::load_checked().ok();
     let hidden: std::collections::HashSet<_> = apps
         .iter()
+        .take_while(|_| !crate::scan_task::cancelled())
         .filter(|app| {
             rules
                 .as_ref()
@@ -101,8 +110,14 @@ pub fn scan_install_vectors() -> VectorInventory {
         })
         .map(vector_id_of)
         .collect();
+    if crate::scan_task::cancelled() {
+        return cancelled();
+    }
     let mut items = group_families(&apps);
     for (index, group) in items.iter_mut().enumerate() {
+        if crate::scan_task::cancelled() {
+            return cancelled();
+        }
         for (n, row) in group.vectors.iter_mut().enumerate() {
             if hidden.contains(&row.vector_id) {
                 row.name.clear();

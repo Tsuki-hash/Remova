@@ -1133,6 +1133,7 @@ export const dict: EnDict = {
     shellAssocFailed: "The file-association scan failed; this section is unavailable. Press reload to retry.",
     toolchainSdks: "SDK probes",
     toolchainSdkPresent: "found",
+    toolchainSdkUnknown: "Could not verify",
     toolchainSdkAbsent: "not found",
     toolchainPackageCache: (size: string, capped: boolean) => `Shared Package Cache: ${capped ? ">=" : ""}${size} (reclaimable when every VS instance is gone)`,
     cliResidueFailed: "The CLI residue scan failed.",

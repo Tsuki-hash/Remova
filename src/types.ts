@@ -351,7 +351,9 @@ export type SdkProbe = {
   /** `dotnet` | `rustup` | `java` */
   tool: string;
   present: boolean;
-  /** First line of the tool's own output; a failure reason when not run. */
+  /** An unreadable search location prevented a definitive negative result. */
+  incomplete?: boolean;
+  /** Verified path, or empty when no executable was found. No tool is run. */
   detail: string;
 };
 export type ToolchainAuditResult = {

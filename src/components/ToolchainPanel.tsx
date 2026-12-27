@@ -1,5 +1,5 @@
 import { ToolPageHeader } from "./ToolPage";
-import { useRequestSeq } from "../hooks/useRequestSeq";
+import { usePanelRequest } from "../hooks/useRequestSeq";
 import { BackButton } from "./ui/BackButton";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../lib/api";
@@ -25,14 +25,14 @@ export function ToolchainPanel({ onClose }: { onClose: () => void }) {
   const [consumers, setConsumers] = useState<import("../types").ConsumerSearchResult | null>(null);
   const [consumerBusy, setConsumerBusy] = useState(false);
 
-  const { next: nextScan, isCurrent: currentScan, invalidate: stopScan } = useRequestSeq();
+  const { next: nextScan, isCurrent: currentScan, invalidate: stopScan } = usePanelRequest();
   const scan = useCallback(async () => {
     const request = nextScan();
     setBusy(true);
     setResult(null);
     setLoadError(null);
     try {
-      const r = await api.auditToolchains();
+      const r = await api.auditToolchains(request);
       if (currentScan(request)) setResult(r);
     } catch (e) {
       if (currentScan(request)) setLoadError(formatError(e));
@@ -46,7 +46,7 @@ export function ToolchainPanel({ onClose }: { onClose: () => void }) {
     return stopScan;
   }, [scan, stopScan]);
 
-  const { next, isCurrent, invalidate } = useRequestSeq();
+  const { next, isCurrent, invalidate } = usePanelRequest();
   useEffect(() => invalidate, [invalidate]);
 
   const searchConsumers = async () => {
@@ -59,7 +59,7 @@ export function ToolchainPanel({ onClose }: { onClose: () => void }) {
     setConsumers(null);
     setConsumerBusy(true);
     try {
-      const found = await api.findProjectConsumers(roots);
+      const found = await api.findProjectConsumers(roots, request);
       if (isCurrent(request)) setConsumers(found);
     } catch (e) {
       if (isCurrent(request)) toast.error(formatError(e));
@@ -101,7 +101,7 @@ export function ToolchainPanel({ onClose }: { onClose: () => void }) {
           <div className="tool-data">
             {(result.sdks ?? []).map((sdk) => (
               <div key={sdk.tool} title={sdk.detail || undefined}>
-                <span>{sdk.tool}</span><strong>{sdk.present ? sdk.detail || L.toolchainSdkPresent : L.toolchainSdkAbsent}</strong>
+                <span>{sdk.tool}</span><strong>{sdk.present ? sdk.detail || L.toolchainSdkPresent : sdk.incomplete ? L.toolchainSdkUnknown : L.toolchainSdkAbsent}</strong>
               </div>
             ))}
           </div>

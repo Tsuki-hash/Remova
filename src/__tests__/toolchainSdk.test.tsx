@@ -21,6 +21,26 @@ beforeEach(() => {
   setLang("zh");
 });
 
+it.each(["zh","en"] as const)("distinguishes unreadable SDK paths from missing SDKs in %s",async lang=>{
+  setLang(lang);
+  auditToolchains.mockResolvedValueOnce({vswhere_available:true,instances:[],sdks:[
+    {tool:"dotnet",present:false,detail:"",incomplete:true},
+    {tool:"java",present:false,detail:""}
+  ],notes:[],completeness:{status:"partial",roots_scanned:1,failed_roots:["sdk:dotnet"]}});
+  render(<ToolchainPanel onClose={vi.fn()}/>);
+  await screen.findByText(t().toolchainSdks);
+  expect(screen.getByText("java").nextElementSibling?.textContent).toBe(t().toolchainSdkAbsent);
+  expect(screen.getByText("dotnet").nextElementSibling?.textContent).toBe(t().toolchainSdkUnknown);
+});
+
+it("stops outstanding tool reads when the panel closes", async () => {
+  auditToolchains.mockImplementationOnce(() => new Promise(() => {}));
+  const view = render(<ToolchainPanel onClose={vi.fn()} />);
+  const signal = auditToolchains.mock.calls[0]?.[0];
+  view.unmount();
+  expect(signal?.aborted).toBe(true);
+});
+
 it.each(["vswhere_timeout","vswhere_failed","vswhere_exit:2","vswhere_parse:invalid","vswhere_missing"])("checks recovery of a failed toolchain probe %s",async code=>{
   auditToolchains.mockResolvedValueOnce({vswhere_available:false,instances:[],sdks:[],package_cache_kb:0,package_cache_capped:false,notes:[code],completeness:{status:"partial",roots_scanned:0,failed_roots:["vswhere"]}});
   render(<ToolchainPanel onClose={vi.fn()}/>);
@@ -78,10 +98,11 @@ it.each(["zh", "en"] as const)("discards late search results when the project ro
   const search = () => fireEvent.click(screen.getByRole("button", { name: l.toolchainSearchConsumers }));
   fireEvent.change(input, { target: { value: "D:/A" } }); search();
   fireEvent.change(input, { target: { value: "D:/B" } });
+  expect(findProjectConsumers.mock.calls[0]?.[1]?.aborted).toBe(true);
   await act(async () => finish({ hits: [{ path: "D:/A/demo.sln" }], omitted: 0 }));
   expect(screen.queryByText("D:/A/demo.sln")).toBeNull();
   search();
-  await waitFor(() => expect(findProjectConsumers).toHaveBeenCalledWith(["D:/B"]));
+  await waitFor(() => expect(findProjectConsumers).toHaveBeenCalledWith(["D:/B"], expect.any(AbortSignal)));
   await screen.findByRole("button", { name: l.toolchainSearchConsumers });
   expect(screen.queryByText("D:/A/demo.sln")).toBeNull();
   search();

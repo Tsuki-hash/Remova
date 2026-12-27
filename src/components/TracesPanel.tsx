@@ -7,18 +7,18 @@ import { cssStyles as css } from "../styles";
 import { formatError } from "../lib/format";
 import { toast } from "../lib/toast";
 import { LocalItemIcon } from "./AppIcon";
-import { useRequestSeq } from "../hooks/useRequestSeq";
+import { usePanelRequest } from "../hooks/useRequestSeq";
 import { loadPortableCatalog, portableCatalogKey, savePortableCatalog } from "../lib/portableCatalog";
 import { ScanCompletenessNotice } from "./ScanCompletenessNotice";
 
-function useTraceSource<T>(read: () => Promise<T>) {
+function useTraceSource<T>(read: (signal: AbortSignal) => Promise<T>) {
   const [state, setState] = useState<{ result: T | null; loading: boolean; error?: string }>({ result: null, loading: true });
-  const { next, isCurrent, invalidate } = useRequestSeq();
+  const { next, isCurrent, invalidate } = usePanelRequest();
   const refresh = useCallback(async () => {
     const request = next();
     setState({ result: null, loading: true });
     try {
-      const result = await read();
+      const result = await read(request);
       if (isCurrent(request)) setState({ result, loading: false });
     } catch (error) {
       if (isCurrent(request)) setState({ result: null, loading: false, error: formatError(error) });
@@ -151,7 +151,7 @@ export function TracesPanel({ onClose }: { onClose: () => void }) {
             </div>
           )}
           {portable.incomplete && <p role="status">{L.scanIncompleteNotice}</p>}
-          {!portable.incomplete && portable.omitted > 0 && (
+          {portable.omitted > 0 && (
             <div style={{ ...css.muted, fontSize: 12, marginTop: 4 }}>{L.scanOmitted(portable.omitted)}</div>
           )}
         </>
