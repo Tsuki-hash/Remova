@@ -1,5 +1,5 @@
 import { currentLang, t } from "../i18n";
-import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { ReportPanel } from "./ReportPanel";
 import { ActiveTool, TaskIntro } from "./ToolPage";
 import { useBackupSessionRequest, clearBackupSessionRequest } from "../lib/backupSessionNavigation";
@@ -226,6 +226,9 @@ export function MorePage({
   const handledTool = useRef<ToolboxRequest | null>(null);
   const { loadHistory, closeHistory, historyMutating } = hist;
   const closeRestore = rest.closeRestore;
+  // Catalog actions and direct backup requests also replace the active view.
+  // Invalidate its reads before the next panel can publish a message.
+  useLayoutEffect(() => openTool === "history" ? closeHistory : undefined, [openTool, closeHistory]);
   useEffect(() => {
     if (!toolRequest || settingsOnly !== (toolRequest.tool === "ai") || handledTool.current === toolRequest ||
         restoreBusy || historyMutating || getConfirm()) return;

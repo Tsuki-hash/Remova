@@ -98,6 +98,7 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
   const openRestore = restoreArea !== null;
   const [previewVisible, setPreviewVisibility] = useState(false);
   const reportRead = useReadFailure(onError);
+  const viewGeneration = useRef(0);
   const [restoreLoadError, setRestoreLoadError] = useState<string | null>(null);
   const [restorePreview, setRestorePreview] = useState<RestorePreview | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
@@ -132,6 +133,7 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
 
   const setPreviewVisible = useCallback((visible: boolean) => {
     if (!visible) {
+      ++viewGeneration.current;
       cancelPendingConfirmation();
       if (listPending.current) closeRestore();
       else reportRead(null);
@@ -225,6 +227,7 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
       setRestoreBusy(true);
       const L = t();
       let deleted = false;
+      const view = viewGeneration.current;
       try {
         const ok = await requestConfirm({
           title: L.deleteSession,
@@ -255,8 +258,12 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
         });
       } catch (e) {
         const error = formatError(e);
-        if (deleted) { setRestoreLoadError(error); reportRead(error); }
-        else onError(error);
+        if (deleted) {
+          // Preserve the reload action for this inventory, even if another
+          // page now owns the global message. A failed write still surfaces.
+          setRestoreLoadError(error);
+          if (view === viewGeneration.current) reportRead(error);
+        } else onError(error);
       } finally {
         operation.current = false;
         setRestoreBusy(false);

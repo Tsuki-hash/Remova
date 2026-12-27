@@ -369,6 +369,55 @@ it("focuses tool search after closing restore opened from another page", async (
 const vaultSession = (name: string) => ({ name, size_kb: 2, created_at: "", sealed: true, status: "verified" as const });
 const vaultPreview = (name: string) => ({ name, files: 1, registry: 0, path_entries: 0, existing: 0, unavailable: 0, entries: [] });
 
+it.each(["settled", "pending"])("retires the history read on a direct catalog switch (%s)", async mode => {
+  const {useAppCoreState} = await import("../hooks/useAppCoreState");
+  function RecordsView() {
+    const core = useAppCoreState();
+    const restore = useMoreRestore(core.setError);
+    return <><output data-testid="global-error">{core.error}</output><MorePage {...props} onError={core.setError} restore={restore} /></>;
+  }
+  let reject!: () => void;
+  vi.mocked(api.history).mockImplementationOnce(() => new Promise((_, fail) => {reject = () => fail(new Error("lost history"));}));
+  const L=t();
+  render(<RecordsView/>);
+  fireEvent.click(screen.getByRole("button",{name:L.toolGroupRecords}));
+  fireEvent.click(screen.getByText(L.history).closest("button")!);
+  await waitFor(()=>expect(api.history).toHaveBeenCalled());
+  if(mode==="settled"){
+    await act(async()=>reject());
+    expect(screen.getByTestId("global-error").textContent).toContain("lost history");
+  }
+  fireEvent.click(screen.getByText(L.moreBrowseTools));
+  fireEvent.click(screen.getByText(L.restore).closest("button")!);
+  await waitFor(()=>expect(api.backupSessions).toHaveBeenCalled());
+  if(mode==="pending") await act(async()=>reject());
+  expect(screen.getByTestId("global-error").textContent).toBe("");
+});
+
+it("keeps a late inventory failure on the inactive restore view", async () => {
+  const L = t();
+  const name = "deleted-session";
+  let reject!: () => void;
+  vi.mocked(api.backupSessions).mockResolvedValueOnce([vaultSession(name)])
+    .mockImplementationOnce(() => new Promise((_,fail) => { reject=()=>fail(new Error("lost inventory")); }));
+  vi.mocked(api.previewRestore).mockResolvedValue(vaultPreview(name));
+  vi.mocked(api.deleteBackupSession).mockResolvedValue(undefined);
+  const page=mountMore();
+  fireEvent.click(screen.getByText(L.restore).closest("button")!);
+  fireEvent.click(await screen.findByRole("button",{name:L.deleteSession+": "+name+" · —"}));
+  await screen.findByRole("dialog",{name:L.deleteSession});
+  await act(async()=>settleConfirm(true));
+  await waitFor(()=>expect(api.backupSessions).toHaveBeenCalledTimes(2));
+  page.rerender(<Toolbox visible={false}/>);
+  await act(async()=>reject());
+  expect(api.deleteBackupSession).toHaveBeenCalledOnce();
+  expect(props.onError).not.toHaveBeenCalled();
+  page.rerender(<Toolbox/>);
+  fireEvent.click(await screen.findByRole("button", {name:L.manageReload}));
+  await waitFor(() => expect(api.backupSessions).toHaveBeenCalledTimes(3));
+  expect(api.deleteBackupSession).toHaveBeenCalledOnce();
+});
+
 it.each(["history", "other-page"] as const)("discards a fresh restore confirmation after leaving for %s", async (destination) => {
   const L = t();
   const name = "pending-confirmation";
