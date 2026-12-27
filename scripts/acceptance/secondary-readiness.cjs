@@ -48,18 +48,45 @@ function spec(name) {
   return localized ? {key, intro:localized[1], selector, title:localized[2] ?? name} : {key,intro,selector,title};
 }
 
-function checkTool(name, state) {
+// A visible refusal is evidence of feedback, not proof that a write was prevented.
+function assessTool(name, state) {
   const {key, intro, title} = spec(name);
-  if (state.title !== title) throw Error("unexpected tool title for " + name);
   const correct = typeof intro === "string" ? state.content === intro : intro.test(state.content);
-  if (state.incomplete || ((inventories.has(key) || state.status) && state.status !== "complete")) {
-    throw Error("scan " + (state.status ?? "missing") + " for " + name);
-  }
-  if (!correct || state.pending || !state.controls) throw Error("incomplete tool content for " + name);
-  if (!state.alerts.length) return "ready";
   const guard = name === key ? expectedRefusal : "Could not check Yarn backup status. Link or reparse point rejected for safety";
-  if (key === "全局命令行工具" && state.alerts.length === 1 && state.alerts[0] === guard) return "protected";
-  throw Error("unexpected alert for " + name);
+  const yarn = key === "全局命令行工具" && state.alerts.length === 1 && state.alerts[0] === guard;
+  const cacheRefusal = ["可再生缓存","系统盘空间体检"].includes(key) && state.alerts.length === 1 &&
+    state.status === "partial" && (name === key
+      ? /^[1-9]\d* 个缓存位置无法核实，已保留。(?: 刷新)?$/
+      : /^Could not verify [1-9]\d* cache locations\. They were kept\.(?: Refresh)?$/
+    ).test(state.alerts[0]);
+  const refusal = yarn || cacheRefusal;
+  let coverage = state.status ?? (inventories.has(key) ? "unknown" : "not-applicable");
+  if (state.incomplete && coverage === "complete") coverage = "partial";
+  const usable = state.title === title && correct && state.controls === true && !state.pending &&
+    !state.failedChild && (!state.alerts.length || refusal) &&
+    (coverage === "complete" || coverage === "partial" || (coverage === "not-applicable" && !state.incomplete && !inventories.has(key)));
+  return { usable, coverage, protection: refusal ? "refusal-observed" : "not-assessed" };
+}
+
+function checkTool(name, state) {
+  const { usable, coverage, protection } = assessTool(name, state);
+  if (coverage !== "complete" && coverage !== "not-applicable") throw Error("scan " + coverage + " for " + name);
+  if (!usable) throw Error("incomplete tool content or unexpected alert for " + name);
+  return protection === "refusal-observed" ? "protected" : "ready";
+}
+
+// Only a declared restricted fixture can pass here. The runner must collect
+// control availability, write calls and final state from the same fixture.
+function checkRestrictedTool(name, state, expected, proof) {
+  const report = assessTool(name, state);
+  if (!report.usable || report.coverage !== "partial" || state.status !== "partial" ||
+      !expected.notice?.trim() || proof.observedNotice !== expected.notice ||
+      proof.writes !== 0 || proof.unchanged !== true || proof.selectable !== false) {
+    throw Error("restricted fixture not verified for " + name);
+  }
+  if (expected.blocked === true) return {...report, protection:"verified"};
+  if (expected.blocked !== false || report.protection !== "not-assessed") throw Error("unexpected protection state");
+  return report;
 }
 
 function finishWalk(expected, completed) {
@@ -85,21 +112,69 @@ function settled(selector) {
   const alerts = [...document.querySelectorAll('[role="alert"]')].filter(visible)
     .map(node => node.innerText.trim().replace(/\s+/g, " "));
   const status = titles[0].closest("[data-scan-state]")?.dataset.scanState;
-  const incomplete = [...root.querySelectorAll("[data-scan-state]")].some(
-    node => visible(node) && !["complete","pending"].includes(node.dataset.scanState)
-  );
-  const pending = status === "pending" ||
+  const scans = [...root.querySelectorAll("[data-scan-state]")].filter(visible).map(node => node.dataset.scanState);
+  const incomplete = scans.some(value => !["complete","pending"].includes(value));
+  const failedChild = scans.some(value => !["complete","pending","partial"].includes(value));
+  const pending = scans.includes("pending") || status === "pending" ||
     /加载中…|正在检查 |正在统计磁盘占用|正在核对这个目录|Loading…|Checking (?:Yarn backup status|this folder)|Measuring disk usage…/.test(root.innerText) ||
     [...root.querySelectorAll('[aria-busy="true"],progress,[role=progressbar],[title="正在统计磁盘占用…"]')].some(visible);
   const controls = [...root.querySelectorAll(selector)].some(visible);
   if (pending || (!controls && !alerts.length && !incomplete)) return false;
-  return { title:heading[0].innerText.trim(), content:titles[0].innerText.trim(), controls, alerts, pending, status, incomplete };
+  return { title:heading[0].innerText.trim(), content:titles[0].innerText.trim(), controls, alerts, pending, status, incomplete, failedChild };
+}
+
+// Include only known command names and durations, never package names, paths,
+// arguments, alert contents or the text of the user's page.
+function cliDiagnostics() {
+  const panel = document.querySelector("#remova-more-tool-panel [data-cli-pending]");
+  const pending = ["inventory","residue","yarn"].filter(key => panel?.dataset.cliPending.split(" ").includes(key));
+  const durations = {};
+  for (const entry of performance.getEntriesByType("resource")) {
+    const cmd = entry.name.match(/^https?:\/\/ipc\.localhost\/(scan_cli_globals|scan_cli_residue|manage_yarn_classic)(?:\?|$)/)?.[1];
+    if (cmd) durations[cmd] = Math.round(entry.duration);
+  }
+  return { pending: panel ? pending : null, visibility: document.visibilityState, durations };
+}
+
+async function readTool(page, name) {
+  const { key, selector } = spec(name);
+  let snapshot;
+  try {
+    // A background WebView may suspend animation frames. Keep the same deadline.
+    snapshot = await page.waitForFunction(settled, selector, { timeout:30000, polling:150 });
+    return await snapshot.jsonValue();
+  } catch (error) {
+    if (key !== "全局命令行工具" || error.name !== "TimeoutError" || !page.evaluate) throw error;
+    let timer;
+    try {
+      const diagnostics = await Promise.race([
+        page.evaluate(cliDiagnostics).catch(() => null),
+        new Promise(resolve => { timer = setTimeout(() => resolve(null), 500); })
+      ]);
+      throw new Error("CLI readiness timed out after 30000 ms " + JSON.stringify(diagnostics), { cause:error });
+    } finally { clearTimeout(timer); }
+  } finally { if (snapshot) await snapshot.dispose(); }
+}
+
+async function observeTool(page, name) {
+  const state = await readTool(page, name);
+  const report = assessTool(name, state);
+  if (spec(name).key === "全局命令行工具") report.diagnostics = await page.evaluate(cliDiagnostics);
+  return report;
+}
+
+async function inspectRestrictedTool(page, name, expected, readEvidence) {
+  const state = await readTool(page, name);
+  const panel = page.locator("#remova-more-tool-panel");
+  const notice = panel.getByText(expected.notice, {exact:true});
+  if (!await notice.isVisible()) throw Error("missing fixture warning for " + name);
+  return checkRestrictedTool(name, state, expected, {
+    ...await readEvidence(), observedNotice: expected.notice
+  });
 }
 
 async function inspectTool(page, name) {
-  const snapshot = await page.waitForFunction(settled, spec(name).selector, {timeout:30000});
-  try { return checkTool(name, await snapshot.jsonValue()); }
-  finally { await snapshot.dispose(); }
+  return checkTool(name, await readTool(page, name));
 }
 
 async function inspectFilter(page, mode) {
@@ -131,4 +206,4 @@ async function inspectFilter(page, mode) {
   }
 }
 
-module.exports = { checkTool, checkFilter, finishWalk, tools, inspectTool, inspectFilter, expectedRefusal };
+module.exports = { assessTool, checkRestrictedTool, inspectRestrictedTool, observeTool, checkTool, checkFilter, finishWalk, tools, inspectTool, inspectFilter, expectedRefusal };

@@ -847,3 +847,30 @@ it("releases the Yarn action while refreshing the former view",async()=>{
   expect.soft(api.cliResidue).toHaveBeenCalledTimes(3);
   expect(api.cliGlobals).toHaveBeenCalledTimes(3);
 });
+
+it("reports exactly which sources still hold the CLI page open",async()=>{
+  let finishInventory!: () => void;
+  let finishResidue!: () => void;
+  let finishYarn!: () => void;
+  vi.mocked(api.cliGlobals).mockReturnValueOnce(new Promise(resolve => {
+    finishInventory = () => resolve({items:[],notes:[],omitted:0,completeness:complete});
+  }));
+  vi.mocked(api.cliResidue).mockReturnValueOnce(new Promise(resolve => {
+    finishResidue = () => resolve({entries:[],completeness:complete});
+  }));
+  vi.mocked(api.manageYarnClassic).mockReturnValueOnce(new Promise(resolve => {
+    finishYarn = () => resolve("unavailable");
+  }));
+  const view=render(<CliGlobalsPanel onClose={vi.fn()}/>);
+  const panel=view.container.querySelector("[data-scan-state]")!;
+  await waitFor(()=>expect(api.cliGlobals).toHaveBeenCalledOnce());
+  expect(panel.getAttribute("data-cli-pending")).toBe("inventory residue yarn");
+  await act(async()=>finishYarn());
+  expect(panel.getAttribute("data-cli-pending")).toBe("inventory residue");
+  await act(async()=>finishResidue());
+  expect(panel.getAttribute("data-cli-pending")).toBe("inventory");
+  expect(panel.getAttribute("data-scan-state")).toBe("pending");
+  await act(async()=>finishInventory());
+  expect(panel.getAttribute("data-cli-pending")).toBe("");
+  expect(panel.getAttribute("data-scan-state")).toBe("complete");
+});

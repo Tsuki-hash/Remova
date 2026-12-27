@@ -1057,6 +1057,38 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    #[ignore = "read-only measurement of local package metadata and directory sizes"]
+    fn time_cli_inventory_stages() {
+        let roots = roots_from_env();
+        for (manager, root) in [
+            ("npm", roots.npm_prefix.as_deref()),
+            ("yarn", roots.yarn_global.as_deref()),
+        ] {
+            let Some(root) = root else { continue };
+            let Ok(_pins) = crate::fsutil::pin_local_scan_path(root) else {
+                println!("{manager} root unavailable");
+                continue;
+            };
+            for size_entries in [0, SIZE_ENTRY_BUDGET, 0] {
+                let mut items = Vec::new();
+                let mut omitted = 0;
+                let mut budget = PackageScanBudget {
+                    size_entries,
+                    ..Default::default()
+                };
+                let start = std::time::Instant::now();
+                let read =
+                    scan_node_modules_tree(root, manager, &mut items, &mut omitted, &mut budget);
+                println!(
+                    "{manager} size_budget={size_entries} visited={} rows={} omitted={omitted} readable={} elapsed={:?}",
+                    size_entries - budget.size_entries, items.len(), read.is_ok(), start.elapsed()
+                );
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn exhausted_size_budget_keeps_the_remaining_packages_in_the_inventory() {
         let tmp = crate::test_support::TempDir::new("cli_size_budget");
         pkg(tmp.path(), "first", "1.0");

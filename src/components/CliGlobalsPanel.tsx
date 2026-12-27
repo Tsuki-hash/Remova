@@ -400,6 +400,8 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
 
   return (
     <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }} aria-label={L.cliTitle}
+      data-cli-pending={[inventoryLoading && "inventory", residueLoading && "residue",
+        yarnChecking && "yarn"].filter(Boolean).join(" ")}
       data-scan-state={inventoryLoading || residueLoading || yarnChecking ? "pending"
         : loadError || residueFailed ? "failed" : completeness.status !== "complete"
           ? completeness.status : residue?.completeness?.status ?? "unknown"}>

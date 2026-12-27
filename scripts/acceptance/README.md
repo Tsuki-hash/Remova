@@ -16,6 +16,15 @@ pwsh -NoProfile -File scripts/acceptance/record-launch.ps1 `
 
 将两份记录交给 `release-approval.ps1 -LaunchRecord`。发布签批会重新提取三渠道主程序并核对附件、候选提交和批准的发布信息。以下虚拟机矩阵和性能检查可按需要单独执行。
 
+## 工具页定向验收
+
+在同一版本上分别记录操作就绪、扫描覆盖和保护结果。对照样本、受限样本、现场观察分开出结果，不能互相抵消。
+
+- 正常样本继续用 `secondary-readiness.cjs` 的 `inspectTool` 和 `finishWalk`。每页都要匹配标题、内容、可用控件和预期告警。完整扫描要求所有数据源完成。部分完成、未知、失败、取消、漏页和 30 秒超时均不能通过。
+- 现场用 `observeTool` 单独记录 `usable`、`coverage`、`protection`。拒绝提示只说明观察到提示。未检验实际对象时不能据此判定保护通过。核对每个工具的实际操作，不能用页面标题代替。
+- 受限场景用独立临时目录和唯一目标，预先指定精确提示。调用 `inspectRestrictedTool(page, name, { notice, blocked }, readEvidence)`。达到上限时设 `blocked` 为 false，预期阻止清理时设为 true。回调从该样本取得目标可选性 `selectable`、实际写入次数 `writes` 和内容及对象身份是否不变 `unchanged`。目标必须不可选、零写入且保持原状。缺少证据直接失败。受限样本通过后仍保留 partial。
+- CLI 分别在新进程和再次进入时记录清单、残留和 Yarn 状态。超时保留原失败，附上仍在等待的阶段、窗口可见性和已完成命令耗时。缺少阶段数据或耗时不表示耗时为零。Windows 可在 src-tauri 下运行 `cargo test --lib time_cli_inventory_stages -- --ignored --nocapture --test-threads=1`，对照仅枚举元数据和同时统计目录大小的开销。该命令只读本机包目录，不输出路径、包名或配置内容。
+
 ## 一次性 Windows VM 专项
 
 本套件用于在隔离环境专项验证以下场景：
