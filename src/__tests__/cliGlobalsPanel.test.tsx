@@ -462,14 +462,73 @@ it.each(["zh","en"] as const)("confirms exact same-name npm selections and cance
   expect(api.removeNpmGlobals).not.toHaveBeenCalled();
 });
 
+it.each(["yarn", "npm"] as const)("uses the active language for a %s backup failure", async manager => {
+  setLang("en");
+  const item = {manager,name:"app",version:null,path:"C:\\Tools\\node_modules\\app",
+    yarn_direct:true,object_id:"identity",size_kb:1,size_capped:false};
+  vi.mocked(api.cliGlobals).mockResolvedValue({items:[item],omitted:0,notes:[],completeness:complete});
+  let reject!: (reason:string) => void;
+  if (manager === "yarn") {
+    vi.mocked(api.manageYarnClassic).mockResolvedValueOnce("ready")
+      .mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+  } else {
+    vi.mocked(api.removeNpmGlobals).mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+  }
+  const view=render(<CliGlobalsPanel onClose={vi.fn()}/>);
+  if (manager === "yarn") {
+    fireEvent.click(await screen.findByRole("button", {name:t().cliYarnReview("app")}));
+    fireEvent.click(await screen.findByRole("button", {name:t().cliYarnBackupRemove}));
+  } else {
+    fireEvent.click(await screen.findByRole("checkbox", {name:"app"}));
+    fireEvent.click(screen.getByRole("button", {name:t().cliRemove}));
+  }
+  await waitFor(() => expect(reject).toBeTypeOf("function"));
+  setLang("zh");
+  view.rerender(<CliGlobalsPanel onClose={vi.fn()}/>);
+  const detail="seal:v2_input_too_large";
+  const progress = screen.queryByText(t().cliYarnInProgress(manager === "yarn" ? t().cliYarnBackupRemove : t().cliRemove));
+  await act(async () => reject(manager === "yarn" ? "personal data check incomplete" : "backup failed; npm packages kept: " + detail));
+  const L=t();
+  const title=manager === "yarn" ? L.cliYarnActionFailed : L.cliNpmBackupMapTooLarge;
+  expect(toast.error).toHaveBeenCalledWith(title, {detail:manager === "yarn" ? L.reviewUnknown : detail});
+  expect(screen.getByRole("alert", {name:L.actionResult}).textContent).toContain(title);
+  expect(progress).toBeTruthy();
+  expect(toast.success).not.toHaveBeenCalled();
+});
+
+it.each(["zh", "en"] as const)("uses the current language when an npm result arrives after a switch from %s", async lang => {
+  setLang(lang);
+  const items = ["@scope/tool", "ok"].map(name => ({manager:"npm", name, version:"1", object_id:name,
+    path:"D:/npm/node_modules/" + name, size_kb:1, size_capped:false}));
+  vi.mocked(api.cliGlobals).mockResolvedValue({items, omitted:0, notes:[], completeness:complete});
+  let completeRemoval!: () => void;
+  vi.mocked(api.removeNpmGlobals).mockImplementationOnce(() => new Promise(resolve => {
+    completeRemoval = () => resolve({removed:["ok"], failed:["@scope/tool: personal data check incomplete"], backup_dir:"D:\\Archive\\save"});
+  }));
+  vi.mocked(requestConfirmEx).mockResolvedValueOnce({ok:true,checked:false});
+  const view = render(<CliGlobalsPanel onClose={vi.fn()}/>);
+  for (const item of items) fireEvent.click(await screen.findByRole("checkbox",{name:item.name}));
+  fireEvent.click(screen.getByRole("button",{name:t().cliRemove}));
+  await waitFor(() => expect(api.removeNpmGlobals).toHaveBeenCalledOnce());
+  setLang(lang === "zh" ? "en" : "zh");
+  view.rerender(<CliGlobalsPanel onClose={vi.fn()}/>);
+  await act(async () => { completeRemoval(); });
+  const L = t();
+  expect(toast.error).toHaveBeenCalledWith(L.cliRemoveFailed(1), {detail:"@scope/tool: " + L.reviewUnknown});
+  expect(toast.success).toHaveBeenCalledWith(L.cliRemoveDone(1), {detail:L.restorePreviewTitle + ": save"});
+  expect(screen.getByText(L.actionFailure + " · @scope/tool: " + L.reviewUnknown)).toBeTruthy();
+  expect(api.removeNpmGlobals).toHaveBeenCalledOnce();
+});
+
 it.each(["zh", "en"] as const)("localizes package failures in the notice and retained result in %s", async lang => {
   setLang(lang);
-  const names = ["@scope/tool", "helper", "unknown", "ok"];
+  const names = ["@scope/tool", "helper", "unknown", "interrupted", "ok"];
   const items = names.map(name => ({ manager: "npm", name, version: "1", object_id: name,
     path: "D:/npm/node_modules/" + name, size_kb: 1, size_capped: false }));
   vi.mocked(api.cliGlobals).mockResolvedValue({items, omitted: 0, notes: [], completeness: complete});
   const raw = "unknown: D:\\App  Cache\\file: busy";
-  const failed = ["@scope/tool: personal data check incomplete", "helper: protected personal data", raw];
+  const failed = ["@scope/tool: personal data check incomplete", "helper: protected personal data", raw,
+    "interrupted: partial removal; cleanup interrupted: personal data check incomplete"];
   const backup = "D:\\Backup\\example";
   vi.mocked(api.removeNpmGlobals).mockResolvedValueOnce({removed: ["ok"], failed, backup_dir: backup});
   vi.mocked(requestConfirmEx).mockResolvedValueOnce({ok:true,checked:false});
@@ -477,8 +536,9 @@ it.each(["zh", "en"] as const)("localizes package failures in the notice and ret
   for (const name of names) fireEvent.click(await screen.findByRole("checkbox", {name}));
   fireEvent.click(screen.getByRole("button", {name:t().cliRemove}));
   await waitFor(() => expect(toast.error).toHaveBeenCalledOnce());
-  const rows = () => ["@scope/tool: " + t().reviewUnknown, "helper: " + t().reviewProtected, raw];
-  expect(toast.error).toHaveBeenCalledWith(t().cliRemoveFailed(3), {detail:rows().join("\n")});
+  const rows = () => ["@scope/tool: " + t().reviewUnknown, "helper: " + t().reviewProtected, raw,
+    "interrupted: " + t().partialOwnershipChange];
+  expect(toast.error).toHaveBeenCalledWith(t().cliRemoveFailed(4), {detail:rows().join("\n")});
   for (const row of rows()) expect(screen.getByText(t().actionFailure + " · " + row, {normalizer: text => text})).toBeTruthy();
   expect(screen.getByText(backup)).toBeTruthy();
   expect(screen.getByText(t().actionRemoved + " · ok")).toBeTruthy();

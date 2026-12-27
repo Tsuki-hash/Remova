@@ -27,14 +27,15 @@ function packageIdentity({ manager, name, version, path, object_id }: CliGlobalI
   return JSON.stringify([manager, name, version, path, object_id]);
 }
 
-let activePackageAction: string | null = null;
+type PackageActionLabel = "cliRemove" | "cliYarnBackupRemove" | "restore" | "cliYarnDiscard";
+let activePackageAction: PackageActionLabel | null = null;
 const packageActionListeners = new Set<() => void>();
 const getPackageAction = () => activePackageAction;
 function subscribePackageAction(listener: () => void) {
   packageActionListeners.add(listener);
   return () => { packageActionListeners.delete(listener); };
 }
-function setPackageAction(action: string | null) {
+function setPackageAction(action: PackageActionLabel | null) {
   activePackageAction = action;
   for (const listener of packageActionListeners) listener();
 }
@@ -273,23 +274,23 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
   const yarnCommand = yarnPackage ? `yarn global remove ${yarnPackage.name} --ignore-scripts` : null;
   const showYarnInstructions = !inventoryLoading && !packageAction && !yarnChecking && !yarnError && !loadError
     && (yarnState === "ready" || yarnState === "unavailable");
-  const changeYarn = async (action: Parameters<typeof api.manageYarnClassic>[0], title: string, message: string, opener: HTMLButtonElement) => {
+  const changeYarn = async (action: Parameters<typeof api.manageYarnClassic>[0], label: PackageActionLabel, message: string, opener: HTMLButtonElement) => {
     if (busy || activePackageAction || yarnChecking || yarnError || !yarnState) return;
     const subject = (labels: ReturnType<typeof t>) => action.kind === "remove" ? action.name
       : action.kind === "discard" ? labels.cliYarnDiscard : labels.restore;
     let acquired = false;
     setBusy(true);
     try {
-      const { ok } = await requestConfirmEx({ title, message, confirmLabel: title, danger: true });
+      const { ok } = await requestConfirmEx({ title:L[label], message, confirmLabel:L[label], danger: true });
       if (!ok || activePackageAction || !mounted.current) return;
       invalidate();
       acquired = true;
       ownsPackageAction.current = true;
-      setPackageAction(title);
+      setPackageAction(label);
       const state = await api.manageYarnClassic(action);
       results.show(labels => ({ subject:subject(labels),
         message:labels.cliYarnActionDone, detail:state === "backup" ? labels.cliYarnBackupHint : undefined }));
-      toast.success(L.cliYarnActionDone);
+      toast.success(t().cliYarnActionDone);
       if (mounted.current) {
         const doc = opener.ownerDocument;
         const backupRemains = state === "backup" || state === "recovery" || state === "discard_pending";
@@ -307,7 +308,7 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
       const detail = raw ? backendErrorText(raw) : formatError(error);
       results.show(labels => ({ subject:subject(labels), message:labels.cliYarnActionFailed, error:true,
         detail:raw ? backendErrorText(raw) : formatError(error) }));
-      toast.error(L.cliYarnActionFailed, { detail });
+      toast.error(t().cliYarnActionFailed, { detail });
       if (mounted.current) await reload();
     } finally {
       if (acquired) {
@@ -337,8 +338,9 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
       if (!ok || !isCurrent(request) || activePackageAction) return;
       acquired = true;
       ownsPackageAction.current = true;
-      setPackageAction(L.cliRemove);
+      setPackageAction("cliRemove");
       const report = await api.removeNpmGlobals(packages);
+      const labels = t();
       // The backend prefixes each reason with the submitted package name.
       // Reformat on render so a language change also updates the retained result.
       const names = new Set(packages.map(pkg => pkg.name));
@@ -349,13 +351,13 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
       });
       results.show(() => ({subject:"npm", report:{...report, failed:failures()}}));
       if (report.failed.length) {
-        toast.error(L.cliRemoveFailed(report.failed.length), {
+        toast.error(labels.cliRemoveFailed(report.failed.length), {
           detail: failures().join("\n"),
         });
       }
       if (report.removed.length) {
-        toast.success(L.cliRemoveDone(report.removed.length), {
-          detail: `${L.restorePreviewTitle}: ${report.backup_dir.split(/[\\/]/).filter(Boolean).at(-1)}`,
+        toast.success(labels.cliRemoveDone(report.removed.length), {
+          detail: `${labels.restorePreviewTitle}: ${report.backup_dir.split(/[\\/]/).filter(Boolean).at(-1)}`,
         });
       }
     } catch (e) {
@@ -364,7 +366,8 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
       const message = formatError(e);
       const targets = packages.map(pkg => [pkg.name, pkg.version, pkg.path].filter(Boolean).join(" · ")).join("\n");
       if (detail) {
-        const title = message === L.cliNpmBackupMapTooLarge ? message : L.backendNpmBackupFailed;
+        const current = t();
+        const title = message === current.cliNpmBackupMapTooLarge ? message : current.backendNpmBackupFailed;
         const reason = message === title ? detail : [message, detail].join("\n");
         results.show(labels => {
           const translated = formatError(e);
@@ -423,7 +426,7 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
         {measurementNotice}
       </span>
       {yarnChecking && <p role="status" style={css.muted}>{L.cliYarnChecking}</p>}
-      {packageAction && <p role="status" style={css.muted}>{L.cliYarnInProgress(packageAction)}</p>}
+      {packageAction && <p role="status" style={css.muted}>{L.cliYarnInProgress(L[packageAction])}</p>}
       {yarnError && <p role="alert" style={css.muted}>{L.cliYarnStatusFailed} {yarnError}</p>}
       {(loadError || yarnError) && (
         <button type="button" style={css.btnGhost}
@@ -527,7 +530,7 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
             <p className="ell" title={rootOf(yarnPackage)}><code>{rootOf(yarnPackage)}</code></p>
             <p><code>{yarnCommand}</code></p>
             {yarnState === "ready" && yarnPackage.object_id && <button type="button" style={css.btn} disabled={busy}
-              onClick={({ currentTarget }) => yarnPackage.object_id && void changeYarn({ kind: "remove", name: yarnPackage.name, path: yarnPackage.path, object_id: yarnPackage.object_id, version: yarnPackage.version }, L.cliYarnBackupRemove, L.cliYarnBackupConfirm(yarnPackage.name), currentTarget)}>
+              onClick={({ currentTarget }) => yarnPackage.object_id && void changeYarn({ kind: "remove", name: yarnPackage.name, path: yarnPackage.path, object_id: yarnPackage.object_id, version: yarnPackage.version }, "cliYarnBackupRemove", L.cliYarnBackupConfirm(yarnPackage.name), currentTarget)}>
               {L.cliYarnBackupRemove}
             </button>}
           </>}
@@ -544,9 +547,9 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
           <p style={css.muted}>{yarnState === "discard_pending" ? L.cliYarnDiscardPending :
             yarnState === "recovery" ? L.cliYarnRecoveryHint : L.cliYarnBackupHint}</p>
           {yarnState !== "discard_pending" && <button type="button" style={css.btnGhost} disabled={busy || Boolean(packageAction)}
-            onClick={({ currentTarget }) => void changeYarn({ kind: "restore" }, L.restore, L.cliYarnRestoreConfirm, currentTarget)}>{L.restore}</button>}
+            onClick={({ currentTarget }) => void changeYarn({ kind: "restore" }, "restore", L.cliYarnRestoreConfirm, currentTarget)}>{L.restore}</button>}
           {yarnState !== "recovery" && <button type="button" style={css.btnGhost} disabled={busy || Boolean(packageAction)}
-            onClick={({ currentTarget }) => void changeYarn({ kind: "discard" }, L.cliYarnDiscard, L.cliYarnDiscardConfirm, currentTarget)}>{L.cliYarnDiscard}</button>}
+            onClick={({ currentTarget }) => void changeYarn({ kind: "discard" }, "cliYarnDiscard", L.cliYarnDiscardConfirm, currentTarget)}>{L.cliYarnDiscard}</button>}
         </section>
       )}
 
