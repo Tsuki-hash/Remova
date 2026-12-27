@@ -14,7 +14,7 @@ type Failure = (&'static str, String);
 
 // Verification can take time. Keep the notification that was armed
 // before it started, even if a setting was temporarily changed and reverted.
-fn check_library_scope(
+pub(super) fn check_library_scope(
     guard: &crate::safety::libraries::Guard,
     source: &Path,
     backup: &Path,
@@ -53,19 +53,46 @@ pub(super) fn verify_renamed_archive(
     Ok((published, pins))
 }
 
-pub(super) fn unlink_junction(junction: Junction) -> io::Result<()> {
-    let info = FILE_DISPOSITION_INFO {
-        DeleteFile: true.into(),
+/// The ordinary rollback and a failed cutover have exactly the same
+/// authority over a junction. Never unlink a rejected or replaced target.
+pub(super) fn unlink_junction(
+    junction: Junction,
+    guard: &crate::safety::libraries::Guard,
+    source: &Path,
+    backup: &Path,
+    target: &Target,
+) -> Result<(), Failure> {
+    let _linked = junction
+        .verify_target(target)
+        .map_err(|err| ("junction_refused", err.to_string()))?;
+    let change = |delete: bool| -> Result<(), Failure> {
+        let info = FILE_DISPOSITION_INFO {
+            DeleteFile: delete.into(),
+        };
+        unsafe {
+            SetFileInformationByHandle(
+                junction.handle(),
+                FileDispositionInfo,
+                (&info as *const FILE_DISPOSITION_INFO).cast(),
+                std::mem::size_of_val(&info) as u32,
+            )
+        }
+        .map_err(|err| {
+            (
+                "junction_removal_failed",
+                format!("junction removal failed: {err}"),
+            )
+        })
     };
-    unsafe {
-        SetFileInformationByHandle(
-            junction.handle(),
-            FileDispositionInfo,
-            (&info as *const FILE_DISPOSITION_INFO).cast(),
-            std::mem::size_of_val(&info) as u32,
-        )
+    check_library_scope(guard, source, backup, target.path())?;
+    change(true)?;
+    if let Err(error) = check_library_scope(guard, source, backup, target.path()) {
+        change(false)?;
+        return Err(error);
     }
-    .map_err(io::Error::other)
+    // Close the verified handle while the target and its parent chain are held.
+    drop(junction);
+    Ok(())
 }
 
 fn restore_junction(source: &Path, target: &Target, backup: &Path, detail: &str) -> Failure {
@@ -135,16 +162,7 @@ pub(super) fn switch(
     // the same archive root held, then recheck its descendants after the move.
     archive.release_children_for_rename();
     after_verification();
-    let _linked_now = junction
-        .verify_target(&target)
-        .map_err(|err| ("junction_refused", err.to_string()))?;
-    check_library_scope(&libraries, source, backup, target.path())?;
-    unlink_junction(junction).map_err(|err| {
-        (
-            "junction_removal_failed",
-            format!("junction removal failed: {err}"),
-        )
-    })?;
+    unlink_junction(junction, &libraries, source, backup, &target)?;
     after_unlink();
     if let Err((_, reason)) = check_library_scope(&libraries, source, backup, target.path()) {
         return Err(restore_junction(source, &linked, backup, &reason));

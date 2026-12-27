@@ -97,6 +97,17 @@ pub struct MigrationFinishReport {
 pub struct MigrationRollbackReport {
     pub ok: bool,
     pub message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<MigrationRecovery>,
+}
+
+/// Preserve the original message for older readers. File names are separate
+/// values, never parts of a comma-delimited reason list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MigrationRecovery {
+    pub restored: bool,
+    pub backup: String,
+    pub target: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1382,6 +1393,25 @@ fn cutover_with_junction(
     create_junction: impl FnOnce(&Path, &Path) -> Result<(), String>,
     before_top_up_pin: impl FnOnce(),
 ) -> MigrationCutoverReport {
+    cutover_with_probe(
+        source,
+        target,
+        after_rename,
+        create_junction,
+        before_top_up_pin,
+        write_through_probe,
+    )
+}
+
+#[cfg(windows)]
+fn cutover_with_probe(
+    source: &str,
+    target: &str,
+    after_rename: impl FnOnce(),
+    create_junction: impl FnOnce(&Path, &Path) -> Result<(), String>,
+    before_top_up_pin: impl FnOnce(),
+    probe_link: impl FnOnce(&Path, &Path) -> Result<(), String>,
+) -> MigrationCutoverReport {
     let _guard = crate::executor::CLEANUP_LOCK
         .lock()
         .unwrap_or_else(|e| e.into_inner());
@@ -1407,6 +1437,7 @@ fn cutover_with_junction(
             error: Some("migrate:copy_required".into()),
         };
     }
+    let libraries = crate::safety::libraries::Guard::new();
     let rejections = check_admission(&source_path, &target_path, &roots, true);
     if !rejections.is_empty() {
         return MigrationCutoverReport {
@@ -1502,6 +1533,12 @@ fn cutover_with_junction(
     };
     snapshot.release_children_for_rename();
     let source_root = snapshot.root_pin();
+    if let Err((_, reason)) =
+        rollback::check_library_scope(&libraries, &source_path, &backup, &target_path)
+    {
+        report.error = Some(reason);
+        return report;
+    }
     if let Err(e) = finishing::rename_to_sibling(source_root, &source_path, &backup) {
         report.error = Some(format!(
             "rename failed (a handle may be open, including your terminal's working directory): {e}"
@@ -1554,7 +1591,11 @@ fn cutover_with_junction(
             let _linked = junction
                 .verify_target(&held_target)
                 .map_err(|err| err.to_string())?;
-            write_through_probe(&source_path, &target_path)?;
+            rollback::check_library_scope(&libraries, &source_path, &backup, &target_path)
+                .map_err(|(_, message)| message)?;
+            probe_link(&source_path, &target_path)?;
+            rollback::check_library_scope(&libraries, &source_path, &backup, &target_path)
+                .map_err(|(_, message)| message)?;
             junction
                 .verify_target(&held_target)
                 .map_err(|err| err.to_string())?;
@@ -1563,9 +1604,21 @@ fn cutover_with_junction(
     if let Err(e) = probe {
         drop(held_archive);
         report.error = Some(format!("write-through probe failed: {e}"));
-        let restored = junction
-            .and_then(rollback::unlink_junction)
-            .and_then(|()| finishing::rename_to_sibling(source_root, &backup, &source_path));
+        let removal = junction
+            .map_err(|err| ("junction_refused", err.to_string()))
+            .and_then(|link| {
+                rollback::unlink_junction(link, &libraries, &source_path, &backup, &held_target)
+            });
+        if let Err((reason, message)) = removal {
+            report.error = Some(if reason == "verification_refused" {
+                message
+            } else {
+                "admission refused: migration_junction_unverified".to_owned()
+            });
+            ledger(source, target, "cutover", "rollback_failed");
+            return report;
+        }
+        let restored = finishing::rename_to_sibling(source_root, &backup, &source_path);
         match restored {
             Ok(()) => {
                 report.rolled_back = true;
@@ -1766,6 +1819,7 @@ fn rollback_transaction(
     if crate::executor::reboot::any_pending() {
         return MigrationRollbackReport {
             ok: false,
+            recovery: None,
             message: Some(crate::executor::reboot::PENDING_MESSAGE.to_string()),
         };
     }
@@ -1780,6 +1834,7 @@ fn rollback_transaction(
     if !locations.is_empty() {
         return MigrationRollbackReport {
             ok: false,
+            recovery: None,
             message: Some(format!("admission refused: {}", locations.join(","))),
         };
     }
@@ -1793,18 +1848,21 @@ fn rollback_transaction(
         }
         return MigrationRollbackReport {
             ok: false,
+            recovery: None,
             message: Some("migrate:recovery_refused".into()),
         };
     }
     if !is_reparse(&source_path) {
         return MigrationRollbackReport {
             ok: false,
+            recovery: None,
             message: Some("source is not a junction; nothing to roll back".into()),
         };
     }
     if junction_target(&source_path, &target_path).is_err() {
         return MigrationRollbackReport {
             ok: false,
+            recovery: None,
             message: Some("junction does not point at the stated target; refusing".into()),
         };
     }
@@ -1812,11 +1870,13 @@ fn rollback_transaction(
         if state_of(&source_path, &target_path) == MigrationState::CleanupPending {
             return MigrationRollbackReport {
                 ok: false,
+                recovery: None,
                 message: Some("finish committed the old copy for removal; the live target remains available and finish cleanup can be retried".into()),
             };
         }
         return MigrationRollbackReport {
             ok: false,
+            recovery: None,
             message: Some("backup directory is missing; cannot restore".into()),
         };
     }
@@ -1826,6 +1886,7 @@ fn rollback_transaction(
     if !refused.is_empty() {
         return MigrationRollbackReport {
             ok: false,
+            recovery: None,
             message: Some(format!("refusing to roll back: {}", refused.join(","))),
         };
     }
@@ -1850,6 +1911,7 @@ fn rollback_result(
             ledger(source, target, action, "ok");
             MigrationRollbackReport {
                 ok: true,
+                recovery: None,
                 message: None,
             }
         }
@@ -1857,6 +1919,15 @@ fn rollback_result(
             ledger(source, target, action, outcome);
             MigrationRollbackReport {
                 ok: false,
+                recovery: matches!(outcome, "junction_restored" | "junction_restore_failed").then(
+                    || MigrationRecovery {
+                        restored: outcome == "junction_restored",
+                        backup: backup_path(Path::new(source.trim()))
+                            .to_string_lossy()
+                            .into_owned(),
+                        target: target.trim().to_owned(),
+                    },
+                ),
                 message: Some(message),
             }
         }
@@ -2573,6 +2644,10 @@ mod tests {
             std::fs::write(backup.join("a.txt"), b"changed during rollback").unwrap();
         });
         assert!(!result.ok, "{result:?}");
+        let recovery = result.recovery.as_ref().unwrap();
+        assert!(recovery.restored);
+        assert_eq!(Path::new(&recovery.backup), backup);
+        assert_eq!(Path::new(&recovery.target), target);
         let error = result.message.unwrap();
         assert!(
             error.contains("migrate:rollback_conflict:")
@@ -2614,6 +2689,155 @@ mod tests {
             .contains("backup entry identities changed"));
         assert_eq!(std::fs::read(name).unwrap(), original);
         assert_eq!(lower(&std::fs::read_link(&source).unwrap()), lower(&target));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn library_link_changes_refresh_both_names_and_held_decisions() {
+        let tmp = crate::test_support::TempDir::new("library-link-retarget");
+        let first = tmp.subdir("first");
+        let second = tmp.subdir("second");
+        let link = tmp.join("configured");
+        make_junction(&link, &first).unwrap();
+        crate::safety::with_test_libraries(vec![link.clone()], || {
+            let guard = crate::safety::libraries::Guard::new();
+            let selected = |path: &Path| crate::safety::is_user_data_path(path.to_str().unwrap());
+            assert!(selected(&first) && !selected(&second));
+            guard.check_path(&second).unwrap();
+            std::fs::rename(&link, tmp.join("previous-link")).unwrap();
+            make_junction(&link, &second).unwrap();
+            assert!(guard.check_path(&second).is_err());
+            assert!(selected(&second) && !selected(&first));
+            let current = crate::safety::libraries::Guard::new();
+            current.check_path(&first).unwrap();
+            assert!(current.check_path(&second).is_err());
+        });
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rollback_keeps_a_preexisting_library_junction_and_its_target() {
+        let mut unlinked = vec![];
+        for mode in ["root", "child", "unrelated"] {
+            let tmp = crate::test_support::TempDir::new("library-existing-link");
+            let source = seed_source(tmp.path());
+            let backup = backup_path(&source);
+            let target = tmp.join("tgt");
+            let src = source.to_str().unwrap();
+            let dst = target.to_str().unwrap();
+            copy_phase(src, dst).unwrap();
+            assert!(cutover(src, dst).ok);
+            let library = match mode {
+                "root" => source.clone(),
+                "child" => source.join("sub"),
+                _ => tmp.subdir("other"),
+            };
+            // Read the setting on a fresh thread, with no prefix observations
+            // from the source directory before the junction was created.
+            let (result, changes) = std::thread::scope(|threads| {
+                threads
+                    .spawn(move || {
+                        crate::safety::with_test_libraries(vec![library], || {
+                            let count = std::cell::Cell::new(0);
+                            let report = rollback_transaction(
+                                src,
+                                dst,
+                                false,
+                                || {},
+                                || count.set(count.get() + 1),
+                            );
+                            (report, count.get())
+                        })
+                    })
+                    .join()
+                    .unwrap()
+            });
+            eprintln!("initial {mode} unlinks={changes} ok={}", result.ok);
+            assert_eq!(std::fs::read(target.join("a.txt")).unwrap(), b"hello");
+            if mode == "unrelated" {
+                assert_eq!(changes, 1);
+                assert!(result.ok && !backup.exists());
+            } else if changes != 0 || result.ok {
+                unlinked.push(mode);
+            } else {
+                assert_eq!(lower(&std::fs::read_link(&source).unwrap()), lower(&target));
+                assert_eq!(std::fs::read(backup.join("a.txt")).unwrap(), b"hello");
+            }
+        }
+        assert!(
+            unlinked.is_empty(),
+            "existing protected junctions changed: {unlinked:?}"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn compensation_only_unlinks_a_verified_unchanged_junction() {
+        let mut changed = vec![];
+        for mode in [
+            "foreign",
+            "backup",
+            "source",
+            "restored_setting",
+            "ordinary",
+        ] {
+            let tmp = crate::test_support::TempDir::new("migration-compensation-scope");
+            let source = seed_source(tmp.path());
+            let backup = backup_path(&source);
+            let target = tmp.join("tgt");
+            let foreign = tmp.subdir("separate");
+            std::fs::write(foreign.join("unrelated.txt"), b"keep").unwrap();
+            let src = source.to_str().unwrap();
+            let dst = target.to_str().unwrap();
+            copy_phase(src, dst).unwrap();
+            let report = crate::safety::with_test_libraries(vec![], || {
+                cutover_with_probe(
+                    src,
+                    dst,
+                    || {},
+                    |link, dir| make_junction(link, if mode == "foreign" { &foreign } else { dir }),
+                    || {},
+                    |_, _| {
+                        if mode == "backup" {
+                            crate::safety::replace_test_libraries(vec![backup.clone()]);
+                        }
+                        if matches!(mode, "source" | "restored_setting") {
+                            crate::safety::replace_test_libraries(vec![source.clone()]);
+                            if mode == "restored_setting" {
+                                crate::safety::replace_test_libraries(vec![]);
+                            }
+                        }
+                        Err("probe failed".into())
+                    },
+                )
+            });
+            assert!(!report.ok);
+            let expected = if mode == "foreign" { &foreign } else { &target };
+            let linked =
+                std::fs::read_link(&source).is_ok_and(|path| lower(&path) == lower(expected));
+            eprintln!(
+                "compensation {mode} linked={linked} restored={} backup={}",
+                report.rolled_back,
+                backup.exists()
+            );
+            assert_eq!(
+                std::fs::read(foreign.join("unrelated.txt")).unwrap(),
+                b"keep"
+            );
+            assert_eq!(std::fs::read(target.join("a.txt")).unwrap(), b"hello");
+            if mode == "ordinary" {
+                assert!(report.rolled_back && !linked && !backup.exists());
+                assert_eq!(std::fs::read(source.join("a.txt")).unwrap(), b"hello");
+            } else if !linked || report.rolled_back || !backup.exists() {
+                changed.push(mode);
+            } else {
+                assert_eq!(std::fs::read(backup.join("a.txt")).unwrap(), b"hello");
+            }
+        }
+        assert!(
+            changed.is_empty(),
+            "unverified links were removed: {changed:?}"
+        );
     }
 
     #[cfg(windows)]
