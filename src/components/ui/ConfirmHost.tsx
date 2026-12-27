@@ -12,6 +12,11 @@ import {
 
 type HoldInput = { pointerId: number } | { key: string };
 
+// Two Windows entries can differ by a single space. Keep exactly the text
+// being confirmed, including in the controls for narrowing the selection.
+const exactText: CSSProperties = { whiteSpace: "pre-wrap", overflowWrap: "anywhere" };
+const exactTarget: CSSProperties = { ...exactText, fontFamily: "var(--mono)", userSelect: "text" };
+
 function preventRepeatedActivation(event: KeyboardEvent<HTMLButtonElement>) {
   // Focus moves between steps, so a held Enter must not activate both.
   if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
@@ -223,7 +228,7 @@ function ConfirmBody({ opts }: { opts: NonNullable<ReturnType<typeof getConfirm>
         gap: 12,
       }}
     >
-      <div style={{ font: "650 19px/1.35 var(--display)", color: opts.danger ? "var(--danger-text)" : "var(--fg)" }}>{opts.title}</div>
+      <div style={{ ...exactText, font: "650 19px/1.35 var(--display)", color: opts.danger ? "var(--danger-text)" : "var(--fg)" }}>{opts.title}</div>
       {opts.message && (
         <div
           id={descriptionId}
@@ -255,20 +260,20 @@ function ConfirmBody({ opts }: { opts: NonNullable<ReturnType<typeof getConfirm>
       </div>}
       {!!opts.targets?.length && <details className="confirm-targets">
         <summary>{opts.targetsLabel ?? L.cleanupReviewList(opts.targets.length)}</summary>
-        {opts.targetContext && <div><bdi>{opts.targetContext}</bdi></div>}
-        <ol>{opts.targets.map((path, i) => <li key={i}><bdi>{path}</bdi></li>)}</ol>
+        {opts.targetContext && <div><bdi style={exactTarget}>{opts.targetContext}</bdi></div>}
+        <ol>{opts.targets.map((path, i) => <li key={i}><bdi style={exactTarget}>{path}</bdi></li>)}</ol>
       </details>}
       {!!opts.retained?.length && <details className="confirm-targets">
         <summary>{L.reviewVendorFound} ({opts.retained.length})</summary>
-        <ul>{opts.retained.map((item, i) => <li key={i}><bdi>{item}</bdi></li>)}</ul>
+        <ul>{opts.retained.map((item, i) => <li key={i}><bdi style={exactTarget}>{item}</bdi></li>)}</ul>
       </details>}
       {opts.remove && opts.remove.length > 1 && (
         <details style={{ fontSize: 12 }}>
           <summary style={{ cursor: "pointer" }}>{L.batchRemoveOne}</summary>
           {opts.remove.map((choice, i) => (
-            <button key={i} type="button" style={{ ...css.btnGhost, textAlign: "left", height: "auto", whiteSpace: "normal" }}
+            <button key={i} type="button" style={{ ...css.btnGhost, ...exactText, textAlign: "left", height: "auto", maxWidth: "100%" }}
               disabled={locked} onClick={() => { choice.run(); settleConfirm(false, opts.id); }}>
-              {L.batchRemoveOne} · {choice.label}
+              {L.batchRemoveOne} · <bdi style={exactText}>{choice.label}</bdi>
             </button>
           ))}
         </details>
@@ -283,7 +288,7 @@ function ConfirmBody({ opts }: { opts: NonNullable<ReturnType<typeof getConfirm>
       </label>}
       {opts.actions?.map((action, i) => (
         <button key={i} type="button" onClick={action.run}
-          style={{ ...css.btnGhost, height: "auto", flex: "0 0 auto", display: "block", minWidth: 0, minHeight: 32, paddingBlock: 6, textAlign: "left", whiteSpace: "normal", overflowWrap: "anywhere" }}>
+          style={{ ...css.btnGhost, ...exactText, height: "auto", flex: "0 0 auto", display: "block", minWidth: 0, minHeight: 32, paddingBlock: 6, textAlign: "left" }}>
           {action.label}
         </button>
       ))}

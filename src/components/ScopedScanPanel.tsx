@@ -490,7 +490,7 @@ export function ScopedScanPanel({
             />
             <LocalItemIcon path={row.item.path} kind={row.item.kind} size={18} />
             <span style={{ minWidth: 0, flex: 1 }}>
-              <div className="ell" style={{ fontFamily: "var(--mono)", fontSize: 12.5 }} title={row.item.path}>
+              <div className="ell" style={{ fontFamily: "var(--mono)", fontSize: 12.5, whiteSpace: "pre" }} title={row.item.path}>
                 {row.item.path}
               </div>
               <div style={{ ...css.muted, fontSize: 11 }}>

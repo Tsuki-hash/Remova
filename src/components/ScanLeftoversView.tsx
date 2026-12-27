@@ -94,7 +94,7 @@ const LeftoverRow = memo(function LeftoverRow({
             display: "block",
             overflow: "hidden",
             textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
+            whiteSpace: "pre",
             fontSize: 13,
           }}
           title={it.path}

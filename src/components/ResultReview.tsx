@@ -69,7 +69,7 @@ export function ResultReview({report, deep=false}:{report:FullCleanupReport; dee
           const status=results[projection?.indices[i] ?? i];
           return <li key={i}>
             <strong>{status==="removed" ? L.verifyRemoved : status==="present" ? L.verifyStillPresent : L.rvUnknown}</strong>
-            {" · "}{scope} · <code>{item.path}</code>
+            {" · "}{scope} · <code style={{whiteSpace:"pre-wrap"}}>{item.path}</code>
           </li>;
         })}
       </ol>

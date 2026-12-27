@@ -64,6 +64,7 @@ export function SelectedAppCard({
               fontFamily: "var(--mono)",
               flex: "1 1 200px",
               minWidth: 0,
+              whiteSpace: "pre",
             }}
             title={selected.install_location}
           >

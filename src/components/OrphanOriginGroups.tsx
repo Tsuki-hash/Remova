@@ -110,7 +110,8 @@ export function OrphanOriginGroups({
                       <span style={{ minWidth: 0, flex: 1 }}>
                         <span
                           className="ell"
-                          style={compact ? undefined : {
+                          style={compact ? { whiteSpace: "pre" } : {
+                            whiteSpace: "pre",
                             display: "block",
                             fontFamily: "var(--mono)",
                             fontSize: 11.5,
@@ -156,7 +157,7 @@ export function OrphanOriginGroups({
                         <div style={{ fontWeight: 650, marginBottom: 4 }}>
                           {L.orphanEvidenceTitle}
                         </div>
-                        {compact && <div className="remova-orphan-full-path">{it.path}</div>}
+                        {compact && <div className="remova-orphan-full-path" style={{whiteSpace:"pre-wrap"}}>{it.path}</div>}
                         {it.evidence && it.evidence.length > 0 ? (
                           <ul style={{ margin: 0, paddingLeft: 16, color: "var(--muted)" }}>
                             {it.evidence.map(raw => ({ ...raw, ...evidenceText(raw) })).map((ev) => (

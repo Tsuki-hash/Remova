@@ -61,6 +61,26 @@ it.each(["zh","en"] as const)("identifies reviewed history rows as records in %s
   expect(screen.getAllByRole("listitem").map(row=>row.textContent)).toEqual(["r1","r3"]);
 });
 
+it.each(["zh","en"] as const)("shows exact whitespace in every confirmation path in %s", async lang=>{
+  setLang(lang);
+  const {container}=render(<ConfirmHost/>);
+  const paths=["D:\\Downloads\\Tool  A.msi","D:\\Downloads\\Tool A.msi"];
+  let choices=0;
+  let answer!: ReturnType<typeof requestConfirmEx>;
+  act(()=>{answer=requestConfirmEx({title:"Review",targets:paths,targetContext:"C:\\App  Data",
+    retained:paths,remove:paths.map(label=>({label,run:()=>{choices++;}})),actions:[{label:paths[0]!,run:()=>{choices++;}}],danger:true});});
+  for (const group of container.querySelectorAll("details")) fireEvent.click(group.querySelector("summary")!);
+  const rows=Array.from(container.querySelectorAll<HTMLElement>(".confirm-targets bdi"));
+  expect(rows.map(row=>row.textContent)).toEqual(["C:\\App  Data",...paths,...paths]);
+  const buttons=screen.getAllByRole("button").filter(node=>node.textContent?.includes("D:\\Downloads"));
+  expect(buttons).toHaveLength(3);
+  const styles=[...rows,...buttons].map(row=>getComputedStyle(row).whiteSpace);
+  fireEvent.click(screen.getByRole("button",{name:t().cancel}));
+  await expect(answer).resolves.toMatchObject({ok:false});
+  expect(choices).toBe(0);
+  expect(styles).toEqual(Array(8).fill("pre-wrap"));
+});
+
 it.each(["zh","en"] as const)("lists exact confirmed targets with no change to cancellation in %s", async lang => {
   setLang(lang);
   render(<ConfirmHost/>);
