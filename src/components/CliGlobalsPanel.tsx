@@ -15,7 +15,7 @@ import type { CliGlobalItem, CliGlobalScanResult, CliResidueEntry, CliResidueRep
 import { scanCoverage, LEGACY_SCAN } from "../lib/scopedScan";
 import { ScanCompletenessNotice } from "./ScanCompletenessNotice";
 import { useRequestSeq } from "../hooks/useRequestSeq";
-import { useAssociationScan } from "../hooks/useAssociationScan";
+import { scanCancelled, useAssociationScan } from "../hooks/useAssociationScan";
 
 const results = actionResults();
 const MANAGERS = ["npm", "pnpm", "yarn"] as const;
@@ -92,7 +92,17 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
   const [measuring, setMeasuring] = useState<string | null>(null);
   const [inventoryLoading, setInventoryLoading] = useState(true);
   const inventoryRequest = useRef(0);
-  const { runReadOnly: scanInventory } = useAssociationScan();
+  const { runReadOnly: scanInventory, cancel: cancelInventory } = useAssociationScan();
+  const [sizing, setSizing] = useState(false);
+  const sizes = useRef<Promise<void> | null>(null);
+  const stopSizing = async () => {
+    const pending = sizes.current;
+    if (pending) {
+      // Let the native worker release its pinned package handles before a write.
+      await cancelInventory().catch(() => {});
+      await pending;
+    }
+  };
   const [measurement, setMeasurement] = useState<
     { name: string; phase: "pending" | "failed" } |
     { name: string; phase: "done"; kb: number; capped: boolean } | null
@@ -160,6 +170,8 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
           yarnReview.current?.contains(document.activeElement)) heading.current?.focus({ preventScroll: true });
     };
     inventoryRequest.current = request;
+    sizes.current = null;
+    setSizing(false);
     invalidateMeasure();
     setInventoryLoading(true);
     setMeasurement(null);
@@ -171,29 +183,63 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
       setYarnError(null);
       setYarnChecking(true);
     }
+    let published = false;
+    let finished = false;
+    const showInventory = (data: CliGlobalScanResult) => {
+      setLoadError(null);
+      setCompleteness(scanCoverage(data.completeness ?? LEGACY_SCAN, data.omitted, "cli"));
+      setResult(data);
+      const selection = selectedYarn.current;
+      const refreshed = selection && data.items.find(item => item.yarn_direct && packageIdentity(item) === packageIdentity(selection));
+      if (!refreshed) releaseReviewFocus(selection);
+      selectedYarn.current = refreshed ?? null;
+      setYarnPackage(refreshed ?? null);
+      setInventoryLoading(false);
+    };
+    const inventory: Promise<void> = scanInventory(id => api.cliGlobals(id, data => {
+      if (!isCurrent(request) || finished || published) return;
+      published = true;
+      sizes.current = inventory;
+      showInventory(data);
+      setSizing(true);
+    }), data => data.items.length).then(data => {
+      finished = true;
+      if (!isCurrent(request)) return;
+      if (!published) {
+        showInventory(data);
+        return;
+      }
+      // The late reply may fill sizes only. Keep selection, source diagnostics
+      // and the exact target identity from the displayed inventory.
+      const measured = new Map(data.items.filter(item => item.object_id).map(item => [packageIdentity(item), item]));
+      setResult(current => current && ({
+        ...current,
+        items: current.items.map(item => {
+          const size = measured.get(packageIdentity(item));
+          return size ? { ...item, size_kb:size.size_kb, size_capped:size.size_capped } : item;
+        }),
+      }));
+    }, error => {
+      finished = true;
+      if (!isCurrent(request)) return;
+      if (published) {
+        if (!scanCancelled(error)) toast.error(formatError(error));
+        return;
+      }
+      releaseReviewFocus(selectedYarn.current);
+      setResult(null);
+      selectedYarn.current = null;
+      setYarnPackage(null);
+      setLoadError(diagnostic(error));
+    }).finally(() => {
+      if (sizes.current === inventory) sizes.current = null;
+      if (isCurrent(request)) {
+        setSizing(false);
+        setInventoryLoading(false);
+      }
+    });
     await Promise.all([
-      scanInventory(api.cliGlobals, data => data.items.length).then(data => {
-        if (!isCurrent(request)) return;
-        setLoadError(null);
-        setCompleteness(scanCoverage(data.completeness ?? LEGACY_SCAN, data.omitted, "cli"));
-        setResult(data);
-        const selection = selectedYarn.current;
-        const refreshed = selection && data.items.find(item => item.yarn_direct && packageIdentity(item) === packageIdentity(selection));
-        if (!refreshed) releaseReviewFocus(selection);
-        selectedYarn.current = refreshed ?? null;
-        setYarnPackage(refreshed ?? null);
-      }, error => {
-        if (!isCurrent(request)) return;
-        // Keep the independent action receipt and Yarn status, never a
-        // previous inventory or package selection after a failed refresh.
-        releaseReviewFocus(selectedYarn.current);
-        setResult(null);
-        selectedYarn.current = null;
-        setYarnPackage(null);
-        setLoadError(diagnostic(error));
-      }).finally(() => {
-        if (isCurrent(request)) setInventoryLoading(false);
-      }),
+      inventory,
       reloadResidue(),
       checkYarn && api.manageYarnClassic({ kind: "status" }).then(state => {
         if (!isCurrent(request)) return;
@@ -303,6 +349,8 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
       acquired = true;
       ownsPackageAction.current = true;
       setPackageAction(label);
+      await stopSizing();
+      if (!mounted.current) return;
       const state = await api.manageYarnClassic(action);
       results.show(labels => ({ subject:subject(labels),
         message:labels.cliYarnActionDone, detail:state === "backup" ? labels.cliYarnBackupHint : undefined }));
@@ -351,6 +399,8 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
       acquired = true;
       ownsPackageAction.current = true;
       setPackageAction("cliRemove");
+      await stopSizing();
+      if (!mounted.current || !isCurrent(request)) return;
       const report = await api.removeNpmGlobals(packages);
       const labels = t();
       // The backend prefixes each reason with the submitted package name.
@@ -432,6 +482,8 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
       <span role="status" style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clipPath: "inset(50%)" }}>
         {measurementNotice}
       </span>
+      {sizing && <button type="button" style={css.btnGhost} disabled={busy}
+        onClick={() => void stopSizing()}>{L.stopEstimate}</button>}
       {yarnChecking && <p role="status" style={css.muted}>{L.cliYarnChecking}</p>}
       {packageAction && <p role="status" style={css.muted}>{L.cliYarnInProgress(L[packageAction])}</p>}
       {yarnError && <p role="alert" style={css.muted}>{L.cliYarnStatusFailed} {yarnError}</p>}
@@ -502,7 +554,7 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
                       {sizeLabel(r.size_kb, r.size_capped, L.cliSizeNotMeasured)}
                     </span>
                   )}
-                  {r.manager !== "pnpm" && r.size_capped && r.size_kb === 0 && (
+                  {!sizing && r.manager !== "pnpm" && r.size_capped && r.size_kb === 0 && (
                     <button type="button" style={css.btnGhost} aria-disabled={busy || inventoryLoading || measuring !== null}
                       aria-label={L.cliMeasurePackage(r.name)} onClick={({ currentTarget }) => void measure(r, currentTarget)}>
                       {measuring === r.path ? L.loadingGeneric : L.cliMeasure}

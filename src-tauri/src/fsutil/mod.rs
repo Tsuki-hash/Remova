@@ -1092,6 +1092,10 @@ pub(crate) fn local_scan_size_with_budget(root: &Path, remaining: &mut usize) ->
     let Some(root) = pins.last() else {
         return (0, true);
     };
+    pinned_package_size(root, remaining)
+}
+
+pub(crate) fn pinned_package_size(root: &DirPin, remaining: &mut usize) -> (i64, bool) {
     let allowance = (*remaining).min(4999);
     let mut left = allowance;
     let result = pinned_scan_size_with_budget(root, &mut left, crate::scan_task::cancelled);

@@ -56,6 +56,7 @@ Get-FileHash -LiteralPath '.\Remova_1.6.0_x64-setup.exe' -Algorithm SHA256
 
 #### 改进
 
+- 全局 CLI 包先显示清单，再统计体积。停止估算后仍可单独测量，刷新时会丢弃旧结果。
 - 软件列表可按安装日期排序，窄窗将日期移到软件名下方。无效日期不再显示或计入近期安装，未提供日期的软件按日期排序时排在最后。
 - 专项缓存和安装包扫描分别说明未核实的位置和达到上限未显示的项目。
 
@@ -215,6 +216,7 @@ Updates require a manual download. Before upgrading, let any uninstaller finish,
 
 #### Changed
 
+- Global CLI packages appear before size estimates finish. Stop the scan to measure individual packages, or refresh to discard old results.
 - Sort software by install date. Narrow lists show dates under names. Invalid dates are excluded from recent installs, and unavailable dates sort last in either direction.
 - Cache and installer scans distinguish unverified items kept on disk from results omitted by scan limits.
 

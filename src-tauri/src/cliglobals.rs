@@ -469,7 +469,6 @@ fn package_version(pkg_dir: &Path, budget: &mut PackageScanBudget) -> Option<Str
 }
 
 struct PackageScanBudget {
-    size_entries: usize,
     manifest_bytes: usize,
     manifests_capped: bool,
 }
@@ -477,7 +476,6 @@ struct PackageScanBudget {
 impl Default for PackageScanBudget {
     fn default() -> Self {
         Self {
-            size_entries: SIZE_ENTRY_BUDGET,
             manifest_bytes: MANIFEST_BYTE_BUDGET,
             manifests_capped: false,
         }
@@ -523,15 +521,13 @@ fn push_pkg(
         let _ = pins;
         None
     };
-    let (size_kb, size_capped) =
-        crate::fsutil::local_scan_size_with_budget(dir, &mut budget.size_entries);
     out.push(CliGlobalItem {
         manager: manager.into(),
         name,
         version: package_version(dir, budget),
         path: dir.to_string_lossy().into_owned(),
-        size_kb,
-        size_capped,
+        size_kb: 0,
+        size_capped: true,
         yarn_direct: false,
         object_id,
     });
@@ -720,6 +716,10 @@ type ManagerScan<'a> =
 
 /// Core scan over injected roots.
 pub fn scan_with(roots: &CliRoots) -> CliGlobalScanResult {
+    scan_and_measure(roots, |_| {})
+}
+
+fn read_inventory(roots: &CliRoots) -> CliGlobalScanResult {
     let mut items = Vec::new();
     let mut omitted = 0u32;
     let mut notes = Vec::new();
@@ -854,6 +854,43 @@ fn yarn_classic_removal_guidance_requires_a_direct_dependency() {
         yarn_classic_dependencies(root),
         std::collections::HashSet::from(["@team/app".to_string()])
     );
+}
+
+// No directory handle from enumeration survives the preview. Reopen each
+// component and compare the observed object before walking that same handle.
+fn measure_packages(items: &mut [CliGlobalItem], remaining: &mut usize) {
+    for item in items {
+        if *remaining == 0 || crate::scan_task::cancelled() {
+            break;
+        }
+        if item.manager == "pnpm" {
+            continue;
+        }
+        let Ok(pins) = crate::fsutil::pin_local_scan_path(Path::new(&item.path)) else {
+            continue;
+        };
+        let Some(root) = pins.last() else {
+            continue;
+        };
+        #[cfg(windows)]
+        if item.object_id.is_none() || root.object_id().ok() != item.object_id {
+            continue;
+        }
+        (item.size_kb, item.size_capped) = crate::fsutil::pinned_package_size(root, remaining);
+    }
+}
+
+pub(crate) fn scan_and_measure(
+    roots: &CliRoots,
+    publish: impl FnOnce(&CliGlobalScanResult),
+) -> CliGlobalScanResult {
+    let mut result = read_inventory(roots);
+    if !crate::scan_task::cancelled() && result.items.iter().any(|item| item.manager != "pnpm") {
+        publish(&result);
+        let mut remaining = SIZE_ENTRY_BUDGET;
+        measure_packages(&mut result.items, &mut remaining);
+    }
+    result
 }
 
 pub fn scan_cli_globals() -> CliGlobalScanResult {
@@ -1057,6 +1094,38 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn inventory_precedes_sizing_and_cannot_measure_replacements() {
+        let temp = crate::test_support::TempDir::new("cli-inventory");
+        pkg(temp.path(), "retained", "1");
+        pkg(temp.path(), "changed", "2");
+        let dir = temp.join("node_modules/changed");
+        let roots = CliRoots {
+            npm_prefix: Some(temp.to_path_buf()),
+            ..Default::default()
+        };
+        let mut sent = false;
+        let result = scan_and_measure(&roots, |metadata| {
+            assert_eq!(metadata.items.len(), 2);
+            assert!(metadata
+                .items
+                .iter()
+                .all(|item| item.size_capped && item.size_kb == 0));
+            assert!(metadata.items.iter().all(|item| item.object_id.is_some()));
+            assert_eq!(metadata.items[0].version.as_deref(), Some("2"));
+            sent = true;
+            std::fs::rename(&dir, temp.join("original")).unwrap();
+            pkg(temp.path(), "changed", "2");
+            std::fs::write(dir.join("marker"), vec![7; 4096]).unwrap();
+        });
+        assert!(sent);
+        assert!(result.items[0].size_capped);
+        assert_eq!(result.items[0].size_kb, 0);
+        assert!(result.items[1].size_kb > 0 && !result.items[1].size_capped);
+        assert_eq!(std::fs::read(dir.join("marker")).unwrap(), vec![7; 4096]);
+    }
+
+    #[cfg(windows)]
+    #[test]
     #[ignore = "read-only measurement of local package metadata and directory sizes"]
     fn time_cli_inventory_stages() {
         let roots = roots_from_env();
@@ -1072,16 +1141,16 @@ mod tests {
             for size_entries in [0, SIZE_ENTRY_BUDGET, 0] {
                 let mut items = Vec::new();
                 let mut omitted = 0;
-                let mut budget = PackageScanBudget {
-                    size_entries,
-                    ..Default::default()
-                };
+                let mut budget = PackageScanBudget::default();
+                let mut remaining = size_entries;
                 let start = std::time::Instant::now();
                 let read =
                     scan_node_modules_tree(root, manager, &mut items, &mut omitted, &mut budget);
+                let metadata = start.elapsed();
+                measure_packages(&mut items, &mut remaining);
                 println!(
-                    "{manager} size_budget={size_entries} visited={} rows={} omitted={omitted} readable={} elapsed={:?}",
-                    size_entries - budget.size_entries, items.len(), read.is_ok(), start.elapsed()
+                    "{manager} size_budget={size_entries} visited={} rows={} omitted={omitted} readable={} metadata={metadata:?} elapsed={:?}",
+                    size_entries - remaining, items.len(), read.is_ok(), start.elapsed()
                 );
             }
         }
@@ -1093,10 +1162,8 @@ mod tests {
         let tmp = crate::test_support::TempDir::new("cli_size_budget");
         pkg(tmp.path(), "first", "1.0");
         pkg(tmp.path(), "second", "2.0");
-        let mut budget = PackageScanBudget {
-            size_entries: 1,
-            ..Default::default()
-        };
+        let mut budget = PackageScanBudget::default();
+        let mut remaining = 1;
         let mut items = Vec::new();
         let mut omitted = 0;
         assert!(
@@ -1105,7 +1172,8 @@ mod tests {
         );
         assert_eq!(items.len(), 2);
         assert_eq!(omitted, 0);
-        assert_eq!(budget.size_entries, 0);
+        measure_packages(&mut items, &mut remaining);
+        assert_eq!(remaining, 0);
         assert_eq!(
             items
                 .iter()

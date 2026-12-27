@@ -1,5 +1,5 @@
 /** Thin typed wrappers around Tauri invoke — single frontend data layer. */
-import { invoke as tauriInvoke } from "@tauri-apps/api/core";
+import { Channel, invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { currentLang } from "../i18n";
 import { trackNativeCall } from "./nativeActivity";
 import { watchPendingWrite } from "./pendingSources";
@@ -300,7 +300,10 @@ export const api = {
   deleteRegenerableLayouts: (paths: string[], rulesStamp: string) =>
     invoke<RegenerableCleanupReport>("delete_regenerable_layouts", { paths, rulesStamp }),
   /** Global CLI package inventory, npm/pnpm/yarn (read-only). */
-  cliGlobals: (scanId?: number) => invoke<CliGlobalScanResult>("scan_cli_globals", { scanId }),
+  cliGlobals: (scanId?: number, onInventory?: (inventory: CliGlobalScanResult) => void) =>
+    invoke<CliGlobalScanResult>("scan_cli_globals", {
+      scanId, ...(onInventory && { onInventory: new Channel<CliGlobalScanResult>(onInventory) }),
+    }),
   estimateCliGlobalSize: (path: string) =>
     invoke<{ kb: number; capped: boolean }>("estimate_cli_global_size", { path }),
   /** Remove npm global packages (server re-admits; Safety Vault backup first). */

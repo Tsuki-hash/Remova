@@ -874,3 +874,83 @@ it("reports exactly which sources still hold the CLI page open",async()=>{
   expect(panel.getAttribute("data-cli-pending")).toBe("");
   expect(panel.getAttribute("data-scan-state")).toBe("complete");
 });
+
+it("renders metadata before recursive sizes and merges only the same package without losing selection",async()=>{
+  const row={ manager:"npm", name:"example", version:"1", path:"C:/Tools/example", object_id:"one",size_kb:0,size_capped:true };
+  const other={ ...row, name:"second", path:"C:/Tools/second", object_id:"two" };
+  const snapshot={items:[row,other],notes:[],omitted:0,completeness:complete};
+  let finish!:()=>void;
+  vi.mocked(api.cliGlobals).mockImplementationOnce((_id,publish)=>new Promise(resolve=>{
+    publish?.(snapshot);
+    finish=()=>resolve({...snapshot,items:[{...row,size_kb:512,size_capped:false},
+      {...other,object_id:"replacement",size_kb:999,size_capped:false}]});
+  }));
+  const view=render(<CliGlobalsPanel onClose={vi.fn()}/>);
+  const box=await screen.findByRole<HTMLInputElement>("checkbox",{name:"example"});
+  expect(view.container.querySelector("[data-scan-state]")?.getAttribute("data-scan-state")).toBe("complete");
+  fireEvent.click(box);
+  expect(box.checked).toBe(true);
+  await act(async()=>finish());
+  expect(screen.getByText("512 KB")).toBeTruthy();
+  expect(screen.queryByText("999 KB")).toBeNull();
+  expect(box.checked).toBe(true);
+  expect(screen.getByRole("button",{name:t().cliMeasurePackage("second")})).toBeTruthy();
+  expect(api.removeNpmGlobals).not.toHaveBeenCalled();
+});
+
+it("retires old size results when a refreshed inventory replaces a package",async()=>{
+  const first={manager:"npm", name:"old", version:"1", path:"C:/Tools/example", object_id:"a",size_kb:0,size_capped:true};
+  const next={...first,name:"new",object_id:"b",size_kb:256,size_capped:false};
+  const base={items:[first],notes:[],omitted:0,completeness:complete};
+  let finish!:()=>void;
+  vi.mocked(api.cliGlobals).mockImplementationOnce((_id,publish)=>new Promise(resolve=>{
+    publish?.(base);
+    finish=()=>resolve({...base,items:[{...first,size_kb:888,size_capped:false}]});
+  })).mockResolvedValueOnce({...base,items:[next]});
+  render(<CliGlobalsPanel onClose={vi.fn()}/>);
+  await screen.findByText("old");
+  fireEvent.click(screen.getByRole("button",{name:t().manageReload}));
+  await screen.findByText("new");
+  await act(async()=>finish());
+  expect(screen.queryByText("old")).toBeNull();
+  expect(screen.getByText("256 KB")).toBeTruthy();
+  expect(screen.queryByText("888 KB")).toBeNull();
+});
+
+it("releases the size walk before submitting a confirmed npm target",async()=>{
+  const row={manager:"npm",name:"single",version:"1",path:"C:/Tools/single",object_id:"original",size_kb:0,size_capped:true};
+  const base={items:[row],notes:[],omitted:0,completeness:complete};
+  let finish!:()=>void;
+  vi.mocked(api.cliGlobals).mockImplementationOnce((_id,publish)=>new Promise(resolve=>{
+    publish?.(base);
+    finish=()=>resolve(base);
+  })).mockResolvedValueOnce({...base,items:[]});
+  vi.mocked(requestConfirmEx).mockResolvedValueOnce({ok:true,checked:false});
+  vi.mocked(api.removeNpmGlobals).mockResolvedValueOnce({removed:["single"],failed:[],backup_dir:"sample"});
+  render(<CliGlobalsPanel onClose={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole("checkbox",{name:row.name}));
+  fireEvent.click(screen.getByRole("button",{name:t().cliRemove}));
+  await waitFor(()=>expect(api.cancelAssociationScan).toHaveBeenCalled());
+  expect(api.removeNpmGlobals).not.toHaveBeenCalled();
+  await act(async()=>finish());
+  expect(api.removeNpmGlobals).toHaveBeenCalledExactlyOnceWith([
+    {name:row.name,path:row.path,version:row.version,object_id:row.object_id},
+  ]);
+});
+
+it("cancels just the size walk and retains manual measurement for the inventory",async()=>{
+  const row={manager:"npm",name:"single",version:"1",path:"C:/Tools/single",object_id:"original",size_kb:0,size_capped:true};
+  const base={items:[row],notes:[],omitted:0,completeness:complete};
+  let finish!:()=>void;
+  vi.mocked(api.cliGlobals).mockImplementationOnce((_id,publish)=>new Promise(resolve=>{
+    publish?.(base);
+    finish=()=>resolve({...base,items:[{...row,size_kb:333,size_capped:false}]});
+  }));
+  render(<CliGlobalsPanel onClose={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole("button",{name:t().stopEstimate}));
+  await waitFor(()=>expect(api.cancelAssociationScan).toHaveBeenCalled());
+  await act(async()=>finish());
+  expect(screen.queryByText("333 KB")).toBeNull();
+  expect(screen.getByRole("button",{name:t().cliMeasurePackage(row.name)})).toBeTruthy();
+  expect(api.removeNpmGlobals).not.toHaveBeenCalled();
+});
