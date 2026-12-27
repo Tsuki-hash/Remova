@@ -1,7 +1,85 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../lib/api";
 import { invoke } from "@tauri-apps/api/core";
-import { blocksReadNavigation, acquireUpdateSlot, hasPendingNativeWrites, trackNativeCall, UPDATE_BUSY, withNativeExit } from "../lib/nativeActivity";
+import { nativeWriteGeneration, blocksReadNavigation, acquireUpdateSlot, hasPendingNativeWrites, trackNativeCall, UPDATE_BUSY, withNativeExit } from "../lib/nativeActivity";
+
+const sample = {name:"Example", version:"1", publisher:"Example", install_location:"", source:"Win32",
+  uninstall_string:"", quiet_uninstall_string:"", registry_key:"sample", estimated_size_kb:0, install_date:"", display_icon:""};
+const foregroundReads: [string, () => Promise<unknown>][] = [
+  ["analyze_associations", () => api.analyze(sample)],
+  ["run_cleanup_dry_run", () => api.dryRun(sample, [])],
+  ["migrate_status", () => api.migrateStatus("from", "to")],
+  ["migrate_plan", () => api.migratePlan("from", "to")],
+  ["scan_broken_installs", api.brokenInstalls],
+  ["scan_firewall_orphans", api.firewallOrphans],
+  ["scan_junction_ledger", api.junctionLedger],
+  ["analyze_component_store", api.analyzeComponentStore],
+  ["audit_profile_root", api.auditProfileRoot],
+  ["scan_space_triage", api.spaceTriage],
+  ["scan_regenerable_layouts", api.regenerableLayouts],
+  ["scan_cli_globals", api.cliGlobals],
+  ["scan_cli_residue", api.cliResidue],
+  ["scan_installer_caches", api.scanInstallerCaches],
+  ["scan_tool_caches", api.scanToolCaches],
+  ["install_monitor_status", api.installMonitorStatus],
+  ["diagnose_locked_path", () => api.diagnoseLockedPath("sample")],
+  ["deep_registry_check", () => api.deepRegistryCheck("sample")],
+  ["suggest_ignore_rules", () => api.suggestIgnoreRules("sample", [])],
+  ["scan_orphan_leftovers", api.orphanScan],
+  ["begin_association_scan", api.beginAssociationScan],
+  ["begin_size_estimate", api.beginSizeEstimate],
+  ["cancel_size_estimate", api.cancelSizeEstimate],
+  ["cancel_restore_preview", () => api.cancelRestorePreview("sample")],
+];
+
+it.each(foregroundReads)("keeps navigation free during %s without admitting new work at handoff", async (command, read) => {
+  const native = vi.mocked(invoke);
+  native.mockClear();
+  const generation = nativeWriteGeneration();
+  let finish!: () => void;
+  native.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(null); }));
+  const pending = read();
+  const release = acquireUpdateSlot();
+  const observed = [blocksReadNavigation(), hasPendingNativeWrites(), release === null, nativeWriteGeneration() === generation];
+  release?.();
+  finish();
+  await pending;
+  expect(native.mock.calls.map(([name]) => name)).toEqual([command]);
+  expect(observed).toEqual([false, false, true, true]);
+  native.mockRejectedValueOnce(new Error("read failed"));
+  await expect(read()).rejects.toThrow("read failed");
+  expect(nativeWriteGeneration()).toBe(generation);
+  const update = acquireUpdateSlot();
+  expect(update).not.toBeNull();
+  try {
+    await expect(read()).rejects.toThrow(UPDATE_BUSY);
+  } finally { update?.(); }
+  await withNativeExit(async () => { await expect(read()).rejects.toThrow(UPDATE_BUSY); });
+  expect(native).toHaveBeenCalledTimes(2);
+});
+
+it("keeps real operations protected while a status query completes or fails", async () => {
+  let resolveRead!: () => void;
+  let resolveWrite!: () => void;
+  const native = vi.mocked(invoke);
+  for (const start of [() => api.beginMigrateCopy("from", "to"), () => api.migratePlan("from", "to", 8),
+    () => api.migrateCopy(8), () => api.migrateCutover("from", "to"), () => api.migrateFinish("from", "to", true),
+    () => api.migrateRollback("from", "to"), () => api.migrateRecover("from", "to"),
+    () => api.discardInstallMonitorRecovery(), () => api.applyIgnoreSuggestions([])]) {
+    const generation = nativeWriteGeneration();
+    native.mockImplementationOnce(() => new Promise(resolve => { resolveRead = () => resolve("idle"); }))
+      .mockImplementationOnce(() => new Promise(resolve => { resolveWrite = () => resolve(null); }));
+    const read = api.migrateStatus("from", "to");
+    const write = start();
+    resolveRead();
+    await read;
+    const observed = [hasPendingNativeWrites(), blocksReadNavigation(), nativeWriteGeneration() - generation];
+    resolveWrite();
+    await write;
+    expect(observed).toEqual([true, true, 1]);
+    expect(hasPendingNativeWrites()).toBe(false);
+  }
+});
 
 it("reserves the last quit step and releases it when closing fails", async () => {
   await expect(withNativeExit(async () => {

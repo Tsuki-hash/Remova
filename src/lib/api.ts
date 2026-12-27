@@ -309,7 +309,7 @@ export const api = {
     invoke<"unavailable" | "ready" | "backup" | "recovery" | "discard_pending">("manage_yarn_classic", { action }, action.kind === "status"),
   /** Junction migration: plan / copy / cutover / finish / rollback. */
   migratePlan: (source: string, target: string, operationId?: number) =>
-    invoke<MigrationPlan>("migrate_plan", { source, target, operationId }),
+    invoke<MigrationPlan>("migrate_plan", { source, target, operationId }, operationId === undefined),
   beginMigrateCopy: (source: string, target: string) =>
     invoke<number>("begin_migrate_copy", { source, target }),
   migrateCopy: (operationId: number) =>

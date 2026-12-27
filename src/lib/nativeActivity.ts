@@ -55,6 +55,20 @@ const READ_ONLY_COMMANDS = new Set([
   "review_before_uninstall",
 ]);
 
+// These probes can occupy a worker or update a temporary scan snapshot.
+// They must finish before an update starts, and cannot start at handoff.
+// Unlike disk writes they do not require a busy-exit prompt or block navigation.
+const GUARDED_READS = new Set([
+  "begin_association_scan", "analyze_associations", "run_cleanup_dry_run",
+  "begin_size_estimate", "cancel_size_estimate", "cancel_restore_preview",
+  "migrate_status", "install_monitor_status", "audit_profile_root",
+  "scan_junction_ledger", "analyze_component_store", "scan_space_triage",
+  "scan_regenerable_layouts", "scan_installer_caches", "scan_tool_caches",
+  "scan_broken_installs", "scan_firewall_orphans", "scan_orphan_leftovers",
+  "scan_cli_globals", "scan_cli_residue", "diagnose_locked_path",
+  "deep_registry_check", "suggest_ignore_rules",
+]);
+
 let active = 0;
 let writes = 0;
 let restartChecks = 0;
@@ -90,10 +104,11 @@ export async function trackNativeCall<T>(
   command?: string,
   readOnly = false,
 ): Promise<T> {
-  const writing = !readOnly && (!command || !READ_ONLY_COMMANDS.has(command));
-  // A read-only panel may reserve a worker without marking the disk dirty.
-  // Do not start any new reservations during update or exit handoff.
-  if ((updating || exiting) && (writing || command === "begin_association_scan")) throw new Error(UPDATE_BUSY);
+  // Planning for a reserved copy is part of that operation. Only a standalone
+  // plan is a probe. Unclassified calls retain full write protection.
+  const guarded = command === "migrate_plan" ? readOnly : !!command && GUARDED_READS.has(command);
+  const writing = !guarded && !readOnly && (!command || !READ_ONLY_COMMANDS.has(command));
+  if ((updating || exiting) && (writing || guarded)) throw new Error(UPDATE_BUSY);
   active++;
   if (writing) {
     writes++;
