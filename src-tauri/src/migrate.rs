@@ -725,6 +725,16 @@ fn check_local_admission(
 /// path these phases may touch is verified here instead, inside the exclusive
 /// lock, right before any delete or rename.
 fn check_destructive(source: &Path, target: &Path, backup: &Path) -> Vec<String> {
+    let mut rejected = check_recovery_paths(source, target, backup);
+    if rejected.is_empty() {
+        if let Err(reason) = receipt::Receipt::check_scope(source, target) {
+            rejected.push(reason.into());
+        }
+    }
+    rejected
+}
+
+fn check_recovery_paths(source: &Path, target: &Path, backup: &Path) -> Vec<String> {
     let mut rej = migration_location_rejections(&[
         ("source", source),
         ("target", target),
@@ -736,9 +746,6 @@ fn check_destructive(source: &Path, target: &Path, backup: &Path) -> Vec<String>
     let tgt_l = migration_path_key(target);
     let roots = crate::triage::roots_from_env();
     check_locations(source, target, Some(backup), &roots, &mut rej);
-    if let Err(reason) = receipt::Receipt::check_scope(source, target) {
-        rej.push(reason.into());
-    }
     for (label, p) in [("source", source), ("target", target), ("backup", backup)] {
         // The source itself is a junction at this point; ancestors are not.
         if ancestors_have_reparse(p) {
@@ -2330,8 +2337,17 @@ fn derive_state(
                     .is_some())
             })
             .unwrap_or(false);
-        if matches && check_destructive(source, target, &backup).is_empty() {
-            return MigrationState::RecoveryPending;
+        if matches {
+            // Listing describes the selected record only. Re-enumerating
+            // the account here would scan every receipt once for each row.
+            // Only live status and execution can authorize a recovery.
+            let rejected = match receipts {
+                receipt::Lookup::Listed(_) => check_recovery_paths(source, target, &backup),
+                receipt::Lookup::Live => check_destructive(source, target, &backup),
+            };
+            if rejected.is_empty() {
+                return MigrationState::RecoveryPending;
+            }
         }
     }
     if let (None, Some((linked, target_id))) = (&bak, &linked_target) {
