@@ -982,10 +982,16 @@ it.each(["visible","hidden","stale"])("does not revive a selection or preview af
   expect(software().selectedPaths.size).toBe(0);
   expect(software().report).toBeNull();
   if (mode==="visible") {
+    let deliver!: (report: CleanupReport) => void;
+    native.dryRun.mockReturnValueOnce(new Promise<CleanupReport>(resolve => {deliver=resolve;}));
     act(()=>software().setSelectedPaths(new Set([cleanupItemKey(data.items[1]!)])));
     act(()=>software().onDryRun());
     await waitFor(()=>expect(native.dryRun).toHaveBeenCalledTimes(2));
     expect(native.dryRun.mock.calls[1]?.[1]).toEqual([data.items[1]]);
+    expect(software().report).toBeNull();
+    const preview={...dryReport,uninstall_message:"second preview"};
+    await act(async()=>deliver(preview));
+    await waitFor(()=>expect(software().report).toEqual(preview));
     expect(software().report?.dry_run).toBe(true);
     act(()=>software().setSelectedPaths(new Set()));
   }
