@@ -321,6 +321,14 @@ mod windows {
             self.remove_selection(&self.selection(name))
         }
 
+        fn check_profile_paths(&self, stage: &Path) -> Result<(), String> {
+            let libraries = crate::safety::libraries::Guard::new();
+            for path in [self.live.as_path(), &self.archive, stage, &self.receipt] {
+                libraries.check_path(path).map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        }
+
         fn remove_selection(&self, selected: &super::YarnSelection) -> Result<(), String> {
             let mut phase_start = std::time::Instant::now();
             if !matches!(self.status()?, YarnState::Ready) {
@@ -329,6 +337,9 @@ mod windows {
                 );
             }
             let mut live = tree(&self.live)?;
+            crate::safety::libraries::Guard::new()
+                .check_pin(&self.live, live.root_pin())
+                .map_err(|e| e.to_string())?;
             let before_id = id(&live)?;
             let plan = layout::plan(&live, selected)?;
             let allocation_unit =
@@ -350,6 +361,7 @@ mod windows {
                 transaction: Some(transaction_id()?),
             };
             let stage_path = receipt.staging_path(&self.stage)?;
+            self.check_profile_paths(&stage_path)?;
             self.save_receipt(&receipt, true)
                 .map_err(|e| format!("create Yarn recovery record: {e}"))?;
             std::fs::create_dir(&stage_path)
@@ -408,6 +420,7 @@ mod windows {
             self.save_receipt(&receipt, false)
                 .map_err(|e| format!("record prepared Yarn backup: {e}"))?;
 
+            self.check_profile_paths(&stage_path)?;
             rename(&mut live, &self.live, &self.archive)
                 .map_err(|e| format!("keep original Yarn profile: {e}"))?;
             let verify_and_publish = (|| {
@@ -511,6 +524,7 @@ mod windows {
         fn restore(&self) -> Result<(), String> {
             let (receipt, receipt_file) = self.load_receipt()?;
             let stage_path = receipt.staging_path(&self.stage)?;
+            self.check_profile_paths(&stage_path)?;
             if receipt
                 .cleanup
                 .as_ref()
@@ -614,6 +628,9 @@ mod windows {
             owned: Tree,
             archive: bool,
         ) -> Result<(), String> {
+            crate::safety::libraries::Guard::new()
+                .check_pin(owned.path(), owned.root_pin())
+                .map_err(|e| e.to_string())?;
             receipt.cleanup = Some(Cleanup {
                 archive,
                 objects: cleanup_objects(&owned)?,
@@ -914,6 +931,132 @@ mod windows {
             );
             write(live, "Cache/user-note.txt", "untouched");
             profile
+        }
+
+        #[test]
+        fn yarn_rechecks_personal_libraries_before_profile_switch() {
+            for during_copy_cleanup in [true, false] {
+                let tmp = TempDir::new("yarn-switch");
+                let profile = seed(tmp.path());
+                let selected = profile.selection("other");
+                let protected = PathBuf::from(&selected.path);
+                let before = digest(&profile.live);
+                let original = id(&tree(&profile.live).unwrap()).unwrap();
+                let writes = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+                let seen = writes.clone();
+                let triggered = std::rc::Rc::new(std::cell::Cell::new(false));
+                let changed = triggered.clone();
+                crate::safety::with_test_libraries(vec![], || {
+                    let result = fsutil::with_delete_observer(
+                        move |p, done| {
+                            if done {
+                                let mut removed = seen.borrow_mut();
+                                removed.push(p.to_owned());
+                                if (during_copy_cleanup && removed.len() == 1)
+                                    || (!during_copy_cleanup && p.ends_with("node_modules/other"))
+                                {
+                                    changed.set(true);
+                                    crate::safety::replace_test_libraries(vec![protected.clone()]);
+                                }
+                            }
+                        },
+                        || profile.remove_selection(&selected),
+                    );
+                    assert!(triggered.get());
+                    assert!(result.is_err());
+                    assert!(!writes.borrow().is_empty());
+                    assert!(writes
+                        .borrow()
+                        .iter()
+                        .all(|p| !p.starts_with(&profile.live)));
+                    assert_eq!(original, id(&tree(&profile.live).unwrap()).unwrap());
+                    assert_eq!(before, digest(&profile.live));
+                    assert!(!profile.archive.exists());
+                    if during_copy_cleanup {
+                        // A change between two staged members aborts and removes the private copy.
+                        assert!(matches!(profile.status().unwrap(), YarnState::Ready));
+                        assert!(!profile.receipt.exists());
+                    } else {
+                        // The stage is already prepared. Keep it recoverable, without publishing it.
+                        assert!(matches!(profile.status().unwrap(), YarnState::Recovery));
+                        crate::safety::replace_test_libraries(vec![]);
+                        profile.restore().unwrap();
+                        assert!(matches!(profile.status().unwrap(), YarnState::Ready));
+                    }
+                    assert_eq!(before, digest(&profile.live));
+                });
+            }
+        }
+
+        #[test]
+        fn yarn_preserves_personal_libraries_during_switch_and_recovery() {
+            let mut unexpected = vec![];
+            for mode in ["package", "parent", "archive", "restore", "separate"] {
+                let tmp = TempDir::new("yarn-library");
+                let profile = seed(tmp.path());
+                let selected = profile.selection("other");
+                let pkg = Path::new(&selected.path);
+                let personal = pkg.join("personal");
+                fs::create_dir_all(&personal).unwrap();
+                fs::write(personal.join("note.txt"), b"keep").unwrap();
+                let before = digest(&profile.live);
+                let original_id = id(&tree(&profile.live).unwrap()).unwrap();
+                let archive = profile
+                    .archive
+                    .join(personal.strip_prefix(&profile.live).unwrap());
+                let library = match mode {
+                    "parent" => pkg.to_owned(),
+                    "package" => personal.clone(),
+                    "archive" => archive.clone(),
+                    "restore" => profile.live.join("Cache"),
+                    _ => tmp.subdir("elsewhere"),
+                };
+                let recovery = matches!(mode, "archive" | "restore");
+                if recovery {
+                    profile.remove_selection(&selected).unwrap();
+                }
+                let stable = digest(&profile.live);
+                let live_id = id(&tree(&profile.live).unwrap()).unwrap();
+                crate::safety::with_test_libraries(vec![library], || {
+                    let result = match mode {
+                        "archive" => profile.discard(),
+                        "restore" => profile.restore(),
+                        _ => profile.remove_selection(&selected),
+                    };
+                    let exists = |p: &Path| {
+                        fs::read(p.join("note.txt")).ok().as_deref() == Some(&b"keep"[..])
+                    };
+                    eprintln!(
+                        "yarn {mode} accepted={} live={} archive={}",
+                        result.is_ok(),
+                        exists(&personal),
+                        exists(&archive)
+                    );
+                    if mode == "separate" {
+                        result.unwrap();
+                        assert!(!exists(&personal) && exists(&archive));
+                        profile.restore().unwrap();
+                        assert_eq!(digest(&profile.live), before);
+                        assert_eq!(id(&tree(&profile.live).unwrap()).unwrap(), original_id);
+                    } else if result.is_ok()
+                        || digest(&profile.live) != stable
+                        || id(&tree(&profile.live).unwrap()).unwrap() != live_id
+                    {
+                        unexpected.push(mode);
+                    } else if recovery {
+                        assert!(exists(&archive));
+                        assert_eq!(digest(&profile.archive), before);
+                        assert!(matches!(profile.status().unwrap(), YarnState::Backup));
+                    } else {
+                        assert!(exists(&personal));
+                        assert!(!profile.receipt.exists() && !profile.archive.exists());
+                    }
+                });
+            }
+            assert!(
+                unexpected.is_empty(),
+                "protected profiles affected: {unexpected:?}"
+            );
         }
 
         #[test]
