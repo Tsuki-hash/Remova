@@ -532,6 +532,8 @@ export const dict: EnDict = {
     migrateRecoverDone: "Original folder restored. The target folder was kept.",
     migrateRecoverFailed: "Could not restore the original folder",
     migrateRecoveryRefused: "The migration state changed. Keep the remaining folders and verify the paths from the original Windows account.",
+    migrateOwnerConflict: "Another move uses this location. Review the original move.",
+    migrateOwnerUnknown: "Could not verify the move history. Review the original move.",
     migrateTransitionReceiptFailed: (detail: string) => `Could not save the migration stage. Refresh the status and keep both copies. ${detail}`,
     migrateRetryCleanup: "Retry old-file cleanup",
     migrateRetryCleanupConfirm: "Remove the remaining old files? The migrated target stays in use.",

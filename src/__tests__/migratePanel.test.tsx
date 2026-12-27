@@ -108,6 +108,35 @@ it.each(["finish", "retry", "pending", "different"] as const)("retires only the 
   if(mode!=="retry") expect(api.migrateFinish).toHaveBeenCalledWith(nextSource,"D:/dst",true);
 });
 
+it.each(["zh","en"] as const)("localizes ownership errors from switching and recovery in %s",async lang=>{
+  setLang(lang);
+  const L=t();
+  vi.mocked(api.migrateStatus).mockResolvedValue("copied");
+  vi.mocked(api.migrateCutover).mockResolvedValueOnce({ok:false,junction:"",backup:"",rolled_back:false,
+    error:"migrate:transition_receipt_failed: target_migration_unverified"});
+  const view=render(<MigratePanel onClose={vi.fn()}/>);
+  type();
+  fireEvent.click(await screen.findByRole("button",{name:L.migrateCutover}));
+  await waitFor(()=>expect(toast.error).toHaveBeenCalledOnce());
+  expect.soft(toast.error).toHaveBeenCalledWith(L.migrateCutoverFailed, {detail:L.migrateTransitionReceiptFailed(L.migrateOwnerUnknown)});
+  expect(api.migrateStatus).toHaveBeenCalledTimes(2);
+  view.unmount();
+  vi.mocked(api.migrateStatus).mockResolvedValue("cutover");
+  vi.mocked(api.migrateRollback).mockResolvedValueOnce({ok:false,message:"migrate:transition_receipt_failed: target_migration_conflict"});
+  render(<MigratePanel onClose={vi.fn()}/>);
+  type();
+  fireEvent.click(await screen.findByRole("button",{name:L.migrateRollback}));
+  await waitFor(()=>expect(toast.error).toHaveBeenCalledTimes(2));
+  expect.soft(vi.mocked(toast.error).mock.calls.at(-1)?.[1]?.detail).toContain(L.migrateTransitionReceiptFailed(L.migrateOwnerConflict));
+  expect(api.migrateRollback).toHaveBeenCalledOnce();
+  expect(api.migrateStatus).toHaveBeenCalledTimes(4);
+  vi.mocked(api.migrateFinish).mockRejectedValueOnce("finish refused: target_migration_unverified");
+  fireEvent.click(await screen.findByRole("button",{name:L.migrateFinish}));
+  await waitFor(()=>expect(toast.error).toHaveBeenCalledTimes(3));
+  expect(vi.mocked(toast.error).mock.calls.at(-1)?.[0]).toBe(L.migrateTransitionReceiptFailed(L.migrateOwnerUnknown));
+  expect(api.migrateStatus).toHaveBeenCalledTimes(5);
+});
+
 it.each(["zh","en"] as const)("formats a pending migration switch result in the current language from %s",async lang=>{
   setLang(lang);
   vi.mocked(api.migrateStatus).mockResolvedValue("copied");

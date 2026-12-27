@@ -520,6 +520,8 @@ export const dict = {
     migrateRecoverDone: "原目录已恢复，目标目录已保留",
     migrateRecoverFailed: "无法恢复原目录",
     migrateRecoveryRefused: "迁移状态已变化。请保留现存目录，从原账户重新核对路径。",
+    migrateOwnerConflict: "另一项迁移正在使用此位置，请核对原任务。",
+    migrateOwnerUnknown: "无法核实迁移记录，请核对原任务。",
     migrateTransitionReceiptFailed: (detail: string) => `无法保存迁移阶段记录。请刷新状态并保留两份数据。${detail}`,
     migrateRetryCleanup: "重试清理旧文件",
     migrateRetryCleanupConfirm: "是否删除剩余的旧文件？迁移目标会继续使用。",
