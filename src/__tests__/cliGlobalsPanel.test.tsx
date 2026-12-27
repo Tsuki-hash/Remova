@@ -462,6 +462,32 @@ it.each(["zh","en"] as const)("confirms exact same-name npm selections and cance
   expect(api.removeNpmGlobals).not.toHaveBeenCalled();
 });
 
+it.each(["zh", "en"] as const)("localizes package failures in the notice and retained result in %s", async lang => {
+  setLang(lang);
+  const names = ["@scope/tool", "helper", "unknown", "ok"];
+  const items = names.map(name => ({ manager: "npm", name, version: "1", object_id: name,
+    path: "D:/npm/node_modules/" + name, size_kb: 1, size_capped: false }));
+  vi.mocked(api.cliGlobals).mockResolvedValue({items, omitted: 0, notes: [], completeness: complete});
+  const raw = "unknown: D:\\App  Cache\\file: busy";
+  const failed = ["@scope/tool: personal data check incomplete", "helper: protected personal data", raw];
+  const backup = "D:\\Backup\\example";
+  vi.mocked(api.removeNpmGlobals).mockResolvedValueOnce({removed: ["ok"], failed, backup_dir: backup});
+  vi.mocked(requestConfirmEx).mockResolvedValueOnce({ok:true,checked:false});
+  const current = render(<CliGlobalsPanel onClose={vi.fn()}/>);
+  for (const name of names) fireEvent.click(await screen.findByRole("checkbox", {name}));
+  fireEvent.click(screen.getByRole("button", {name:t().cliRemove}));
+  await waitFor(() => expect(toast.error).toHaveBeenCalledOnce());
+  const rows = () => ["@scope/tool: " + t().reviewUnknown, "helper: " + t().reviewProtected, raw];
+  expect(toast.error).toHaveBeenCalledWith(t().cliRemoveFailed(3), {detail:rows().join("\n")});
+  for (const row of rows()) expect(screen.getByText(t().actionFailure + " · " + row, {normalizer: text => text})).toBeTruthy();
+  expect(screen.getByText(backup)).toBeTruthy();
+  expect(screen.getByText(t().actionRemoved + " · ok")).toBeTruthy();
+  setLang(lang === "zh" ? "en" : "zh");
+  current.rerender(<CliGlobalsPanel onClose={vi.fn()}/>);
+  for (const row of rows()) expect(screen.getByText(t().actionFailure + " · " + row, {normalizer: text => text})).toBeTruthy();
+  expect(api.removeNpmGlobals).toHaveBeenCalledOnce();
+});
+
 it("removes selected npm packages after a no-override confirm and reports", async () => {
   const L = t();
   vi.mocked(api.cliGlobals)

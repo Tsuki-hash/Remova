@@ -339,10 +339,18 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
       ownsPackageAction.current = true;
       setPackageAction(L.cliRemove);
       const report = await api.removeNpmGlobals(packages);
-      results.show(() => ({subject:"npm", report}));
+      // The backend prefixes each reason with the submitted package name.
+      // Reformat on render so a language change also updates the retained result.
+      const names = new Set(packages.map(pkg => pkg.name));
+      const failures = () => report.failed.map(row => {
+        const split = row.indexOf(": ");
+        if (split < 1 || !names.has(row.slice(0, split))) return row;
+        return row.slice(0, split + 2) + backendErrorText(row.slice(split + 2));
+      });
+      results.show(() => ({subject:"npm", report:{...report, failed:failures()}}));
       if (report.failed.length) {
         toast.error(L.cliRemoveFailed(report.failed.length), {
-          detail: report.failed.join("\n"),
+          detail: failures().join("\n"),
         });
       }
       if (report.removed.length) {
