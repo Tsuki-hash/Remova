@@ -11,6 +11,7 @@ import { toast } from "../lib/toast";
 import type { MigrationPlan, MigrationState, MigrationRollbackReport } from "../types";
 
 const REJECTION_TEXT: Record<string, string> = {
+  source_short_name: "migrateRejSourceShortName",
   source_missing: "migrateRejSourceMissing",
   source_is_reparse: "migrateRejSourceReparse",
   same_path: "migrateRejSamePath",
@@ -711,6 +712,12 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
               {plan.rejections.map((r) => (
                 <div key={r} style={{ ...css.muted, marginTop: 2 }}>{rejectionText(L, r)}</div>
               ))}
+              {plan.rejections.includes("source_short_name") && plan.source && plan.source !== source.trim() &&
+                plan.target === target.trim() && <>
+                  <div style={{ ...css.exactTarget, marginBlock: 8 }}>{plan.source}</div>
+                  <button type="button" style={css.btnGhost} disabled={busy || waiting}
+                    onClick={() => editPath(setSource, plan.source)}>{L.migrateUseSourceName}</button>
+                </>}
             </div>
           )}
         </div>

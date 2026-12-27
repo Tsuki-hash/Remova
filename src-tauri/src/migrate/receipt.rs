@@ -136,7 +136,7 @@ impl LegacyChoice {
         };
         if let Some(previous) = &self.best {
             if previous.source_id != saved.source_id
-                || source_key(&previous.source) != source_key(&saved.source)
+                || previous.origin_key() != saved.origin_key()
                 || (phase(previous) == phase(&saved) && previous.transition != saved.transition)
             {
                 self.ambiguous = true;
@@ -189,9 +189,12 @@ fn pending_entries(
     const RESULT_LIMIT: usize = 24;
     let mut result = PendingMigrations::default();
     let mut seen = std::collections::HashSet::new();
-    let mut include = |result: &mut PendingMigrations, saved: Receipt| {
+    let mut include = |result: &mut PendingMigrations, mut saved: Receipt| {
         if seen.contains(&saved.target_id) {
             return;
+        }
+        if let Some(original) = saved.copy_source_name() {
+            saved.source = original;
         }
         let source = &saved.source;
         let target = &saved.target;
@@ -416,6 +419,57 @@ fn verified_legacy_volume_receipt_is_listed_for_manual_recovery() {
 #[cfg(test)]
 thread_local! {
     static RECEIPT_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn existing_copy_receipts_can_be_reviewed_under_the_original_source_name() {
+    let tmp = crate::test_support::TempDir::new("pending-source-spelling");
+    let source = tmp.subdir("Original application directory");
+    let target = tmp.subdir("target");
+    let alternate = fsutil::short_path_form(&source)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| source.clone());
+    let mut saved = Receipt::new(&alternate, &target).unwrap();
+    let root = tmp.subdir("receipts");
+    let receipt = root.join(identity_filename(saved.target_id));
+    let expected = if alternate.file_name() == source.file_name() {
+        saved.source.clone()
+    } else {
+        expected_current_path(&source)
+    };
+    eprintln!(
+        "copy receipt has short leaf={}",
+        alternate.file_name() != source.file_name()
+    );
+    for (complete, state) in [
+        (false, MigrationState::CopyPending),
+        (true, MigrationState::Copied),
+    ] {
+        saved.complete = complete;
+        let bytes = serde_json::to_vec(&saved).unwrap();
+        std::fs::write(&receipt, &bytes).unwrap();
+        assert_eq!(super::state_of(&source, &target), state);
+        let listed = pending_at(&root).unwrap();
+        assert_eq!(listed.entries.len(), 1);
+        assert_eq!(listed.entries[0].source, expected);
+        assert_eq!(listed.entries[0].state, state);
+        assert_eq!(std::fs::read(&receipt).unwrap(), bytes);
+    }
+    if alternate.file_name() != source.file_name() {
+        saved.transition = Some(Transition::Cutover);
+        std::fs::write(&receipt, serde_json::to_vec(&saved).unwrap()).unwrap();
+        assert!(Receipt::load(&source, &target).is_none());
+        assert!(Lookup::Live
+            .interrupted(&source, &target, saved.source_id, saved.target_id)
+            .is_none());
+    }
+    saved.transition = None;
+    std::fs::write(&receipt, serde_json::to_vec(&saved).unwrap()).unwrap();
+    std::fs::rename(&source, tmp.join("old source")).unwrap();
+    std::fs::create_dir(&source).unwrap();
+    assert!(Receipt::load(&source, &target).is_none());
+    assert_eq!(super::state_of(&source, &target), MigrationState::Idle);
 }
 
 #[cfg(all(test, windows))]
@@ -694,6 +748,27 @@ fn pending_legacy_aliases_need_agreement_and_never_replace_a_broken_identity_rec
 }
 
 impl Receipt {
+    // Before cutover an older copy may have been started with an 8.3 leaf.
+    // Offer the original name only while both spellings still open the
+    // recorded, ordinary directory. Never reinterpret a recovery sibling.
+    fn copy_source_name(&self) -> Option<String> {
+        if self.cleanup_pending || self.transition.is_some() {
+            return None;
+        }
+        let path = Path::new(&self.source);
+        let original = verified_long_directory(path, self.source_id)?;
+        // Parent-only aliases do not change the recovery names. Keep the
+        // spelling of those records in the listing, including manual moves.
+        (path.file_name() != Path::new(&original).file_name()).then_some(original)
+    }
+
+    fn origin_key(&self) -> String {
+        match self.copy_source_name() {
+            Some(name) => comparison_key(&name),
+            None => source_key(&self.source),
+        }
+    }
+
     fn location_key(&self) -> String {
         target_key(Path::new(&self.target), self.target_id)
     }
@@ -867,7 +942,7 @@ impl Lookup<'_> {
         let target_key = current.location_key();
         let mut saved = self.find(target, |saved| {
             !saved.cleanup_pending
-                && source_key(&saved.source) == origin_key
+                && saved.origin_key() == origin_key
                 && saved.location_key() == target_key
                 && saved.source_id == current.source_id
                 && saved.target_id == current.target_id

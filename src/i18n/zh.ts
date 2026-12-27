@@ -554,6 +554,8 @@ export const dict = {
     migratePlanOk: (files: number) => `迁移计划 · ${files} 个文件`,
     migratePlanRefused: "计划被拒绝，未做任何改动：",
     migrateRejSourceMissing: "源目录不存在",
+    migrateRejSourceShortName: "请使用源目录的完整名称，确保迁移和回退后原路径仍可用。",
+    migrateUseSourceName: "使用完整目录名",
     migrateRejSourceReparse: "源本身是链接/junction，不能作为迁移源",
     migrateRejSamePath: "源与目标相同",
     migrateRejNested: "源与目标互相嵌套",
@@ -871,7 +873,7 @@ export const dict = {
     brokenInstallsRemovePartial: (n: number) => `记录删除部分失败（${n} 项），备份已保留`,
     brokenInstallsRemoveFailed: (msg: string) => `删除记录失败：${msg}`,
     brokenInstallsNeedAdmin:
-      "删除该损坏记录需要管理员权限：MSI 安装数据位于机器级注册表。Remova 将以管理员身份重启（窗口会短暂关闭后重开），重启后请再次执行删除。",
+      "删除这条全机安装记录需要管理员权限。如需继续，请以管理员身份重新打开 Remova，再试一次。",
     firewallTitle: "孤立网络规则",
     firewallHint: "扫描找不到程序文件的防火墙规则，默认不勾选。删除规则需要管理员权限。",
     firewallEmpty: "没有发现孤立的防火墙规则",

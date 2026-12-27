@@ -20,6 +20,9 @@ pub(crate) fn rename_to_sibling(
     source: &Path,
     destination: &Path,
 ) -> io::Result<()> {
+    if root.original_spelling(source)?.is_some() {
+        return Err(io::Error::other("admission refused: source_short_name"));
+    }
     if source.parent().is_none() || source.parent() != destination.parent() {
         return Err(io::Error::other("rename destination must be a sibling"));
     }

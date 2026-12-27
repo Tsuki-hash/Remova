@@ -1273,3 +1273,30 @@ it("a retry answer that lands after the user moved on does not take focus back",
   expect(await screen.findByRole("button", { name: L.migrateFinish })).toBeTruthy();
   expect(document.activeElement).toBe(source);
 });
+
+it.each(["zh","en"] as const)("requires a fresh review of the real source name in %s", async lang=>{
+  setLang(lang);
+  const src="C:\\EXAMPL~1";
+  const original="C:\\Example  Application";
+  const target="D:\\moved";
+  const initial={source:original,target,ok:false,rejections:["source_short_name"],source_kb:0,
+    source_kb_capped:false,file_count:0,target_free_kb:0,free_space_known:false};
+  vi.mocked(api.migrateStatus).mockResolvedValue("idle");
+  vi.mocked(api.migratePlan).mockResolvedValueOnce(initial).mockResolvedValueOnce({...initial,rejections:["target_not_empty"]});
+  render(<MigratePanel onClose={vi.fn()}/>);
+  type(src,target);
+  fireEvent.click(await screen.findByRole("button",{name:t().migrateStart}));
+  const replacement=await screen.findByRole("button",{name:lang==="zh"?"使用完整目录名":"Use full folder name"});
+  await waitFor(()=>expect(replacement).toHaveProperty("disabled",false));
+  expect(api.cancelMigrateCopy).toHaveBeenCalledWith(41);
+  expect(screen.getByRole("alert").textContent).toContain(original);
+  expect(screen.getByLabelText(t().migrateSource)).toHaveProperty("value",src);
+  fireEvent.click(replacement);
+  expect(screen.getByLabelText(t().migrateSource)).toHaveProperty("value",original);
+  expect(api.migratePlan).toHaveBeenCalledTimes(1);
+  expect(api.migrateCopy).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole("button",{name:t().migrateStart}));
+  await waitFor(()=>expect(api.migratePlan).toHaveBeenLastCalledWith(original,target,41));
+  expect(api.migratePlan).toHaveBeenCalledTimes(2);
+  expect(api.migrateCopy).not.toHaveBeenCalled();
+});

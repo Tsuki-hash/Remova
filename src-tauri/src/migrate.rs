@@ -381,6 +381,11 @@ impl Location {
         self.literal == other.literal
             || self.resolved == other.resolved
             || self.id.is_some_and(|id| other.id == Some(id))
+            // A future child has no ID. Two local drive names can still
+            // denote the same parent directory.
+            || (self.id.is_none() && other.id.is_none()
+                && self.ancestors.last().is_some_and(|id| other.ancestors.last()==Some(id))
+                && self.literal.rsplit('\\').next()==other.literal.rsplit('\\').next())
     }
 
     fn contains(&self, child: &Self) -> bool {
@@ -396,6 +401,18 @@ impl Location {
     }
 }
 
+// The final source component determines both sibling names and the
+// replacement junction. A DOS alias of that component is not its real name.
+// Inspect the entry, including a junction, without following the final link.
+#[cfg(windows)]
+fn original_entry(path: &Path) -> std::io::Result<Option<PathBuf>> {
+    match crate::fsutil::open_local_scan_leaf(path, 0x80, 7) {
+        Ok((_parents, pin)) => pin.original_spelling(path),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 fn check_locations(
     source: &Path,
     target: &Path,
@@ -403,6 +420,20 @@ fn check_locations(
     roots: &crate::triage::TriageRoots,
     rej: &mut Vec<String>,
 ) {
+    #[cfg(windows)]
+    for entry in std::iter::once(source).chain(archive) {
+        match original_entry(entry) {
+            Ok(None) => {}
+            Ok(Some(_)) => {
+                rej.push("source_short_name".into());
+                break;
+            }
+            Err(_) => {
+                rej.push("migration_directory_mode_unavailable".into());
+                break;
+            }
+        }
+    }
     let src = Location::read(source);
     let dst = Location::read(target);
     if src.same(&dst) {
@@ -951,8 +982,15 @@ fn plan_with_free(
     } else {
         (0, 0)
     };
+    let mut display_source = source.to_path_buf();
+    #[cfg(windows)]
+    if rejections.iter().any(|code| code == "source_short_name") {
+        if let Ok(Some(original)) = original_entry(source) {
+            display_source = original;
+        }
+    }
     let plan = MigrationPlan {
-        source: source.to_string_lossy().into_owned(),
+        source: display_source.to_string_lossy().into_owned(),
         target: target.to_string_lossy().into_owned(),
         ok: rejections.is_empty(),
         rejections,
@@ -1294,7 +1332,17 @@ fn copy_phase_before_pin(
     let _source_pins =
         crate::fsutil::pin_local_scan_path(&source).map_err(|err| err.to_string())?;
     #[cfg(windows)]
-    disjoint_copy_roots(&_source_pins, &target_parent_pins, None)?;
+    {
+        let root = _source_pins.last().ok_or("source_missing")?;
+        if root
+            .original_spelling(&source)
+            .map_err(|e| e.to_string())?
+            .is_some()
+        {
+            return Err("admission refused: source_short_name".into());
+        }
+        disjoint_copy_roots(&_source_pins, &target_parent_pins, None)?;
+    }
     let resuming = receipt.is_some();
     let mut free_space = Some(free_space);
     let (target_pin, initial_estimate) = match crate::fsutil::open_local_child(parent, target_name)
@@ -2494,20 +2542,40 @@ mod tests {
     }
 
     #[cfg(windows)]
+    fn enable_case_fixture(path: &Path) {
+        let result = std::process::Command::new(crate::regops::sys_tool("fsutil.exe"))
+            .args(["file", "SetCaseSensitiveInfo"])
+            .arg(path)
+            .arg("enable")
+            .output()
+            .expect("case-sensitive fixture requires fsutil");
+        assert!(
+            result.status.success(),
+            "case-sensitive fixture setup failed: {result:?}"
+        );
+        // Some Windows installations report success even on access denied.
+        // Establish the prerequisite without parsing localized console text.
+        let first = path.join("CaseProbe");
+        let second = path.join("caseprobe");
+        std::fs::create_dir(&first).expect("unable to create case probe");
+        std::fs::create_dir(&second).unwrap_or_else(|error| {
+            panic!("case-sensitive fixture unavailable: {error}; {result:?}")
+        });
+        assert_ne!(
+            crate::fsutil::local_directory_id(&first).unwrap(),
+            crate::fsutil::local_directory_id(&second).unwrap(),
+            "case probe resolved to one directory"
+        );
+        std::fs::remove_dir(second).unwrap();
+        std::fs::remove_dir(first).unwrap();
+    }
+
+    #[cfg(windows)]
     #[test]
     fn case_sensitive_target_siblings_cannot_authorize_finish_or_rollback() {
         let tmp = crate::test_support::TempDir::new("migration_case_sensitive_target");
         let parent = tmp.subdir("case-sensitive");
-        let capability = std::process::Command::new(crate::regops::sys_tool("fsutil.exe"))
-            .args(["file", "SetCaseSensitiveInfo"])
-            .arg(&parent)
-            .arg("enable")
-            .output()
-            .unwrap();
-        if !capability.status.success() {
-            eprintln!("Windows volume does not allow this case-sensitive fixture: {capability:?}");
-            return;
-        }
+        enable_case_fixture(&parent);
         let target = parent.join("Target");
         let sibling = parent.join("target");
         std::fs::create_dir(&target).unwrap();
@@ -2772,6 +2840,130 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn a_literal_tilde_is_not_a_short_alias_and_a_junction_alias_cannot_redirect_recovery() {
+        let tmp = crate::test_support::TempDir::new("literal-source");
+        let literal = tmp.subdir("A~1");
+        let normal = tmp.join("copy here");
+        let roots = triage_roots_away(tmp.path());
+        assert!(check_admission(&literal, &normal, &roots, false).is_empty());
+        let source = tmp.subdir("Long original application");
+        std::fs::write(source.join("data"), b"before").unwrap();
+        let id = crate::fsutil::local_directory_id(&source).unwrap();
+        let src = source.to_str().unwrap();
+        let dst = normal.to_str().unwrap();
+        copy_phase(src, dst).unwrap();
+        assert!(cutover(src, dst).ok);
+        if let Some(alias) = crate::fsutil::short_path_form(&source) {
+            if Path::new(&alias).file_name() != source.file_name() {
+                let reasons = check_destructive(Path::new(&alias), &normal, &backup_path(&source));
+                eprintln!("junction alias rejection={reasons:?}");
+                assert!(reasons.iter().any(|s| s == "source_short_name"));
+                assert!(!rollback(&alias, dst).ok);
+                assert!(finish(&alias, dst, true).is_err());
+                assert_eq!(std::fs::read(source.join("data")).unwrap(), b"before");
+                assert_eq!(
+                    crate::fsutil::local_directory_id(&backup_path(&source)).unwrap(),
+                    id
+                );
+            }
+        }
+        assert!(rollback(src, dst).ok);
+        assert_eq!(crate::fsutil::local_directory_id(&source).unwrap(), id);
+        assert_eq!(std::fs::read(source.join("data")).unwrap(), b"before");
+    }
+
+    #[test]
+    fn missing_recovery_siblings_compare_parent_identity_and_the_requested_leaf() {
+        let future = |literal: &str, parent| Location {
+            literal: literal.into(),
+            resolved: literal.into(),
+            ancestors: vec![parent],
+            id: None,
+        };
+        let saved = future(r"c:\root\app.bak", (10, 20));
+        assert!(saved.same(&future(r"d:\app.bak", (10, 20))));
+        assert!(!saved.same(&future(r"d:\app.bak.2", (10, 20))));
+        assert!(!saved.same(&future(r"d:\app.bak", (10, 30))));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn migration_never_loses_the_original_source_name_to_a_short_alias() {
+        let tmp = crate::test_support::TempDir::new("move-original-source");
+        let source = tmp.subdir("Original Application Folder");
+        let target = tmp.join("Other location");
+        let payload = source.join("app.txt");
+        std::fs::write(&payload, b"original content").unwrap();
+        let original = crate::fsutil::local_directory_id(&source).unwrap();
+        let short = crate::fsutil::short_path_form(&source)
+            .map(PathBuf::from)
+            .unwrap_or_else(|| source.clone());
+        let source_is_alias = short.file_name() != source.file_name();
+        let src = short.to_str().unwrap();
+        let dst = target.to_str().unwrap();
+        assert_eq!(crate::fsutil::local_directory_id(&short).unwrap(), original);
+        let computed = plan(src, dst);
+        eprintln!(
+            "source final alias={source_is_alias}, plan={:?}",
+            computed.rejections
+        );
+        if computed.ok {
+            copy_phase(src, dst).unwrap();
+            let cut = cutover(src, dst);
+            let reached = std::fs::read(&payload).is_ok_and(|bytes| bytes == b"original content");
+            let rollback = if cut.ok { rollback(src, dst).ok } else { false };
+            eprintln!(
+                "switch={} long_name_reachable={} rollback={} original_entry={} alternate_entry={}",
+                cut.ok,
+                reached,
+                rollback,
+                source.exists(),
+                short.exists()
+            );
+            if !source.exists() && short.exists() {
+                assert_eq!(crate::fsutil::local_directory_id(&short).unwrap(), original);
+                assert_eq!(
+                    std::fs::read(short.join("app.txt")).unwrap(),
+                    b"original content"
+                );
+                eprintln!("only the alternate name remains with the original ID and bytes");
+            }
+            assert!(cut.ok && rollback && reached);
+        } else {
+            assert!(source_is_alias);
+            assert_eq!(Path::new(&computed.source).file_name(), source.file_name());
+            assert_eq!(
+                crate::fsutil::local_directory_id(Path::new(&computed.source)).unwrap(),
+                original
+            );
+            assert!(computed.rejections.iter().any(|r| r == "source_short_name"));
+            assert!(copy_phase(src, dst).is_err());
+            assert!(!cutover(src, dst).ok);
+            assert!(!target.exists());
+            assert!(!backup_path(&source).exists());
+            assert!(!backup_path(&short).exists());
+            assert!(!tmp.join("receipts").exists());
+        }
+        assert_eq!(std::fs::read(&payload).unwrap(), b"original content");
+        assert_eq!(
+            crate::fsutil::local_directory_id(&source).unwrap(),
+            original
+        );
+        if source_is_alias {
+            let long = source.to_str().unwrap();
+            copy_phase(long, dst).unwrap();
+            assert!(cutover(long, dst).ok);
+            assert_eq!(std::fs::read(&payload).unwrap(), b"original content");
+            assert!(rollback(long, dst).ok);
+            assert_eq!(
+                crate::fsutil::local_directory_id(&source).unwrap(),
+                original
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn a_short_directory_name_cannot_hide_a_nested_or_protected_move() {
         let tmp = crate::test_support::TempDir::new("nested-alias");
         let source = tmp.subdir("Original application folder");
@@ -2811,7 +3003,17 @@ mod tests {
             assert!(reject.iter().any(|s| s == reason), "{reject:?}");
         }
         let sibling = tmp.join("Original application folder 2");
-        assert!(check_admission(&short, &sibling, &roots, false).is_empty());
+        // Test the independent destination using the original source leaf.
+        // A short *parent* is fine, a short leaf would change the junction name.
+        let parent_alias = short.with_file_name(source.file_name().unwrap());
+        assert!(check_admission(&source, &sibling, &roots, false).is_empty());
+        assert!(check_admission(&parent_alias, &sibling, &roots, false).is_empty());
+        if short.file_name() != source.file_name() {
+            assert_eq!(
+                check_admission(&short, &sibling, &roots, false),
+                ["source_short_name"]
+            );
+        }
         roots.windows = source.clone();
         assert!(check_admission(&short, &sibling, &roots, false)
             .contains(&"source_protected_tree".to_owned()));
@@ -3532,24 +3734,10 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn migration_refuses_case_sensitive_roots_and_late_children() {
-        fn case_sensitive(path: &Path) -> bool {
-            let result = std::process::Command::new(crate::regops::sys_tool("fsutil.exe"))
-                .args(["file", "SetCaseSensitiveInfo"])
-                .arg(path)
-                .arg("enable")
-                .output()
-                .unwrap();
-            if !result.status.success() {
-                eprintln!("case-sensitive directory fixture unavailable: {result:?}");
-            }
-            result.status.success()
-        }
         let reason = "migration_case_sensitive_unsupported";
         let tmp = crate::test_support::TempDir::new("migrate-sensitive-root");
         let source = tmp.subdir("source");
-        if !case_sensitive(&source) {
-            return; // Windows can restrict this feature to accounts with specific privileges.
-        }
+        enable_case_fixture(&source);
         let destination = tmp.join("target");
         std::fs::write(source.join("item"), b"source").unwrap();
         assert_eq!(
@@ -3577,7 +3765,7 @@ mod tests {
             copy_phase(from, to).unwrap();
             let late = source.join("new");
             std::fs::create_dir(&late).unwrap();
-            assert!(case_sensitive(&late));
+            enable_case_fixture(&late);
             std::fs::write(late.join("item"), b"source").unwrap();
             if let Some(contents) = upper {
                 std::fs::write(late.join("ITEM"), contents).unwrap();

@@ -1476,6 +1476,25 @@ impl DirPin {
         Ok(info)
     }
 
+    /// Return the original leaf spelling while retaining the caller's parent.
+    /// The returned path is for review only, never an alternate write target.
+    #[cfg(windows)]
+    pub(crate) fn original_spelling(&self, requested: &Path) -> std::io::Result<Option<PathBuf>> {
+        let full = normalized_handle_path(self.handle)?;
+        let leaf = Path::new(&full)
+            .file_name()
+            .ok_or_else(|| std::io::Error::other("missing directory name"))?;
+        let typed = requested
+            .file_name()
+            .ok_or_else(|| std::io::Error::other("missing entry name"))?;
+        if leaf == typed
+            || leaf.to_string_lossy().to_lowercase() == typed.to_string_lossy().to_lowercase()
+        {
+            return Ok(None);
+        }
+        Ok(Some(requested.with_file_name(leaf)))
+    }
+
     #[cfg(windows)]
     pub(crate) fn file_link_count(&self) -> std::io::Result<u32> {
         Ok(self.file_information()?.nNumberOfLinks)

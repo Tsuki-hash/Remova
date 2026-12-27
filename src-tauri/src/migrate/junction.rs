@@ -91,6 +91,9 @@ impl Junction {
             (FILE_READ_ATTRIBUTES.0, FILE_SHARE_READ.0)
         };
         let (parents, pin) = fsutil::open_local_scan_leaf(source, access, share)?;
+        if for_removal && pin.original_spelling(source)?.is_some() {
+            return Err(io::Error::other("admission refused: source_short_name"));
+        }
         let metadata = fsutil::pin_metadata(&pin)?;
         if !meta_is_directory(&metadata) || !meta_is_reparse(&metadata) {
             return Err(io::Error::other("source is not a directory junction"));

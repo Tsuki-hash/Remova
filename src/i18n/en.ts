@@ -566,6 +566,8 @@ export const dict: EnDict = {
     migratePlanOk: (files: number) => `Move plan · ${files} files`,
     migratePlanRefused: "Plan refused, nothing changed:",
     migrateRejSourceMissing: "Source directory does not exist",
+    migrateRejSourceShortName: "Use the full source folder name to keep the original path available after a move or rollback.",
+    migrateUseSourceName: "Use full folder name",
     migrateRejSourceReparse: "The source itself is a link/junction and cannot be migrated",
     migrateRejSamePath: "Source and target are the same",
     migrateRejNested: "Source and target are nested inside each other",
@@ -868,7 +870,7 @@ export const dict: EnDict = {
     brokenInstallsRemovePartial: (n: number) => `${n} record key(s) could not be removed; the backup is kept`,
     brokenInstallsRemoveFailed: (msg: string) => `Could not remove the record: ${msg}`,
     brokenInstallsNeedAdmin:
-      "Removing this broken record needs administrator rights: its MSI installer data lives in machine-wide registry. Remova will restart elevated (the window briefly closes and reopens); run the removal again afterwards.",
+      "Removing this machine-wide install record requires administrator rights. To continue, reopen Remova as administrator and try again.",
     firewallTitle: "Orphan firewall rules",
     firewallHint: "Find rules whose program files are missing. The scan leaves all rules unselected; deleting them requires administrator rights.",
     firewallEmpty: "No orphan firewall rules found",
