@@ -831,6 +831,20 @@ it.each(["zh","en"] as const)("blocks a second claim on a migration destination 
   expect(await screen.findByRole("button",{name:t().migrateStart})).toBeTruthy();
 });
 
+
+it.each(["zh","en"] as const)("shows the move history refusal before offering a switch in %s",async lang=>{
+  setLang(lang);
+  const refusal={reason:"migration_record_store"} as const;
+  vi.mocked(api.migrateStatus).mockResolvedValue(refusal);
+  render(<MigratePanel onClose={vi.fn()}/>);
+  type();
+  expect(await screen.findByText(t().migrateRecordStore)).toBeTruthy();
+  expect(screen.queryByRole("button",{name:t().migrateCutover})).toBeNull();
+  expect(screen.getByRole("button",{name:t().migrateStart})).toHaveProperty("disabled",true);
+  expect(api.migrateCopy).not.toHaveBeenCalled();
+  expect(api.migrateCutover).not.toHaveBeenCalled();
+});
+
 it("cancels a pending plan before dispatching a copy", async () => {
   vi.mocked(api.migrateStatus).mockResolvedValue("idle");
   let rejectPlan!: (error: Error) => void;

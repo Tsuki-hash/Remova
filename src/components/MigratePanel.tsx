@@ -215,7 +215,8 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
   const [plan, setPlan] = useState<MigrationPlan | null>(null);
   const [status, setState] = useState<MigrationStatus | null>(null);
   const state = status !== null && typeof status === "object" ? "inconsistent" : status;
-  const sourceReview = status !== null && typeof status === "object" ? status.original_source : null;
+  const refusal = status !== null && typeof status === "object" && "reason" in status ? status.reason : null;
+  const sourceReview = status !== null && typeof status === "object" && "original_source" in status ? status.original_source : null;
   const sourceField = useRef<HTMLInputElement>(null);
   const [statusFailed, setStatusFailed] = useState(false);
   const [actionFocus, setActionFocus] = useState<HTMLButtonElement | null>(null);
@@ -698,7 +699,7 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
 
       {state === "inconsistent" && (
         <div role="alert" style={{ color: "var(--danger-text)", fontSize: 12, marginTop: 6 }}>
-          {sourceReview ? <>{L.migrateRejSourceShortName}{useOriginalName}</> : L.migrateStateInconsistent}
+          {sourceReview ? <>{L.migrateRejSourceShortName}{useOriginalName}</> : refusal ? rejectionText(L,refusal) : L.migrateStateInconsistent}
         </div>
       )}
       {recoveryPending && (

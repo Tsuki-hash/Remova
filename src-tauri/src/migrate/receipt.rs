@@ -453,6 +453,7 @@ fn verified_legacy_volume_receipt_is_listed_for_manual_recovery() {
 
 #[cfg(test)]
 thread_local! {
+    static SOURCE_OBSERVATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static RECEIPT_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static CANCEL_ON_READ: std::cell::Cell<Option<(usize, u32)>> = const { std::cell::Cell::new(None) };
 }
@@ -1258,6 +1259,99 @@ fn no_move_can_use_its_record_store_as_input_output_or_recovery_space() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn one_location_observation_serves_both_legacy_checks_per_admission() {
+    use super::{backup_path, copy_phase, cutover};
+    let mut counts = Vec::new();
+    for stage in ["switch", "cleanup"] {
+        let tmp = crate::test_support::TempDir::new("move-observations");
+        let _root = TestReceipts::under(tmp.path());
+        let a = tmp.subdir("app");
+        let b = tmp.join("destination");
+        let c = tmp.subdir("other");
+        let dst = tmp.join("free");
+        let (s, t) = (a.to_str().unwrap(), b.to_str().unwrap());
+        copy_phase(s, t).unwrap();
+        let owner = Receipt::new(&a, &b).unwrap();
+        if stage == "switch" {
+            Receipt::prepare_transition(
+                &a,
+                &b,
+                owner.source_id,
+                owner.target_id,
+                Transition::Cutover,
+            )
+            .unwrap();
+            std::fs::rename(&a, backup_path(&a)).unwrap();
+        } else {
+            assert!(cutover(s, t).ok);
+            Receipt::prepare_cleanup(&a, &b, owner.source_id, owner.target_id).unwrap();
+        }
+        let old = legacy_copy_record(&b);
+        let primary = receipt_root(&b)
+            .unwrap()
+            .join(identity_filename(owner.target_id));
+        for mixed in [false, true] {
+            if mixed {
+                std::fs::copy(&old, &primary).unwrap();
+            }
+            SOURCE_OBSERVATIONS.set(0);
+            RECEIPT_READS.set(0);
+            assert!(Receipt::for_copy(&c, &dst).unwrap().is_none());
+            let observed = SOURCE_OBSERVATIONS.get();
+            eprintln!(
+                "{stage} mixed={mixed} records={} observations={observed}",
+                RECEIPT_READS.get()
+            );
+            counts.push(observed);
+            let before = observed;
+            assert!(Receipt::for_copy(&c, &backup_path(&a).join("child")).is_err());
+            assert!(SOURCE_OBSERVATIONS.get() > before);
+            assert!(!dst.exists());
+        }
+    }
+    assert_eq!(counts, [1, 2, 1, 2]);
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn an_old_copy_containing_the_index_is_not_offered_for_switching() {
+    use super::{cutover, state_of, status};
+    let tmp = crate::test_support::TempDir::new("index-in-source");
+    let src = tmp.subdir("Earlier data");
+    let dst = tmp.subdir("Old copy");
+    let _root = TestReceipts::under(&src);
+    let mut saved = Receipt::new(&src, &dst).unwrap();
+    let root = receipt_root(&dst).unwrap();
+    let name = identity_filename(saved.target_id);
+    let copied = dst.join("receipts");
+    std::fs::create_dir(&copied).unwrap();
+    std::fs::write(copied.join(&name), serde_json::to_vec(&saved).unwrap()).unwrap();
+    saved.complete = true;
+    saved.save(&dst).unwrap();
+    let before = std::fs::read(root.join(&name)).unwrap();
+    let prior = std::fs::read(copied.join(&name)).unwrap();
+    assert_ne!(before, prior);
+    let listed = pending_at(&root).unwrap();
+    let view = serde_json::to_value(status(&src, &dst)).unwrap();
+    let switched = cutover(src.to_str().unwrap(), dst.to_str().unwrap());
+    eprintln!(
+        "list={:?} status={view} switch={:?}",
+        listed.entries.first().map(|e| &e.state),
+        switched.error
+    );
+    assert!(!switched.ok);
+    assert_eq!(std::fs::read(root.join(&name)).unwrap(), before);
+    assert_eq!(std::fs::read(copied.join(&name)).unwrap(), prior);
+    assert_eq!(fsutil::local_directory_id(&src).unwrap(), saved.source_id);
+    assert_eq!(view["reason"], "migration_record_store");
+    assert_eq!(listed.entries.len(), 1);
+    assert_eq!(listed.entries[0].state, MigrationState::Inconsistent);
+    assert_eq!(state_of(&src, &dst), MigrationState::Inconsistent);
+    assert!(switched.error.unwrap().contains("migration_record_store"));
 }
 
 #[cfg(all(test, windows))]
@@ -2208,9 +2302,36 @@ struct Restrictions {
     needs_owner: bool,
 }
 
+// Both interpretations of a legacy phase use a single observation. None
+// of these path lookups survive this entry or authorize a subsequent write.
+struct Observation<'a> {
+    saved: &'a Receipt,
+    metadata: io::Result<Option<std::fs::Metadata>>,
+    origin: super::Location,
+    siblings: std::cell::OnceCell<(super::Location, super::Location)>,
+    destination: std::cell::OnceCell<super::Location>,
+    link: std::cell::OnceCell<Option<super::Location>>,
+}
+
+impl<'a> Observation<'a> {
+    fn read(saved: &'a Receipt) -> Self {
+        let source = Path::new(&saved.source);
+        #[cfg(test)]
+        SOURCE_OBSERVATIONS.set(SOURCE_OBSERVATIONS.get() + 1);
+        Self {
+            saved,
+            metadata: super::metadata_or_absent(source),
+            origin: super::Location::read(source),
+            siblings: Default::default(),
+            destination: Default::default(),
+            link: Default::default(),
+        }
+    }
+}
+
 impl Restrictions {
-    fn observe(&mut self, saved: &Receipt, scope: &Scope) {
-        match scope.check(saved, &mut self.history) {
+    fn observe(&mut self, observed: &Observation<'_>, scope: &Scope, authoritative: bool) {
+        match scope.check(observed, authoritative, &mut self.history) {
             Ok(ScopeMatch::Clear) => {}
             Ok(ScopeMatch::NeedsOwner) => self.needs_owner = true,
             Err(_) => self.denied = true,
@@ -2221,16 +2342,11 @@ impl Restrictions {
 impl LegacyScope {
     fn observe(&mut self, saved: Receipt, scope: Option<&Scope>) {
         if let Some(scope) = scope {
-            if saved.transition.is_some() || saved.cleanup_pending {
-                // Re-evaluate just the observed filesystem reservation if
-                // the transaction phase is subsequently superseded.
-                let mut live = saved.clone();
-                live.transition = None;
-                live.cleanup_pending = false;
-                self.physical.observe(&live, scope);
-                self.current.observe(&saved, scope);
-            } else {
-                self.physical.observe(&saved, scope);
+            let observed = Observation::read(&saved);
+            let phased = saved.transition.is_some() || saved.cleanup_pending;
+            self.physical.observe(&observed, scope, !phased);
+            if phased {
+                self.current.observe(&observed, scope, true);
             }
         }
         self.choice.add(saved);
@@ -2253,6 +2369,14 @@ impl Scope {
         }
     }
 
+    fn outside_store(source: &Path, target: &Path, root: &Path) -> Result<Self, &'static str> {
+        let scope = Self::new(source, target);
+        if scope.overlaps(&super::Location::read(root)) {
+            return Err("migration_record_store");
+        }
+        Ok(scope)
+    }
+
     fn overlaps(&self, reserved: &super::Location) -> bool {
         [&self.source, &self.target, &self.backup, &self.pending]
             .into_iter()
@@ -2271,10 +2395,20 @@ impl Scope {
         if self.source.id == Some(receipt.source_id) {
             return !displaced;
         }
-        Self::active_move(receipt, &self.backup, &self.pending)
+        Self::active_move(
+            receipt,
+            &self.backup,
+            &self.pending,
+            &super::metadata_or_absent(source),
+        )
     }
 
-    fn active_move(receipt: &Receipt, backup: &super::Location, pending: &super::Location) -> bool {
+    fn active_move(
+        receipt: &Receipt,
+        backup: &super::Location,
+        pending: &super::Location,
+        metadata: &io::Result<Option<std::fs::Metadata>>,
+    ) -> bool {
         let source = Path::new(&receipt.source);
         let original_held =
             backup.id == Some(receipt.source_id) || pending.id == Some(receipt.source_id);
@@ -2282,9 +2416,9 @@ impl Scope {
         if !receipt.complete || !(original_held || cleaned) {
             return false;
         }
-        match super::metadata_or_absent(source) {
+        match metadata {
             Ok(None) => original_held && receipt.transition.is_some(),
-            Ok(Some(md)) if super::meta_is_reparse(&md) => {
+            Ok(Some(md)) if super::meta_is_reparse(md) => {
                 super::junction_target(source, Path::new(&receipt.target))
                     .is_ok_and(|(_, id)| id == receipt.target_id)
             }
@@ -2294,39 +2428,39 @@ impl Scope {
 
     fn check(
         &self,
-        saved: &Receipt,
+        observed: &Observation<'_>,
+        authoritative: bool,
         history: &mut DisplacedSources,
     ) -> Result<ScopeMatch, &'static str> {
         use super::Location;
+        let saved = observed.saved;
+        let phase = authoritative && (saved.transition.is_some() || saved.cleanup_pending);
         let source = Path::new(&saved.source);
-        let metadata = super::metadata_or_absent(source);
-        let linked = matches!(&metadata, Ok(Some(md)) if super::meta_is_reparse(md));
-        let origin = Location::read(source);
-        if !linked
-            && origin.id == Some(saved.source_id)
-            && saved.transition.is_none()
-            && !saved.cleanup_pending
-        {
+        let metadata = &observed.metadata;
+        let linked = matches!(metadata, Ok(Some(md)) if super::meta_is_reparse(md));
+        let origin = &observed.origin;
+        if !linked && origin.id == Some(saved.source_id) && !phase {
             // No switch has taken place, or the original root is back.
             // Destination ownership is checked separately by directory ID.
             return Ok(ScopeMatch::Clear);
         }
-        let backup = Location::read(&super::backup_path(source));
-        let pending = Location::read(&super::pending_path(source));
+        let (backup, pending) = observed.siblings.get_or_init(|| {
+            (
+                Location::read(&super::backup_path(source)),
+                Location::read(&super::pending_path(source)),
+            )
+        });
         let in_recovery = backup.id == Some(saved.source_id) || pending.id == Some(saved.source_id);
-        if !linked
-            && !in_recovery
-            && saved.transition.is_none()
-            && !saved.cleanup_pending
-            && metadata.is_ok()
-        {
+        if !linked && !in_recovery && !phase && metadata.is_ok() {
             return Ok(ScopeMatch::Clear);
         }
-        let destination = Location::read(Path::new(&saved.target));
+        let destination = observed
+            .destination
+            .get_or_init(|| Location::read(Path::new(&saved.target)));
         // The originating operation may continue only at its verified
         // destination. A replacement at that address is a different object.
-        if self.source.same(&origin)
-            && self.target.same(&destination)
+        if self.source.same(origin)
+            && self.target.same(destination)
             && self.target.id == Some(saved.target_id)
         {
             return Ok(ScopeMatch::Clear);
@@ -2337,38 +2471,43 @@ impl Scope {
         // using the current transaction, independent of target geometry.
         // An accessible child with its own link, an interrupted transition
         // or a pending cleanup still owns its whole reservation.
-        if saved.transition.is_none()
-            && !saved.cleanup_pending
-            && (self.source.same(&origin) || (metadata.is_err() && self.source.contains(&origin)))
+        if !phase
+            && (self.source.same(origin) || (metadata.is_err() && self.source.contains(origin)))
         {
             return Ok(ScopeMatch::NeedsOwner);
         }
-        if [&origin, &backup, &pending]
+        if [origin, backup, pending]
             .into_iter()
             .any(|p| self.overlaps(p))
         {
             return Err(OCCUPIED);
         }
         if linked {
-            if let Ok(Some(actual)) = fsutil::inspect_local_directory_link(source) {
-                if self.overlaps(&Location::read(&actual)) {
+            if let Some(actual) = observed.link.get_or_init(|| {
+                fsutil::inspect_local_directory_link(source)
+                    .ok()
+                    .flatten()
+                    .map(|path| Location::read(&path))
+            }) {
+                if self.overlaps(actual) {
                     return Err(OCCUPIED);
                 }
             }
         }
-        if self.overlaps(&destination) {
-            if saved.transition.is_some() || saved.cleanup_pending {
+        if self.overlaps(destination) {
+            if phase {
                 return Err(OCCUPIED);
             }
             // Only a dormant destination is eligible. The source, actual
             // junction, both siblings and live destination remain reserved.
             history
                 .intersections
-                .push((origin.resolved, metadata.is_err()));
-        } else if destination.id == Some(saved.target_id)
-            && Self::active_move(saved, &backup, &pending)
+                .push((origin.resolved.clone(), metadata.is_err()));
+        } else if authoritative
+            && destination.id == Some(saved.target_id)
+            && Self::active_move(saved, backup, pending, metadata)
         {
-            history.disjoint_roots.insert(origin.resolved);
+            history.disjoint_roots.insert(origin.resolved.clone());
         }
         Ok(ScopeMatch::Clear)
     }
@@ -2450,12 +2589,14 @@ impl Receipt {
         id: Option<DirectoryId>,
     ) -> Result<Selection, &'static str> {
         let root = receipt_root(target).map_err(|_| UNVERIFIED)?;
-        let scope = Scope::new(source, target);
-        if scope.overlaps(&super::Location::read(&root)) {
-            return Err("migration_record_store");
-        }
+        let scope = Scope::outside_store(source, target, &root)?;
         let key = id.map(|id| target_key(target, id));
         Self::scan(&root, id.zip(key.as_deref()), Some(&scope), None)
+    }
+
+    pub(super) fn check_record_location(source: &Path, target: &Path) -> Result<(), &'static str> {
+        let root = receipt_root(target).map_err(|_| UNVERIFIED)?;
+        Scope::outside_store(source, target, &root).map(|_| ())
     }
 
     pub(super) fn check_scope(source: &Path, target: &Path) -> Result<(), &'static str> {
@@ -2523,8 +2664,10 @@ impl Receipt {
                 // which older sources still have live files to protect.
                 verified.insert(id);
                 if let Some(scope) = scope {
-                    needs_owner |=
-                        matches!(scope.check(&saved, &mut displaced)?, ScopeMatch::NeedsOwner);
+                    needs_owner |= matches!(
+                        scope.check(&Observation::read(&saved), true, &mut displaced)?,
+                        ScopeMatch::NeedsOwner
+                    );
                 }
                 if is_primary {
                     if !same_id || !wanted.is_some_and(|(_, key)| saved.location_key() == key) {

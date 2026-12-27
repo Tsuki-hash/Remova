@@ -646,7 +646,11 @@ fn check_admission(
     if !refused.is_empty() {
         return refused;
     }
-    check_local_admission(source, target, roots, allow_populated_target)
+    let mut reasons = check_local_admission(source, target, roots, allow_populated_target);
+    if let Err(reason) = receipt::Receipt::check_record_location(source, target) {
+        reasons.push(reason.into());
+    }
+    reasons
 }
 
 fn check_local_admission(
@@ -2258,6 +2262,7 @@ fn metadata_or_absent(path: &Path) -> std::io::Result<Option<std::fs::Metadata>>
 pub enum MigrationStatus {
     State(MigrationState),
     ReviewSource { original_source: String },
+    Refused { reason: &'static str },
 }
 
 pub fn status(source: &Path, target: &Path) -> MigrationStatus {
@@ -2271,7 +2276,9 @@ pub fn state_of(source: &Path, target: &Path) -> MigrationState {
 fn state_from(source: &Path, target: &Path, receipts: receipt::Lookup<'_>) -> MigrationState {
     match status_from(source, target, receipts) {
         MigrationStatus::State(state) => state,
-        MigrationStatus::ReviewSource { .. } => MigrationState::Inconsistent,
+        MigrationStatus::ReviewSource { .. } | MigrationStatus::Refused { .. } => {
+            MigrationState::Inconsistent
+        }
     }
 }
 
@@ -2285,6 +2292,9 @@ fn status_from(source: &Path, target: &Path, receipts: receipt::Lookup<'_>) -> M
         Ok((metadata, None)) => metadata,
         Err(_) => return MigrationStatus::State(MigrationState::Inconsistent),
     };
+    if let Err(reason) = receipt::Receipt::check_record_location(source, target) {
+        return MigrationStatus::Refused { reason };
+    }
     MigrationStatus::State(derive_state(source, target, receipts, src))
 }
 
