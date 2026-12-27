@@ -94,7 +94,8 @@ Get-FileHash -LiteralPath '.\Remova_1.6.0_x64-setup.exe' -Algorithm SHA256
 - 清理、还原、移除 npm 和 Yarn Classic 全局包时都会核对个人及公共文件夹的位置。操作会保留这些文件夹及其上级目录。
 - 重叠的扫描范围只统计一次。离开只读检查页会取消当前查询。开发环境检查会区分未找到和无法核实。系统痕迹会同时显示已知省略数和扫描不完整提示。
 - 重新读取成功或切换记录页后，过期提示会自动收起。删除记录后，即使切换页面也能看到执行结果。
-- 清理与目录迁移会复查个人库位置，包括操作期间新建的目录联接。确认清单保留文件名中的连续空格。
+- 清理与目录迁移会复查个人库位置，包括操作期间新建的目录联接。确认清单、还原预览和忽略规则保留路径中的连续空格。
+- 查看待处理迁移时集中读取旧版记录。查询目录状态或检查缓存不会再被误判为正在写入。
 - 迁移提示分行显示待清理目录和使用中的目标，回退或收尾后更新。切换语言后，结果使用新语言。
 - 目录读不到或候选数超出上限时，体检和卸载残留标明扫描不完整。连续两次完整扫描才比较结果。防火墙和全局命令行工具也会区分读取失败、数量受限和确实为空。
 - 隐藏软件名称后，报告仍会区分取消官方卸载、取消清理和重启。缺失的短目录名不会影响对已核实上级的判断。
@@ -235,7 +236,8 @@ Updates require a manual download. Before upgrading, let any uninstaller finish,
 - Cleanup, restore and removal of global npm or Yarn Classic packages protect personal and public folders and their parents, including after a move.
 - Overlapping scans count each item once. Leaving a read-only check cancels its query. Developer tools distinguish a failed check from a missing component. System traces report known omissions even when the scan is incomplete.
 - Successful retries and changes of view in Activity clear stale read errors. You still see the result if you leave while deleting entries.
-- Cleanup and folder moves recheck personal library locations, including newly created junctions. Confirmation lists preserve consecutive spaces in file names.
+- Cleanup and folder moves recheck personal library locations, including newly created junctions. Confirmation lists, restore previews and ignore rules preserve consecutive spaces in paths.
+- Pending moves now read older records in one pass. Remova no longer treats folder status checks and cache scans as writes.
 - Migration notices show the old folder and the active target on separate lines. They update after rollback or cleanup and use the language selected when the operation ends.
 - Checkup and Leftovers now flag unreadable folders and limits on candidates. Comparisons require two complete scans. Firewall and global CLI results also distinguish incomplete scans from empty lists.
 - Reports distinguish a cancelled uninstall, cancelled cleanup and a restart even when app names are hidden. A missing short folder name no longer affects verified parent folders.
