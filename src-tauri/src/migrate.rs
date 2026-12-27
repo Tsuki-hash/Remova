@@ -608,16 +608,44 @@ fn supported_filesystem(name: &str) -> bool {
     name.eq_ignore_ascii_case("NTFS")
 }
 
+fn copy_admission(
+    source: &Path,
+    target: &Path,
+    roots: &crate::triage::TriageRoots,
+) -> (Option<receipt::Receipt>, Vec<String>) {
+    let refused = migration_location_rejections(&[("source", source), ("target", target)]);
+    if !refused.is_empty() {
+        return (None, refused);
+    }
+    match receipt::Receipt::for_copy(source, target) {
+        Ok(previous) => {
+            let reasons = check_local_admission(source, target, roots, previous.is_some());
+            (previous, reasons)
+        }
+        Err(reason) => (None, vec![reason.into()]),
+    }
+}
+
 fn check_admission(
     source: &Path,
     target: &Path,
     roots: &crate::triage::TriageRoots,
     allow_populated_target: bool,
 ) -> Vec<String> {
-    let mut rej = migration_location_rejections(&[("source", source), ("target", target)]);
-    if !rej.is_empty() {
-        return rej;
+    let refused = migration_location_rejections(&[("source", source), ("target", target)]);
+    if !refused.is_empty() {
+        return refused;
     }
+    check_local_admission(source, target, roots, allow_populated_target)
+}
+
+fn check_local_admission(
+    source: &Path,
+    target: &Path,
+    roots: &crate::triage::TriageRoots,
+    allow_populated_target: bool,
+) -> Vec<String> {
+    let mut rej = Vec::new();
     #[cfg(windows)]
     if !crate::restore::publish::automatic_file_restore_supported() {
         return vec!["target_publication_unsupported".into()];
@@ -708,6 +736,9 @@ fn check_destructive(source: &Path, target: &Path, backup: &Path) -> Vec<String>
     let tgt_l = migration_path_key(target);
     let roots = crate::triage::roots_from_env();
     check_locations(source, target, Some(backup), &roots, &mut rej);
+    if let Err(reason) = receipt::Receipt::check_scope(source, target) {
+        rej.push(reason.into());
+    }
     for (label, p) in [("source", source), ("target", target), ("backup", backup)] {
         // The source itself is a junction at this point; ancestors are not.
         if ancestors_have_reparse(p) {
@@ -966,13 +997,8 @@ fn plan_with_free(
     free_space: impl FnOnce() -> Option<i64>,
 ) -> MigrationPlan {
     let roots = crate::triage::roots_from_env();
-    let (resuming, mut rejections) = match receipt::Receipt::for_copy(source, target) {
-        Ok(previous) => {
-            let resuming = previous.is_some();
-            (resuming, check_admission(source, target, &roots, resuming))
-        }
-        Err(reason) => (false, vec![reason.into()]),
-    };
+    let (previous, mut rejections) = copy_admission(source, target, &roots);
+    let resuming = previous.is_some();
     let root_permissions_pending = if rejections.is_empty() {
         match existing_root_permissions_match(source, target) {
             Some(true) => false,
@@ -1341,16 +1367,15 @@ fn copy_phase_before_pin(
     let roots = crate::triage::roots_from_env();
     let target_parent = target.parent().ok_or("target_parent_missing")?;
     let target_name = target.file_name().ok_or("target_parent_missing")?;
-    let target_parent_pins = crate::fsutil::pin_local_scan_path(target_parent);
-    let receipt = receipt::Receipt::for_copy(&source, &target)?;
-    let rejections = check_admission(&source, &target, &roots, receipt.is_some());
+    let (receipt, rejections) = copy_admission(&source, &target, &roots);
     if copy_cancelled() {
         return Err(CANCELLED.into());
     }
     if !rejections.is_empty() {
         return Err(format!("admission refused: {}", rejections.join(",")));
     }
-    let target_parent_pins = target_parent_pins.map_err(|err| err.to_string())?;
+    let target_parent_pins =
+        crate::fsutil::pin_local_scan_path(target_parent).map_err(|err| err.to_string())?;
     let parent = target_parent_pins.last().ok_or("target_parent_missing")?;
     before_pin();
     let _source_pins =
@@ -1385,6 +1410,8 @@ fn copy_phase_before_pin(
             if copy_cancelled() {
                 return Err(CANCELLED.into());
             }
+            receipt::Receipt::check_scope(&source, &target)?;
+            check_copy_active()?;
             let pin = crate::fsutil::create_local_child_directory(parent, target_name)
                 .map_err(|err| err.to_string())?;
             (pin, Some(estimate))
@@ -1687,6 +1714,8 @@ fn cutover_with_probe(
         verify_existing_target(&source_path, target.path()).map_err(std::io::Error::other)?;
         check_copy_space(required, free_kb_for_target(target.path()))
             .map_err(std::io::Error::other)?;
+        receipt::Receipt::check_scope(&source_path, target.path())
+            .map_err(std::io::Error::other)?;
         copy_tree(
             &source_path,
             target.path(),
@@ -1736,6 +1765,8 @@ fn cutover_with_probe(
         }
     };
     let transition = snapshot.root_pin().file_identity().and_then(|source_id| {
+        receipt::Receipt::check_scope(&source_path, held_target.path())
+            .map_err(std::io::Error::other)?;
         receipt::Receipt::prepare_transition(
             &source_path,
             held_target.path(),
@@ -2271,7 +2302,11 @@ fn derive_state(
         None
     };
     let target_matches = linked_target.is_some();
-    if src_reparse && !target_matches {
+    if src_reparse
+        && (!target_matches
+            || (matches!(receipts, receipt::Lookup::Live)
+                && receipt::Receipt::check_scope(source, target).is_err()))
+    {
         return MigrationState::Inconsistent;
     }
     if queued.is_some() {
