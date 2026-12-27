@@ -370,17 +370,32 @@ fn remove_with_backup(
             }
         };
         let mut error = None;
-        for file in target.files {
-            if crate::executor::cleanup_cancelled() {
-                error = Some("cleanup cancelled".into());
-                break;
-            }
-            #[cfg(windows)]
-            let result = file.remove_backed_up_checked(&verify_package);
-            #[cfg(not(windows))]
-            let result = file.remove_backed_up();
+        // An entry point and the package are separate trees but share one
+        // reported outcome. A later refusal cannot undo an earlier close.
+        for (completed, file) in target.files.into_iter().enumerate() {
+            let result = if crate::executor::cleanup_cancelled() {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    "cleanup cancelled",
+                ))
+            } else {
+                #[cfg(windows)]
+                {
+                    file.remove_backed_up_checked(&verify_package)
+                }
+                #[cfg(not(windows))]
+                {
+                    file.remove_backed_up()
+                }
+            };
             if let Err(e) = result {
-                error = Some(e.to_string());
+                let reason = e.to_string();
+                let partial = crate::fsutil::RemovalInterrupted::MESSAGE;
+                error = Some(if completed > 0 && reason != partial {
+                    format!("{partial}: {reason}")
+                } else {
+                    reason
+                });
                 break;
             }
         }
@@ -586,6 +601,85 @@ mod tests {
             std::fs::read(root.join("shim-255.cmd")).unwrap(),
             b"fixture"
         );
+    }
+
+    #[test]
+    fn npm_reports_progress_across_package_and_shim_boundaries() {
+        let _lock = crate::backup::lock_backup_env();
+        let mut wrong = vec![];
+        for (interruption, limit) in [
+            ("library", 1),
+            ("library", 3),
+            ("cancel", 1),
+            ("cancel", 3),
+            ("cancel", 4),
+        ] {
+            let tmp = crate::test_support::TempDir::new("partial-package");
+            let _backup = crate::test_support::EnvVar::set("REMOVA_BACKUP_DIR", tmp.join("Backup"));
+            let _store = crate::path_seal::TestStore::new(tmp.join("seals"));
+            let name = "toolkit";
+            let (prefix, nm) = seed(tmp.path(), name);
+            let folder = nm.join(name);
+            let original = std::fs::read(prefix.join("tool.cmd")).unwrap();
+            let closes = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+            let writes = closes.clone();
+            crate::executor::begin_cleanup_control();
+            let report = crate::safety::with_test_libraries(vec![], || {
+                let current = folder.clone();
+                crate::fsutil::with_delete_observer(
+                    move |entry, done| {
+                        if done {
+                            writes.borrow_mut().push(entry.to_owned());
+                            if writes.borrow().len() == limit {
+                                if interruption == "library" {
+                                    crate::safety::replace_test_libraries(vec![current.clone()]);
+                                } else {
+                                    crate::executor::cancel_cleanup_operation();
+                                }
+                            }
+                        }
+                    },
+                    || remove_with(&prefix, &nm, &wanted(name)),
+                )
+                .unwrap()
+            });
+            crate::executor::begin_cleanup_control();
+            let changed = closes.borrow();
+            assert_eq!(changed.len(), limit);
+            assert_eq!(changed[0], prefix.join("tool.cmd"));
+            assert!(folder.is_dir());
+            for member in [
+                prefix.join("tool.cmd"),
+                prefix.join("tool.ps1"),
+                prefix.join("tool"),
+                folder.join("package.json"),
+                folder.join("cli.js"),
+            ] {
+                assert_eq!(member.exists(), !changed.contains(&member));
+            }
+            assert!(report.removed.is_empty());
+            assert_eq!(report.failed.len(), 1);
+            eprintln!(
+                "partial {interruption} closes={limit} report={:?}",
+                report.failed
+            );
+            if !report.failed[0].starts_with(&format!(
+                "{name}: {}",
+                crate::fsutil::RemovalInterrupted::MESSAGE
+            )) {
+                wrong.push((interruption, limit));
+            }
+            let session = Path::new(&report.backup_dir);
+            let seal = crate::path_seal::verified_seal(session).unwrap();
+            let copies = crate::backup::PublishedFiles::open(session, &seal).unwrap();
+            for path in changed.iter().filter(|path| path.parent() == Some(&prefix)) {
+                copies.hold(copies.key_for(path).unwrap()).unwrap();
+            }
+            drop(copies);
+            crate::restore::restore_session(session).unwrap();
+            assert_eq!(std::fs::read(prefix.join("tool.cmd")).unwrap(), original);
+        }
+        assert!(wrong.is_empty(), "missing partial reports: {wrong:?}");
     }
 
     #[test]
