@@ -2701,6 +2701,10 @@ mod tests {
             }
         }
 
+        // The temporary registration and file below remain real. Limit
+        // unrelated application and service discovery to the fixture, just
+        // like the other ownership tests in this module.
+        let _owners = isolated_file_owners();
         let root = crate::test_support::TempDir::new("verify-uninstall");
         let _history = crate::history::use_history_dir(root.path());
         let subkey = format!(
@@ -2736,7 +2740,23 @@ mod tests {
         };
         let registration = register();
 
-        let install_dir = root.subdir("FixtureApp");
+        let fixture = root.subdir("FixtureApp");
+        // A shortened account home is valid, a shortened subdirectory
+        // is intentionally refused. Exercise both spellings when available.
+        let (install_dir, blocked_alias) =
+            if crate::safety::is_abnormal_path_shape(&fixture.to_string_lossy()) {
+                let full =
+                    std::path::PathBuf::from(crate::fsutil::long_path_form(&fixture).unwrap());
+                (full, Some(fixture))
+            } else {
+                let short = crate::fsutil::short_path_form(&fixture)
+                    .filter(|alias| crate::safety::is_abnormal_path_shape(alias))
+                    .map(std::path::PathBuf::from);
+                (fixture, short)
+            };
+        assert!(!crate::safety::is_abnormal_path_shape(
+            &install_dir.to_string_lossy()
+        ));
         let file = install_dir.join("payload.bin");
         std::fs::write(&file, b"installed payload").unwrap();
         let app = crate::apps::InstalledApp {
@@ -2804,17 +2824,79 @@ mod tests {
             .uninstall_review
             .expect("temporary verification failure keeps the issued receipt");
         assert!(file.exists());
-        let allowed = run_full_cleanup(
-            &app,
-            items,
-            &FullCleanupOptions {
-                skip_official_uninstall: true,
-                uninstall_review: Some(issued),
-                ..options.clone()
-            },
+        let resume = FullCleanupOptions {
+            skip_official_uninstall: true,
+            uninstall_review: Some(issued),
+            ..options.clone()
+        };
+        if let Some(alias) = blocked_alias {
+            assert_eq!(
+                crate::fsutil::local_directory_id(&alias).unwrap(),
+                crate::fsutil::local_directory_id(&install_dir).unwrap()
+            );
+            let mut shortened = item.clone();
+            shortened.path = alias.join("payload.bin").to_string_lossy().into_owned();
+            let rejected = run_full_cleanup(&app, &[shortened], &resume);
+            assert_eq!(
+                (rejected.deleted, rejected.delayed, rejected.skipped),
+                (0, 0, 1),
+                "{rejected:?}"
+            );
+            assert_eq!(rejected.item_details[0].message, "failed safety gate");
+            assert_eq!(std::fs::read(&file).unwrap(), b"installed payload");
+            eprintln!("non-profile short alias retained, verifying the same directory under its ordinary name");
+        }
+        // The uninstall registration can be gone while a separate owner
+        // inventory is incomplete. Keep the payload and the review for retry.
+        let mut missing = None;
+        let kept = run_full_cleanup_before_delete(&app, items, &resume, || {
+            missing = Some(crate::apps::inventory_test_support::use_source(|| {
+                (
+                    Vec::new(),
+                    crate::scan_contract::ScanCompleteness::partial(
+                        3,
+                        vec![crate::apps::STORE_INVENTORY_ROOT.into()],
+                    ),
+                )
+            }));
+        });
+        drop(missing);
+        assert_eq!(
+            (kept.deleted, kept.delayed, kept.skipped),
+            (0, 0, 1),
+            "{kept:?}"
         );
+        assert_eq!(kept.uninstall_review, Some(issued));
+        assert!(
+            kept.item_details
+                .iter()
+                .any(|detail| detail.path == item.path
+                    && detail.status == "skipped"
+                    && detail.message == crate::protection::tree::UNKNOWN
+                    && matches!(
+                        detail.disposition,
+                        Some(super::super::Disposition::Unverified)
+                    )),
+            "{kept:?}"
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), b"installed payload");
+
+        let allowed = run_full_cleanup(&app, items, &resume);
         assert!(!allowed.aborted, "{allowed:?}");
         assert_eq!(allowed.deleted, 1, "{allowed:?}");
+        assert_eq!(
+            (allowed.failed, allowed.delayed, allowed.skipped),
+            (0, 0, 0)
+        );
+        assert_eq!(
+            allowed
+                .item_details
+                .iter()
+                .filter(|detail| detail.path == item.path && detail.status == "deleted")
+                .count(),
+            1,
+            "{allowed:?}"
+        );
         assert!(!file.exists());
 
         let receipt = allowed
