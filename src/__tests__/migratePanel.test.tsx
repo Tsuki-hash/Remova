@@ -74,6 +74,57 @@ function type(src = "C:\\src", dst = "D:\\dst") {
   fireEvent.change(screen.getByLabelText(t().migrateTarget), { target: { value: dst } });
 }
 
+it.each(["zh","en"] as const)("preserves path punctuation in rollback notices in %s",async lang=>{
+  setLang(lang);
+  const L=t();
+  const backup="D:\\Apps, Old.bak";
+  const exact="D:\\Files, archive; and the target remains at here.bak";
+  const target="E:\\Tools, Active";
+  vi.mocked(api.migrateStatus).mockResolvedValue(cutoverWire);
+  for (const suffix of [
+    "the junction was restored and the backup remains at "+backup,
+    "the junction could not be verified after restoration. The backup remains at "+backup+" and the target remains at "+target,
+  ]) vi.mocked(api.migrateRollback).mockResolvedValueOnce({ok:false,message:"admission refused: migration_library_changed; "+suffix});
+  vi.mocked(api.migrateRollback).mockResolvedValueOnce({ok:false,message:"admission refused: migration_library_changed", recovery:{restored:false,backup:exact,target}});
+  render(<MigratePanel onClose={vi.fn()}/>);
+  type();
+  for (let i=0; i<3; ++i) {
+    await waitFor(()=>expect(screen.getByRole("button",{name:L.migrateRollback})).toHaveProperty("disabled",false));
+    fireEvent.click(screen.getByRole("button",{name:L.migrateRollback}));
+    await waitFor(()=>expect(toast.error).toHaveBeenCalledTimes(i+1));
+  }
+  const details=vi.mocked(toast.error).mock.calls.map(([,opts])=>opts?.detail);
+  for (const detail of details) {
+    expect(detail).toContain(L.migrateRejLibraryChanged);
+    expect(detail).not.toMatch(/admission refused|migration_library_changed/);
+  }
+  expect(details[0]).toContain(backup);
+  expect(details[0]).toContain(L.migrateLinkRestored);
+  expect(details[1]).toContain(backup);
+  expect(details[1]).toContain(target);
+  expect(details[1]).toContain(L.migrateLinkUncertain);
+  expect(details[2]).toContain(exact);
+  expect(details[2]).toContain(target);
+});
+
+it.each(["zh","en"] as const)("explains unsupported path characters without exposing raw codes in %s", async language=>{
+  setLang(language);
+  const rejections=["source_cmd_metachar","target_cmd_metachar","backup_cmd_metachar","backup_not_local_fixed","backup_ancestor_reparse","backup_is_reparse","backup_missing","backup_not_directory","target_missing","target_not_directory"];
+  vi.mocked(api.migrateStatus).mockResolvedValue("idle");
+  vi.mocked(api.migratePlan).mockResolvedValue({
+    source:"C:\\R&D",target:"D:\\Photos 100%",ok:false,rejections,
+    source_kb:0,source_kb_capped:false,file_count:0,target_free_kb:0,free_space_known:false
+  });
+  render(<MigratePanel onClose={vi.fn()}/>);
+  type("C:\\R&D","D:\\Photos 100%");
+  fireEvent.click(await screen.findByRole("button",{name:t().migrateStart}));
+  await waitFor(()=>expect(api.migratePlan).toHaveBeenCalled());
+  expect(api.migrateCopy).not.toHaveBeenCalled();
+  expect(rejections.filter(code=>screen.queryByText(code)!==null)).toEqual([]);
+  expect(screen.getByText(t().migrateRejSourceCharacters)).toBeTruthy();
+  expect(screen.getByText(t().migrateRejTargetCharacters)).toBeTruthy();
+});
+
 it("renders plan rejections in the user's language", async () => {
   // Mount consumes the first (idle); the post-copy refreshState consumes
   // the standing "copied" answer, mirroring the real backend.

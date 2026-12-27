@@ -266,6 +266,7 @@ export type MigrationFinishReport = {
 export type MigrationRollbackReport = {
   ok: boolean;
   message: string | null;
+  recovery?: { restored: boolean; backup: string; target: string };
 };
 export type MigrationState =
   | "absent"

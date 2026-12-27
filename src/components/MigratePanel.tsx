@@ -8,7 +8,7 @@ import { formatError } from "../lib/format";
 import { backendErrorText } from "../lib/backendText";
 import { requestConfirmEx } from "../lib/confirm";
 import { toast } from "../lib/toast";
-import type { MigrationPlan, MigrationState } from "../types";
+import type { MigrationPlan, MigrationState, MigrationRollbackReport } from "../types";
 
 const REJECTION_TEXT: Record<string, string> = {
   source_missing: "migrateRejSourceMissing",
@@ -18,6 +18,17 @@ const REJECTION_TEXT: Record<string, string> = {
   source_protected_tree: "migrateRejProtected",
   backup_protected_tree: "migrateRejProtected",
   migration_library_changed: "migrateRejLibraryChanged",
+  migration_junction_unverified: "migrateRejJunctionChanged",
+  source_cmd_metachar: "migrateRejSourceCharacters",
+  target_cmd_metachar: "migrateRejTargetCharacters",
+  backup_cmd_metachar: "migrateRejBackupCharacters",
+  backup_not_local_fixed: "migrateRejBackupDrive",
+  backup_ancestor_reparse: "migrateRejBackupLink",
+  backup_is_reparse: "migrateRejBackupLink",
+  backup_missing: "migrateRejBackupMissing",
+  backup_not_directory: "migrateRejBackupType",
+  target_missing: "migrateRejDestinationMissing",
+  target_not_directory: "migrateRejDestinationType",
   source_msix: "migrateRejMsix",
   source_squirrel_updater: "migrateRejSquirrel",
   backup_path_taken: "migrateRejBackupTaken",
@@ -77,11 +88,38 @@ function rejectionText(L: ReturnType<typeof t>, code: string): string {
   return key ? (L[key as keyof typeof L] as string) : code;
 }
 
+function rollbackDetail(L: ReturnType<typeof t>, report: MigrationRollbackReport): string | undefined {
+  const message = report.message ?? "";
+  // Older backends appended the recovery status and paths to the reason.
+  const delimiter = message.indexOf("; the junction ");
+  const explanation = delimiter < 0 ? message : message.slice(0, delimiter);
+  const legacy = delimiter < 0 ? "" : message.slice(delimiter + 2);
+  const parts = explanation ? [migrationErrorText(L, explanation)] : [];
+  if (report.recovery) {
+    const {restored, backup, target} = report.recovery;
+    parts.push(restored ? L.migrateLinkRestored : L.migrateLinkUncertain, backup);
+    if (!restored) parts.push(target);
+  } else if (legacy) {
+    const restored = "the junction was restored and the backup remains at ";
+    const uncertain = "the junction could not be verified after restoration. The backup remains at ";
+    if (legacy.startsWith(restored)) parts.push(L.migrateLinkRestored, legacy.slice(restored.length));
+    else if (legacy.startsWith(uncertain)) parts.push(L.migrateLinkUncertain, legacy.slice(uncertain.length).replace(" and the target remains at ", "\n"));
+    else parts.push(legacy);
+  }
+  return parts.length ? parts.join("\n") : undefined;
+}
+
 function migrationErrorText(L: ReturnType<typeof t>, error: unknown, ipc = false): string {
   const raw = error instanceof Error ? error.message : String(error);
   const prefix = ADMISSION_PREFIXES.find(text => raw.startsWith(text));
   if (prefix) {
-    const reasons = raw.slice(prefix.length).split(",").map(code => rejectionText(L, code.trim()));
+    // Split only the leading list of machine codes. User paths can contain
+    // commas and semicolons, and must be shown exactly as received.
+    const rest = raw.slice(prefix.length).trim();
+    const end = rest.indexOf(";");
+    const codes = end < 0 ? rest : rest.slice(0, end);
+    const reasons = codes.split(",").map(code => rejectionText(L, code.trim()));
+    if (end >= 0) reasons.push(rest.slice(end + 1).trim());
     return [...new Set(reasons)].join("\n");
   }
   return REJECTION_TEXT[raw] ? rejectionText(L, raw) : backendErrorText(ipc ? formatError(error) : raw);
@@ -418,7 +456,7 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
         toast.success(recoveryPending ? L.migrateRecoverDone : L.migrateRollbackDone);
       } else {
         toast.error(recoveryPending ? L.migrateRecoverFailed : L.migrateRollbackFailed, {
-          detail: r.message ? migrationErrorText(L, r.message) : undefined,
+          detail: rollbackDetail(L, r),
         });
       }
     } catch (e) {
