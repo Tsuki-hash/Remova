@@ -337,6 +337,19 @@ fn pending_entries(
     result
 }
 
+// Workspaces and temporary roots may themselves use short names. Compute
+// the expected spelling through the OS, independently of the receipt parser,
+// and require it to identify the original object.
+#[cfg(all(test, windows))]
+fn expected_current_path(path: &Path) -> String {
+    let full = fsutil::long_path_form(path).expect("fixture must have a long path");
+    assert_eq!(
+        fsutil::local_directory_id(Path::new(&full)).unwrap(),
+        fsutil::local_directory_id(path).unwrap()
+    );
+    full
+}
+
 #[cfg(all(test, windows))]
 #[test]
 fn pending_receipts_include_verified_copy_and_flag_unreadable_entries() {
@@ -359,10 +372,14 @@ fn pending_receipts_include_verified_copy_and_flag_unreadable_entries() {
     assert!(pending.incomplete);
     assert_eq!(pending.entries.len(), 2);
     assert!(pending.entries.iter().any(|entry| {
-        entry.state == MigrationState::Copied && entry.target == target.to_string_lossy()
+        entry.state == MigrationState::Copied
+            && entry.target == expected_current_path(&target)
+            && entry.source == expected_current_path(&source)
     }));
     assert!(pending.entries.iter().any(|entry| {
-        entry.state == MigrationState::CopyPending && entry.target == idle_target.to_string_lossy()
+        entry.state == MigrationState::CopyPending
+            && entry.target == expected_current_path(&idle_target)
+            && entry.source == expected_current_path(&idle_source)
     }));
 }
 
@@ -450,6 +467,8 @@ fn a_verified_short_parent_does_not_change_the_recovery_location() {
         comparison_key(&fresh.target),
         target_key(&target, old.target_id)
     );
+    assert_eq!(fresh.source, expected_current_path(&source));
+    assert_eq!(fresh.target, expected_current_path(&target));
     let second = tmp.subdir("different");
     assert!(Receipt::load(&second, &target).is_none());
     assert!(Receipt::load(&source, alias).unwrap().complete);
@@ -615,11 +634,16 @@ fn one_listing_reads_each_legacy_receipt_once_and_refreshes_the_next_listing() {
     receipt.save(Path::new(&receipt.target)).unwrap();
     let refreshed = pending_at(&root).unwrap();
     assert_eq!(refreshed.entries.len(), targets.len());
+    let expected = expected_current_path(Path::new(&targets[0].0.target));
     let row = refreshed
         .entries
         .iter()
-        .find(|row| row.target == targets[0].0.target)
+        .find(|row| row.target == expected)
         .unwrap();
+    assert_eq!(
+        row.source,
+        expected_current_path(Path::new(&targets[0].0.source))
+    );
     assert_eq!(row.state, MigrationState::CopyPending);
 }
 
@@ -658,7 +682,9 @@ fn pending_legacy_aliases_need_agreement_and_never_replace_a_broken_identity_rec
     first.save(&target).unwrap();
     let selected = pending_at(&root).unwrap();
     assert_eq!(selected.entries.len(), 1);
-    assert_eq!(Path::new(&selected.entries[0].source), source);
+    assert_eq!(selected.entries[0].source, expected_current_path(&source));
+    assert_eq!(selected.entries[0].target, expected_current_path(&target));
+    assert_eq!(selected.entries[0].state, MigrationState::Copied);
     let identity = root.join(identity_filename(first.target_id));
     std::fs::write(&identity, b"bad").unwrap();
     let broken = pending_at(&root).unwrap();

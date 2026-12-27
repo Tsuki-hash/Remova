@@ -1937,7 +1937,12 @@ pub(crate) fn expand_short_prefix(path: &Path) -> Option<ShortPathExpansion> {
         if let Ok(full) = normalized_handle_path(pin.handle) {
             let suffix = path.strip_prefix(part).ok()?;
             return Some(ShortPathExpansion {
-                spelling: Path::new(&full).join(suffix).to_string_lossy().into_owned(),
+                // Joining an empty suffix adds a separator, even for a file.
+                spelling: if suffix.as_os_str().is_empty() {
+                    full
+                } else {
+                    Path::new(&full).join(suffix).to_string_lossy().into_owned()
+                },
                 uncertain_tail: if *part == last_short {
                     0
                 } else {

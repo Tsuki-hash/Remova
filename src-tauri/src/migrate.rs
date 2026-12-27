@@ -333,12 +333,135 @@ fn readers_equal(mut fa: std::fs::File, mut fb: std::fs::File) -> std::io::Resul
     }
 }
 
-/// Direct children of a fixed list of protected trees, matched lowercase.
-fn under_any(path_lower: &str, roots: &[PathBuf]) -> bool {
-    roots.iter().any(|r| {
-        let rl = lower(r);
-        path_lower == rl || path_lower.starts_with(&format!("{rl}\\"))
-    })
+// Comparison only. Keep the exact original paths for operations and for
+// deriving the two sibling names. Compare the verified prefix even when the
+// new destination does not yet have a directory ID of its own.
+type DirectoryId = (u32, u64);
+struct Location {
+    literal: String,
+    resolved: String,
+    ancestors: Vec<DirectoryId>,
+    id: Option<DirectoryId>,
+}
+
+impl Location {
+    fn read(path: &Path) -> Self {
+        let literal = migration_path_key(path);
+        #[cfg(windows)]
+        let expanded = path
+            .as_os_str()
+            .as_encoded_bytes()
+            .contains(&b'~')
+            .then(|| crate::fsutil::expand_short_prefix(path))
+            .flatten()
+            .map(|name| migration_path_key(Path::new(&name.spelling)));
+        #[cfg(not(windows))]
+        let expanded: Option<String> = None;
+        let (ancestors, id) = match crate::fsutil::path_id_chain(path) {
+            Ok(mut ids) => {
+                let id = ids.pop();
+                (ids, id)
+            }
+            Err(_) => (
+                path.parent()
+                    .and_then(|p| crate::fsutil::path_id_chain(p).ok())
+                    .unwrap_or_default(),
+                None,
+            ),
+        };
+        Self {
+            resolved: expanded.unwrap_or_else(|| literal.clone()),
+            literal,
+            ancestors,
+            id,
+        }
+    }
+
+    fn same(&self, other: &Self) -> bool {
+        self.literal == other.literal
+            || self.resolved == other.resolved
+            || self.id.is_some_and(|id| other.id == Some(id))
+    }
+
+    fn contains(&self, child: &Self) -> bool {
+        child.literal.starts_with(&format!("{}\\", self.literal))
+            || child.resolved.starts_with(&format!("{}\\", self.resolved))
+            || self.id.is_some_and(|id| child.ancestors.contains(&id))
+    }
+
+    fn protected(&self, roots: &[Self]) -> bool {
+        roots
+            .iter()
+            .any(|root| root.same(self) || root.contains(self))
+    }
+}
+
+fn check_locations(
+    source: &Path,
+    target: &Path,
+    archive: Option<&Path>,
+    roots: &crate::triage::TriageRoots,
+    rej: &mut Vec<String>,
+) {
+    let src = Location::read(source);
+    let dst = Location::read(target);
+    if src.same(&dst) {
+        rej.push("same_path".into());
+    }
+    if src.contains(&dst) || dst.contains(&src) {
+        rej.push("nested_paths".into());
+    }
+    let backup = backup_path(source);
+    let pending = pending_path(source);
+    if [&backup, &pending].into_iter().any(|path| {
+        let reserved = Location::read(path);
+        reserved.same(&dst) || reserved.contains(&dst) || dst.contains(&reserved)
+    }) {
+        rej.push("backup_path_taken".into());
+    }
+    let data = program_data_root();
+    let protected = [roots.windows.as_path(), data.as_path()].map(Location::read);
+    if src.protected(&protected) {
+        rej.push("source_protected_tree".into());
+    }
+    if dst.protected(&protected) {
+        rej.push("target_protected_tree".into());
+    }
+    if archive.is_some_and(|p| Location::read(p).protected(&protected)) {
+        rej.push("backup_protected_tree".into());
+    }
+    if src.literal.contains("\\windowsapps\\") || src.resolved.contains("\\windowsapps\\") {
+        rej.push("source_msix".into());
+    }
+}
+
+// Revalidate the relationship using the handles held across the first
+// possible creation. A spelling check made before pinning is insufficient.
+#[cfg(windows)]
+fn disjoint_copy_roots(
+    source: &[crate::fsutil::DirPin],
+    target_parent: &[crate::fsutil::DirPin],
+    existing: Option<&crate::fsutil::DirPin>,
+) -> Result<(), String> {
+    let id = |pin: &crate::fsutil::DirPin| pin.file_identity().map_err(|error| error.to_string());
+    let source_id = id(source.last().ok_or("source_missing")?)?;
+    for ancestor in target_parent {
+        if id(ancestor)? == source_id {
+            return Err("admission refused: nested_paths".into());
+        }
+    }
+    if let Some(target) = existing {
+        let target_id = id(target)?;
+        if source_id == target_id {
+            return Err("admission refused: same_path".into());
+        }
+        for ancestor in source {
+            if id(ancestor)? == target_id {
+                return Err("admission refused: nested_paths".into());
+            }
+        }
+    }
+    Ok(())
 }
 
 fn program_data_root() -> PathBuf {
@@ -468,15 +591,8 @@ fn check_admission(
     if !crate::restore::publish::automatic_file_restore_supported() {
         return vec!["target_publication_unsupported".into()];
     }
-    let src_l = migration_path_key(source);
     let tgt_l = migration_path_key(target);
-    let program_data = program_data_root();
-    let protected = vec![
-        roots.windows.clone(),
-        program_data.clone(),
-        program_data.join("Remova"),
-        program_data.join("RemovaSealKeys"),
-    ];
+    check_locations(source, target, None, roots, &mut rej);
     let source_md = metadata_or_absent(source);
     match source_md {
         Ok(None) | Err(_) => rej.push("source_missing".into()),
@@ -494,27 +610,16 @@ fn check_admission(
             }
         }
     }
-    if src_l == tgt_l {
-        rej.push("same_path".into());
-    }
-    if src_l.starts_with(&format!("{tgt_l}\\")) || tgt_l.starts_with(&format!("{src_l}\\")) {
-        rej.push("nested_paths".into());
-    }
-    if under_any(&src_l, &protected) {
-        rej.push("source_protected_tree".into());
-    }
-    if src_l.contains("\\windowsapps\\") {
-        rej.push("source_msix".into());
-    }
     if rej.is_empty()
         && (source.join("Squirrel.exe").is_file() || source.join("SquirrelSetup.exe").is_file())
     {
         rej.push("source_squirrel_updater".into());
     }
     // A pre-existing backup blocks a clean rename target choice.
-    if [backup_path(source), pending_path(source)]
-        .iter()
-        .any(|path| std::fs::symlink_metadata(path).is_ok())
+    if !rej.iter().any(|reason| reason == "backup_path_taken")
+        && [backup_path(source), pending_path(source)]
+            .iter()
+            .any(|path| std::fs::symlink_metadata(path).is_ok())
     {
         rej.push("backup_path_taken".into());
     }
@@ -545,11 +650,6 @@ fn check_admission(
             }
         }
     }
-    // A target inside a protected tree would put the migrated data (and the
-    // later junction) where the tool itself refuses to operate.
-    if under_any(&tgt_l, &protected) {
-        rej.push("target_protected_tree".into());
-    }
     // Reaching the source or target through a junction/mount point would make
     // every phase operate on the link destination rather than the typed path.
     if ancestors_have_reparse(source) {
@@ -574,26 +674,10 @@ fn check_destructive(source: &Path, target: &Path, backup: &Path) -> Vec<String>
     if !rej.is_empty() {
         return rej;
     }
-    let src_l = lower(source);
-    let tgt_l = lower(target);
-    if src_l == tgt_l {
-        rej.push("same_path".into());
-    }
-    if src_l.starts_with(&format!("{tgt_l}\\")) || tgt_l.starts_with(&format!("{src_l}\\")) {
-        rej.push("nested_paths".into());
-    }
+    let tgt_l = migration_path_key(target);
     let roots = crate::triage::roots_from_env();
-    let program_data = program_data_root();
-    let protected = vec![
-        roots.windows.clone(),
-        program_data.clone(),
-        program_data.join("Remova"),
-        program_data.join("RemovaSealKeys"),
-    ];
+    check_locations(source, target, Some(backup), &roots, &mut rej);
     for (label, p) in [("source", source), ("target", target), ("backup", backup)] {
-        if under_any(&lower(p), &protected) {
-            rej.push(format!("{label}_protected_tree"));
-        }
         // The source itself is a junction at this point; ancestors are not.
         if ancestors_have_reparse(p) {
             rej.push(format!("{label}_ancestor_reparse"));
@@ -1209,11 +1293,17 @@ fn copy_phase_before_pin(
     before_pin();
     let _source_pins =
         crate::fsutil::pin_local_scan_path(&source).map_err(|err| err.to_string())?;
+    #[cfg(windows)]
+    disjoint_copy_roots(&_source_pins, &target_parent_pins, None)?;
     let resuming = receipt.is_some();
     let mut free_space = Some(free_space);
     let (target_pin, initial_estimate) = match crate::fsutil::open_local_child(parent, target_name)
     {
-        Ok(pin) => (pin, None),
+        Ok(pin) => {
+            #[cfg(windows)]
+            disjoint_copy_roots(&_source_pins, &target_parent_pins, Some(&pin))?;
+            (pin, None)
+        }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             if resuming {
                 return Err("migrate:copy_required".into());
@@ -2678,6 +2768,112 @@ mod tests {
             roaming_app_data: root.join("noroam"),
             user_profile: root.join("noprofile"),
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_short_directory_name_cannot_hide_a_nested_or_protected_move() {
+        let tmp = crate::test_support::TempDir::new("nested-alias");
+        let source = tmp.subdir("Original application folder");
+        std::fs::create_dir(source.join("sub")).unwrap();
+        let payload = source.join("keep.txt");
+        std::fs::write(&payload, b"keep").unwrap();
+        let short = crate::fsutil::short_path_form(&source)
+            .map(PathBuf::from)
+            .unwrap_or_else(|| source.clone());
+        let src = source.to_str().unwrap();
+        let alias = short.to_str().unwrap();
+        let target = short.join("child");
+        let source_id = crate::fsutil::local_directory_id(&source).unwrap();
+        assert_eq!(
+            source_id,
+            crate::fsutil::local_directory_id(target.parent().unwrap()).unwrap()
+        );
+        let plan = plan(src, target.to_str().unwrap());
+        eprintln!(
+            "short={} parent_same=true plan={:?}",
+            alias.contains('~'),
+            plan.rejections
+        );
+        // If the gate regresses, fail here. Never start an unguarded recursive copy.
+        assert!(plan.rejections.iter().any(|s| s == "nested_paths"));
+        let mut roots = triage_roots_away(tmp.path());
+        for (a, b, reason) in [
+            (&source, &short, "same_path"),
+            (&source, &target, "nested_paths"),
+            (&short, &source.join("child"), "nested_paths"),
+            (&source.join("sub"), &short, "nested_paths"),
+        ] {
+            if let Some(parent) = a.parent() {
+                assert!(parent.is_dir());
+            }
+            let reject = check_admission(a, b, &roots, false);
+            assert!(reject.iter().any(|s| s == reason), "{reject:?}");
+        }
+        let sibling = tmp.join("Original application folder 2");
+        assert!(check_admission(&short, &sibling, &roots, false).is_empty());
+        roots.windows = source.clone();
+        assert!(check_admission(&short, &sibling, &roots, false)
+            .contains(&"source_protected_tree".to_owned()));
+        let independent = tmp.subdir("independent");
+        assert!(check_admission(&independent, &target, &roots, false)
+            .contains(&"target_protected_tree".to_owned()));
+        let other_backup = backup_path(&independent);
+        std::fs::create_dir(&other_backup).unwrap();
+        assert!(
+            check_destructive(&source, &target, &other_backup).contains(&"nested_paths".to_owned())
+        );
+        let called = std::cell::Cell::new(false);
+        let result = copy_phase_before_pin(
+            src,
+            target.to_str().unwrap(),
+            || called.set(true),
+            free_kb_for_target,
+        );
+        assert!(result.is_err());
+        assert!(!called.get());
+        assert!(!target.exists() && !source.join("child").exists());
+        assert!(!backup_path(&source).exists());
+        assert_eq!(std::fs::read(&payload).unwrap(), b"keep");
+        assert_eq!(
+            crate::fsutil::local_directory_id(&source).unwrap(),
+            source_id
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn migration_reserves_both_recovery_paths_before_copy() {
+        let tmp = crate::test_support::TempDir::new("reserved-moves");
+        let source = seed_source(tmp.path());
+        let src = source.to_str().unwrap();
+        let backup = backup_path(&source);
+        let pending = pending_path(&source);
+        let id = crate::fsutil::local_directory_id(&source).unwrap();
+        let rejected = [&backup, &pending].map(|path| plan(src, path.to_str().unwrap()).rejections);
+        eprintln!("reserved backup and cleanup plans={rejected:?}");
+        for reasons in rejected {
+            assert!(reasons.iter().any(|s| s == "backup_path_taken"));
+        }
+        for path in [&backup, &pending] {
+            let dst = path.to_str().unwrap();
+            assert!(copy_phase(src, dst).is_err());
+            assert!(!cutover(src, dst).ok);
+            assert!(!path.exists());
+            assert!(!tmp.join("receipts").exists());
+            assert_eq!(crate::fsutil::local_directory_id(&source).unwrap(), id);
+            assert_eq!(std::fs::read(source.join("a.txt")).unwrap(), b"hello");
+        }
+        let sibling = tmp.join("src-app.bak.new");
+        let dst = sibling.to_str().unwrap();
+        assert!(plan(src, dst).rejections.is_empty());
+        copy_phase(src, dst).unwrap();
+        assert_eq!(state_of(&source, &sibling), MigrationState::Copied);
+        assert_eq!(std::fs::read(sibling.join("a.txt")).unwrap(), b"hello");
+        assert!(cutover(src, dst).ok);
+        assert!(rollback(src, dst).ok);
+        assert_eq!(crate::fsutil::local_directory_id(&source).unwrap(), id);
+        assert_eq!(std::fs::read(source.join("a.txt")).unwrap(), b"hello");
     }
 
     #[test]
