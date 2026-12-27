@@ -741,3 +741,18 @@ it.each(["success","partial","error","detached"] as const)("publishes a %s regis
   if(kind==="detached") expect(toast.error).toHaveBeenCalledWith(t().brokenInstallsNeedAdmin);
   if(kind==="error") expect(toast.error).toHaveBeenCalledWith(expect.stringContaining(t().brokenInstallsRemoveFailed("").trim()));
 });
+
+it.each(["zh","en"] as const)("states the privilege requirement without promising a restart in %s",async lang=>{
+  setLang(lang);
+  brokenInstalls.mockResolvedValue(complete([row]));
+  cleanupBrokenInstall.mockRejectedValueOnce("administrator privileges are required for machine-wide records");
+  requestConfirmEx.mockResolvedValueOnce({ok:true,checked:false}).mockResolvedValueOnce({ok:false,checked:false});
+  panel();
+  await screen.findByText("Broken App");
+  fireEvent.click(action(t().brokenInstallsRemove));
+  await waitFor(()=>expect(requestConfirmEx).toHaveBeenCalledTimes(2));
+  expect(elevateRestart).not.toHaveBeenCalled();
+  const result=screen.getByRole("alert",{name:t().actionResult});
+  expect(result.textContent).toContain(t().brokenInstallsNeedAdmin);
+  expect(result.textContent).not.toMatch(/将以管理员身份重启|will restart elevated/i);
+});

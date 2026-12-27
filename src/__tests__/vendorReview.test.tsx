@@ -61,3 +61,100 @@ it.each(["zh","en"] as const)("distinguishes equal installs and explains automat
     }
   }
 });
+
+it.each(["ready", "failed"] as const)("retires a %s scan reservation that arrives after leaving", async outcome => {
+  const { getConfirm } = await import("../lib/confirm");
+  const owner = new AbortController();
+  const cancel = vi.spyOn(api, "cancelAssociationScan").mockResolvedValue(true);
+  const read = vi.spyOn(api, "reviewBeforeUninstall").mockResolvedValue(review);
+  let finish!: () => void;
+  vi.spyOn(api, "beginAssociationScan").mockImplementation(() => new Promise((resolve, reject) => {
+    finish = () => outcome === "ready" ? resolve(64) : reject(new Error("stale"));
+  }));
+  try {
+    const result = confirmVendor(app, false, undefined, undefined, undefined, owner.signal);
+    owner.abort();
+    finish();
+    await expect(result).resolves.toBeUndefined();
+    expect(read).not.toHaveBeenCalled();
+    expect(cancel).toHaveBeenCalledTimes(outcome === "ready" ? 1 : 0);
+    if (outcome === "ready") expect(cancel).toHaveBeenCalledWith(64);
+    expect(getConfirm()).toBeNull();
+  } finally {
+    vi.restoreAllMocks();
+  }
+});
+
+it("reports a failed scan reservation while its owner is active", async () => {
+  const cancel = vi.spyOn(api, "cancelAssociationScan").mockResolvedValue(true);
+  vi.spyOn(api, "beginAssociationScan").mockRejectedValue(new Error("scan unavailable"));
+  try {
+    await expect(confirmVendor(app, false, undefined, undefined, undefined, new AbortController().signal))
+      .rejects.toThrow("scan unavailable");
+    expect(cancel).not.toHaveBeenCalled();
+  } finally {
+    vi.restoreAllMocks();
+  }
+});
+
+it("closes only the reviewed vendor prompt and frees its scan once on leave", async () => {
+  const { getConfirm, settleConfirm } = await import("../lib/confirm");
+  const { waitFor } = await import("@testing-library/react");
+  const owner = new AbortController();
+  const cancel = vi.spyOn(api, "cancelAssociationScan").mockResolvedValue(true);
+  vi.spyOn(api, "reviewBeforeUninstall").mockResolvedValue(review);
+  vi.spyOn(api, "beginAssociationScan").mockResolvedValue(73);
+  try {
+    const result = confirmVendor(app, false, undefined, undefined, undefined, owner.signal);
+    await waitFor(() => expect(getConfirm()?.signal).toBe(owner.signal));
+    owner.abort();
+    await expect(result).resolves.toBeUndefined();
+    expect(getConfirm()).toBeNull();
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(cancel).toHaveBeenCalledWith(73);
+  } finally {
+    settleConfirm(false);
+    vi.restoreAllMocks();
+  }
+});
+
+it("does not replace a newer prompt when an earlier broken record review finishes", async () => {
+  const { BrokenInstallsPanel } = await import("../components/BrokenInstallsPanel");
+  const { getConfirm, requestConfirm, settleConfirm } = await import("../lib/confirm");
+  const { waitFor } = await import("@testing-library/react");
+  const record = { name:"Example", version:"1.2.3", publisher:"Vendor", source:"HKLM64",
+    registry_key:"example", install_location:"C:\\Program Files\\Example", display_icon:"",
+    uninstall_string:"MsiExec.exe /X{11111111-1111-1111-1111-111111111111}", quiet_uninstall_string:"",
+    estimated_size_kb:1, install_date:"" };
+  const completeness = {status:"complete" as const, roots_scanned:1, failed_roots:[]};
+  const broken = {guid:"{11111111-1111-1111-1111-111111111111}", reason:"broken_install_missing_dir",app:record};
+  let finish!: () => void;
+  vi.spyOn(api,"brokenInstalls").mockResolvedValue({items:[broken],completeness});
+  vi.spyOn(api,"appIconData").mockResolvedValue(null);
+  vi.spyOn(api,"beginAssociationScan").mockResolvedValue(81);
+  vi.spyOn(api,"cancelAssociationScan").mockResolvedValue(true);
+  vi.spyOn(api,"reviewBeforeUninstall").mockImplementation(()=>new Promise(done=>{finish=()=>done(review);}));
+  const uninstall=vi.spyOn(api,"officialUninstall").mockRejectedValue(new Error("unexpected call"));
+  const view=render(<BrokenInstallsPanel onClose={vi.fn()} onError={vi.fn()}
+    readInventory={async()=>({apps:[record],completeness})}/>);
+  try {
+    fireEvent.click(await screen.findByRole("button",{name:t().brokenInstallsActionFor(t().brokenInstallsRerun, record.name,record.install_location,broken.guid)}));
+    await act(async()=>{settleConfirm(true);});
+    await waitFor(()=>expect(api.reviewBeforeUninstall).toHaveBeenCalledOnce());
+    view.unmount();
+    expect(api.cancelAssociationScan).toHaveBeenCalledExactlyOnceWith(81);
+    const newer=requestConfirm({ title: "New task" });
+    const current=getConfirm()?.id;
+    await act(async()=>{finish();});
+    expect(uninstall).not.toHaveBeenCalled();
+    expect(api.cancelAssociationScan).toHaveBeenCalledOnce();
+    expect(getConfirm()?.title).toBe("New task");
+    expect(getConfirm()?.id).toBe(current);
+    settleConfirm(true);
+    await expect(newer).resolves.toBe(true);
+  } finally {
+    settleConfirm(false);
+    view.unmount();
+    vi.restoreAllMocks();
+  }
+});

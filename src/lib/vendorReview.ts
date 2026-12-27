@@ -49,16 +49,36 @@ export async function confirmVendor(app: InstalledApp, backup: boolean,
   read?: (work: (id: number) => Promise<VendorReview>, count: (value: VendorReview) => number) => Promise<VendorReview>,
   current = () => true,
   jointTargets?: string[],
+  signal?: AbortSignal,
 ): Promise<string | undefined> {
+  const active = () => !signal?.aborted && current();
+  if (!active()) return;
   const work = (id: number) => api.reviewBeforeUninstall(app, id);
   let review: VendorReview;
   if (read) review = await read(work, r => r.locations.length);
   else {
-    const scan = await api.beginAssociationScan();
-    try { review = await work(scan); }
-    finally { void api.cancelAssociationScan(scan).catch(() => {}); }
+    let scan: number | undefined;
+    let released = false;
+    const release = () => {
+      if (released || scan === undefined) return;
+      released = true;
+      void api.cancelAssociationScan(scan).catch(() => {});
+    };
+    try {
+      scan = await api.beginAssociationScan();
+      if (!active()) return;
+      signal?.addEventListener("abort", release, { once:true });
+      review = await work(scan);
+    } catch (error) {
+      if (!active()) return;
+      throw error;
+    } finally {
+      signal?.removeEventListener("abort", release);
+      release();
+    }
   }
-  if (!current() || !review.id) return;
-  const ok = await requestConfirm({ ...vendorOptions(app, review, backup, jointTargets?.length), targets: jointTargets });
-  if (ok && current()) return review.id;
+  if (!active() || !review.id) return;
+  const ok = await requestConfirm({ ...vendorOptions(app, review, backup, jointTargets?.length),
+    targets: jointTargets, ...(signal && { signal }) });
+  if (ok && active()) return review.id;
 }

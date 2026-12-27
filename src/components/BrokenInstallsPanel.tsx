@@ -68,14 +68,16 @@ export function BrokenInstallsPanel({
     // State the app and the silent start, then re-check the record itself.
     // Two records can share a display name; the path and product code say
     // which one this action is for.
+    const signal = startRemoval();
     const target = L.brokenInstallsTarget(row.app.install_location, row.guid);
     const { ok } = await requestConfirmEx({
+      signal,
       title: L.brokenInstallsRerun,
       message: L.brokenInstallsRerunConfirm(row.app.name, target),
       confirmLabel: L.brokenInstallsRerun,
       danger: true,
     });
-    if (!ok || !mounted.current) return;
+    if (!ok || signal.aborted || !mounted.current) return;
     const show = results.begin();
     setRunning(recordKey(row));
     try {
@@ -100,8 +102,8 @@ export function BrokenInstallsPanel({
         toast.info(t().brokenInstallsRerunStale);
         return;
       }
-      const review = await confirmVendor(candidate.app, false);
-      if (!review || !mounted.current) return;
+      const review = await confirmVendor(candidate.app, false, undefined, () => mounted.current, undefined, signal);
+      if (!review || signal.aborted || !mounted.current) return;
       const result = await api.officialUninstall(candidate.app, review);
       const publish = (remains: boolean, resultToShow = result) => show(labels => {
         const result = resultToShow;
