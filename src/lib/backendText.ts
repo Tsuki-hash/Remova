@@ -149,11 +149,13 @@ export function backendText(raw: string, context: "cleanup" | "scan" = "cleanup"
   if (raw.startsWith("migrate:copy_conflict: ")) return L.migrateCopyConflict(raw.slice("migrate:copy_conflict: ".length));
   if (raw.startsWith("migrate:rollback_conflict: ")) return L.migrateRollbackConflict(raw.slice("migrate:rollback_conflict: ".length));
   if (raw === "migrate:recovery_refused") return L.migrateRecoveryRefused;
-  for (const prefix of ["migrate:transition_receipt_failed: ", "finish refused: "]) {
+  for (const prefix of ["pre-rename verification failed: ", "migrate:transition_receipt_failed: ", "finish refused: "]) {
     if (!raw.startsWith(prefix)) continue;
     const detail = raw.slice(prefix.length);
-    if (detail === "target_migration_conflict") return L.migrateTransitionReceiptFailed(L.migrateOwnerConflict);
-    if (detail === "target_migration_unverified") return L.migrateTransitionReceiptFailed(L.migrateOwnerUnknown);
+    const owner = detail === "target_migration_conflict" ? L.migrateOwnerConflict
+      : detail === "target_migration_unverified" ? L.migrateOwnerUnknown : undefined;
+    if (prefix === "pre-rename verification failed: ") return owner ?? raw;
+    if (owner) return L.migrateTransitionReceiptFailed(owner);
     return prefix === "finish refused: " ? L.migrateFinishConflict(detail) : L.migrateTransitionReceiptFailed(detail);
   }
   if (raw.startsWith("not a regenerable layout: ")) {

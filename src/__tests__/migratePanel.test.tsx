@@ -108,6 +108,22 @@ it.each(["finish", "retry", "pending", "different"] as const)("retires only the 
   if(mode!=="retry") expect(api.migrateFinish).toHaveBeenCalledWith(nextSource,"D:/dst",true);
 });
 
+it.each(["zh","en"] as const)("explains an ownership conflict before renaming in %s",async lang=>{
+  setLang(lang);
+  const L=t();
+  vi.mocked(api.migrateStatus).mockResolvedValue("copied");
+  vi.mocked(api.migrateCutover).mockResolvedValueOnce({ok:false,junction:"",backup:"",rolled_back:false,
+    error:"pre-rename verification failed: target_migration_unverified"});
+  render(<MigratePanel onClose={vi.fn()}/>);
+  type();
+  fireEvent.click(await screen.findByRole("button",{name:L.migrateCutover}));
+  await waitFor(()=>expect(toast.error).toHaveBeenCalledOnce());
+  const detail=vi.mocked(toast.error).mock.calls[0]?.[1]?.detail;
+  expect(detail).not.toContain("target_migration_unverified");
+  expect(detail).toContain(L.migrateOwnerUnknown);
+  expect(api.migrateStatus).toHaveBeenCalledTimes(2);
+});
+
 it.each(["zh","en"] as const)("localizes ownership errors from switching and recovery in %s",async lang=>{
   setLang(lang);
   const L=t();
@@ -791,8 +807,8 @@ it.each(["zh","en"] as const)("blocks a second claim on a migration destination 
   const blocked={source:src,target:dst,ok:false,source_kb:0,source_kb_capped:false,file_count:0,
     target_free_kb:0,free_space_known:false};
   const cases = [
-    ["target_migration_conflict",lang==="zh"?"目标已用于另一项迁移":"Another move uses this folder"],
-    ["target_migration_unverified",lang==="zh"?"无法核实目标的迁移记录":"Could not verify the move history"],
+    ["target_migration_conflict",lang==="zh"?"源目录或目标目录与其他迁移重叠":"The source or destination overlaps another move"],
+    ["target_migration_unverified",lang==="zh"?"无法核实迁移记录":"Could not verify the move history"],
   ] as const;
   render(<MigratePanel onClose={vi.fn()}/>);
   type(src,dst);
