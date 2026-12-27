@@ -278,6 +278,38 @@ it("keeps home first and sends a home search to the full inventory without autho
   expect(native.fullCleanup).not.toHaveBeenCalled();
 });
 
+it.each(["history", "restore", "selection"] as const)("retires a settled read failure when leaving %s", async source => {
+  const {useAppCoreState} = await import("../hooks/useAppCoreState");
+  const {useMoreHistory} = await import("../hooks/useMoreHistory");
+  const {useMoreRestore} = await import("../hooks/useMoreRestore");
+  const {result} = renderHook(() => {
+    const core = useAppCoreState();
+    return {core, hist: useMoreHistory(core.setError), rest: useMoreRestore(core.setError)};
+  });
+  if (source === "history") {
+    native.history.mockRejectedValueOnce(new Error("history failed"));
+    await act(async () => { await result.current.hist.loadHistory(); });
+    expect(result.current.core.error).toBeTruthy();
+    act(() => result.current.hist.closeHistory());
+    await act(async () => { await result.current.rest.loadRestore(undefined, "records"); });
+    expect(result.current.rest.restoreLoadError).toBeNull();
+  } else if (source === "restore") {
+    native.backupSessions.mockRejectedValueOnce(new Error("restore failed"));
+    act(() => result.current.rest.setPreviewVisible(true));
+    await act(async () => { await result.current.rest.loadRestore(undefined, "records", true); });
+    expect(result.current.core.error).toBeTruthy();
+    act(() => result.current.rest.setPreviewVisible(false));
+  } else {
+    native.backupSessions.mockResolvedValueOnce([{name:"valid",sealed:true,status:"pending_verification"}]);
+    await act(async () => { await result.current.rest.loadRestore("missing", "records", true); });
+    expect(result.current.core.error).toBeTruthy();
+    act(() => result.current.rest.setRestorePick("valid"));
+    expect(result.current.rest.restorePick).toBe("valid");
+    expect(result.current.rest.restoreLoadError).toBeNull();
+  }
+  expect(result.current.core.error).toBeNull();
+});
+
 it.each(["preflight","analyze","cleanup","temporary","analysis-expired","cleanup-expired"])("checks terminal batch states (%s)",async reason=>{
   native.listApps.mockResolvedValue(inventory(demo));
   native.requestConfirmEx.mockResolvedValue({ok:true,checked:false});
@@ -3186,4 +3218,20 @@ it("routes tool search and the space and activity pages without running cleanup"
   expect(software().openFilter).toBe(true);
   expect(native.officialUninstall).not.toHaveBeenCalled();
   expect(native.fullCleanup).not.toHaveBeenCalled();
+});
+
+it("retiring a hidden panel never clears an unrelated error with identical text", async () => {
+  const { useAppCoreState } = await import("../hooks/useAppCoreState");
+  const { useMoreHistory } = await import("../hooks/useMoreHistory");
+  const { result } = renderHook(() => {
+    const core = useAppCoreState();
+    return {core, history: useMoreHistory(core.setError)};
+  });
+  native.history.mockRejectedValueOnce(new Error("read failure"));
+  await act(async () => { await result.current.history.loadHistory(); });
+  const message = result.current.core.error;
+  expect(message).toBeTruthy();
+  act(() => { result.current.core.setError(message); });
+  act(() => result.current.history.closeHistory());
+  expect(result.current.core.error).toBe(message);
 });

@@ -267,9 +267,11 @@ export function useMoreHistory(onError: (msg: string) => void, ignoredNames?: re
   const closeHistory = useCallback(() => {
     viewing.current = false;
     ++loadSequence.current;
+    reportRead(null);
     setOpenHistory(false);
+    setHistoryLoadError(null);
     setHistoryLoading(false);
-  }, []);
+  }, [reportRead]);
 
   return {
     history,

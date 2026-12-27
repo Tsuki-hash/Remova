@@ -134,9 +134,10 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
     if (!visible) {
       cancelPendingConfirmation();
       if (listPending.current) closeRestore();
+      else reportRead(null);
     }
     setPreviewVisibility(visible);
-  }, [cancelPendingConfirmation, closeRestore]);
+  }, [cancelPendingConfirmation, closeRestore, reportRead]);
 
   useEffect(() => cancelPendingConfirmation, [cancelPendingConfirmation]);
 
@@ -363,9 +364,10 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
   const selectRestore = useCallback((name: string) => {
     if (operation.current || listPending.current || !sessions.some(session => session.name === name && canPreviewBackup(session))) return;
     requested.current = name;
+    reportRead(null);
     setRestoreLoadError(null);
     setRestorePick(name);
-  }, [sessions]);
+  }, [sessions, reportRead]);
   const retryPreview = useCallback(() => {
     if (!operation.current) setPreviewTick((v) => v + 1);
   }, []);
