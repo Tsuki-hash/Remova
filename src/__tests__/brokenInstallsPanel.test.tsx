@@ -696,3 +696,48 @@ it("hands the re-run the record as the fresh scan read it", async () => {
   fireEvent.click(action(t().brokenInstallsRerun));
   await waitFor(() => expect(officialUninstall).toHaveBeenCalledWith(fresh.app, "reviewed"));
 });
+
+it.each(["zh","en"] as const)("uses the current language for the admin offer after a delayed refusal in %s", async lang => {
+  setLang(lang);
+  brokenInstalls.mockResolvedValue(complete([row]));
+  let refuse!: () => void;
+  cleanupBrokenInstall.mockImplementationOnce(()=>new Promise((_,reject)=>{
+    refuse=()=>reject(new Error("administrator privileges are required for machine-wide records"));
+  }));
+  requestConfirmEx.mockResolvedValueOnce({ok:true,checked:false}).mockResolvedValueOnce({ok:false,checked:false});
+  panel();
+  await screen.findByText("Broken App");
+  fireEvent.click(action(t().brokenInstallsRemove));
+  await waitFor(()=>expect(cleanupBrokenInstall).toHaveBeenCalledOnce());
+  setLang(lang==="zh"?"en":"zh");
+  await act(async()=>{refuse();});
+  expect(elevateRestart).not.toHaveBeenCalled();
+  expect(requestConfirmEx).toHaveBeenCalledTimes(2);
+  expect(requestConfirmEx.mock.calls[1]![0].message).toBe(t().brokenInstallsNeedAdmin);
+});
+
+it.each(["success","partial","error","detached"] as const)("publishes a %s registration result in the current language",async kind=>{
+  const {toast} = await import("../lib/toast");
+  brokenInstalls.mockResolvedValue(complete([row]));
+  let finish!:()=>void;
+  cleanupBrokenInstall.mockImplementationOnce(()=>new Promise((resolve,reject)=>{
+    finish=()=> {
+      if(kind==="detached") reject(new Error("administrator privileges are required for machine-wide records"));
+      else if(kind==="error") reject(new Error("failed"));
+      else resolve({removed:["one"],failed:kind==="partial"?["blocked"]:[],backup_dir:"saved"});
+    };
+  }));
+  const view=panel();
+  await screen.findByText("Broken App");
+  fireEvent.click(action(t().brokenInstallsRemove));
+  await waitFor(()=>expect(cleanupBrokenInstall).toHaveBeenCalledOnce());
+  if(kind==="detached") view.unmount();
+  setLang("en");
+  await act(async()=>{finish();});
+  expect(elevateRestart).not.toHaveBeenCalled();
+  expect(requestConfirmEx).toHaveBeenCalledTimes(1);
+  if(kind==="success") expect(toast.success).toHaveBeenCalledWith(t().brokenInstallsRemoveOk,{detail:"saved"});
+  if(kind==="partial") expect(toast.error).toHaveBeenCalledWith(t().brokenInstallsRemovePartial(1),{detail:"saved"});
+  if(kind==="detached") expect(toast.error).toHaveBeenCalledWith(t().brokenInstallsNeedAdmin);
+  if(kind==="error") expect(toast.error).toHaveBeenCalledWith(expect.stringContaining(t().brokenInstallsRemoveFailed("").trim()));
+});

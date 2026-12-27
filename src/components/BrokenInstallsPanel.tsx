@@ -2,7 +2,8 @@ import { ToolPageHeader } from "./ToolPage";
 import { ToolEmpty } from "./MoreToolCard";
 import { confirmVendor } from "../lib/vendorReview";
 import { BackButton } from "./ui/BackButton";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
+import { usePanelRequest } from "../hooks/useRequestSeq";
 import { onVendorChange } from "../lib/pendingSources";
 import { panelSource, usePanelRead } from "../hooks/usePanelRead";
 import { InstalledAppIcon } from "./AppIcon";
@@ -52,6 +53,8 @@ export function BrokenInstallsPanel({
   const L = t();
   const { result, setResult, setLoadError, loadError, mounted, reading, scan, afterWrite } = usePanelRead(brokenSource, onError);
   useEffect(() => onVendorChange(() => { void scan(); }), [scan]);
+  const { next: startRemoval, invalidate: retireRemoval } = usePanelRequest();
+  useLayoutEffect(() => retireRemoval, [retireRemoval]);
   const rows = result?.items;
   const canRemove = (row: BrokenInstall) => !row.observing && !!row.cleanup?.length &&
     result?.completeness.status === "complete" && !result.completeness.failed_roots.length;
@@ -94,7 +97,7 @@ export function BrokenInstallsPanel({
           !inventory.apps.some(app => installIdentity(app) === installIdentity(candidate.app))) {
         show(labels => ({subject:row.app.name, message:labels.brokenInstallsRerunStale, error:true,
           detail:labels.brokenInstallsTarget(row.app.install_location, row.guid)}));
-        toast.info(L.brokenInstallsRerunStale);
+        toast.info(t().brokenInstallsRerunStale);
         return;
       }
       const review = await confirmVendor(candidate.app, false);
@@ -144,7 +147,9 @@ export function BrokenInstallsPanel({
 
   const remove = async (row: BrokenInstall) => {
     if (busy || !canRemove(row)) return;
+    const signal = startRemoval();
     const { ok } = await requestConfirmEx({
+      signal,
       title: L.brokenInstallsRemove,
       message: L.brokenInstallsRemoveConfirm(
         row.app.name,
@@ -155,7 +160,7 @@ export function BrokenInstallsPanel({
       confirmLabel: L.brokenInstallsRemove,
       danger: true,
     });
-    if (!ok || !mounted.current) return;
+    if (!ok || signal.aborted || !mounted.current) return;
     const show = results.begin();
     setRunning(recordKey(row));
     try {
@@ -172,11 +177,11 @@ export function BrokenInstallsPanel({
         detail: labels.brokenInstallsTarget(row.app.install_location, row.guid),
       }));
       if (report.failed.length > 0) {
-        toast.error(L.brokenInstallsRemovePartial(report.failed.length), {
+        toast.error(t().brokenInstallsRemovePartial(report.failed.length), {
           detail: report.backup_dir,
         });
       } else {
-        toast.success(L.brokenInstallsRemoveOk, { detail: report.backup_dir });
+        toast.success(t().brokenInstallsRemoveOk, { detail: report.backup_dir });
       }
       afterWrite();
     } catch (e) {
@@ -186,9 +191,10 @@ export function BrokenInstallsPanel({
         message:needsAdminRights(raw) ? labels.brokenInstallsNeedAdmin : labels.brokenInstallsRemoveFailed(backendErrorText(formatError(e))),
         detail:labels.brokenInstallsTarget(row.app.install_location,row.guid) }));
       if (needsAdminRights(raw)) {
-        await offerElevatedRestart(L.brokenInstallsNeedAdmin);
+        if (signal.aborted) toast.error(t().brokenInstallsNeedAdmin);
+        else await offerElevatedRestart(t().brokenInstallsNeedAdmin, signal);
       } else {
-        toast.error(L.brokenInstallsRemoveFailed(backendErrorText(formatError(e))));
+        toast.error(t().brokenInstallsRemoveFailed(backendErrorText(formatError(e))));
       }
     } finally {
       if (mounted.current) setRunning(null);

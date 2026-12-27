@@ -23,14 +23,16 @@ export async function isKnownNonElevated(): Promise<boolean> {
  * Offer an elevated restart before an admin-only action or after an admin-rights refusal.
  * The caller supplies the feature-specific reason. Returns true when the restart was initiated.
  */
-export async function offerElevatedRestart(message: string): Promise<boolean> {
+export async function offerElevatedRestart(message: string, signal?: AbortSignal): Promise<boolean> {
+  if (signal?.aborted) return false;
   const L = t();
   const { ok } = await requestConfirmEx({
+    ...(signal && {signal}),
     title: L.elevateAskTitle,
     message,
     confirmLabel: L.elevateAskOk,
   });
-  if (!ok) return false;
+  if (!ok || signal?.aborted) return false;
   try {
     await api.elevateRestart();
     return true;
