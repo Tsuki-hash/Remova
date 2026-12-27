@@ -1209,6 +1209,48 @@ it("keeps the inventory total off home when an installation source is unavailabl
   expect(software().inventoryIncomplete).toBe(true);
 });
 
+it.each(["reject","late","identity","size"] as const)(
+  "retires an obsolete dry run and preserves ordinary size updates (%s)",async mode=>{
+    await mount();
+    await analyzeDemo();
+    const plan={...dryReport,app_key:appKey(demo)};
+    native.dryRun.mockResolvedValueOnce(plan);
+    act(()=>software().onDryRun());
+    await waitFor(()=>expect(software().report?.dry_run).toBe(true));
+    const refresh=async()=>{
+      const updated=mode==="size"?{...demo,estimated_size_kb:3000}:{...demo,version:demo.version+"-changed"};
+      native.listApps.mockResolvedValueOnce(inventory(updated));
+      await act(async()=>software().refreshInventory?.());
+    };
+    if(mode==="identity"||mode==="size"){
+      await refresh();
+      if(mode==="size")expect(software().report).toEqual(plan);
+      else expect(software().report).toBeNull();
+    }else{
+      let finish!:()=>void;
+      native.dryRun.mockImplementationOnce(()=>new Promise((resolve,reject)=>{
+        finish=()=>mode==="late"?resolve(plan):reject(new Error("app is not from the latest scan"));
+      }));
+      act(()=>software().onDryRun());
+      await waitFor(()=>expect(native.dryRun).toHaveBeenCalledTimes(2));
+      expect.soft(software().report).toBeNull();
+      if(mode==="late")await refresh();
+      await act(async()=>finish());
+      expect.soft(software().report).toBeNull();
+      if(mode==="reject"){
+        expect(software().error).toBeTruthy();
+        act(()=>software().setError(null));
+        expect.soft(software().report).toBeNull();
+        native.dryRun.mockResolvedValueOnce(plan);
+        act(()=>software().onDryRun());
+        await waitFor(()=>expect(software().report).toEqual(plan));
+      }
+    }
+    expect(native.fullCleanup).not.toHaveBeenCalled();
+    expect(native.officialUninstall).not.toHaveBeenCalled();
+  },
+);
+
 it.each(["analysis","preview"] as const)("retranslates the active %s banner without starting another operation",async mode=>{
   await mount();
   if(mode==="analysis"){

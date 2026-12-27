@@ -44,6 +44,7 @@ export function useAppCoreState() {
   const filterScan = useCallback((original: ScanResult, value: ScanResult | null) =>
     dispatch({type:"scan/filter",original,value}), []);
   const setScanning = useCallback((value: boolean) => dispatch({ type: "scanning/set", value }), []);
+  const retirePreview = useCallback(() => dispatch({ type: "preview/retire" }), []);
   const setReport = useCallback(
     (value: CleanupReport | FullCleanupReport | null, expected?: FullCleanupReport) =>
       dispatch({ type: "report/set", value, expected }),
@@ -78,6 +79,7 @@ export function useAppCoreState() {
       filterScan,
       setScanning,
       setReport,
+      retirePreview,
       setUseOfficial,
       setAdmin,
       setDisk,
@@ -98,6 +100,7 @@ export function useAppCoreState() {
       filterScan,
       setScanning,
       setReport,
+      retirePreview,
       setUseOfficial,
       setAdmin,
       setDisk,

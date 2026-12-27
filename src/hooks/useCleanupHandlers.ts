@@ -46,6 +46,7 @@ export type CleanupFlowSetters = {
   setUninstallReview: (v: UninstallReview) => void;
   updateUninstallRescan: (v: UninstallReview) => void;
   setAiRisk: (v: string | null) => void;
+  retirePreview?: () => void;
   setReport: (r: CleanupReport | FullCleanupReport | null, expected?: FullCleanupReport) => void;
   setAiReportNote: (v: string | null) => void;
   setError: (e: string | null) => void;
@@ -112,9 +113,17 @@ export function useCleanupHandlers({
     : scan?.forceOnly || (!useOfficial && !residualFromUninstall) ? "force" : "uninstall";
   const selectedIdentity = selected ? installIdentity(selected) : "";
   const selectionIdentity = JSON.stringify([...selectedPaths].sort());
-  const intent = useMemo(() => ({ scan, selectedIdentity, selectionIdentity, useOfficial,
+  // A scan keeps its original target, even when a later inventory
+  // points the same key at a different installation. Ignore size changes.
+  const inventoryIdentity = useMemo(() => {
+    if (!selected || selected.source === "Monitor" || selected.source === "Orphan") return null;
+    const key = appKey(selected);
+    const matches = apps.filter(app => appKey(app) === key);
+    return matches.length === 1 ? installIdentity(matches[0]!) : matches.length;
+  }, [selected, apps]);
+  const intent = useMemo(() => ({ scan, selectedIdentity, inventoryIdentity, selectionIdentity, useOfficial,
     residualFromUninstall, uninstallReviewReceipt }),
-  [scan, selectedIdentity, selectionIdentity, useOfficial, residualFromUninstall, uninstallReviewReceipt]);
+  [scan, selectedIdentity, inventoryIdentity, selectionIdentity, useOfficial, residualFromUninstall, uninstallReviewReceipt]);
   const currentIntent = useRef<typeof intent | null>(null);
   useLayoutEffect(() => {
     currentIntent.current = intent;
@@ -129,6 +138,7 @@ export function useCleanupHandlers({
     updateUninstallRescan,
     setAiRisk,
     setReport,
+    retirePreview,
     setAiReportNote,
     setError,
   } = flow;
@@ -232,6 +242,9 @@ export function useCleanupHandlers({
     busyRef.current = true;
     const items = chosenItems(scan.items, selectedPaths);
     const seq = ++dryRunSeqRef.current;
+    // A failed or cancelled recheck must not resurrect the previous plan.
+    // The reducer preserves completed reports and their recovery evidence.
+    retirePreview?.();
     setDryRunning(true);
     try {
       const r = await api.dryRun(selected, items, {
@@ -239,7 +252,7 @@ export function useCleanupHandlers({
         ...(uninstallReviewReceipt !== undefined && { uninstall_review: uninstallReviewReceipt }),
         cleanup_source: source,
       });
-      if (seq !== dryRunSeqRef.current) return;
+      if (seq !== dryRunSeqRef.current || currentIntent.current?.inventoryIdentity !== intent.inventoryIdentity) return;
       startReportReview(r, selected, source === "force", uninstallReviewReceipt);
       setPreviewIntent(intent);
       setReport(r);
@@ -259,6 +272,7 @@ export function useCleanupHandlers({
     uninstallReviewReceipt,
     source,
     intent,
+    retirePreview,
     setReport,
     setAiReportNote,
     setError,

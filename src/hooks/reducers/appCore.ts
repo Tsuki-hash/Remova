@@ -50,6 +50,7 @@ export type AppCoreAction =
   | { type: "scan/set"; value: ScanResult | null; target?: InstalledApp; reviewReceipt?: number }
   | { type: "scan/filter"; original: ScanResult; value: ScanResult | null }
   | { type: "scanning/set"; value: boolean }
+  | { type: "preview/retire" }
   | { type: "report/set"; expected?: FullCleanupReport; value: CleanupReport | FullCleanupReport | null }
   | { type: "useOfficial/set"; value: boolean }
   | { type: "admin/set"; value: boolean | null }
@@ -162,6 +163,8 @@ export function appCoreReducer(state: AppCoreState, action: AppCoreAction): AppC
     }
     case "scanning/set":
       return { ...state, scanning: action.value };
+    case "preview/retire":
+      return state.report?.dry_run ? { ...state, report: null } : state;
     case "report/set": {
       // A late vendor exit cannot reopen or replace a newer report.
       if (action.expected && action.expected !== state.report) return state;
