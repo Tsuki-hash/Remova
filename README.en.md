@@ -50,7 +50,7 @@ Deep uninstall runs the app’s uninstaller first and scans for leftovers after 
 | **Evidence scan** | Install dir, shortcuts, TEMP, registry, Run, services, tasks, **PATH, CLSID/shell, drivers, other-drive roots, WebView2 caches, home dot-directories, MuiCache** |
 | **Plain language** | Evidence for each leftover, grouped as Safe to clean, Review or Skip by default |
 | **Orphan evidence** | Expandable evidence on orphan leftovers: no uninstall record / contains exes / config files / install root / recent modification |
-| **Deep-uninstall extras** | Broken MSI records, orphan firewall rules, lock diagnosis (end a process under the app's install dir after confirmation), report totals and post-clean rescan/deep registry check |
+| **Deep-uninstall extras** | Broken MSI records, orphan firewall rules and file lock diagnosis. Check the path, process name and PID before confirming a stop inside the install directory. Review totals, rescan or run a read-only registry check. |
 | **User-data red line** | Documents / Downloads / sync-conflict folders are never auto-selected |
 | **Safety Vault** | **Optional** backup before clean (unchecked by default); 7-day retention; open existing backups from report/history |
 | **Verified clean** | Post-clean checklist (paths / registry / PATH) |
