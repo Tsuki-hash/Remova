@@ -78,7 +78,7 @@ it.each(["zh","en"] as const)("preserves path punctuation in rollback notices in
   setLang(lang);
   const L=t();
   const backup="D:\\Apps, Old.bak";
-  const exact="D:\\Files, archive; and the target remains at here.bak";
+  const exact="D:\\Files,  archive; and the target remains at here.bak";
   const target="E:\\Tools, Active";
   vi.mocked(api.migrateStatus).mockResolvedValue(cutoverWire);
   for (const suffix of [
@@ -103,6 +103,7 @@ it.each(["zh","en"] as const)("preserves path punctuation in rollback notices in
   expect(details[1]).toContain(backup);
   expect(details[1]).toContain(target);
   expect(details[1]).toContain(L.migrateLinkUncertain);
+  expect(vi.mocked(toast.error).mock.calls.map(([,opts])=>opts?.sticky)).toEqual([true,true,true]);
   expect(details[2]).toContain(exact);
   expect(details[2]).toContain(target);
 });

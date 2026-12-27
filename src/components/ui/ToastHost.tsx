@@ -32,6 +32,8 @@ export function ToastHost() {
         flexDirection: "column",
         gap: 8,
         maxWidth: "min(420px, calc(100vw - 32px))",
+        maxHeight: "calc(100vh - 32px)",
+        overflowY: "auto",
         pointerEvents: "none",
       }}
     >
@@ -41,6 +43,7 @@ export function ToastHost() {
           style={{
             pointerEvents: "auto",
             display: "flex",
+            flexShrink: 0,
             gap: 10,
             alignItems: "flex-start",
             padding: "12px 14px",
@@ -64,18 +67,20 @@ export function ToastHost() {
             }}
           />
           <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontWeight: 600, color: "var(--fg)" }}>{item.message}</div>
+            <div style={{ fontWeight: 600, color: "var(--fg)", overflowWrap: "anywhere" }}>{item.message}</div>
             {item.detail && (
               <div
                 // The detail often carries the actionable reason — wrap it
                 // for error/sticky toasts; keep one-line ellipsis for the rest.
                 className={item.kind === "error" || item.sticky ? undefined : "ell"}
+                tabIndex={item.kind === "error" || item.sticky ? 0 : undefined}
                 style={{
                   color: "var(--muted)",
                   fontSize: 12,
                   marginTop: 2,
                   ...(item.kind === "error" || item.sticky
-                    ? { whiteSpace: "normal" as const, wordBreak: "break-word" as const }
+                    ? { whiteSpace: "pre-wrap" as const, overflowWrap: "anywhere" as const,
+                        maxHeight: "min(12em, 35vh)", overflowY: "auto" as const, userSelect: "text" as const }
                     : {}),
                 }}
                 title={item.detail}

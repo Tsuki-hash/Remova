@@ -27,6 +27,22 @@ it("announces new toasts through one persistent live owner and keeps errors read
   expect(screen.queryByText("Failure")).toBeNull();
 });
 
+it("keeps actionable line breaks and path spaces readable in the live toast", () => {
+  vi.useFakeTimers();
+  render(<ToastHost />);
+  const detail = ["Check these locations", "D:\\App  Archive, one\\files.bak", "E:\\" + "tools".repeat(40)].join("\n");
+  act(() => { toast.error("Recovery", {detail, sticky:true}); vi.advanceTimersByTime(8000); });
+  const message = screen.getByTitle(detail, {normalizer: text => text});
+  expect(message.textContent).toBe(detail);
+  expect(message.style.whiteSpace).toBe("pre-wrap");
+  expect(message.style.overflowWrap).toBe("anywhere");
+  expect(message.tabIndex).toBe(0);
+  expect(message.style.overflowY).toBe("auto");
+  expect(message.style.maxHeight).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", {name:t().errorDismiss}));
+  expect(screen.queryByText("Recovery")).toBeNull();
+});
+
 it("returns focus to the row trigger before invoking a menu action", () => {
   const app: InstalledApp = { name: "Demo", publisher: "Vendor", version: "1", registry_key: "demo", install_location: "", uninstall_string: "", quiet_uninstall_string: "", source: "Registry", estimated_size_kb: 0, install_date: "", display_icon: "" };
   let focusAtAction: Element | null = null;

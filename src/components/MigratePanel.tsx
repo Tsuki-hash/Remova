@@ -457,6 +457,7 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
       } else {
         toast.error(recoveryPending ? L.migrateRecoverFailed : L.migrateRollbackFailed, {
           detail: rollbackDetail(L, r),
+          ...(r.recovery || r.message?.includes("; the junction ") ? {sticky:true} : {}),
         });
       }
     } catch (e) {
