@@ -135,6 +135,47 @@ it("groups the inventory by manager and opens the root folder", async () => {
   await waitFor(() => expect(api.openPath).toHaveBeenCalledWith("C:\\npm"));
 });
 
+it.each([true,false])("localizes the in-flight and settled package measurement, success=%s", async ok => {
+  const path = "C:\\npm\\node_modules\\tool";
+  vi.mocked(api.cliGlobals).mockResolvedValue({items:[{manager:"npm",name:"tool",version:null,path,size_kb:0,size_capped:true}],
+    omitted:0,notes:[],completeness:complete});
+  let finish!: () => void;
+  vi.mocked(api.estimateCliGlobalSize).mockImplementationOnce(()=>new Promise((resolve,reject)=>{
+    finish=()=>ok ? resolve({kb:0,capped:false}) : reject(new Error("measure failed"));
+  }));
+  const close=vi.fn();
+  const view=render(<CliGlobalsPanel onClose={close}/>);
+  fireEvent.click(await screen.findByRole("button",{name:t().cliMeasurePackage("tool")}));
+  await waitFor(()=>expect(finish).toBeTypeOf("function"));
+  expect(screen.getByText(t().cliMeasuringPackage("tool"))).toBeTruthy();
+  setLang("en");
+  view.rerender(<CliGlobalsPanel onClose={close}/>);
+  expect.soft(Boolean(screen.queryByText(t().cliMeasuringPackage("tool")))).toBe(true);
+  await act(async()=>finish());
+  const notice=()=> ok ? t().cliMeasurementDone("tool","0 B") : t().cliMeasurementFailed("tool");
+  expect.soft(Boolean(screen.queryByText(notice()))).toBe(true);
+  setLang("zh");
+  view.rerender(<CliGlobalsPanel onClose={close}/>);
+  expect(screen.getByText(notice())).toBeTruthy();
+  expect(api.estimateCliGlobalSize).toHaveBeenCalledExactlyOnceWith(path);
+});
+
+it.each(["restore","discard"] as const)("cancelling Yarn %s sends no package action",async kind=>{
+  vi.mocked(api.cliGlobals).mockResolvedValue({items:[],omitted:0,notes:[],completeness:complete});
+  vi.mocked(api.manageYarnClassic).mockResolvedValueOnce("backup");
+  vi.mocked(requestConfirmEx).mockResolvedValueOnce({ok:false,checked:false});
+  render(<CliGlobalsPanel onClose={vi.fn()}/>);
+  const label=kind==="restore"?t().restore:t().cliYarnDiscard;
+  const button=await screen.findByRole("button",{name:label});
+  fireEvent.click(button);
+  await waitFor(()=>expect(button).toHaveProperty("disabled",false));
+  expect(requestConfirmEx).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    title:label,confirmLabel:label,danger:true,message:kind==="restore"?t().cliYarnRestoreConfirm:t().cliYarnDiscardConfirm,
+  }));
+  expect(api.manageYarnClassic).toHaveBeenCalledExactlyOnceWith({kind:"status"});
+  expect(api.removeNpmGlobals).not.toHaveBeenCalled();
+});
+
 it("can measure a package marked unmeasured without rerunning the inventory", async () => {
   const path = "C:\\npm\\node_modules\\tool";
   vi.mocked(api.cliGlobals).mockResolvedValue({
@@ -748,6 +789,10 @@ it.each(["restore","discard"] as const)("names only the active Yarn %s while npm
     expect(item).toHaveProperty("checked",true);
     expect(button).toHaveProperty("disabled",true);
     expect(screen.getByText(t().cliYarnInProgress(label))).toBeTruthy();
+    expect(requestConfirmEx).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      title:label,confirmLabel:label,danger:true,message:kind==="restore"?t().cliYarnRestoreConfirm:t().cliYarnDiscardConfirm,
+    }));
+    expect(vi.mocked(api.manageYarnClassic).mock.calls).toEqual([[{kind:"status"}],[{kind}]]);
     expect(api.removeNpmGlobals).not.toHaveBeenCalled();
     expect(button.textContent).toBe(t().cliRemove);
   } finally { await act(async () => respond()); }

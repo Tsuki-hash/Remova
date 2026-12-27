@@ -92,7 +92,13 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
   const [inventoryLoading, setInventoryLoading] = useState(true);
   const inventoryRequest = useRef(0);
   const { runReadOnly: scanInventory } = useAssociationScan();
-  const [measurementNotice, setMeasurementNotice] = useState("");
+  const [measurement, setMeasurement] = useState<
+    { name: string; phase: "pending" | "failed" } |
+    { name: string; phase: "done"; kb: number; capped: boolean } | null
+  >(null);
+  const measurementNotice = !measurement ? "" : measurement.phase === "done"
+    ? L.cliMeasurementDone(measurement.name, sizeLabel(measurement.kb, measurement.capped, L.cliSizeNotMeasured))
+    : measurement.phase === "failed" ? L.cliMeasurementFailed(measurement.name) : L.cliMeasuringPackage(measurement.name);
   const activeMeasurement = useRef(false);
   const { next: nextMeasure, isCurrent: isCurrentMeasure, invalidate: invalidateMeasure } = useRequestSeq();
   const [residue, setResidue] = useState<CliResidueReport | null>(null);
@@ -155,7 +161,7 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
     inventoryRequest.current = request;
     invalidateMeasure();
     setInventoryLoading(true);
-    setMeasurementNotice("");
+    setMeasurement(null);
     setSel(new Set());
     if (checkYarn) {
       // A previous receipt is not proof that restore or discard is still available.
@@ -220,7 +226,7 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
     activeMeasurement.current = true;
     const request = nextMeasure();
     setMeasuring(path);
-    setMeasurementNotice(L.cliMeasuringPackage(name));
+    setMeasurement({name, phase:"pending"});
     try {
       const measurement = await measurePackage(item, () => isCurrentMeasure(request));
       if (measurement && isCurrentMeasure(request)) {
@@ -228,7 +234,7 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
         if ((kb > 0 || !capped) && opener.ownerDocument.activeElement === opener) {
           opener.parentElement?.querySelector<HTMLElement>("[data-cli-size]")?.focus({ preventScroll: true });
         }
-        setMeasurementNotice(L.cliMeasurementDone(name, sizeLabel(kb, capped, L.cliSizeNotMeasured)));
+        setMeasurement({name, phase:"done", kb, capped});
         setResult(current => current && ({
           ...current,
           items: current.items.map(item => packageIdentity(item) === identity
@@ -238,7 +244,7 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
       }
     } catch (error) {
       if (isCurrentMeasure(request)) {
-        setMeasurementNotice(L.cliMeasurementFailed(name));
+        setMeasurement({name, phase:"failed"});
         toast.error(formatError(error));
       }
     } finally {
