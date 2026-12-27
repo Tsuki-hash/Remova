@@ -693,6 +693,36 @@ it.each(["zh","en"] as const)("distinguishes duplicate record controls without i
   expect(officialUninstall).not.toHaveBeenCalled();
 });
 
+
+it.each(["zh","en"] as const)("names every matching registration after accessible whitespace normalization in %s", async lang=>{
+  setLang(lang);
+  const first={...sameCode({registry_key:"Broken App"}),cleanup:undefined};
+  const next={...sameCode({registry_key:"Broken  App"}),cleanup:undefined};
+  brokenInstalls.mockResolvedValue(complete([first,next]));
+  panel();
+  await screen.findAllByRole("button",{name:anyAction(t().brokenInstallsRerun)});
+  for(const label of [t().brokenInstallsRerun,t().brokenInstallsRemove]){
+    const names=new Set<string>();
+    const buttons=screen.getAllByRole("button",{name:(name)=>{
+      if(!name.startsWith(label))return false;
+      names.add(name);
+      return true;
+    }});
+    expect(buttons).toHaveLength(2);
+    expect.soft(names.size).toBe(2);
+    for(const name of names)expect.soft(name).toContain(row.app.source);
+  }
+  requestConfirmEx.mockResolvedValueOnce({ok:false,checked:false});
+  const secondButton=screen.getAllByRole("button",{name:anyAction(t().brokenInstallsRerun)})[1]!;
+  fireEvent.click(secondButton);
+  await waitFor(()=>expect(requestConfirmEx).toHaveBeenCalledOnce());
+  expect.soft(requestConfirmEx).toHaveBeenCalledWith(expect.objectContaining({
+    targets:[expect.stringContaining(lang==="zh"?"第 2 条登记":"Record 2")],
+  }));
+  expect(officialUninstall).not.toHaveBeenCalled();
+  expect(cleanupBrokenInstall).not.toHaveBeenCalled();
+});
+
 it.each(["empty", "failed"] as const)("never revives a stale review after a newer %s scan",async mode=>{
   const vendor = await import("../lib/vendorReview");
   const confirm = vi.spyOn(vendor,"confirmVendor").mockResolvedValueOnce("reviewed").mockResolvedValueOnce("would-confirm");

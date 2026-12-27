@@ -856,6 +856,7 @@ export const dict: EnDict = {
     rebootGateTooLarge: "The restart record exceeds 1 MiB. Automatic archiving is unavailable. Keep the file and restart protection in place and contact support.",
     rebootGateRenameFailed: "The damaged restart-protection record could not be renamed. Keep the original file and restart protection in place. In the Windows account that ran the operation, check %LOCALAPPDATA%\\Remova for file locks, rename permissions and an existing reboot-pending.json.corrupt before retrying.",
     brokenInstallsWaiting: "Actions are paused while the uninstaller result is pending.",
+    brokenRecordPosition: (n: number) => `Record ${n}`,
     brokenInstallsTitle: "Broken install records",
     brokenInstallsHint: "MSI apps whose install directory is gone but whose uninstall record remains",
     brokenInstallsEmpty: "No broken install records found",
