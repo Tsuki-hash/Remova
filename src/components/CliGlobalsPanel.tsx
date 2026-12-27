@@ -540,7 +540,7 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
       )}
 
       {hasYarnBackup && (
-        <section ref={yarnBackup} tabIndex={-1} aria-label={L.cliYarnBackup} aria-busy={Boolean(packageAction)} style={{ marginTop: 12 }}>
+        <section ref={yarnBackup} tabIndex={-1} aria-label={L.cliYarnBackup} aria-busy={Boolean(packageAction && packageAction !== "cliRemove")} style={{ marginTop: 12 }}>
           <strong>{L.cliYarnBackup}</strong>
           <p style={css.muted}>{yarnState === "discard_pending" ? L.cliYarnDiscardPending :
             yarnState === "recovery" ? L.cliYarnRecoveryHint : L.cliYarnBackupHint}</p>
@@ -567,7 +567,7 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
             disabled={!canSelectNpm || sel.size === 0}
             onClick={() => void removeSelected()}
           >
-            {busy ? L.cliRemoving : L.cliRemove}
+            {packageAction === "cliRemove" ? L.cliRemoving : L.cliRemove}
           </button>
         </div>
       )}

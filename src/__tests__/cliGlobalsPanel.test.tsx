@@ -700,6 +700,59 @@ it.each(["success", "partial", "error"] as const)("refreshes the current panel a
   if (outcome === "error") expect(receipt.textContent).toContain("fixture error");
 });
 
+it("announces npm removal only after consent and leaves the Yarn status unchanged", async () => {
+  const pkg = {manager:"npm",name:"tool",version:"1",path:"C:/fixture/tool",object_id:"fixture1",size_kb:1,size_capped:false};
+  vi.mocked(api.cliGlobals).mockResolvedValue({items:[pkg],omitted:0,notes:[],completeness:complete});
+  vi.mocked(api.manageYarnClassic).mockResolvedValueOnce("backup");
+  let confirm!: () => void;
+  vi.mocked(requestConfirmEx).mockImplementationOnce(() => new Promise(resolve => {
+    confirm = () => resolve({ok:true,checked:false});
+  }));
+  let finish!: () => void;
+  vi.mocked(api.removeNpmGlobals).mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve({removed:["tool"],failed:[],backup_dir:"backup"});
+  }));
+  render(<CliGlobalsPanel onClose={vi.fn()}/>);
+  const backup = await screen.findByRole("region", {name:t().cliYarnBackup});
+  fireEvent.click(await screen.findByRole("checkbox",{name:"tool"}));
+  const button = screen.getByRole("button", {name:t().cliRemove});
+  fireEvent.click(button);
+  expect(api.removeNpmGlobals).not.toHaveBeenCalled();
+  expect.soft(button.textContent).toBe(t().cliRemove);
+  await act(async () => confirm());
+  try {
+    expect(api.removeNpmGlobals).toHaveBeenCalledOnce();
+    expect(button.textContent).toBe(t().cliRemoving);
+    expect(backup.getAttribute("aria-busy")).toBe("false");
+  } finally {
+    await act(async () => finish());
+  }
+});
+
+it.each(["restore","discard"] as const)("names only the active Yarn %s while npm is selected", async kind => {
+  const pkg = {manager:"npm",name:"tool",version:"1",path:"C:/fixture/tool",object_id:"fixture1",size_kb:1,size_capped:false};
+  vi.mocked(api.cliGlobals).mockResolvedValue({items:[pkg],omitted:0,notes:[],completeness:complete});
+  let respond!: () => void;
+  vi.mocked(api.manageYarnClassic).mockResolvedValueOnce("backup").mockImplementationOnce(() => new Promise(resolve => {
+    respond = () => resolve("ready");
+  }));
+  render(<CliGlobalsPanel onClose={vi.fn()}/>);
+  const item = await screen.findByRole("checkbox",{name:"tool"});
+  fireEvent.click(item);
+  const button = screen.getByRole("button", {name:t().cliRemove});
+  const label = kind === "restore" ? t().restore : t().cliYarnDiscard;
+  fireEvent.click(await screen.findByRole("button",{name:label}));
+  await waitFor(() => expect(respond).toBeTypeOf("function"));
+  try {
+    expect(item).toHaveProperty("disabled",true);
+    expect(item).toHaveProperty("checked",true);
+    expect(button).toHaveProperty("disabled",true);
+    expect(screen.getByText(t().cliYarnInProgress(label))).toBeTruthy();
+    expect(api.removeNpmGlobals).not.toHaveBeenCalled();
+    expect(button.textContent).toBe(t().cliRemove);
+  } finally { await act(async () => respond()); }
+});
+
 it("does not hold the package action while refreshing the former view",async()=>{
   const pkg={manager:"npm", name:"tool", version:"1", path:"C:/fixture/tool",object_id:"fixture1",size_kb:1,size_capped:false};
   vi.mocked(api.cliGlobals).mockResolvedValue({items:[pkg],omitted:0,notes:[],completeness:complete});
