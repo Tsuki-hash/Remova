@@ -3,10 +3,15 @@ import { Deco } from "./ui/Glyph";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { InstalledApp } from "../types";
 import { formatSize, t } from "../i18n";
+import { prettyAppName } from "../lib/format";
 import { cssStyles as css } from "../styles";
 import { AppRow } from "./AppRow";
 import { useListViewportHeight } from "../hooks/useListViewportHeight";
 import type { SortCol, CategoryId } from "../lib/categories";
+
+// Use the same displayed name and whitespace rules as the checkbox.
+const spokenName = (app: InstalledApp) =>
+  prettyAppName(app.name, app.source).replace(/\s+/g, " ").trim().toLowerCase();
 
 export function SoftwareListTable({
   filtered,
@@ -168,7 +173,7 @@ export function SoftwareListTable({
   const variantCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const app of variantSource) {
-      const name = app.name.trim().toLowerCase();
+      const name = spokenName(app);
       counts.set(name, (counts.get(name) ?? 0) + 1);
     }
     return counts;
@@ -195,7 +200,7 @@ export function SoftwareListTable({
         sizeText={a.estimated_size_kb > 0 ? formatSize(a.estimated_size_kb) : "—"}
         sizeKb={sizeOf(a)}
         largestRegisteredSize={largestRegisteredSize}
-        variantCount={variantCounts.get(a.name.trim().toLowerCase()) ?? 1}
+        variantCount={variantCounts.get(spokenName(a)) ?? 1}
         uninstalling={uninstallingKey === key}
         onSelect={selectApp}
         onUninstall={startUninstall}

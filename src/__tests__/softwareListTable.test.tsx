@@ -176,6 +176,27 @@ describe("SoftwareListTable", () => {
   });
 });
 
+it.each(["zh","en"] as const)("distinguishes installation checkboxes after speech whitespace normalization in %s", language=>{
+  setLang(language);
+  try{
+    const first={...app(1),name:"Demo App"};
+    const other={...app(2),name:"Demo  App"};
+    const toggleMulti=vi.fn();
+    render(<SoftwareListTable {...props({filtered:[first,other,app(3)],appKey,toggleMulti,batchMode:true})}/>);
+    const names:string[]=[];
+    const boxes=screen.getAllByRole("checkbox",{name:name=>{
+      if(!name.includes("Demo App")||name.endsWith("3"))return false;
+      names.push(name);
+      return true;
+    }});
+    expect(boxes).toHaveLength(2);
+    expect.soft(new Set(names).size).toBe(2);
+    expect(screen.getByRole("checkbox",{name:"Demo App 3"})).toBeTruthy();
+    fireEvent.click(boxes[1]!);
+    expect(toggleMulti).toHaveBeenCalledExactlyOnceWith(appKey(other));
+  }finally{setLang("zh");}
+});
+
 it.each(["zh","en"] as const)("names every software action by the actual installation in %s", language=>{
   setLang(language);
   try{
