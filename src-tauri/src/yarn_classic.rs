@@ -934,6 +934,37 @@ mod windows {
         }
 
         #[test]
+        fn yarn_handles_a_tool_named_like_a_personal_folder() {
+            let tmp = TempDir::new("tool-directory-name");
+            let home = tmp.subdir("Users").join("Sample");
+            let library = home.join("Music");
+            std::fs::create_dir_all(&library).unwrap();
+            let profile = seed(&home.join("AppData/Local"));
+            let root = profile.live.join("Data/global");
+            for name in [
+                "package.json",
+                "yarn.lock",
+                "node_modules/.yarn-integrity",
+                "node_modules/other/package.json",
+            ] {
+                let path = root.join(name);
+                let data = fs::read_to_string(&path).unwrap().replace("other", "music");
+                fs::write(path, data).unwrap();
+            }
+            let tool = root.join("node_modules/music");
+            fs::rename(root.join("node_modules/other"), &tool).unwrap();
+            fs::write(library.join("personal.txt"), b"safe").unwrap();
+            let before = digest(&profile.live);
+            crate::safety::with_test_libraries(vec![library.clone()], || {
+                profile.remove("music").unwrap();
+                assert!(!tool.exists());
+                assert_eq!(fs::read(library.join("personal.txt")).unwrap(), b"safe");
+                profile.restore().unwrap();
+                assert_eq!(before, digest(&profile.live));
+            });
+        }
+
+        #[test]
         fn yarn_rechecks_personal_libraries_before_profile_switch() {
             for during_copy_cleanup in [true, false] {
                 let tmp = TempDir::new("yarn-switch");

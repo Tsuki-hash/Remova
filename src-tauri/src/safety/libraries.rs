@@ -43,7 +43,7 @@ fn roots(paths: &[PathBuf]) -> ProtectedRoots {
 // changed. Final authorization reads the current identities independently.
 struct Settings {
     watch: Option<InstallationWatch>,
-    names: crate::ignore::IgnoreList,
+    names: Vec<String>,
 }
 
 impl Settings {
@@ -58,14 +58,11 @@ thread_local! {
     static SETTINGS: std::cell::RefCell<Option<Settings>> = const { std::cell::RefCell::new(None) };
 }
 
-fn names() -> crate::ignore::IgnoreList {
-    crate::ignore::IgnoreList {
-        paths: locations()
-            .into_iter()
-            .map(|p| p.to_string_lossy().into_owned())
-            .collect(),
-        ..Default::default()
-    }
+fn names() -> Vec<String> {
+    locations()
+        .into_iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect()
 }
 
 #[cfg(test)]
@@ -74,7 +71,7 @@ pub(super) fn reset_test_settings() {
     SETTINGS.with_borrow_mut(|slot| *slot = None);
 }
 
-fn with_names(test: impl FnOnce(&crate::ignore::IgnoreList) -> bool) -> bool {
+fn with_names(test: impl FnOnce(&[String]) -> bool) -> bool {
     SETTINGS.with_borrow_mut(|slot| {
         if !slot.as_ref().is_some_and(Settings::current) {
             let watch = InstallationWatch::library_settings();
@@ -92,20 +89,19 @@ pub(crate) fn includes_root(path: &str) -> bool {
     if path.as_bytes().get(1) != Some(&b':') && !path.starts_with('\\') {
         return false;
     }
-    let candidate = crate::ignore::IgnoreList {
-        paths: vec![path.to_owned()],
-        ..Default::default()
-    };
     with_names(|libraries| {
         libraries
-            .paths
             .iter()
-            .any(|root| crate::ignore::is_path_ignored(&candidate, root))
+            .any(|root| crate::ignore::resolved_path_contains(path, root))
     })
 }
 
 pub(super) fn under_root(path: &str) -> bool {
-    with_names(|libraries| crate::ignore::is_path_ignored(libraries, path))
+    with_names(|libraries| {
+        libraries
+            .iter()
+            .any(|root| crate::ignore::resolved_path_contains(root, path))
+    })
 }
 
 /// One guard per pinned tree. Subscribe before resolving paths, and check
@@ -256,6 +252,49 @@ mod tests {
             assert!(original.check(name).is_err());
             Guard::new().check(name).unwrap();
         });
+    }
+
+    #[test]
+    fn shell_and_target_names_never_expand_literal_environment_tokens() {
+        use crate::test_support::{EnvLock, EnvVar, TempDir};
+        let _lock = EnvLock::new();
+        let _label = EnvVar::set("REMOVA_TEST_LIBRARY_NAME", "PicturesHere");
+        let root = TempDir::new("library-variables");
+        let literal = root.subdir("%REMOVA_TEST_LIBRARY_NAME%");
+        let expanded = root.subdir("PicturesHere");
+        for (library, other) in [(&literal, &expanded), (&expanded, &literal)] {
+            let personal = library.join("Viewer");
+            let different = other.join("Viewer");
+            std::fs::create_dir_all(&personal).unwrap();
+            std::fs::create_dir_all(&different).unwrap();
+            crate::safety::with_test_libraries(vec![library.clone()], || {
+                let guard = Guard::new();
+                for protected in [library.as_path(), root.path()] {
+                    let path = protected.to_str().unwrap();
+                    assert!(crate::safety::is_user_data_path(path));
+                    assert!(!crate::safety::is_safe_restore_target(protected));
+                    assert!(guard.check(path).is_err());
+                }
+                let name = other.to_str().unwrap();
+                assert!(guard.check(name).is_ok());
+                assert!(!crate::safety::is_user_data_path(name));
+                assert!(crate::safety::is_safe_restore_target(other));
+                assert!(crate::safety::is_user_library_path(
+                    personal.to_str().unwrap()
+                ));
+                assert!(!crate::safety::is_user_library_path(
+                    different.to_str().unwrap()
+                ));
+                let rule = crate::ignore::IgnoreList {
+                    paths: vec![literal.display().to_string()],
+                    ..Default::default()
+                };
+                assert!(crate::ignore::is_path_ignored(
+                    &rule,
+                    expanded.to_str().unwrap()
+                ));
+            });
+        }
     }
 
     #[test]

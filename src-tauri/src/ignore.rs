@@ -510,15 +510,27 @@ fn match_keys(path: &str) -> impl Iterator<Item = MatchKey> {
         .filter(|s| s != path);
     std::iter::once(comparison_key(path))
         .chain(expanded.map(|value| comparison_key(&value)))
-        .filter(|key| !key.is_empty())
-        .flat_map(|text| {
-            let (alias, tail) = alias_evidence(&text);
-            let alternative = alias
-                .filter(|value| value != &text)
-                .map(|value| MatchKey::new(value, tail));
-            [Some(MatchKey::new(text, tail)), alternative]
-        })
-        .flatten()
+        .flat_map(literal_keys)
+}
+
+fn literal_keys(text: String) -> impl Iterator<Item = MatchKey> {
+    let (alias, tail) = alias_evidence(&text);
+    let alternative = alias
+        .filter(|value| value != &text)
+        .map(|value| MatchKey::new(value, tail));
+    [
+        (!text.is_empty()).then(|| MatchKey::new(text, tail)),
+        alternative,
+    ]
+    .into_iter()
+    .flatten()
+}
+
+/// Already resolved file names are data on both sides. Retain Win32 and
+/// alias equivalence, without interpreting either as a configured rule.
+pub(crate) fn resolved_path_contains(parent: &str, child: &str) -> bool {
+    literal_keys(comparison_key(parent))
+        .any(|root| literal_keys(comparison_key(child)).any(|candidate| root.covers(&candidate)))
 }
 
 /// Registration evidence only. Do not substitute this for the recorded path

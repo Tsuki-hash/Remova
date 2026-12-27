@@ -589,6 +589,60 @@ mod tests {
     }
 
     #[test]
+    fn package_and_command_names_do_not_turn_user_tools_into_libraries() {
+        let _lock = crate::backup::lock_backup_env();
+        let mut failed = vec![];
+        for (name, command) in [
+            ("music", "tool"),
+            ("@scope/app", "desktop"),
+            ("cli", "tool"),
+        ] {
+            let tmp = crate::test_support::TempDir::new("package-name");
+            let _backup = crate::test_support::EnvVar::set("REMOVA_BACKUP_DIR", tmp.join("Backup"));
+            let _store = crate::path_seal::TestStore::new(tmp.join("seals"));
+            let home = tmp.subdir("Users").join("Sample");
+            let actual = home.join("Desktop");
+            std::fs::create_dir_all(&actual).unwrap();
+            let note = actual.join("note.txt");
+            std::fs::write(&note, b"personal").unwrap();
+            let (prefix, nm) = seed(&home.join("AppData/Roaming/npm"), name);
+            let pkg = nm.join(name);
+            if command != "tool" {
+                let manifest = serde_json::json!({"bin":{(command):"cli.js"}}).to_string();
+                std::fs::write(pkg.join("package.json"), manifest).unwrap();
+                for suffix in [".cmd", ".ps1", ""] {
+                    std::fs::rename(
+                        prefix.join(format!("tool{suffix}")),
+                        prefix.join(format!("{command}{suffix}")),
+                    )
+                    .unwrap();
+                }
+            }
+            let launcher = prefix.join(command);
+            let original = std::fs::read(&launcher).unwrap();
+            crate::executor::begin_cleanup_control();
+            crate::safety::with_test_libraries(vec![actual.clone()], || {
+                let result = remove_with(&prefix, &nm, &wanted(name));
+                assert_eq!(std::fs::read(&note).unwrap(), b"personal");
+                assert!(crate::safety::is_user_data_path(actual.to_str().unwrap()));
+                let Ok(report) = result else {
+                    failed.push(name);
+                    return;
+                };
+                assert_eq!(report.removed, [name]);
+                assert!(!launcher.exists() && !pkg.exists());
+                crate::restore::restore_session(Path::new(&report.backup_dir)).unwrap();
+                assert_eq!(std::fs::read(&launcher).unwrap(), original);
+                assert!(pkg.join("cli.js").is_file());
+                for suffix in [".cmd", ".ps1", ""] {
+                    assert!(prefix.join(format!("{command}{suffix}")).is_file());
+                }
+            });
+        }
+        assert!(failed.is_empty(), "incorrectly refused {failed:?}");
+    }
+
+    #[test]
     fn npm_preserves_personal_libraries_and_package_shims_as_a_group() {
         let _lock = crate::backup::lock_backup_env();
         let mut unexpected = vec![];

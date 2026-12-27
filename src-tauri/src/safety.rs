@@ -767,9 +767,22 @@ pub(crate) fn is_profile_library_root(p: &str) -> bool {
     if !SEGMENTS.contains(&last) {
         return false;
     }
-    // Require a Users-style prefix so non-profile ...\Documents trees stay
-    // governed by association/other gates rather than a global name ban.
-    trimmed.contains(r"\users\") || trimmed.contains(r"\user\")
+    // This fallback recognizes the standard profile layout when the shell
+    // location is unavailable. A leaf anywhere below a profile can also be
+    // an ordinary package, command, or backup file. Redirected locations
+    // are checked separately using their resolved path and object identity.
+    let mut parts = trimmed.rsplit('\\').skip(1);
+    let Some(parent) = parts.next() else {
+        return false;
+    };
+    if parent.is_empty() {
+        return false;
+    }
+    let level = parts.next();
+    matches!(level, Some("users" | "user"))
+        || ((parent == "onedrive" || parent.starts_with("onedrive - "))
+            && level.is_some_and(|name| !name.is_empty())
+            && matches!(parts.next(), Some("users" | "user")))
 }
 
 /// Path sits **under** a user library folder but is not the root itself. Cleanable when
@@ -1434,12 +1447,16 @@ mod tests {
         assert!(super::is_abnormal_path_shape(r"\\?\C:\Program Files\App"));
         assert!(super::is_abnormal_path_shape(r"\\.\C:\Program Files\App"));
         assert!(super::is_abnormal_path_shape(r"C:\PROGRA~1\App"));
-        assert!(super::is_abnormal_path_shape(r"C:\Users\Aaron\DOCUME~1"));
         assert!(super::is_abnormal_path_shape(
-            r"C:\Users\Aaron\DOCUME~1\file.txt"
+            r"C:\Users\ExampleUser\DOCUME~1"
+        ));
+        assert!(super::is_abnormal_path_shape(
+            r"C:\Users\ExampleUser\DOCUME~1\file.txt"
         ));
         assert!(!super::is_abnormal_path_shape(r"C:\Program Files\App"));
-        assert!(!super::is_abnormal_path_shape(r"C:\Users\Aaron\Documents"));
+        assert!(!super::is_abnormal_path_shape(
+            r"C:\Users\ExampleUser\Documents"
+        ));
         // `~` not followed by digits is not an 8.3 shape.
         assert!(!super::is_abnormal_path_shape(r"C:\foo~bar\baz"));
         // Non-profile NAME~digits segments always abnormal (windows~1 / progra~3 / common~1).
@@ -1452,7 +1469,7 @@ mod tests {
             r"C:\COMMON~1\Microsoft Shared\x"
         ));
         assert!(super::is_abnormal_path_shape(
-            r"C:\Users\Aaron\DOCUME~1\App"
+            r"C:\Users\ExampleUser\DOCUME~1\App"
         ));
         // Profile short home under Users stays legal.
         assert!(!super::is_abnormal_path_shape(
@@ -1477,11 +1494,32 @@ mod tests {
             r"\\?\C:\Windows\System32\evil"
         )));
         assert!(!super::is_safe_fs(Path::new(r"C:\PROGRA~1\App")));
-        // 8.3 library short-names are blocked by is_safe_fs, not the user_data segment list.
-        assert!(!super::is_user_data_path(r"C:\Users\Aaron\DOCUME~1"));
-        assert!(!super::is_safe_fs(Path::new(r"C:\Users\Aaron\DOCUME~1")));
-        assert!(super::is_safe_fs(Path::new(r"C:\Users\Aaron\Documents")));
-        assert!(super::is_user_data_path(r"\\?\C:\Users\Aaron\Documents"));
+        // An 8.3 spelling alone does not name a profile library. A resolved
+        // known folder may still protect it, independently of the shape gate.
+        super::with_test_libraries(vec![], || {
+            assert!(!super::is_user_data_path(r"C:\Users\ExampleUser\DOCUME~1"));
+        });
+        #[cfg(windows)]
+        {
+            let tmp = crate::test_support::TempDir::new("library-short-name");
+            let root = tmp.subdir("Documents");
+            let alias = crate::fsutil::short_path_form(&root)
+                .unwrap_or_else(|| root.to_string_lossy().into_owned());
+            super::with_test_libraries(vec![root.clone()], || {
+                assert!(super::is_user_data_path(&alias));
+                assert!(!super::is_safe_restore_target(Path::new(&alias)));
+                assert!(!super::is_safe_fs_for_delete(Path::new(&alias)));
+            });
+        }
+        assert!(!super::is_safe_fs(Path::new(
+            r"C:\Users\ExampleUser\DOCUME~1"
+        )));
+        assert!(super::is_safe_fs(Path::new(
+            r"C:\Users\ExampleUser\Documents"
+        )));
+        assert!(super::is_user_data_path(
+            r"\\?\C:\Users\ExampleUser\Documents"
+        ));
     }
 
     /// adversarial: tampered path_map targeting system prefixes must be refused.
