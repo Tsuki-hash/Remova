@@ -1517,6 +1517,17 @@ impl DirPin {
         streams::check(self.handle)
     }
 
+    /// Exact temporary entry held open by this pin, if one was created.
+    pub(crate) fn guard_name(&self) -> Option<&std::ffi::OsStr> {
+        #[cfg(windows)]
+        return self
+            .guard
+            .as_ref()
+            .map(|(name, _)| std::ffi::OsStr::new(name));
+        #[cfg(not(windows))]
+        None
+    }
+
     fn guard_empty(&mut self, mark_even_if_non_empty: bool) -> std::io::Result<()> {
         #[cfg(windows)]
         {

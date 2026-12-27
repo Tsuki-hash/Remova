@@ -1417,7 +1417,9 @@ fn copy_phase_before_pin(
             if copy_cancelled() {
                 return Err(CANCELLED.into());
             }
-            receipt::Receipt::check_scope(&source, &target)?;
+            if receipt::Receipt::for_copy(&source, &target)?.is_some() {
+                return Err("target_migration_conflict".into());
+            }
             check_copy_active()?;
             let pin = crate::fsutil::create_local_child_directory(parent, target_name)
                 .map_err(|err| err.to_string())?;
