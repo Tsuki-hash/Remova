@@ -51,9 +51,12 @@ export function BrokenInstallsPanel({
   onError: (msg: string) => void;
 }) {
   const L = t();
-  const { result, setResult, setLoadError, loadError, mounted, reading, scan, afterWrite } = usePanelRead(brokenSource, onError);
-  useEffect(() => onVendorChange(() => { void scan(); }), [scan]);
   const { next: startRemoval, invalidate: retireRemoval } = usePanelRequest();
+  // Every newer inventory (including a vendor exit or a failed refresh)
+  // retires preflight checks and dialogs. Dispatched results remain valid.
+  const { result, setResult, setLoadError, loadError, mounted, reading, scan, afterWrite } =
+    usePanelRead(brokenSource, onError, {onStart:retireRemoval});
+  useEffect(() => onVendorChange(() => { void scan(); }), [scan]);
   useLayoutEffect(() => retireRemoval, [retireRemoval]);
   const rows = result?.items;
   const canRemove = (row: BrokenInstall) => !row.observing && !!row.cleanup?.length &&

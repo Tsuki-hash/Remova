@@ -560,10 +560,11 @@ it.each(["remove","check","vendor"] as const)("identifies the actual pending ope
     expect(screen.getByText(row.app.name+" · "+progress())).toBeTruthy();
   } finally { await act(async()=>finish()); }
 });
-it("keeps a previous terminal result through an abandoned preflight", async () => {
+it.each(["empty", "failed"] as const)("never revives a stale review after a newer %s scan",async mode=>{
   const vendor = await import("../lib/vendorReview");
-  const confirm = vi.spyOn(vendor,"confirmVendor").mockResolvedValueOnce("reviewed").mockResolvedValueOnce(undefined);
+  const confirm = vi.spyOn(vendor,"confirmVendor").mockResolvedValueOnce("reviewed").mockResolvedValueOnce("would-confirm");
   const finish=observeExit();
+  officialUninstall.mockResolvedValue({ok:true,had_command:true,message:"done"});
   brokenInstalls.mockResolvedValueOnce(complete([row])).mockResolvedValueOnce(complete([row]))
     .mockResolvedValueOnce(complete([{...row,observing:true}])).mockResolvedValue(complete([row]));
   panel();
@@ -580,7 +581,41 @@ it("keeps a previous terminal result through an abandoned preflight", async () =
     brokenInstalls.mockImplementationOnce(()=>new Promise(resolve=>{ resume=()=>resolve(complete([row])); }));
     fireEvent.click(action(t().brokenInstallsRerun));
     await waitFor(()=>expect(resume).toBeTypeOf("function"));
+    if (mode==="empty") brokenInstalls.mockResolvedValue(complete([]));
+    else brokenInstalls.mockRejectedValue(new Error("fresh scan unavailable"));
     await act(async()=>finish(true));
+    await waitFor(()=>expect(screen.queryByText(row.app.name)).toBeNull());
+    await act(async()=>resume());
+    expect.soft(confirm).toHaveBeenCalledOnce();
+    expect.soft(screen.queryByText(row.app.name)===null).toBe(true);
+    expect.soft(officialUninstall).toHaveBeenCalledOnce();
+    expect(screen.getByLabelText(t().actionResult).textContent).toContain(t().brokenInstallsRerunOk);
+  } finally { confirm.mockRestore(); }
+});
+
+it("keeps a previous terminal result through an abandoned preflight", async () => {
+  const vendor = await import("../lib/vendorReview");
+  let resume!:()=>void;
+  const confirm = vi.spyOn(vendor,"confirmVendor").mockResolvedValueOnce("reviewed")
+    .mockImplementationOnce(()=>new Promise(resolve=>{resume=()=>resolve(undefined);}));
+  const finish=observeExit();
+  brokenInstalls.mockResolvedValueOnce(complete([row])).mockResolvedValueOnce(complete([row]))
+    .mockResolvedValueOnce(complete([{...row,observing:true}])).mockResolvedValue(complete([row]));
+  panel();
+  try {
+    await screen.findByText(row.app.name);
+    fireEvent.click(action(t().brokenInstallsRerun));
+    await waitFor(()=>expect(brokenInstalls).toHaveBeenCalledTimes(3));
+    expect(screen.getByLabelText(t().actionResult).textContent).toContain(t().batchMonitor);
+    const reload=screen.getByRole("button",{name:t().manageReload});
+    await waitFor(()=>expect(reload).toHaveProperty("disabled",false));
+    fireEvent.click(reload);
+    await waitFor(()=>expect(action(t().brokenInstallsRerun)).toHaveProperty("disabled",false));
+    fireEvent.click(action(t().brokenInstallsRerun));
+    await waitFor(()=>expect(resume).toBeTypeOf("function"));
+    expect(confirm.mock.calls[1]?.[5]?.aborted).toBe(false);
+    await act(async()=>finish(true));
+    expect(confirm.mock.calls[1]?.[5]?.aborted).toBe(true);
     await act(async()=>resume());
     expect(confirm).toHaveBeenCalledTimes(2);
     expect(officialUninstall).toHaveBeenCalledOnce();

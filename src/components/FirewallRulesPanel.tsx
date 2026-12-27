@@ -43,7 +43,7 @@ export function FirewallRulesPanel({
   } | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const clearSelection = useCallback(() => setSelected(new Set()), []);
-  const {result, loadError, reading: busy, scan, afterWrite} = usePanelRead(firewallSource, onError, clearSelection);
+  const {result, loadError, reading: busy, scan, afterWrite} = usePanelRead(firewallSource, onError, {onStart:clearSelection, clearOnStart:true});
   const rows = result?.rules ?? (loadError ? [] : null);
   const completeness = scanCoverage(result?.completeness ?? unknownScan, result?.omitted ?? 0, "firewall");
   const [removing, setRemoving] = useState(false);

@@ -18,7 +18,7 @@ export function panelSource<T>(load: () => Promise<T>) {
 export function usePanelRead<T>(
   source: ReturnType<typeof panelSource<T>>,
   onError: (message: string) => void,
-  onStart?: () => void,
+  {onStart, clearOnStart = false}: {onStart?: () => void; clearOnStart?: boolean} = {},
 ) {
   const [result, setResult] = useState<T | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -26,8 +26,8 @@ export function usePanelRead<T>(
   const {next, isCurrent, invalidate} = useRequestSeq();
   const mounted = useRef(false);
   const reportRead = useReadFailure(onError);
-  const callbacks = useRef({onStart});
-  useLayoutEffect(() => { callbacks.current = {onStart}; }, [onStart]);
+  const callbacks = useRef({onStart, clearOnStart});
+  useLayoutEffect(() => { callbacks.current = {onStart, clearOnStart}; }, [onStart, clearOnStart]);
 
   const scan = useCallback(async (fresh = true): Promise<T | undefined> => {
     if (!mounted.current) return;
@@ -35,10 +35,9 @@ export function usePanelRead<T>(
     const current = () => mounted.current && isCurrent(request);
     setReading(true);
     setLoadError(null);
-    if (callbacks.current.onStart) {
-      callbacks.current.onStart();
-      setResult(null);
-    }
+    // Retire prior permissions even when the disabled rows stay visible.
+    callbacks.current.onStart?.();
+    if (callbacks.current.clearOnStart) setResult(null);
     try {
       while (current()) {
         const revision = pendingRevision();
