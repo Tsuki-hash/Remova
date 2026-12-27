@@ -7,11 +7,13 @@ import { CleanupResultDetails } from "../components/CleanupResultDetails";
 import { setLang, t } from "../i18n";
 import type { LockingProcess } from "../types";
 
+const openPath = vi.fn();
 const diagnoseLockedPath = vi.fn();
 const endLockingProcess = vi.fn();
 const requestConfirmEx = vi.fn();
 vi.mock("../lib/api", () => ({
   api: {
+    openPath: (...a: unknown[]) => openPath(...a),
     diagnoseLockedPath: (...a: unknown[]) => diagnoseLockedPath(...a),
     endLockingProcess: (...a: unknown[]) => endLockingProcess(...a),
   },
@@ -40,6 +42,38 @@ beforeEach(() => {
   endLockingProcess.mockResolvedValue(undefined);
 });
 afterEach(cleanup);
+
+it.each(["diagnose","end","retry","rescan","open"] as const)(
+  "retranslates a retained lock failure after %s without repeating the request",async step=>{
+    const reason=new Error("inventory:rules");
+    const followUp=vi.fn().mockRejectedValue(reason);
+    if(step==="diagnose")diagnoseLockedPath.mockRejectedValueOnce(reason);
+    if(step==="end")endLockingProcess.mockRejectedValueOnce(reason);
+    if(step==="open")openPath.mockRejectedValueOnce(reason);
+    const page=()=><CleanupResultDetails items={[item]} lockRoot={root}
+      {...(step==="rescan"?{onRescan:followUp}:{onRetry:followUp})}/>;
+    const view=render(page());
+    fireEvent.click(screen.getByRole("button",{name:step==="open"?t().openLocation+": "+item.path:t().lockDiagnose}));
+    if(step!=="diagnose"&&step!=="open"){
+      fireEvent.click(await screen.findByRole("button",{name:step==="rescan"?t().lockEndRescan:t().lockEndRetry}));
+    }
+    const expected=()=>{
+      const L=t(),reason=L.inventoryRules;
+      return step==="open"?item.path+": "+reason:step==="diagnose"?L.lockDiagnoseFailed(reason):
+        step==="end"?L.lockEndFailed(reason):step==="retry"?L.lockRetryFailed(reason):L.lockRescanFailed(reason);
+    };
+    await waitFor(()=>expect(view.container.textContent).toContain(expected()));
+    const old=expected();
+    setLang("en");
+    view.rerender(page());
+    expect.soft(view.container.textContent).toContain(expected());
+    expect.soft(view.container.textContent).not.toContain(old);
+    expect(diagnoseLockedPath).toHaveBeenCalledTimes(Number(step!=="open"));
+    expect(openPath).toHaveBeenCalledTimes(Number(step==="open"));
+    expect(endLockingProcess).toHaveBeenCalledTimes(Number(step!=="diagnose"&&step!=="open"));
+    expect(followUp).toHaveBeenCalledTimes(Number(step==="retry"||step==="rescan"));
+  },
+);
 
 it("offers end-and-retry only for images under the install root", async () => {
   const onRetry = vi.fn();

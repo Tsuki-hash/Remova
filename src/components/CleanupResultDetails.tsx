@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
-import { formatError } from "../lib/format";
+import { diagnostic, useDiagnostic, type Diagnostic } from "../hooks/useDiagnostic";
 import { cleanupItemReasonText } from "../lib/cleanupFeedback";
 import { backendErrorText } from "../lib/backendText";
 import { requestConfirmEx } from "../lib/confirm";
@@ -9,7 +9,12 @@ import { isKnownNonElevated, offerElevatedRestart } from "../lib/elevate";
 import { cssStyles as css } from "../styles";
 import type { ItemDetail, LockingProcess } from "../types";
 
-type LockState = { procs: LockingProcess[]; error?: string; busyPid?: number };
+type LockState = { procs: LockingProcess[]; error?: Diagnostic; busyPid?: number };
+
+function lockFailure(error: unknown, key: "lockDiagnoseFailed" | "lockEndFailed" | "lockRetryFailed" | "lockRescanFailed") {
+  const reason = diagnostic(error);
+  return () => t()[key](backendErrorText(reason()));
+}
 
 function imageUnderRoot(image: string | undefined, root: string | undefined): boolean {
   if (!image || !root) return false;
@@ -62,7 +67,7 @@ function ResultGroup({
 }) {
   const L = t();
   const [limit, setLimit] = useState(50);
-  const [openError, setOpenError] = useState<string | null>(null);
+  const [openError, setOpenError] = useDiagnostic();
   const [lockInfo, setLockInfo] = useState<Record<string, LockState>>({});
   const [canRestartElevated, setCanRestartElevated] = useState(false);
   const failedForPermissions = allowElevatedRestart && items.some(item =>
@@ -82,15 +87,15 @@ function ResultGroup({
     } catch (e) {
       setLockInfo((prev) => ({
         ...prev,
-        [path]: { procs: [], error: L.lockDiagnoseFailed(backendErrorText(formatError(e))) },
+        [path]: { procs: [], error: lockFailure(e, "lockDiagnoseFailed") },
       }));
     }
   };
   const followUp = onRetry ? {
-    label: L.lockEndRetry, message: L.lockEndMessage, failure: L.lockRetryFailed,
+    label: L.lockEndRetry, message: L.lockEndMessage, failure: "lockRetryFailed" as const,
     run: (path: string) => onRetry([path]),
   } : onRescan ? {
-    label: L.lockEndRescan, message: L.lockRescanMessage, failure: L.lockRescanFailed,
+    label: L.lockEndRescan, message: L.lockRescanMessage, failure: "lockRescanFailed" as const,
     run: onRescan,
   } : null;
   const endAndContinue = async (itemPath: string, proc: LockingProcess, root: string | undefined) => {
@@ -114,7 +119,7 @@ function ResultGroup({
         ...prev,
         [itemPath]: {
           procs: prev[itemPath]?.procs ?? [],
-          error: L.lockEndFailed(backendErrorText(formatError(e))),
+          error: lockFailure(e, "lockEndFailed"),
         },
       }));
       return;
@@ -129,7 +134,7 @@ function ResultGroup({
     } catch (e) {
       setLockInfo((prev) => ({
         ...prev,
-        [itemPath]: { procs: [], error: followUp.failure(backendErrorText(formatError(e))) },
+        [itemPath]: { procs: [], error: lockFailure(e, followUp.failure) },
       }));
     }
   };
@@ -174,7 +179,14 @@ function ResultGroup({
           {item.message && <div>{reason}</div>}
           {item.status === "failed" && <button style={{ ...css.btnGhost, height: 28 }} disabled={!canLocate}
             title={canLocate ? item.path : L.reportLocateUnavailable} aria-label={`${L.openLocation}: ${item.path}`}
-            onClick={() => { setOpenError(null); void api.openPath(item.path).catch(e => setOpenError(`${item.path}: ${formatError(e)}`)); }}>{L.openLocation}</button>}
+            onClick={() => {
+                setOpenError(null);
+                const path = item.path;
+                void api.openPath(path).catch(e => {
+                  const reason = diagnostic(e);
+                  setOpenError(() => path + ": " + reason());
+                });
+              }}>{L.openLocation}</button>}
           {allowElevatedRestart && item.status === "failed" && canRestartElevated && cleanupItemReasonText(item.message, L) === L.reportPermissionDenied && (
             <button type="button" style={{ ...css.btnGhost, height: 28 }}
               onClick={() => void offerElevatedRestart(L.reportElevateRetry)}>
@@ -188,7 +200,7 @@ function ResultGroup({
           {lock && (
             <div style={css.muted}>
               {lock.error
-                ? lock.error
+                ? lock.error()
                 : lock.procs.length === 0
                   ? L.lockDiagnoseEmpty
                   : lock.procs.map((proc) => (
