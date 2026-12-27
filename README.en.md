@@ -21,7 +21,7 @@
 
 ---
 
-## Software changes in the 1.6.0 development preview
+## Software changes in 1.6.0
 
 What else appeared when you installed a converter? Open **Uninstall apps → ••• → Software changes** and select **Save current list**. Expand **View current list** to review names and versions first. Select an entry to see its location. On your next visit, compare new registrations, version or folder changes and entries that no longer appear. Two programs appearing together does not establish who installed them.
 
@@ -82,7 +82,7 @@ Deep uninstall runs the app’s uninstaller first and scans for leftovers after 
 - Choose **Select apps** to enable checkboxes. Review the app names before confirming a batch uninstall. Ignoring an app name or publisher removes the matching apps from the selection.
 - Open Disk Radar from the app list, or drop an unfamiliar folder to check local installation records, Desktop and Start menu shortcuts, and service program paths. The result calls out sources that could not be fully checked.
 
-### Batch tasks and personal data in the 1.6.0 preview
+### Batch tasks and personal data in 1.6.0
 
 - Remova checks the MSI product code, installation scope and action. Removing a patch or feature and repairing a product cannot trigger a full uninstall. If the regular and silent commands use different programs, Remova must verify that both belong to the same installation. If verification fails, refresh the list and check the installation source.
 - A personal library, another app or a Windows service can start using a folder through a directory junction during cleanup. Remova keeps the remaining contents if it detects a protected reference or cannot verify ownership. Check the report before scanning again.
@@ -136,7 +136,7 @@ Search or browse by category. System tools include startup entries, services, sc
 
 Get the latest build from **[Releases](https://github.com/Tsuki-hash/Remova/releases)**:
 
-Windows installers are distributed unsigned. To upgrade to or from 1.5.3, manually download and verify the installer or portable ZIP for your current channel from the official release page. The per-user installer maintains its registered directory. The machine-wide MSI defaults to Program Files and reuses the directory recorded by the MSI on later upgrades. Choose a separate folder for a custom MSI installation if you already have the per-user version.
+Windows installers are distributed unsigned. To upgrade to or from 1.6.0, manually download and verify the installer or portable ZIP for your current channel from the official release page. The per-user installer maintains its registered directory. The machine-wide MSI defaults to Program Files and reuses the directory recorded by the MSI on later upgrades. Choose a separate folder for a custom MSI installation if you already have the per-user version.
 
 For manual downloads, get the package and `SHA256SUMS.txt` from the same release page. Run the following in PowerShell and compare the hash with the entry for that file. When they match, run the installer or extract the portable ZIP.
 

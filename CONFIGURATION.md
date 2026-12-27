@@ -90,7 +90,7 @@
 - 磁盘雷达只在点击「记住这次占用」（Save this scan as a baseline）或「用本次结果替换基线」（Replace baseline with this scan）后保存扫描范围、Windows 卷标识和本次显示的目录与体积。当前账户的 WebView 本地存储保留一份快照，点「清除基线」（Clear baseline）即可移除。同卷同范围下，只有两次都完整测量且都出现在结果里的目录才计算变化。
 - 原厂卸载器要求重启时，Remova 会把软件登记身份和当时的启动标识保存到 `%LOCALAPPDATA%\Remova\pending-uninstall-reviews.v1.json`。软件页重新检查当前启动及安装登记，点「移除提醒」可清除已处理的记录。确认重置损坏提醒时，原文件会在同一目录保留为 `pending-uninstall-reviews.corrupt-<时间>.json`。检查完内容后可手动删除该归档。
 
-## 7. 软件变化、窗口定位与复核（1.6.0 开发预览）
+## 7. 软件变化、窗口定位与复核（1.6.0）
 
 「软件变化」只在确认保存后写入一份本地 JSON 清单，位置通常为 `%LOCALAPPDATA%\Remova\inventory-baseline.v1.json`。以界面显示的实际账户目录为准。清单含保存时间、格式、修订、账户和规则的比对标记，以及可见桌面登记的名称、发布者、版本、来源、登记键和安装目录。路径可能包含账户名，请妥善保管。清单不保存卸载命令、启动参数或个人文件列表。
 
