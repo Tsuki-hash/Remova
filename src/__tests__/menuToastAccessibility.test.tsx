@@ -27,6 +27,24 @@ it("announces new toasts through one persistent live owner and keeps errors read
   expect(screen.queryByText("Failure")).toBeNull();
 });
 
+it("retains a recovery notice through a burst of temporary messages", () => {
+  vi.useFakeTimers();
+  render(<ToastHost />);
+  const path = "D:\\Saved  Backup\\photos";
+  act(() => {
+    toast.error("Recovery", {detail:path, sticky:true});
+    for (let n = 0; n < 6; n++) toast.success("Saved " + n);
+  });
+  expect(screen.queryByText("Saved 0")).toBeNull();
+  expect(screen.getByText("Saved 5")).toBeTruthy();
+  act(() => { vi.advanceTimersByTime(8001); });
+  expect(screen.queryByText("Saved 5")).toBeNull();
+  expect(screen.queryByText("Recovery")).toBeTruthy();
+  expect(screen.getByTitle(path, {normalizer: value => value}).textContent).toBe(path);
+  fireEvent.click(screen.getByRole("button", {name:t().errorDismiss}));
+  expect(screen.queryByText("Recovery")).toBeNull();
+});
+
 it("keeps actionable line breaks and path spaces readable in the live toast", () => {
   vi.useFakeTimers();
   render(<ToastHost />);

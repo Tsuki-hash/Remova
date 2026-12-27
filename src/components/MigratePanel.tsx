@@ -156,6 +156,7 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
   const waiting = handedOver && operation !== null;
   const source = handedOver ? sourceInput : operation?.source ?? sourceInput;
   const target = handedOver ? targetInput : operation?.target ?? targetInput;
+  const recoveryChannel = JSON.stringify(["migration", source, target]);
   const [plan, setPlan] = useState<MigrationPlan | null>(null);
   const [state, setState] = useState<MigrationState | null>(null);
   const [statusFailed, setStatusFailed] = useState(false);
@@ -452,16 +453,17 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
     if (!ok) return;
     try {
       const r = await (recoveryPending ? api.migrateRecover : api.migrateRollback)(source, target);
+      const labels = t();
       if (r.ok) {
-        toast.success(recoveryPending ? L.migrateRecoverDone : L.migrateRollbackDone);
+        toast.success(recoveryPending ? labels.migrateRecoverDone : labels.migrateRollbackDone, {channel:recoveryChannel});
       } else {
-        toast.error(recoveryPending ? L.migrateRecoverFailed : L.migrateRollbackFailed, {
-          detail: rollbackDetail(L, r),
-          ...(r.recovery || r.message?.includes("; the junction ") ? {sticky:true} : {}),
+        toast.error(recoveryPending ? labels.migrateRecoverFailed : labels.migrateRollbackFailed, {
+          detail: rollbackDetail(labels, r),
+          ...(r.recovery || r.message?.includes("; the junction ") ? {sticky:true, channel:recoveryChannel} : {}),
         });
       }
     } catch (e) {
-      toast.error(migrationErrorText(L, e, true));
+      toast.error(migrationErrorText(t(), e, true));
     }
     await refreshState(source, target);
   };

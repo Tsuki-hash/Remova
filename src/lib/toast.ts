@@ -29,11 +29,14 @@ function push(
   message: string,
   opts?: { sticky?: boolean; detail?: string; channel?: string; ttl?: number },
 ) {
-  if (opts?.channel) {
-    for (const prev of items.filter((i) => i.channel === opts.channel)) {
-      dismissToast(prev.id);
-    }
-  }
+  // Replace the result of one operation without dismissing other recoveries.
+  const retained = items.filter(previous => {
+    const replace = opts?.channel ? previous.channel === opts.channel
+      : opts?.sticky && previous.sticky && !previous.channel && previous.kind === kind
+        && previous.message === message && previous.detail === opts.detail;
+    if (replace) cancelTimer(previous.id);
+    return !replace;
+  });
   const id = seq++;
   const item: ToastItem = {
     id,
@@ -43,7 +46,15 @@ function push(
     detail: opts?.detail,
     channel: opts?.channel,
   };
-  items = [...items, item].slice(-5);
+  // Evict only transient messages. A full stack of recovery notices can
+  // still show the newest status in the host's scrollable region.
+  while (retained.length >= 5) {
+    const oldest = retained.findIndex(previous => !previous.sticky);
+    if (oldest < 0) break;
+    cancelTimer(retained[oldest]!.id);
+    retained.splice(oldest, 1);
+  }
+  items = [...retained, item];
   if (!item.sticky) {
  // Auto-dismiss quickly (3s); sticky remains opt-in for rare blocking alerts.
     const ttl = opts?.ttl ?? 3000;
@@ -53,12 +64,16 @@ function push(
   return id;
 }
 
-export function dismissToast(id: number) {
+function cancelTimer(id: number) {
   const t = timers.get(id);
-  if (t) {
+  if (t !== undefined) {
     clearTimeout(t);
     timers.delete(id);
   }
+}
+
+export function dismissToast(id: number) {
+  cancelTimer(id);
   items = items.filter((i) => i.id !== id);
   emit();
 }

@@ -29,7 +29,7 @@ export function ToastHost() {
         bottom: 16,
         zIndex: 900,
         display: "flex",
-        flexDirection: "column",
+        flexDirection: "column-reverse",
         gap: 8,
         maxWidth: "min(420px, calc(100vw - 32px))",
         maxHeight: "calc(100vh - 32px)",
@@ -37,7 +37,7 @@ export function ToastHost() {
         pointerEvents: "none",
       }}
     >
-      {items.map((item) => (
+      {items.slice().reverse().map((item) => (
         <div
           key={item.id}
           style={{

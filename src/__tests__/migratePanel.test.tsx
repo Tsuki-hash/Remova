@@ -74,6 +74,26 @@ function type(src = "C:\\src", dst = "D:\\dst") {
   fireEvent.change(screen.getByLabelText(t().migrateTarget), { target: { value: dst } });
 }
 
+it("keeps migration notices separate across retries and clears the recovered pair", async () => {
+  const L=t();
+  vi.mocked(api.migrateStatus).mockResolvedValue(cutoverWire);
+  vi.mocked(api.migrateRollback)
+    .mockResolvedValueOnce({ok:false,message:null,recovery:{restored:false,backup:"saved",target:"target"}})
+    .mockResolvedValueOnce({ok:true,message:null});
+  render(<MigratePanel onClose={vi.fn()}/>);
+  type();
+  const retry = async () => {
+    await waitFor(()=>expect(screen.getByRole("button",{name:L.migrateRollback})).toHaveProperty("disabled",false));
+    fireEvent.click(screen.getByRole("button",{name:L.migrateRollback}));
+  };
+  await retry();
+  await waitFor(()=>expect(toast.error).toHaveBeenCalledOnce());
+  const channel=vi.mocked(toast.error).mock.calls[0]![1]?.channel;
+  expect(channel).toBeTruthy();
+  await retry();
+  await waitFor(()=>expect(toast.success).toHaveBeenCalledWith(L.migrateRollbackDone,{channel}));
+});
+
 it.each(["zh","en"] as const)("preserves path punctuation in rollback notices in %s",async lang=>{
   setLang(lang);
   const L=t();
@@ -427,7 +447,8 @@ it("rollback reports a restored source", async () => {
   });
   fireEvent.click(screen.getByRole("button", { name: L.migrateRollback }));
   await waitFor(() => expect(api.migrateRollback).toHaveBeenCalledWith("C:\\src", "D:\\dst"));
-  await waitFor(() => expect(toast.success).toHaveBeenCalledWith(L.migrateRollbackDone));
+  await waitFor(() => expect(toast.success).toHaveBeenCalledWith(L.migrateRollbackDone,
+    { channel:JSON.stringify(["migration","C:\\src","D:\\dst"]) }));
 });
 
 it("restores an interrupted migration only through the recovery action", async () => {
