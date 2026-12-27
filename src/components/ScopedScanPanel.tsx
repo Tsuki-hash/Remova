@@ -553,10 +553,11 @@ export function ScopedScanPanel({
       {result && <ResultReview report={result} />}
       {result && !!result.item_details.length && (
         <CleanupResultDetails
+          owner={result}
           items={result.item_details}
           title={L.cleanupResultTitle}
           onRetry={result.aborted ? undefined : (paths) => retryFailed(paths)}
-          retryBusy={retryBusy}
+          retryBusy={busy || retryBusy}
         />
       )}
     </section>

@@ -198,7 +198,8 @@ export function backendText(raw: string, context: "cleanup" | "scan" = "cleanup"
   if (raw.includes("process image changed")) return L.lockImageChanged;
   if (raw.includes("process no longer holds this path")) return L.lockNoLongerHolds;
   if (raw.includes("process did not exit in time")) return L.lockExitTimeout;
-  if (raw.includes("process image is outside the install directory")) return L.lockOutsideRoot;
+  if (raw.includes("process image is outside the install directory") ||
+      raw.includes("process image is not a program under the install directory")) return L.lockOutsideRoot;
   if (raw.includes("path is not from the latest cleanup")) return L.lockTargetStale;
   if (raw === "already absent") return L.firewallAlreadyAbsent;
   if (raw.includes("firewall rule is no longer an orphan")) return L.firewallRuleStale;

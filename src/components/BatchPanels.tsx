@@ -194,7 +194,7 @@ function AttemptReport({ source, previous, rules, app }: {
     {previous && <strong>{L.rvLastExecution} · </strong>}
     {L.cleanupOutcome(report.deleted, report.failed, report.skipped, report.delayed ?? 0)}
     <ResultReview report={report} deep />
-    <CleanupResultDetails items={report.item_details} title={L.cleanupReportDetails} />
+    <CleanupResultDetails owner={source} items={report.item_details} title={L.cleanupReportDetails} />
     </>}
   </details>;
 }

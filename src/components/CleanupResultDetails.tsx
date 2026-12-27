@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { useLocationLabel, useOpenLocation } from "../hooks/useOpenLocation";
 import { diagnostic, type Diagnostic } from "../hooks/useDiagnostic";
@@ -10,7 +10,7 @@ import { isKnownNonElevated, offerElevatedRestart } from "../lib/elevate";
 import { cssStyles as css } from "../styles";
 import type { ItemDetail, LockingProcess } from "../types";
 
-type LockState = { procs: LockingProcess[]; error?: Diagnostic; busyPid?: number };
+type LockState = { procs: LockingProcess[]; error?: Diagnostic; pending?: boolean };
 
 function lockFailure(error: unknown, key: "lockDiagnoseFailed" | "lockEndFailed" | "lockRetryFailed" | "lockRescanFailed") {
   const reason = diagnostic(error);
@@ -82,15 +82,27 @@ function ResultGroup({
     });
     return () => { mounted = false; };
   }, [failedForPermissions]);
+  const diagnosing = useRef(new Set<string>());
+  const stopping = useRef<AbortController | null>(null);
+  const [ending, setEnding] = useState(false);
+  useLayoutEffect(() => () => {
+    diagnosing.current.clear();
+    stopping.current?.abort();
+  }, []);
+
   const diagnose = async (path: string) => {
+    if (retryBusy || stopping.current || diagnosing.current.has(path)) return;
+    diagnosing.current.add(path);
+    setLockInfo(prev => ({ ...prev, [path]: { procs: [], pending: true } }));
     try {
       const procs = await api.diagnoseLockedPath(path);
-      setLockInfo((prev) => ({ ...prev, [path]: { procs } }));
-    } catch (e) {
-      setLockInfo((prev) => ({
-        ...prev,
-        [path]: { procs: [], error: lockFailure(e, "lockDiagnoseFailed") },
+      if (diagnosing.current.has(path)) setLockInfo(prev => ({ ...prev, [path]: { procs } }));
+    } catch (error) {
+      if (diagnosing.current.has(path)) setLockInfo(prev => ({
+        ...prev, [path]: { procs: [], error: lockFailure(error, "lockDiagnoseFailed") },
       }));
+    } finally {
+      diagnosing.current.delete(path);
     }
   };
   const followUp = onRetry ? {
@@ -100,44 +112,46 @@ function ResultGroup({
     label: L.lockEndRescan, message: L.lockRescanMessage, failure: "lockRescanFailed" as const,
     run: onRescan,
   } : null;
+
   const endAndContinue = async (itemPath: string, proc: LockingProcess, root: string | undefined) => {
-    if (!root || !proc.path || !followUp) return;
-    const ok = await requestConfirmEx({
-      title: L.lockEndTitle,
-      message: followUp.message(proc.name, proc.pid),
-      confirmLabel: L.lockEndConfirm,
-      danger: true,
-      holdMs: 600,
-    });
-    if (!ok.ok) return;
-    setLockInfo((prev) => ({
-      ...prev,
-      [itemPath]: { ...prev[itemPath], procs: prev[itemPath]?.procs ?? [], busyPid: proc.pid },
-    }));
+    if (!root || !proc.path || !followUp || retryBusy || stopping.current ||
+        diagnosing.current.has(itemPath) || !lockInfo[itemPath]?.procs.includes(proc)) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    stopping.current = controller;
+    setEnding(true);
+    let ended = false;
     try {
+      const ok = await requestConfirmEx({
+        title: L.lockEndTitle,
+        message: followUp.message(proc.name, proc.pid),
+        targets: [itemPath, proc.path],
+        targetsLabel: L.actionDetails,
+        confirmLabel: L.lockEndConfirm,
+        danger: true,
+        holdMs: 600,
+        signal,
+      });
+      if (!ok.ok || signal.aborted) return;
       await api.endLockingProcess(proc.pid, proc.path, itemPath);
-    } catch (e) {
-      setLockInfo((prev) => ({
-        ...prev,
-        [itemPath]: {
-          procs: prev[itemPath]?.procs ?? [],
-          error: lockFailure(e, "lockEndFailed"),
-        },
-      }));
-      return;
-    }
-    setLockInfo((prev) => {
-      const next = { ...prev };
-      delete next[itemPath];
-      return next;
-    });
-    try {
+      // A new report or closing the view retires the old continuation.
+      if (signal.aborted) return;
+      ended = true;
+      setLockInfo(prev => {
+        const next = { ...prev };
+        delete next[itemPath];
+        return next;
+      });
       await followUp.run(itemPath);
-    } catch (e) {
-      setLockInfo((prev) => ({
-        ...prev,
-        [itemPath]: { procs: [], error: lockFailure(e, followUp.failure) },
-      }));
+    } catch (error) {
+      if (signal.aborted) return;
+      const failure = lockFailure(error, ended ? followUp.failure : "lockEndFailed");
+      setLockInfo(prev => ({ ...prev, [itemPath]: { procs: [], error: failure } }));
+    } finally {
+      if (stopping.current === controller) {
+        stopping.current = null;
+        if (!signal.aborted) setEnding(false);
+      }
     }
   };
   const failed = items.filter((item) => item.status === "failed");
@@ -148,7 +162,7 @@ function ResultGroup({
       <button
         type="button"
         style={{ ...css.btnGhost, height: 26, fontSize: 12, marginTop: 4 }}
-        disabled={retryBusy}
+        disabled={retryBusy || ending}
         onClick={() => { void onRetry(failed.map((item) => item.path)); }}
       >
         {L.retryFailedItems} ({failed.length})
@@ -193,12 +207,13 @@ function ResultGroup({
           )}
           {canDiagnose && (
             <button type="button" style={{ ...css.btnGhost, height: 28 }}
+              disabled={retryBusy || ending || lock?.pending} aria-busy={lock?.pending}
               aria-label={multiple ? L.lockDiagnose + " · " + target : undefined}
               onClick={() => void diagnose(item.path)}>{L.lockDiagnose}</button>
           )}
           {lock && (
             <div style={css.muted}>
-              {lock.error
+              {lock.pending ? L.loadingGeneric : lock.error
                 ? lock.error()
                 : lock.procs.length === 0
                   ? L.lockDiagnoseEmpty
@@ -211,7 +226,7 @@ function ResultGroup({
                             style={{ ...css.btnGhost, height: 24, marginLeft: 6 }}
                             aria-label={multiple || multipleProcesses
                               ? [followUp.label, target, proc.name, "PID " + proc.pid].join(" · ") : undefined}
-                            disabled={lock.busyPid !== undefined}
+                            disabled={retryBusy || ending}
                             onClick={() => void endAndContinue(item.path, proc, effectiveLockRoot)}
                           >
                             {followUp.label}
@@ -238,6 +253,7 @@ function ResultGroup({
  * know *which* 3, why, and what to do about them.
  */
 export function CleanupResultDetails({
+  owner,
   items,
   title,
   onRetry,
@@ -247,6 +263,8 @@ export function CleanupResultDetails({
   expandSkipped = false,
   allowElevatedRestart,
 }: {
+  /** Original report object, even when the visible rows are projected. */
+  owner?: object;
   items: ItemDetail[];
   /** Rendered as a heading; omit inside a container that already labels the block. */
   title?: string;
@@ -263,7 +281,10 @@ export function CleanupResultDetails({
   const L = t();
   // Keep view state for a language change, but never carry an open error
   // or a set of locking processes across different cleanup reports.
-  const reportKey = useMemo(() => JSON.stringify([lockRoot, items]), [lockRoot, items]);
+  const [instance, setInstance] = useState({ owner, revision: 0 });
+  if (instance.owner !== owner) setInstance({ owner, revision: instance.revision + 1 });
+  const reportKey = useMemo(() => JSON.stringify([instance.revision, lockRoot, items]),
+    [instance.revision, lockRoot, items]);
   const groups = [["failed", L.reportFailed], ["delayed", L.reportPendingReboot], ["skipped", L.reportSkipped],
     ["deleted", L.reportDeleted], ["planned", L.dryRunPlanned]] as const;
   const known = new Set<string>(groups.map(([status]) => status));

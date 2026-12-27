@@ -417,6 +417,8 @@ export function ReportPanel({
       {!result?.report_id && !projectionOf(report) && deepCheckApp && <DeepRegistryCheck key={deepCheckApp.name} appName={deepCheckApp.name} />}
       {!!report.item_details.length && (
         <CleanupResultDetails
+          owner={projectionOf(report)?.source ?? report}
+          retryBusy={rescanBusy}
           items={report.item_details}
           lockRoot={appInstallLocation}
           allowElevatedRestart={allowElevatedRestart}

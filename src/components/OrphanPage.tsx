@@ -289,7 +289,7 @@ export function OrphanPage({
           {lastReport.aborted && <p role="alert">{cleanupAbortText(lastReport, L)}</p>}
           {lastReport.skipped > 0 && <p style={css.muted}>{L.reportNextSkipped}</p>}
           <ResultReview report={lastReport} />
-          <CleanupResultDetails items={lastReport.item_details || []} title={L.cleanupReportDetails} />
+          <CleanupResultDetails owner={lastReport} items={lastReport.item_details || []} title={L.cleanupReportDetails} />
         </section>
       )}
       {items && (items.length > 0 || completeness.status === "complete") && (

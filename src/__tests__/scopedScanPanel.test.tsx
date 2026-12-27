@@ -14,7 +14,7 @@ import { setLang, t, formatSize } from "../i18n";
 import { backendText } from "../lib/backendText";
 import type { CleanupItem, FullCleanupReport, ScopedScanResult } from "../types";
 
-vi.mock("../lib/api", () => ({ api: { fullCleanup: vi.fn(), openPath: vi.fn(async () => {}), appIconData: vi.fn(async () => null),
+vi.mock("../lib/api", () => ({ api: { diagnoseLockedPath: vi.fn(), endLockingProcess: vi.fn(), fullCleanup: vi.fn(), openPath: vi.fn(async () => {}), appIconData: vi.fn(async () => null),
   beginAssociationScan: vi.fn(async () => 501), cancelAssociationScan: vi.fn(async () => {}),
   associationScanProgress: vi.fn(async () => null) } }));
 vi.mock("../lib/confirm", () => ({ requestConfirmEx: vi.fn(async () => ({ ok: true, checked: false })) }));
@@ -85,7 +85,7 @@ it.each(["retry","close"] as const)("retires only the scoped open failure on %s"
   await waitFor(()=>expect(retire).toHaveBeenCalledOnce());
   expect(scan).toHaveBeenCalledOnce();
   expect(api.openPath).toHaveBeenCalledTimes(mode==="close"?1:2);
-  expect(api.openPath).toHaveBeenCalledWith(path);
+  expect(vi.mocked(api.openPath).mock.calls).toEqual(mode==="close"?[[path]]:[[path],[path]]);
 });
 
 const panel = (scan: () => Promise<ScopedScanResult>) =>
@@ -373,6 +373,34 @@ it("shows a capped size as a floor (≥ N), never as an exact number", async () 
   // substring inside that row line.
   expect(screen.getByText(`· ≥ ${formatSize(256)}`, { exact: false })).toBeTruthy();
   expect(screen.getByText(`· ${formatSize(512)}`, { exact: false })).toBeTruthy();
+});
+
+it.each([true,false])("retires the previous lock result even when a retry returns identical details (id=%s)",async withId=>{
+  const L=t();
+  const path="C:\\cache\\cargo";
+  const source=toolCache(path,"dev",64);
+  const failure=(id:string)=>report({
+    ...(withId?{report_id:id}:{}),
+    deleted:0,failed:1,
+    item_details:[{path,kind:"dir",status:"failed",message:"os error 32"}],
+  });
+  vi.mocked(api.fullCleanup).mockResolvedValueOnce(failure("first")).mockResolvedValueOnce(failure("second"));
+  const process=(pid:number)=>({pid,name:"Worker",path:path+"\\worker.exe"});
+  vi.mocked(api.diagnoseLockedPath).mockResolvedValueOnce([process(123)]).mockResolvedValueOnce([process(456)]);
+  panel(async()=>result([source]));
+  await screen.findByText(path);
+  fireEvent.click(screen.getByRole("button",{name:L.cleanupLowRisk}));
+  fireEvent.click(screen.getByRole("button",{name:new RegExp(L.cleanup)}));
+  fireEvent.click(await screen.findByRole("button",{name:L.lockDiagnose}));
+  await screen.findByText("Worker (123)");
+  fireEvent.click(screen.getByRole("button",{name:L.retryFailedItems+" (1)"}));
+  await waitFor(()=>expect(api.fullCleanup).toHaveBeenCalledTimes(2));
+  await waitFor(()=>expect(screen.getByRole("button",{name:L.retryFailedItems+" (1)"})).toHaveProperty("disabled",false));
+  expect.soft(screen.queryByText("Worker (123)")).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:L.lockDiagnose}));
+  await screen.findByText("Worker (456)");
+  expect(api.diagnoseLockedPath).toHaveBeenCalledTimes(2);
+  expect(api.endLockingProcess).not.toHaveBeenCalled();
 });
 
 it("keeps the per-item outcome on screen with a locate button and a retry", async () => {

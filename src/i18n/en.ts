@@ -914,7 +914,7 @@ export const dict: EnDict = {
     lockImageChanged: "The process image changed; refresh the lock list and retry",
     lockNoLongerHolds: "The process no longer holds this path; refresh the lock list",
     lockExitTimeout: "The process did not exit within the wait timeout",
-    lockOutsideRoot: "The process image is outside the app install directory; refused",
+    lockOutsideRoot: "The executable does not match the cleanup scope. The process was left running.",
     lockTargetStale: "This path is not from the latest cleanup; clean again before ending a process",
     firewallRuleStale: "The rule changed or its program returned. Scan again.",
     brokenInstallsGone: "The broken record no longer exists; rescan",

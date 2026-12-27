@@ -193,7 +193,7 @@ export function FirewallRulesPanel({
             {lastResult.message}
           </div>
           {lastResult.failed && lastResult.failed.length > 0 && (
-            <CleanupResultDetails title={L.cleanupResultTitle} items={lastResult.failed} />
+            <CleanupResultDetails owner={lastResult.failed} title={L.cleanupResultTitle} items={lastResult.failed} />
           )}
           {lastResult.backupDir && <div style={{ ...css.muted, fontSize: 12 }}>{lastResult.backupDir}</div>}
           <button type="button" style={css.btnGhost} onClick={() => firewallResults.show(null)}>{L.actionDismiss}</button>

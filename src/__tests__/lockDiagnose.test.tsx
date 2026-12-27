@@ -136,6 +136,55 @@ it.each(["before","after"] as const)("retires path diagnostics when the report c
   expect(openPath).toHaveBeenCalledExactlyOnceWith(old.path);
 });
 
+it.each(["zh","en"] as const)("identifies both process scope refusals without claiming an install directory in %s",async lang=>{
+  setLang(lang);
+  const {formatError}=await import("../lib/format");
+  for(const message of ["process image is outside the install directory","process image is not a program under the install directory"]){
+    const rendered=formatError(new Error(message));
+    expect.soft(rendered).toBe(t().lockOutsideRoot);
+    expect.soft(rendered).not.toMatch(/install directory|安装目录/);
+  }
+});
+
+it("serializes diagnostics for a file through a confirmed stop and discards an obsolete follow-up",async()=>{
+  let finish!:()=>void;
+  const onRetry=vi.fn();
+  const view=render(<CleanupResultDetails items={[item]} lockRoot={root} onRetry={onRetry}/>);
+  let release!:()=>void;
+  diagnoseLockedPath.mockImplementationOnce(()=>new Promise(resolve=>{release=()=>resolve(procs);}));
+  const read=screen.getByRole("button",{name:t().lockDiagnose});
+  fireEvent.click(read);
+  fireEvent.click(read);
+  expect.soft(diagnoseLockedPath).toHaveBeenCalledOnce();
+  await act(async()=>release());
+  endLockingProcess.mockImplementationOnce(()=>new Promise(resolve=>{finish=()=>resolve(undefined);}));
+  fireEvent.click(await screen.findByRole("button",{name:t().lockEndRetry}));
+  await waitFor(()=>expect(endLockingProcess).toHaveBeenCalledOnce());
+  fireEvent.click(read);
+  await act(async()=>{});
+  expect.soft(diagnoseLockedPath).toHaveBeenCalledOnce();
+  expect.soft(screen.getByRole("button",{name:t().lockEndRetry})).toHaveProperty("disabled",true);
+  const updated={...item,path:root+"\\New"};
+  view.rerender(<CleanupResultDetails items={[updated]} lockRoot={root} onRetry={onRetry}/>);
+  await act(async()=>finish());
+  expect(onRetry).not.toHaveBeenCalled();
+  expect(endLockingProcess).toHaveBeenCalledExactlyOnceWith(123,procs[0]!.path,item.path);
+});
+
+it("expires a pending process confirmation with the report that created it",async()=>{
+  let approve!:()=>void;
+  requestConfirmEx.mockImplementationOnce(()=>new Promise(resolve=>{approve=()=>resolve({ok:true,checked:false});}));
+  const onRescan=vi.fn();
+  const view=render(<CleanupResultDetails items={[item]} lockRoot={root} onRescan={onRescan}/>);
+  fireEvent.click(screen.getByRole("button",{name:t().lockDiagnose}));
+  fireEvent.click(await screen.findByRole("button",{name:t().lockEndRescan}));
+  await waitFor(()=>expect(approve).toBeTypeOf("function"));
+  view.unmount();
+  await act(async()=>approve());
+  expect(endLockingProcess).not.toHaveBeenCalled();
+  expect(onRescan).not.toHaveBeenCalled();
+});
+
 it("offers end-and-retry only for images under the install root", async () => {
   const onRetry = vi.fn();
   const view = render(
