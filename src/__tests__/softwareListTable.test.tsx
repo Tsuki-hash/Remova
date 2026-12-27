@@ -254,3 +254,44 @@ it.each([false,true])("keeps return focus attached to a refreshed row unless the
     expect(focusSearch).not.toHaveBeenCalled();
   } else expect(focusSearch).toHaveBeenCalledOnce();
 });
+
+it.each([true,false])("aligns installation dates and size headings in batch mode %s", async batchMode => {
+  const sortBy = vi.fn();
+  const filtered = [app(1), {...app(2),install_date:"2026-02-29"}, {...app(3),install_date:""}];
+  const {container} = render(<SoftwareListTable {...props({filtered,batchMode,sortBy,sortCol:"date",sortDesc:true})} />);
+  const header = await screen.findByRole("columnheader", {name:new RegExp(t().detailDate)});
+  expect(header.getAttribute("aria-sort")).toBe("descending");
+  expect(screen.getByRole("columnheader",{name:/登记大小/})).toBeTruthy();
+  const dates = [...container.querySelectorAll("td.app-install-date")];
+  expect(dates.map(n=>n.textContent)).toEqual(["2026-01-01","—","—"]);
+  expect(container.textContent).not.toContain("2026-02-29");
+  expect(container.querySelectorAll("thead th").length).toBe(batchMode ? 5 : 4);
+  expect(container.querySelectorAll("tbody tr[data-index='0'] td").length).toBe(batchMode ? 5 : 4);
+  fireEvent.click(screen.getByRole("button",{name:t().detailDate}));
+  expect(sortBy).toHaveBeenCalledWith("date");
+});
+
+it("keeps date help accessible and moves valid dates under the name in a narrow list", () => {
+  const width = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth")!;
+  const filtered = [{...app(1), install_date:"2024/02/29"}, {...app(2), install_date:""}];
+  try {
+    const wide = render(<SoftwareListTable {...props({filtered})}/>);
+    const info = screen.getByRole("button",{name:t().installDateInfo});
+    fireEvent.click(info);
+    expect(screen.getByRole("note").textContent).toBe(t().installDateHint);
+    fireEvent.keyDown(info,{key:"Escape"});
+    expect(screen.queryByRole("note")).toBeNull();
+    wide.unmount();
+    Object.defineProperty(HTMLElement.prototype,"clientWidth",{configurable:true,value:620});
+    setLang("en");
+    const narrow = render(<SoftwareListTable {...props({filtered,batchMode:false})}/>);
+    expect(narrow.container.querySelectorAll("thead th")).toHaveLength(3);
+    expect(narrow.container.querySelectorAll("td.app-install-date")).toHaveLength(0);
+    expect(narrow.container.querySelectorAll("time")).toHaveLength(1);
+    expect(narrow.container.querySelector("time")?.parentElement?.textContent).toContain(t().detailDate);
+    expect(narrow.container.querySelector("time")?.dateTime).toBe("2024-02-29");
+  } finally {
+    Object.defineProperty(HTMLElement.prototype,"clientWidth",width);
+    setLang("zh");
+  }
+});

@@ -1,3 +1,4 @@
+import { formatInstallDate } from "../lib/decision";
 import type { InstalledApp } from "../types";
 import { t } from "../i18n";
 import { cssStyles as css } from "../styles";
@@ -55,7 +56,7 @@ export function SelectedAppCard({
             {L.detailVersion}: {selected.version || "—"}
           </span>
           <span style={{ color: "var(--muted)", fontFamily: "var(--mono)" }}>
-            {L.detailDate}: {selected.install_date || "—"}
+            {L.detailDate}: {formatInstallDate(selected.install_date) || "—"}
           </span>
           <span
             className="ell"

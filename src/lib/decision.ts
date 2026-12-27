@@ -16,22 +16,32 @@ export type DecisionChip = {
  * (`2025-13-01` is not a date — treating it as 2026-01-01 invents data).
  */
 function localDate(year: number, month: number, day: number): Date | null {
-  const d = new Date(year, month - 1, day);
-  if (Number.isNaN(d.getTime())) return null;
+  if (year < 1) return null;
+  // setFullYear avoids JavaScript treating years 1..99 as 1901..1999.
+  const d = new Date(0);
+  d.setFullYear(year, month - 1, day);
+  d.setHours(0, 0, 0, 0);
   if (d.getFullYear() !== year || d.getMonth() !== month - 1 || d.getDate() !== day) return null;
   return d;
 }
 
-/** Parse install_date strings like 20240115 / 2024/01/15 / 1/15/2024. */
+/** Same accepted registry formats as apps::format_install_date. */
 export function parseInstallDate(raw: string | undefined | null): Date | null {
   const s = (raw || "").trim();
   if (!s) return null;
-  const ymd = s.match(/^(\d{4})(\d{2})(\d{2})$/);
-  if (ymd) return localDate(Number(ymd[1]), Number(ymd[2]), Number(ymd[3]));
-  const mdy = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
-  if (mdy) return localDate(Number(mdy[3]), Number(mdy[1]), Number(mdy[2]));
-  const variable = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
-  return variable ? localDate(Number(variable[1]), Number(variable[2]), Number(variable[3])) : null;
+  const compact = /^(\d{4})(\d{2})(\d{2})$/.exec(s);
+  if (compact) return localDate(Number(compact[1]), Number(compact[2]), Number(compact[3]));
+  const ymd = /^(\d{4})([-/.])(\d{1,2})\2(\d{1,2})$/.exec(s);
+  if (ymd) return localDate(Number(ymd[1]), Number(ymd[3]), Number(ymd[4]));
+  const mdy = /^(\d{1,2})([-/.])(\d{1,2})\2(\d{4})$/.exec(s);
+  return mdy ? localDate(Number(mdy[4]), Number(mdy[1]), Number(mdy[3])) : null;
+}
+
+export function formatInstallDate(raw: string | undefined | null): string {
+  const day = parseInstallDate(raw);
+  if (!day) return "";
+  return [String(day.getFullYear()).padStart(4, "0"), String(day.getMonth()+1).padStart(2, "0"),
+    String(day.getDate()).padStart(2, "0")].join("-");
 }
 
 /** Use local calendar boundaries, including days on which clocks change. */
@@ -121,7 +131,7 @@ export function decisionChips(
       id: "recent",
       label: L.chipRecent,
       tone: "ok",
-      title: app.install_date,
+      title: formatInstallDate(app.install_date),
     });
   }
   if (out.length < 3) {

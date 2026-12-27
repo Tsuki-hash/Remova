@@ -2,7 +2,7 @@ import { useCallback, useMemo } from "react";
 import type { InstalledApp } from "../types";
 import { appKey } from "../lib/appKey";
 import { filterInventory } from "../lib/ignoreApps";
-import { recentRange, LARGE_APP_KB } from "../lib/decision";
+import { parseInstallDate, recentRange, LARGE_APP_KB } from "../lib/decision";
 import type { CategoryId, SortCol, SortSoftware } from "../lib/categories";
 
 export type { CategoryId, SortCol };
@@ -69,6 +69,14 @@ export function useAppFilter({
       }).sort((a,b) => b.time - a.time).map(row => row.app);
     }
     if (!sortCol) return list;
+    if (sortCol === "date") {
+      const direction = sortDesc ? -1 : 1;
+      return list.map(app => ({ app, time: parseInstallDate(app.install_date)?.getTime() }))
+        .sort((a, b) => a.time === undefined || b.time === undefined
+          ? Number(a.time === undefined) - Number(b.time === undefined)
+          : direction * (a.time - b.time))
+        .map(row => row.app);
+    }
     if (sortCol === "size") {
       const direction = sortDesc ? -1 : 1;
       return [...list].sort((a, b) => {
@@ -86,7 +94,7 @@ export function useAppFilter({
       if (descending === undefined && sortCol === col && col !== null) setSortDesc((d) => !d);
       else {
         setSortCol(col);
-        setSortDesc(descending ?? col === "size");
+        setSortDesc(descending ?? (col === "size" || col === "date"));
       }
     },
     [sortCol, setSortCol, setSortDesc],

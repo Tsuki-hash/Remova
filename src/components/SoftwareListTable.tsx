@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, type KeyboardEvent } from "react";
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Deco } from "./ui/Glyph";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { InstalledApp } from "../types";
@@ -57,7 +57,7 @@ export function SoftwareListTable({
   uninstallingKey: string | null;
   appKey: (a: InstalledApp) => string;
   sizeOf: (a: InstalledApp) => number;
-  sortBy: (col: "name" | "size") => void;
+  sortBy: (col: NonNullable<SortCol>) => void;
   selectApp: (a: InstalledApp) => void;
   startUninstall: (a: InstalledApp) => void;
   analyze: (a: InstalledApp) => void;
@@ -70,6 +70,24 @@ export function SoftwareListTable({
   const L = t();
   const listScrollRef = useRef<HTMLDivElement | null>(null);
   useListViewportHeight(listScrollRef);
+  const [compactDates, setCompactDates] = useState(false);
+  const [dateHelp, setDateHelp] = useState(false);
+  const hintId = useId();
+  // The details pane can change the table width without a window resize.
+  useLayoutEffect(() => {
+    const list = listScrollRef.current;
+    if (!list) return;
+    const measure = () => {
+      const narrow = list.clientWidth > 0 && list.clientWidth <= 720;
+      setCompactDates(narrow);
+      if (narrow) setDateHelp(false);
+    };
+    measure();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(list);
+    return () => observer?.disconnect();
+  }, []);
+  const columns = 3 + Number(batchMode) + Number(!compactDates);
  // Read `selected` via ref so `ensureSelected` stays referentially stable
  // and does not punch a hole through AppRow's memo when selection changes.
   const selectedRef = useRef(selected);
@@ -196,6 +214,7 @@ export function SoftwareListTable({
         rowKey={key}
         selected={selectedKey === key}
         batchMode={batchMode}
+        compactDates={compactDates}
         checked={multi.has(key)}
         sizeText={a.estimated_size_kb > 0 ? formatSize(a.estimated_size_kb) : "—"}
         sizeKb={sizeOf(a)}
@@ -223,10 +242,11 @@ export function SoftwareListTable({
           ))}
         </div>
       )}
-      <table className="software-table" style={css.table}>
+      <table className="software-table" data-compact-dates={compactDates || undefined} style={css.table}>
         <colgroup>
           {batchMode && <col style={{ width: 40 }} />}
           <col />
+          {!compactDates && <col style={{ width: 140 }} />}
           <col style={{ width: 116 }} />
           <col style={{ width: 138 }} />
         </colgroup>
@@ -250,6 +270,25 @@ export function SoftwareListTable({
             >
               {L.colName} {sortCol === "name" ? (sortDesc ? "↓" : "↑") : ""}
             </th>
+            {!compactDates && (
+              <th scope="col" style={{ ...css.th, textAlign: "right", overflow: "visible" }}
+                aria-sort={sortCol === "date" ? (sortDesc ? "descending" : "ascending") : undefined}>
+                <button type="button" className="date-sort" onClick={() => sortBy("date")}>
+                  {L.detailDate}<span aria-hidden="true">{sortCol === "date" ? (sortDesc ? " ↓" : " ↑") : ""}</span>
+                </button>
+                <button type="button" className="date-info" aria-label={L.installDateInfo}
+                  aria-expanded={dateHelp} aria-controls={dateHelp ? hintId : undefined}
+                  onClick={() => setDateHelp(open => !open)}
+                  onBlur={() => setDateHelp(false)}
+                  onKeyDown={event => {
+                    if (event.key === "Escape" && dateHelp) {
+                      event.stopPropagation();
+                      setDateHelp(false);
+                    }
+                  }}>i</button>
+                {dateHelp && <span id={hintId} role="note" className="date-hint">{L.installDateHint}</span>}
+              </th>
+            )}
             <th
               style={{ ...css.th, cursor: "pointer", textAlign: "right" as const }}
               onClick={() => sortBy("size")}
@@ -271,7 +310,7 @@ export function SoftwareListTable({
           {filtered.length === 0 && !loading && (
             <tr>
               <td
-                colSpan={batchMode ? 4 : 3}
+                colSpan={columns}
                 style={{ ...css.td, color: "var(--muted)", textAlign: "center" as const, padding: 28 }}
               >
                 {hasFilter ? L.emptySearch : L.emptyList}
@@ -287,7 +326,7 @@ export function SoftwareListTable({
             <>
               {virtualRows[0] && virtualRows[0].start > 0 && (
                 <tr aria-hidden style={{ height: virtualRows[0].start }}>
-                  <td colSpan={batchMode ? 4 : 3} style={{ padding: 0, border: "none" }} />
+                  <td colSpan={columns} style={{ padding: 0, border: "none" }} />
                 </tr>
               )}
               {virtualRows.map((vr) => {
@@ -300,7 +339,7 @@ export function SoftwareListTable({
                 const pad = totalSize - last.end;
                 return pad > 0 ? (
                   <tr aria-hidden style={{ height: pad }}>
-                    <td colSpan={batchMode ? 4 : 3} style={{ padding: 0, border: "none" }} />
+                    <td colSpan={columns} style={{ padding: 0, border: "none" }} />
                   </tr>
                 ) : null;
               })()}

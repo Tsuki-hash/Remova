@@ -36,9 +36,24 @@
 }
 .software-more > div button { width: 100%; justify-content: flex-start; gap: 10px; }
 .software-more > div svg { color: var(--muted); }
-.app-install-date { flex: none; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.app-install-date { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.software-table[data-compact-dates] .app-display-name { white-space: normal; overflow-wrap: anywhere; }
+.software-table .date-sort, .software-table .date-info {
+  background: transparent; color: inherit; padding: 0; border: none; font: inherit; vertical-align: middle;
+}
+.software-table .date-info {
+  width: 17px; height: 17px; margin-inline-start: 6px; border-radius: 50%; border: 1px solid currentColor;
+  line-height: 1;
+}
+.software-table [aria-sort] .date-sort, .software-table .date-sort:hover, .software-table .date-info:hover {
+  color: var(--accent-text);
+}
+.software-table .date-hint {
+  position: absolute; top: 100%; right: 0; width: 260px; padding: 10px 12px; white-space: normal;
+  font-weight: 400; text-align: left; line-height: 1.5; color: var(--fg); background: var(--surface-elevated);
+  border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow-float);
+}
 .software-inventory-list { container-type: inline-size; }
-@container (max-width: 690px) { .app-install-date { display: none; } }
 @media (max-width: 1030px), (max-height: 650px) {
   .remova-software-categories { gap: 9px; }
   .remova-software-categories button { height: 57px; padding-inline: 12px; gap: 9px; font-size: 13px; }

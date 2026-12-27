@@ -1126,39 +1126,43 @@ fn uninstall_fields_keep_both_commands_regardless_of_value_name_casing() {
 
 /// Normalize common InstallDate registry formats to `YYYY-MM-DD`.
 pub fn format_install_date(raw: &str) -> String {
-    let s = raw.trim();
-    if s.is_empty() {
+    // Match the software list's date parser. Do not discard non-date characters:
+    // a malformed registry value must not turn into a plausible date.
+    fn parts(s: &str) -> Option<(u32, u32, u32)> {
+        let digits = |part: &str| part.bytes().all(|c| c.is_ascii_digit());
+        let (year, month, day) = if s.len() == 8 && digits(s) {
+            (&s[..4], &s[4..6], &s[6..])
+        } else {
+            let separator = s.chars().find(|c| matches!(c, '/' | '-' | '.'))?;
+            let mut fields = s.split(separator);
+            let (a, b, c) = (fields.next()?, fields.next()?, fields.next()?);
+            if fields.next().is_some() || ![a, b, c].into_iter().all(digits) {
+                return None;
+            }
+            match (a.len(), b.len(), c.len()) {
+                (4, 1..=2, 1..=2) => (a, b, c),
+                (1..=2, 1..=2, 4) => (c, a, b),
+                _ => return None,
+            }
+        };
+        Some((year.parse().ok()?, month.parse().ok()?, day.parse().ok()?))
+    }
+
+    let Some((year, month, day)) = parts(raw.trim()) else {
+        return String::new();
+    };
+    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    let days = match month {
+        2 if leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        1..=12 => 31,
+        _ => 0,
+    };
+    if year == 0 || !(1..=days).contains(&day) {
         return String::new();
     }
-    let digits: String = s.chars().filter(|c| c.is_ascii_digit()).collect();
-    // YYYYMMDD
-    if digits.len() == 8
-        && s.chars()
-            .all(|c| c.is_ascii_digit() || c == '/' || c == '-' || c == '.')
-    {
-        let (y, m, d) = (&digits[0..4], &digits[4..6], &digits[6..8]);
-        if let (Ok(mv), Ok(dv)) = (m.parse::<u32>(), d.parse::<u32>()) {
-            if (1..=12).contains(&mv) && (1..=31).contains(&dv) {
-                return format!("{y}-{m:0>2}-{d:0>2}");
-            }
-        }
-    }
-    // YYYY/MM/DD or YYYY-MM-DD already
-    if digits.len() == 8 {
-        if let Some(rest) = s.strip_prefix(&digits[0..4]) {
-            let sep_ok = rest.starts_with(['/', '-', '.']);
-            if sep_ok {
-                let m = &digits[4..6];
-                let d = &digits[6..8];
-                if let (Ok(mv), Ok(dv)) = (m.parse::<u32>(), d.parse::<u32>()) {
-                    if (1..=12).contains(&mv) && (1..=31).contains(&dv) {
-                        return format!("{}-{m:0>2}-{d:0>2}", &digits[0..4]);
-                    }
-                }
-            }
-        }
-    }
-    String::new()
+    format!("{year:04}-{month:02}-{day:02}")
 }
 
 /// Split DisplayIcon into (file path, resource index).
@@ -1836,6 +1840,33 @@ mod tests {
         assert_eq!(format_install_date("2025/06/01"), "2025-06-01");
         assert_eq!(format_install_date(""), "");
         assert_eq!(format_install_date("not-a-date"), "");
+    }
+
+    #[test]
+    fn install_dates_require_a_whole_calendar_day() {
+        for bad in [
+            "20260231",
+            "2026-02-29",
+            "19000229",
+            "2026.04.31",
+            "2024-01-00",
+            "2024-01-01junk",
+            "2024-0101",
+            "202/401/01",
+            "2024-01/02",
+            "00000101",
+        ] {
+            assert_eq!(format_install_date(bad), "", "{bad}");
+        }
+        for valid in [
+            "20000229",
+            "2000/2/29",
+            "2000.02.29",
+            " 2000-02-29 ",
+            "2/29/2000",
+        ] {
+            assert_eq!(format_install_date(valid), "2000-02-29", "{valid}");
+        }
     }
 
     #[test]

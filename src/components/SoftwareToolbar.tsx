@@ -69,6 +69,8 @@ export function SoftwareToolbar({
     ["name", true, L.softwareSortNameReverse],
     ["size", true, L.softwareSortSize],
     ["size", false, L.softwareSortSizeReverse],
+    ["date", true, L.softwareSortDate],
+    ["date", false, L.softwareSortDateReverse],
   ] as const;
   const currentSort = sortOptions.findIndex(([column, descending]) => column === sortCol && descending === sortDesc);
   const menu = useRef<HTMLDetailsElement>(null);

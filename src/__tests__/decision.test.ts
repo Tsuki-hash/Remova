@@ -359,3 +359,12 @@ it("a medium-risk item is never labelled safe", () => {
   const low = { ...medium, risk: "low" as const };
   expect(bucketItem(low)).toBe("safe");
 });
+
+it("keeps dates with mixed separators and impossible days out of the inventory", () => {
+  for (const bad of ["2026-02-29", "19000229", "20260231", "2024-01/02", "4-1/2024", "00000101"]) {
+    expect(parseInstallDate(bad)).toBeNull();
+  }
+  for (const good of ["20000229", "2000/2/29", "2000.02.29", "2/29/2000"]) {
+    expect(parseInstallDate(good)).toEqual(new Date(2000,1,29));
+  }
+});

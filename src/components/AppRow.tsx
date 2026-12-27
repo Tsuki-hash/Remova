@@ -8,7 +8,7 @@ import { t } from "../i18n";
 import { cssStyles as css } from "../styles";
 import { InstalledAppIcon } from "./AppIcon";
 import { prettyAppName, prettyPublisher, sourceLabel } from "../lib/format";
-import { decisionChips, type DecisionChip } from "../lib/decision";
+import { decisionChips, formatInstallDate, type DecisionChip } from "../lib/decision";
 import { dialogLayer } from "../lib/useDialogFocus";
 import { RelativeSizeBar } from "./ui/RelativeSizeBar";
 
@@ -38,6 +38,7 @@ type Props = {
   app: InstalledApp;
   rowKey: string;
   labels?: ReturnType<typeof t>;
+  compactDates?: boolean;
   multipleRows?: boolean;
   selected: boolean;
   checked: boolean;
@@ -205,6 +206,7 @@ function RowMenu({
 function AppRowImpl({
   app,
   labels,
+  compactDates = false,
   multipleRows,
   rowKey,
   selected,
@@ -228,6 +230,7 @@ function AppRowImpl({
 }: Props) {
   const L = labels ?? t();
   const a = app;
+  const date = formatInstallDate(a.install_date);
   const name = variantCount > 1 ? targetLabel(a) : prettyAppName(a.name, a.source);
   const target = multipleRows || variantCount > 1 ? (index + 1) + " · " + name : undefined;
   const hasUninstall = Boolean(
@@ -256,7 +259,7 @@ function AppRowImpl({
         prettyAppName(a.name, a.source),
         a.version && `${L.detailVersion}: ${a.version}`,
         a.publisher && `${L.detailPublisher}: ${a.publisher}`,
-        a.install_date && `${L.detailDate}: ${a.install_date}`,
+        date && `${L.detailDate}: ${date}`,
         a.install_location && `${L.detailPath}: ${a.install_location}`,
         a.registry_key && `${L.colRegKey}: ${a.registry_key}`,
       ]
@@ -287,7 +290,7 @@ function AppRowImpl({
           <span className="software-badge"><InstalledAppIcon app={a} /></span>
           <div style={{ minWidth: 0, flex: 1 }}>
             <div
-              className="ell"
+              className="ell app-display-name"
               style={{ fontWeight: 600, minWidth: 0, fontSize: 14 }}
               title={a.name}
             >
@@ -332,10 +335,18 @@ function AppRowImpl({
                 ))}
               </div>
             )}
+            {compactDates && date && (
+              <div className="app-install-date">{L.detailDate} <time dateTime={date}>{date}</time></div>
+            )}
           </div>
-          {a.install_date && <span className="app-install-date">{a.install_date}</span>}
         </div>
       </td>
+      {!compactDates && (
+        <td className="app-install-date" style={{ ...css.td, textAlign: "right" }}>
+          {date ? <time dateTime={date}>{date}</time>
+            : <span aria-label={L.installDateMissing} title={L.installDateMissing}>—</span>}
+        </td>
+      )}
       <td
         style={{
           ...css.td,

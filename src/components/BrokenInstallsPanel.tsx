@@ -1,3 +1,4 @@
+import { formatInstallDate } from "../lib/decision";
 import { ToolPageHeader } from "./ToolPage";
 import { ToolEmpty } from "./MoreToolCard";
 import { confirmVendor } from "../lib/vendorReview";
@@ -36,7 +37,7 @@ const scanBroken = async () => normalizeScan(await api.brokenInstalls());
 const brokenSource = panelSource(scanBroken);
 const recordKey = (row: BrokenInstall) => `${appKey(row.app)}\0${row.guid}`;
 const recordContext = ({app}: BrokenInstall) =>
-  [app.version, app.publisher, app.install_date, app.source, app.registry_key].filter(Boolean).join(" · ");
+  [app.version, app.publisher, formatInstallDate(app.install_date), app.source, app.registry_key].filter(Boolean).join(" · ");
 const recordDetails = (row: BrokenInstall, labels: ReturnType<typeof t>, position?: string) =>
   [position, recordContext(row), labels.brokenInstallsTarget(row.app.install_location, row.guid)]
     .filter(Boolean).join("\n");

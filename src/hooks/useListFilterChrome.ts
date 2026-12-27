@@ -1,5 +1,5 @@
 import { useCallback, useReducer } from "react";
-import type { CategoryId } from "./reducers/listFilter";
+import type { CategoryId, SortColState } from "./reducers/listFilter";
 import { initialListFilterState, listFilterReducer } from "./reducers/listFilter";
 
 /** List filter chrome (q / sort / category) — domain reducer. */
@@ -8,7 +8,7 @@ export function useListFilterChrome() {
 
   const setQ = useCallback((value: string) => dispatch({ type: "q/set", value }), []);
   const setSortCol = useCallback(
-    (value: "name" | "size" | null) => dispatch({ type: "sortCol/set", value }),
+    (value: SortColState) => dispatch({ type: "sortCol/set", value }),
     [],
   );
   const setSortDesc = useCallback((value: boolean | ((d: boolean) => boolean)) => {

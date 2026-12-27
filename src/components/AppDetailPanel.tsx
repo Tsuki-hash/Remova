@@ -1,3 +1,4 @@
+import { formatInstallDate } from "../lib/decision";
 import { DetailComparison } from "./InstallComparison";
 import { installIdentity } from "../lib/batchSelection";
 import { useRef, useState } from "react";
@@ -90,7 +91,7 @@ export function AppDetailPanel({
 
   const infoRows: { label: string; value: string; mono?: boolean; action?: boolean }[] = [
     { label: L.detailPath, value: app.install_location || "—", mono: true, action: true },
-    { label: L.detailDate, value: app.install_date || "—" },
+    { label: L.detailDate, value: formatInstallDate(app.install_date) || "—" },
   ];
 
   const menuItems: { label: string; onClick: () => void; danger?: boolean }[] = [
