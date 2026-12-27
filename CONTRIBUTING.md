@@ -51,12 +51,14 @@ node scripts/make-sbom.mjs
 node scripts/make-sbom.mjs --notices THIRD-PARTY-NOTICES.md
 cd src-tauri
 
-# Dependency audit: cargo audit (cargo-audit) and npm audit. CI runs both as
-# release gates: `cargo audit` in src-tauri and `npm audit --omit=dev
-# --audit-level=high`. Production npm dependencies must stay at zero
-# vulnerabilities. Accepted Rust advisories live in `src-tauri/.cargo/audit.toml`
-# with a reachability argument for each entry.
-cargo audit
+# Run the Windows x64 CI audits. The Rust check requires the locked sources.
+# It verifies the exact Linux-only tauri-plugin-single-instance 2.4.4 to
+# zbus 5.19.0 dependency and its absence from the Windows release graph
+# before excluding RUSTSEC-2026-0724 for this invocation. When either package
+# changes, recheck the upstream fix and remove the exception when possible.
+# Plain cargo audit still reports the full cross-platform lockfile.
+cargo fetch --locked
+node ../scripts/audit-rust.mjs
 npm --prefix .. audit --omit=dev --audit-level=high
 # Targeted race fixture: requires Developer Mode or symlink privilege.
 # CI and release run it explicitly; do not run every ignored system test.

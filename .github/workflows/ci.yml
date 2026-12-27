@@ -123,7 +123,8 @@ jobs:
       - name: cargo audit (Rust dependencies)
         run: |
           cargo audit --version
-          cargo audit
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node ../scripts/audit-rust.mjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE ".cargo" }
           git -C (Join-Path $cargoHome "advisory-db") rev-parse HEAD
