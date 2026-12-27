@@ -314,6 +314,9 @@ pub struct ScopedScanResult {
     /// that are not dropped rows (unread executables, unreadable roots) go to
     /// `degraded` instead.
     pub omitted: u32,
+    /// Candidates retained on disk because their identity could not be verified.
+    #[serde(default)]
+    pub unverified: u32,
     /// Degraded reasons: stable codes the UI localises (`scanDegraded.*`),
     /// or — for unknown codes — plain text shown as-is. The payload is
     /// `"<code>"` or `"<code>:<detail>"`; `unreadable_root:` carries the path.
@@ -327,6 +330,7 @@ impl ScopedScanResult {
             items: Vec::new(),
             scope_revision: None,
             omitted: 0,
+            unverified: 0,
             degraded: Vec::new(),
         }
     }
@@ -352,6 +356,22 @@ pub struct ScanGaps {
 }
 
 impl ScanGaps {
+    pub(crate) fn finish(
+        self,
+        scope: crate::scan_allow::AllowScope,
+        mut items: Vec<CleanupItem>,
+    ) -> ScopedScanResult {
+        let reported = items.len();
+        let scope_revision = crate::scan_allow::remember(scope, &mut items);
+        ScopedScanResult {
+            unverified: u32::try_from(reported - items.len()).unwrap_or(u32::MAX),
+            items,
+            scope_revision,
+            omitted: self.omitted,
+            degraded: self.degraded,
+        }
+    }
+
     /// Record rows that a cap kept off the list. `omitted` is always ROWS, so
     /// the UI's "N more not shown" means the same thing in every scanner.
     pub fn omit(&mut self, rows: usize) {

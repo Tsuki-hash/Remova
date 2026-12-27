@@ -331,8 +331,9 @@ it("distinguishes 'nothing found' from 'could not read the roots'", async () => 
   const degraded = ["unreadable_root:C:\\Users\\u\\AppData\\Local\\npm-cache", "downloads_root_missing"];
   panel(() => Promise.resolve(result([], { degraded })));
   await screen.findByText(L.scanDegradedHint);
-  // Nothing was found AND the read was incomplete — say both, and name the roots.
-  expect(screen.getByText(L.scanEmptyNone)).toBeTruthy();
+  // Limit the empty claim to the verified locations and name the unreadable roots.
+  expect(screen.getByText(L.scopePartialEmpty)).toBeTruthy();
+  expect(screen.queryByText(L.scanEmptyNone)).toBeNull();
   const readableRoot = "C:\\Users\\u\\AppData\\Local\\npm-cache";
   expect(screen.getByText(L.degradedUnreadableRoot(readableRoot))).toBeTruthy();
   expect(screen.getByText(L.degradedDownloadsRootMissing)).toBeTruthy();
@@ -689,4 +690,29 @@ it("does not claim a complete scan when a root was unreadable", async () => {
     L.scanCompleteIncomplete(0),
     expect.anything(),
   ));
+});
+
+it.each([panel, installerPanel])("keeps refusal counts independent of limits and clears both on rescan", async mount => {
+  const L = t();
+  const scan = vi.fn()
+    .mockResolvedValueOnce(result([], { unverified: 3 }))
+    .mockResolvedValueOnce(result([], { unverified: 1, omitted: 7 }))
+    .mockResolvedValueOnce(result([]));
+  const view = mount(scan);
+  const root = view.container.querySelector(".scope-results")!;
+  await waitFor(() => expect(root.getAttribute("data-scan-state")).toBe("partial"));
+  expect(screen.getByText(L.scopeUnverified(3))).toBeTruthy();
+  expect(screen.queryByText(L.scanOmitted(3))).toBeNull();
+  expect(screen.queryByText(L.scanEmptyNone)).toBeNull();
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(toast.info).toHaveBeenCalledWith(expect.stringContaining(L.scopeUnverified(3)), expect.anything());
+  const again = () => fireEvent.click(screen.getByRole("button", { name: L.scanStart }));
+  again();
+  await screen.findByText(L.scanOmitted(7));
+  expect(screen.getByText(L.scopeUnverified(1))).toBeTruthy();
+  again();
+  await waitFor(() => expect(root.getAttribute("data-scan-state")).toBe("complete"));
+  expect(screen.queryByText(L.scopeUnverified(1))).toBeNull();
+  expect(screen.queryByText(L.scanOmitted(7))).toBeNull();
+  expect(api.fullCleanup).not.toHaveBeenCalled();
 });

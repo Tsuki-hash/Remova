@@ -876,6 +876,33 @@ pub(crate) mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn scoped_reporting_separates_identity_failures_from_limits() {
+        let _guard = test_lock();
+        let fixture = crate::test_support::TempDir::new("scoped-counts");
+        let kept = fixture.subdir("ordinary");
+        let wrong_kind = fixture.join("file");
+        std::fs::write(&wrong_kind, b"untouched").unwrap();
+        for scope in [AllowScope::ToolCache, AllowScope::Installer] {
+            let valid = cleanup_item(kept.to_str().unwrap());
+            let wrong = cleanup_item(wrong_kind.to_str().unwrap());
+            let missing = cleanup_item(fixture.join("missing").to_str().unwrap());
+            let mut gaps = crate::scanner::ScanGaps::default();
+            gaps.omit(7);
+            let report = gaps.finish(scope, vec![valid.clone(), wrong.clone(), missing.clone()]);
+            assert_eq!(report.omitted, 7);
+            assert_eq!(serde_json::to_value(&report).unwrap()["unverified"], 2);
+            assert_eq!(report.items.len(), 1);
+            assert_eq!(report.items[0].path, valid.path);
+            assert!(resolve_scoped_items(scope, report.scope_revision, &[valid]).is_ok());
+            for rejected in [wrong, missing] {
+                assert!(resolve_scoped_items(scope, report.scope_revision, &[rejected]).is_err());
+            }
+            assert_eq!(std::fs::read(&wrong_kind).unwrap(), b"untouched");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn scoped_cleanup_requires_the_same_action_scope_revision_and_native_object() {
         let _guard = test_lock();
         let fixture = crate::test_support::TempDir::new("scope-identity");

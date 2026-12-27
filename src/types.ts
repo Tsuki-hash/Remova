@@ -87,6 +87,8 @@ export type ItemDetail = {
  * could not read, which is what separates "nothing found" from "could not look".
  */
 export type ScopedScanResult = {
+  /** Excluded by the identity check, independent of scan caps. */
+  unverified?: number;
   items: CleanupItem[];
   scope_revision?: number;
   omitted: number;

@@ -1058,7 +1058,7 @@ export const dict = {
     monitorRunning: "安装追踪中…完成安装后再结束",
     scanStart: "扫描",
     scanComplete: (n: number) => `扫描完成，发现 ${n} 项`,
-    scanCompleteIncomplete: (n: number) => `扫描完成，发现 ${n} 项；部分位置无法读取`,
+    scanCompleteIncomplete: (n: number) => `扫描结果不完整，已列出 ${n} 项`,
     scanInProgress: "扫描进行中",
     cancelScan: "取消扫描",
     scanStopping: "正在停止扫描，等待当前读取返回…",
@@ -1078,6 +1078,8 @@ export const dict = {
     // reports no per-item progress, so show a placeholder rather than a frozen list.
     scanEstimatingItems: "正在分析各项占用…",
     // "genuinely nothing" and "could not read the roots" are different facts.
+    scopeUnverified: (n: number) => `${n} 个位置无法核实，已保留。`,
+    scopePartialEmpty: "已核实的范围内没有可清理项目",
     scanEmptyNone: "未发现可清理的项目",
     scanDegradedHint: "以下位置无法读取，本次结果可能不完整：",
     degradedLegacyPayload: "后端返回的是旧版结果格式，缺少完整性证据；本次结果按不完整处理",

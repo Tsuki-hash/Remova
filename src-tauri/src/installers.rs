@@ -5,7 +5,7 @@ use crate::constants::{
     EMPTY_PROBE_DEPTH, EMPTY_PROBE_ENTRIES, INSTALLER_ENTRY_BUDGET, INSTALLER_PHASE_CAP,
     MIN_AMBIGUOUS_PACKAGE_BYTES, UPDATER_CACHE_LEAVES,
 };
-use crate::scan_allow::{self, AllowScope};
+use crate::scan_allow::AllowScope;
 use crate::scanner::{
     fill_item_buckets, fill_item_sizes, CleanupItem, Confidence, Evidence, ItemKind, RiskLevel,
     ScanGaps, ScopedScanResult, SCORE_CONFIRMED, SCORE_SUSPECTED_MIN,
@@ -554,15 +554,7 @@ pub fn scan_installer_caches() -> Result<ScopedScanResult, String> {
     }
     // Armed from exactly what is reported: a truncated or cancelled candidate is
     // never authorized.
-    let reported = out.len();
-    let scope_revision = scan_allow::remember(AllowScope::Installer, &mut out);
-    report.omit(reported - out.len());
-    Ok(ScopedScanResult {
-        items: out,
-        scope_revision,
-        omitted: report.omitted,
-        degraded: report.degraded,
-    })
+    Ok(report.finish(AllowScope::Installer, out))
 }
 
 #[cfg(test)]

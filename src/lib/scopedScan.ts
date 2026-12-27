@@ -55,6 +55,7 @@ export function normalizeOrphanScan(raw: OrphanScanResult | CleanupItem[] | null
 export function normalizeScopedScan(raw: ScopedScanResult | CleanupItem[] | null | undefined): ScopedScanResult {
   if (Array.isArray(raw)) return { items: raw, omitted: 0, degraded: ["legacy_payload"] };
   return { items: raw?.items ?? [], omitted: raw?.omitted ?? 0, degraded: raw?.degraded ?? [],
+    ...(raw?.unverified !== undefined && { unverified: raw.unverified }),
     ...(raw?.scope_revision !== undefined && { scope_revision: raw.scope_revision }) };
 }
 

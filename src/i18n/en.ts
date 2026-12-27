@@ -1073,7 +1073,7 @@ export const dict: EnDict = {
     scanStart: "Scan",
     scanComplete: (n: number) => `Scan complete: ${n} items found`,
     scanCompleteIncomplete: (n: number) =>
-      `Scan complete: ${n} items found; some locations could not be read`,
+      `Partial scan · ${n} items listed`,
     scanInProgress: "A scan is running",
     cancelScan: "Cancel scan",
     scanStopping: "Stopping scan; waiting for the current read…",
@@ -1093,6 +1093,8 @@ export const dict: EnDict = {
     // reports no per-item progress, so show a placeholder rather than a frozen list.
     scanEstimatingItems: "Measuring item sizes…",
     // "genuinely nothing" and "could not read the roots" are different facts.
+    scopeUnverified: (n: number) => `Kept ${n} unverified location(s).`,
+    scopePartialEmpty: "Nothing to clean in the verified locations",
     scanEmptyNone: "No cleanable items found",
     scanDegradedHint: "These locations could not be read, so this result may be incomplete:",
     degradedLegacyPayload: "The backend returned the legacy result shape without completeness evidence; this result is treated as incomplete.",

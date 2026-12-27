@@ -32,7 +32,7 @@ use crate::constants::{
     EMPTY_PROBE_DEPTH, EMPTY_PROBE_ENTRIES, SPECIALTY_RESULT_CAP, TOOL_CACHE_CHILD_CAP,
     TOOL_CACHE_ENTRY_BUDGET,
 };
-use crate::scan_allow::{self, AllowScope};
+use crate::scan_allow::AllowScope;
 use crate::scanner::{
     fill_item_buckets, fill_item_sizes, CleanupItem, Confidence, Evidence, ItemKind, RiskLevel,
     ScanGaps, ScopedScanResult, SCORE_CONFIRMED, SCORE_SUSPECTED_MIN,
@@ -908,15 +908,7 @@ pub fn scan_tool_caches() -> Result<ScopedScanResult, String> {
     fill_item_buckets(&mut out, "");
     // Armed from exactly what is reported: a truncated or cancelled candidate is
     // never authorized.
-    let reported = out.len();
-    let scope_revision = scan_allow::remember(AllowScope::ToolCache, &mut out);
-    report.omit(reported - out.len());
-    Ok(ScopedScanResult {
-        items: out,
-        scope_revision,
-        omitted: report.omitted,
-        degraded: report.degraded,
-    })
+    Ok(report.finish(AllowScope::ToolCache, out))
 }
 
 #[cfg(test)]

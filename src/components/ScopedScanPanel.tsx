@@ -76,8 +76,11 @@ function useSettledText(text: string, delay = 400) {
   return settled;
 }
 
-function incompleteScope(omitted: number, degraded: string[]) {
-  return omitted > 0 || degraded.some(root => !/^empty_shells_skipped:\d+$/.test(root));
+type ScopeCoverage = Pick<ScopedScanResult, "omitted" | "unverified" | "degraded">;
+const noGaps: ScopeCoverage = { omitted: 0, degraded: [] };
+
+function incompleteScope({ omitted, unverified = 0, degraded }: ScopeCoverage) {
+  return omitted > 0 || unverified > 0 || degraded.some(root => !/^empty_shells_skipped:\d+$/.test(root));
 }
 
 /** Shared panel for installer / toolcache scoped scans (same trust model as orphans). */
@@ -106,8 +109,8 @@ export function ScopedScanPanel({
   /** a failed scan must not leave the list saying "measuring" forever. */
   const [failure, setFailure] = useState<"cancelled" | "failed" | null>(null);
   const scanError = failure === "cancelled" ? L.scanCancelledIncomplete : failure ? L.scanFailedIncomplete : null;
-  const [omitted, setOmitted] = useState(0);
-  const [degraded, setDegraded] = useState<string[]>([]);
+  const [coverage, setCoverage] = useState(noGaps);
+  const { omitted, unverified = 0, degraded } = coverage;
   const slot = cleanupSlots[cleanupSource];
   const writes = usePanelWrites(slot, cleanupSource);
   const [pending, setBusy] = useState(false);
@@ -167,8 +170,7 @@ export function ScopedScanPanel({
     setFailure(null);
     setLastScanCount(null);
     setSelected(new Set());
-    setOmitted(0);
-    setDegraded([]);
+    setCoverage(noGaps);
     // an explicit rescan retires the previous report and its retry list.
     // The internal post-cleanup refresh must keep them on screen.
     if (!quiet) {
@@ -186,16 +188,16 @@ export function ScopedScanPanel({
       scopeRevision.current = found.scope_revision;
       setItems(found.items);
       reportRead(null);
-      setOmitted(found.omitted);
-      setDegraded(found.degraded);
+      setCoverage({ omitted: found.omitted, unverified: found.unverified, degraded: found.degraded });
       setLastScanCount(found.items.length);
       setSelected(new Set());
       // a degraded or capped scan must not read as a complete one —
       // the toast was the only part a screen reader actually announced.
-      const partial = incompleteScope(found.omitted, found.degraded);
+      const partial = incompleteScope(found);
       const text = partial ? L.scanCompleteIncomplete(found.items.length) : L.scanComplete(found.items.length);
-      const full = found.omitted > 0 ? `${text} · ${L.scanOmitted(found.omitted)}` : text;
-      if (!quiet && (found.items.length === 0 || partial || found.omitted > 0)) toast.info(full, { channel });
+      const full = [text, found.omitted && L.scanOmitted(found.omitted),
+        found.unverified && L.scopeUnverified(found.unverified)].filter(Boolean).join(" · ");
+      if (!quiet && (found.items.length === 0 || partial)) toast.info(full, { channel });
       else if (!quiet) {
         toast.success(full, { channel, ttl: 2500 });
       }
@@ -214,7 +216,7 @@ export function ScopedScanPanel({
       if (isCurrentScanRound(round)) setBusy(false);
     }
   }, [scan, runReadOnly, L, reportRead, channel, nextScanRound, isCurrentScanRound,
-      setBusy, setManualChoice, setItems, setFailure, setLastScanCount, setSelected, setOmitted, setDegraded, setResult]);
+      setBusy, setManualChoice, setItems, setFailure, setLastScanCount, setSelected, setCoverage, setResult]);
 
   useEffect(() => {
     // A previous instance may still be waiting for a native write.
@@ -388,7 +390,7 @@ export function ScopedScanPanel({
   return (
     <section className="scope-results"
       data-scan-state={busy ? "pending" : failure ?? (items === null ? "unknown"
-        : incompleteScope(omitted, degraded) ? "partial" : "complete")}
+        : incompleteScope(coverage) ? "partial" : "complete")}
       style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }}>
       <ToolPageHeader tool={cleanupSource === "installer" ? "installers" : "toolcache"}
         title={title} back={<BackButton onClick={onClose} />} art="cache"
@@ -451,6 +453,9 @@ export function ScopedScanPanel({
         <div style={{ ...css.muted, marginTop: 4, fontSize: 12 }}>{L.scanOmitted(omitted)}</div>
       )}
       {/* "could not read these roots" is a different fact from "found nothing". */}
+      {unverified > 0 && (
+        <div role="note" style={{ ...css.muted, marginTop: 4, fontSize: 12 }}>{L.scopeUnverified(unverified)}</div>
+      )}
       {degraded.length > 0 && (
         <details style={{ ...css.muted, marginTop: 4, fontSize: 12 }}>
           <summary style={{cursor:"pointer"}}>{degraded.every(root => root.startsWith("empty_shells_skipped:"))
@@ -560,7 +565,7 @@ export function ScopedScanPanel({
         empty={
           items === null
             ? <div style={css.muted}>{scanError ?? L.scanEstimatingItems}</div>
-            : <ToolEmpty>{L.scanEmptyNone}</ToolEmpty>
+            : <ToolEmpty>{incompleteScope(coverage) ? L.scopePartialEmpty : L.scanEmptyNone}</ToolEmpty>
         }
       />
       {/* the toast is gone in seconds; the per-item outcome stays put. */}
