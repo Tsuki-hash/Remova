@@ -11,11 +11,7 @@ use windows::Win32::UI::Shell::{
 };
 
 fn locations() -> Vec<PathBuf> {
-    #[cfg(test)]
-    if let Some(paths) = super::test_library_paths() {
-        return paths;
-    }
-    [
+    crate::sysops::library_references(&[
         &FOLDERID_Desktop,
         &FOLDERID_Documents,
         &FOLDERID_Downloads,
@@ -29,10 +25,7 @@ fn locations() -> Vec<PathBuf> {
         &FOLDERID_PublicPictures,
         &FOLDERID_PublicMusic,
         &FOLDERID_PublicVideos,
-    ]
-    .into_iter()
-    .filter_map(crate::sysops::lookup_known_folder)
-    .collect()
+    ])
 }
 
 fn roots(paths: &[PathBuf]) -> ProtectedRoots {
@@ -43,7 +36,7 @@ fn roots(paths: &[PathBuf]) -> ProtectedRoots {
 // changed. Final authorization reads the current identities independently.
 struct Settings {
     watch: Option<InstallationWatch>,
-    names: Vec<String>,
+    index: ProtectedRoots,
 }
 
 impl Settings {
@@ -51,18 +44,12 @@ impl Settings {
         self.watch
             .as_ref()
             .is_some_and(InstallationWatch::unchanged)
+            && self.index.verify_links().is_ok()
     }
 }
 
 thread_local! {
     static SETTINGS: std::cell::RefCell<Option<Settings>> = const { std::cell::RefCell::new(None) };
-}
-
-fn names() -> Vec<String> {
-    locations()
-        .into_iter()
-        .map(|p| p.to_string_lossy().into_owned())
-        .collect()
 }
 
 #[cfg(test)]
@@ -77,11 +64,11 @@ fn with_names(test: impl FnOnce(&[String]) -> bool) -> bool {
             let watch = InstallationWatch::library_settings();
             *slot = Some(Settings {
                 watch,
-                names: names(),
+                index: roots(&locations()),
             });
         }
         let settings = slot.as_ref().expect("locations initialized");
-        test(&settings.names)
+        test(settings.index.library_keys())
     })
 }
 

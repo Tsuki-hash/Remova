@@ -589,6 +589,81 @@ mod tests {
     }
 
     #[test]
+    fn npm_keeps_a_physical_package_containing_a_linked_library() {
+        let _lock = crate::backup::lock_backup_env();
+        let mut affected = vec![];
+        for mode in ["link", "child", "elsewhere"] {
+            let tmp = crate::test_support::TempDir::new("npm-library-link");
+            let _backup = crate::test_support::EnvVar::set("REMOVA_BACKUP_DIR", tmp.join("Backup"));
+            let _store = crate::path_seal::TestStore::new(tmp.join("seals"));
+            let name = "toolkit";
+            let (prefix, nm) = seed(tmp.path(), name);
+            let folder = nm.join(name);
+            let data = if mode == "elsewhere" {
+                tmp.subdir("Elsewhere")
+            } else {
+                folder.clone()
+            };
+            let marker = data.join("photos").join("note.txt");
+            std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+            std::fs::write(&marker, b"protect").unwrap();
+            let link = tmp.join("Library");
+            let status = std::process::Command::new(crate::regops::sys_tool("cmd.exe"))
+                .args(["/D", "/C", "mklink", "/J"])
+                .arg(&link)
+                .arg(&data)
+                .output()
+                .unwrap();
+            assert!(
+                status.status.success(),
+                "{}",
+                String::from_utf8_lossy(&status.stderr)
+            );
+            let location = if mode == "child" {
+                link.join("photos")
+            } else {
+                link.clone()
+            };
+            assert!(!crate::fsutil::is_local_drive_path(
+                location.to_str().unwrap()
+            ));
+            let closes = std::rc::Rc::new(std::cell::Cell::new(0));
+            let seen = closes.clone();
+            crate::executor::begin_cleanup_control();
+            crate::safety::with_test_libraries(vec![location], || {
+                let blocked = crate::safety::is_user_data_path(folder.to_str().unwrap());
+                let result = crate::fsutil::with_delete_observer(
+                    move |_, done| {
+                        if done {
+                            seen.set(seen.get() + 1)
+                        }
+                    },
+                    || remove_with(&prefix, &nm, &wanted(name)),
+                );
+                let kept = std::fs::read(&marker).ok().as_deref() == Some(&b"protect"[..]);
+                eprintln!(
+                    "linked package {mode} protected={blocked} closes={} kept={kept}",
+                    closes.get()
+                );
+                if mode == "elsewhere" {
+                    assert!(!blocked && kept);
+                    assert_eq!(closes.get(), 6);
+                    let report = result.unwrap();
+                    assert_eq!(report.removed, [name]);
+                    crate::restore::restore_session(Path::new(&report.backup_dir)).unwrap();
+                    intact(&prefix, &nm, name);
+                } else if !blocked || !kept || closes.get() != 0 {
+                    affected.push(mode);
+                } else {
+                    assert!(result.is_err());
+                    intact(&prefix, &nm, name);
+                }
+            });
+        }
+        assert!(affected.is_empty(), "linked library affected: {affected:?}");
+    }
+
+    #[test]
     fn package_and_command_names_do_not_turn_user_tools_into_libraries() {
         let _lock = crate::backup::lock_backup_env();
         let mut failed = vec![];

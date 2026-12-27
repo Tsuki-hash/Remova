@@ -378,6 +378,8 @@ pub(crate) fn path_id_chain(path: &Path) -> std::io::Result<Vec<(u32, u64)>> {
 
 #[derive(PartialEq)]
 pub(crate) struct OwnershipReference {
+    // Normalized comparison keys only. Never used to open or delete a file.
+    pub(crate) location_keys: Vec<String>,
     pub(crate) ids: Vec<(u32, u64)>,
     pub(crate) denied: Vec<PathBuf>,
     pub(crate) leaf_known: bool,
@@ -396,9 +398,11 @@ pub(super) fn read_ownership_reference(
     let mut denied = Vec::new();
     let invalid = || std::io::Error::other("unverified ownership reference");
     let mut current = path.to_path_buf();
+    let mut location_keys = Vec::new();
     let mut visited = std::collections::HashSet::new();
     'restart: for _ in 0..16 {
         validate_local_scan_path(&current)?;
+        location_keys.push(path_key(&current).ok_or_else(invalid)?);
         let mut opened = Vec::new();
         let mut identities = Vec::new();
         let starting = current.clone();
@@ -461,6 +465,7 @@ pub(super) fn read_ownership_reference(
             leaf_known = true;
         }
         return Ok(Some(OwnershipReference {
+            location_keys,
             ids: identities,
             denied,
             leaf_known,
@@ -686,7 +691,7 @@ pub(crate) fn read_reparse_target(
     Ok((tag, target.into()))
 }
 
-fn validate_local_scan_path(path: &Path) -> std::io::Result<()> {
+pub(crate) fn validate_local_scan_path(path: &Path) -> std::io::Result<()> {
     let denied = || std::io::Error::other("scan requires an ordinary absolute local path");
     let raw = path.to_str().ok_or_else(denied)?;
     #[cfg(windows)]

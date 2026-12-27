@@ -751,7 +751,10 @@ pub(crate) fn is_profile_library_root(p: &str) -> bool {
     // rejected by `is_safe_fs` for deletes; they must not mark every `Users\RUNNER~1\…`
     // as user_data or restores into CI/profile temp homes become impossible.
     // Segments are Win32-normalized (trailing dots/spaces) before matching.
-    let trimmed = normalize_path_segments(p);
+    profile_library_key(&normalize_path_segments(p))
+}
+
+fn profile_library_key(trimmed: &str) -> bool {
     // Exact profile / public library roots (last path segment match).
     const SEGMENTS: &[&str] = &[
         "documents",
@@ -795,18 +798,11 @@ pub fn is_user_library_path(p: &str) -> bool {
     if libraries::under_root(p) {
         return true;
     }
+    // Compare each parent with the same normalized profile layout as a
+    // root. An unrelated intermediate segment named Music is not a library.
     let low = normalize_path_segments(p);
-    let markers = [
-        r"\my documents\",
-        r"\documents\",
-        r"\desktop\",
-        r"\downloads\",
-        r"\pictures\",
-        r"\videos\",
-        r"\music\",
-        r"\onedrive\",
-    ];
-    (low.contains(r"\users\") || low.contains(r"\user\")) && markers.iter().any(|m| low.contains(m))
+    low.match_indices('\\')
+        .any(|(i, _)| profile_library_key(&low[..i]))
 }
 
 /// Sync-conflict style folders often hold real user files.
@@ -1147,6 +1143,31 @@ mod tests {
     fn fs_allows_normal_install() {
         assert!(is_safe_fs(Path::new(r"C:\Program Files\MyApp")));
         assert!(is_safe_fs(Path::new(r"D:\Games\SomeGame")));
+    }
+
+    #[test]
+    fn library_descendants_use_the_same_profile_boundaries_as_their_roots() {
+        super::with_test_libraries(
+            vec![std::path::PathBuf::from(r"D:\Relocated\My files")],
+            || {
+                for path in [
+                    r"C:\Users\ExampleUser\Music\Studio",
+                    r"C:\Users\ExampleUser\OneDrive - Work\Documents\Studio",
+                    r"C:\Users\Public\Downloads\Editor",
+                    r"D:\Relocated\My files\Editor",
+                ] {
+                    assert!(super::is_user_library_path(path), "{path}");
+                }
+                for path in [
+                    r"C:\Users\ExampleUser\AppData\Local\Vendor\Music\Studio",
+                    r"C:\Users\ExampleUser\AppData\Roaming\Desktop\MyApp",
+                    r"C:\Users\ExampleUser\AppData\Local\Vendor\Audio\Studio",
+                    r"D:\Relocated\My files copy\Editor",
+                ] {
+                    assert!(!super::is_user_library_path(path), "{path}");
+                }
+            },
+        );
     }
 
     #[test]

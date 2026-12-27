@@ -91,7 +91,18 @@ impl ProtectedRoots {
                 _ => index.incomplete = true,
             }
         }
+        // Keep both the configured spelling and each verified local alias
+        // for read-only classification and protection of parent directories.
+        for (_, reference) in &index.links {
+            index.paths.extend(reference.location_keys.iter().cloned());
+        }
+        index.paths.sort_unstable();
+        index.paths.dedup();
         index
+    }
+
+    pub(crate) fn library_keys(&self) -> &[String] {
+        &self.paths
     }
 
     pub(crate) fn collect_until<'a>(

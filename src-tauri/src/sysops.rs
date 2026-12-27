@@ -92,6 +92,39 @@ fn known_folder_with_flags(
     id: &windows::core::GUID,
     flags: windows::Win32::UI::Shell::KNOWN_FOLDER_FLAG,
 ) -> Option<std::path::PathBuf> {
+    known_folder_spelling(id, flags)
+        .filter(|path| crate::fsutil::is_local_drive_path(&path.to_string_lossy()))
+}
+
+/// Read library settings only for restricting operations. The injected
+/// settings in tests replace only the shell read, never its admission policy.
+#[cfg(windows)]
+pub(crate) fn library_references(ids: &[&windows::core::GUID]) -> Vec<std::path::PathBuf> {
+    let read = || {
+        ids.iter()
+            .filter_map(|id| {
+                known_folder_spelling(id, windows::Win32::UI::Shell::KF_FLAG_DONT_VERIFY)
+            })
+            .collect::<Vec<_>>()
+    };
+    #[cfg(test)]
+    let paths = crate::safety::test_library_paths().unwrap_or_else(read);
+    #[cfg(not(test))]
+    let paths = read();
+    // A link cannot authorize a scan. It can still identify a folder that
+    // must be retained. Validate the volume without opening any child path.
+    // The protection index inspects each component by handle separately.
+    paths
+        .into_iter()
+        .filter(|path| crate::fsutil::validate_local_scan_path(path).is_ok())
+        .collect()
+}
+
+#[cfg(windows)]
+fn known_folder_spelling(
+    id: &windows::core::GUID,
+    flags: windows::Win32::UI::Shell::KNOWN_FOLDER_FLAG,
+) -> Option<std::path::PathBuf> {
     use windows::Win32::UI::Shell::SHGetKnownFolderPath;
     unsafe {
         let raw = SHGetKnownFolderPath(id, flags, None).ok()?;
@@ -99,12 +132,6 @@ fn known_folder_with_flags(
         windows::Win32::System::Com::CoTaskMemFree(Some(raw.0.cast()));
         let text = text?;
         if text.is_empty() {
-            return None;
-        }
-        // Folder Redirection / roaming profiles can point a Known Folder at a
-        // UNC share. An elevated scan must never touch it: `read_dir`/`metadata`
-        // would authenticate to SMB and leak NetNTLM. Fail closed instead.
-        if !crate::fsutil::is_local_drive_path(&text) {
             return None;
         }
         Some(std::path::PathBuf::from(text))
