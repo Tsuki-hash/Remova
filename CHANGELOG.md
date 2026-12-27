@@ -96,8 +96,8 @@ Get-FileHash -LiteralPath '.\Remova_1.6.0_x64-setup.exe' -Algorithm SHA256
 - 重新读取成功或切换记录页后，过期提示会自动收起。删除记录后，即使切换页面也能看到执行结果。
 - 清理与目录迁移会复查个人库位置，包括操作期间新建的目录联接。确认清单、还原预览和忽略规则保留路径中的连续空格。
 - 迁移前检查目录重叠及备份位置。长短路径指向同一位置、同一目录才可续办。源目录使用短名时，先换成完整名称再查询进度。更换目标或先复制子目录再迁移父目录后，按当前任务核对回退位置。升级后可用有效的旧记录继续回退。记录已满时暂停新增，已有任务可继续。其他迁移仍在使用的联接和副本会保留。旧任务与 Remova 的迁移记录目录重叠时会说明原因并停止切换。取消规划或复制时会停止查找旧记录。
-- 体检和缓存清理在核对期间锁定选择。离开当前页签或转去迁移会撤销尚未提交的确认，已提交的任务继续执行。切换语言会更新体检诊断。
-- 损坏记录的核对、登记移除和厂商卸载分别显示进度。离页或重新扫描会取消旧复核。处理期间重开页面可查看进度并接收结果。请在离页前核对原安装记录、失败规则和备份位置，已显示的明细会在离页时清空。同名登记可按来源、登记键和列表序号区分。等待卸载结果时暂停相关操作。需要管理员权限时由你决定是否重启。npm 和 Yarn 操作仍在进行时，重新打开页面可接收结果。
+- 体检和缓存清理在核对期间锁定选择。离开当前页签或转去迁移会撤销尚未提交的确认，已提交的任务继续执行。切换语言会更新体检、工具读取和文件占用提示，无需重扫。
+- 损坏记录的核对、登记移除和厂商卸载分别显示进度。离页或重新扫描会取消旧复核。处理期间重开页面可查看进度并接收结果。请在离页前核对原安装记录、失败规则和备份位置，已显示的明细会在离页时清空。同名登记可按来源、登记键和列表序号区分。刷新后，进度跟随匹配的登记，结果保留选中时的序号。等待卸载结果时暂停相关操作。需要管理员权限时由你决定是否重启。npm 和 Yarn 操作仍在进行时，重新打开页面可接收结果。
 - 离开系统管理页会取消尚未派发的操作。重复点击只处理一次。清理缓存后仅刷新当前打开的视图。
 - 还原预览只在有文件明细时提供列表。需要手动恢复的文件与自动还原范围分开显示。
 - 复核期间切换语言，确认框使用当前语言。查询目录状态或检查缓存不会再被误判为正在写入。
@@ -243,8 +243,8 @@ Updates require a manual download. Before upgrading, let any uninstaller finish,
 - Successful retries and changes of view in Activity clear stale read errors. You still see the result if you leave while deleting entries.
 - Cleanup and folder moves recheck personal library locations, including newly created junctions. Confirmation lists, restore previews and ignore rules preserve consecutive spaces in paths.
 - Folder moves check for overlapping folders and reserved backup locations. Long and short destination paths must resolve to the same location and directory. Review the full source name before checking the progress of a move. Rollback checks the current move even after changing destinations or previously copying a subfolder. Valid older records remain usable after upgrading. A full history stops new entries without preventing recovery. Links and backups used by other moves stay protected. Older moves that overlap the Remova move history folder show why switching is unavailable. Cancelling a plan or copy stops the search for older records.
-- Cache selections stay fixed during review. Leaving a system drive tab or opening folder migration cancels pending prompts. Requests already sent continue to run. Diagnostics follow language changes.
-- Checking a record, removing its registration and running the uninstaller show distinct progress. Leaving or rescanning cancels an outdated check. Reopen the page while a request is running to see its progress and receive the result. Check the original record, failed rules and backup location before leaving. Displayed results clear when you leave. Matching records are distinguished by source, key and list position. Related actions pause while an uninstall result is pending. You decide whether to restart with administrator rights. Reopen global packages while an npm or Yarn action is running to receive its result.
+- Cache selections stay fixed during review. Leaving a system drive tab or opening folder migration cancels pending prompts. Requests already sent continue to run. Switching languages updates drive diagnostics, tool read errors and file lock messages without a new scan.
+- Checking a record, removing its registration and running the uninstaller show distinct progress. Leaving or rescanning cancels an outdated check. Reopen the page while a request is running to see its progress and receive the result. Check the original record, failed rules and backup location before leaving. Displayed results clear when you leave. Matching records are distinguished by source, key and list position. Progress follows the matching record on refresh. Results show its position when selected. Related actions pause while an uninstall result is pending. You decide whether to restart with administrator rights. Reopen global packages while an npm or Yarn action is running to receive its result.
 - Leaving system management cancels actions still awaiting approval. Repeated clicks during a check start one operation. Only open views refresh after cache cleanup.
 - Restore previews only offer a file list when entries are available. Files requiring manual recovery appear separately from automatic restore.
 - Confirmations use the language selected during preflight. Remova no longer treats folder status checks and cache scans as writes.
