@@ -5,6 +5,7 @@ import type { InstalledApp } from "../types";
 import type { Strings } from "../i18n";
 import { t } from "../i18n";
 import { useAssociationScan, scanCancelled } from "./useAssociationScan";
+import { diagnostic, publishDiagnostic } from "./useDiagnostic";
 import { formatError } from "../lib/format";
 import { requestConfirm } from "../lib/confirm";
 import { toast } from "../lib/toast";
@@ -157,7 +158,7 @@ export function useAppChrome({
         toast.success(L.ignoreLoaded);
         return ig;
       } catch (e) {
-        flow.setError(formatError(e));
+        publishDiagnostic(flow.setError, diagnostic(e));
       }
     },
     [selected, L, flow],
@@ -172,7 +173,7 @@ export function useAppChrome({
         flow.setIgnoreLists(ig);
         toast.success(L.ignoreLoaded);
       } catch (e) {
-        flow.setError(formatError(e));
+        publishDiagnostic(flow.setError, diagnostic(e));
       }
     },
     [selected, L, flow],
@@ -223,15 +224,17 @@ export function useAppChrome({
         return;
       }
       const raw = typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
-      const monitorErrors: Partial<Record<string, string>> = {
-        "monitor:checkpoint_pending": L.monitorRecoveryUnavailable,
-        "monitor:checkpoint_unavailable": L.monitorRecoveryUnavailable,
-        "monitor:checkpoint_write_failed": L.monitorRecoverySaveFailed,
-        "trial:invalid_name": L.trialInvalidName,
-        "trial:unavailable": L.trialSaveFailed,
-      };
-      const message = monitorErrors[raw] ?? formatError(e);
-      flow.setError(message);
+      const message = publishDiagnostic(flow.setError, () => {
+        const labels = t();
+        switch (raw) {
+          case "monitor:checkpoint_pending":
+          case "monitor:checkpoint_unavailable": return labels.monitorRecoveryUnavailable;
+          case "monitor:checkpoint_write_failed": return labels.monitorRecoverySaveFailed;
+          case "trial:invalid_name": return labels.trialInvalidName;
+          case "trial:unavailable": return labels.trialSaveFailed;
+          default: return formatError(raw);
+        }
+      });
       toast.error(message, { channel: MON_CH });
       if (raw === "no monitor snapshot; start first" || raw.startsWith("monitor:checkpoint_")) {
         await api.installMonitorStatus().then(applyMonitorStatus).catch(() => setMonitorRecovery("unavailable"));
@@ -276,7 +279,7 @@ export function useAppChrome({
         residual.setMonitorDiff(null);
         toast.success(`${L.monitorToCleanup}: ${items.length}`);
       } catch (e) {
-        flow.setError(formatError(e));
+        publishDiagnostic(flow.setError, diagnostic(e));
       } finally {
         busyRef.current = false;
       }

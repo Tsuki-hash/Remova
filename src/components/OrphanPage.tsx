@@ -1,12 +1,11 @@
 import { useReadFailure } from "../hooks/useReadFailure";
-import { diagnostic } from "../hooks/useDiagnostic";
+import { diagnostic, publishDiagnostic } from "../hooks/useDiagnostic";
 import { AppStack } from "./AppStack";
 import { ResultReview } from "./ResultReview";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { t, formatSize } from "../i18n";
 import { cssStyles as css } from "../styles";
-import { formatError } from "../lib/format";
 import { cleanupAbortText, cleanupFeedback, cleanupOutcomeText } from "../lib/cleanupFeedback";
 import { requestConfirmEx } from "../lib/confirm";
 import { toast } from "../lib/toast";
@@ -205,17 +204,17 @@ export function OrphanPage({
       const current = isCurrentScanRound(round);
       const channel = current ? ORPHAN_CHANNEL : `${ORPHAN_CHANNEL}-cleanup`;
       if (report.aborted) {
-        const msg = cleanupAbortText(report, L);
-        if (current) onError?.(msg);
+        const {uninstall_message, errors} = report;
+        const msg = publishDiagnostic(current ? onError : undefined,
+          () => cleanupAbortText({uninstall_message, errors}, t()));
         toast.error(msg, { channel });
         return;
       }
       cleanupFeedback(report, L, channel);
       if (current) await scan(true);
     } catch (e) {
-      const msg = formatError(e, "cleanup");
       const current = isCurrentScanRound(round);
-      if (current) onError?.(msg);
+      const msg = publishDiagnostic(current ? onError : undefined, diagnostic(e, "cleanup"));
       toast.error(msg, { channel: current ? ORPHAN_CHANNEL : `${ORPHAN_CHANNEL}-cleanup` });
     } finally {
       if (isCurrentScanRound(round)) setBusy(false);

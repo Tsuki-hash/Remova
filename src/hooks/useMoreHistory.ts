@@ -1,9 +1,8 @@
-import { diagnostic, useDiagnostic } from "./useDiagnostic";
+import { diagnostic, publishDiagnostic, useDiagnostic } from "./useDiagnostic";
 import { useReadFailure } from "./useReadFailure";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { api } from "../lib/api";
 import { readHistoryList } from "../lib/activityReads";
-import { formatError } from "../lib/format";
 import { requestConfirm } from "../lib/confirm";
 import { toast } from "../lib/toast";
 import { t } from "../i18n";
@@ -177,7 +176,7 @@ export function useMoreHistory(onError: (msg: string) => void, ignoredNames?: re
           removed = await api.deleteHistory(ids);
         } catch (e) {
           // The write was refused: the list still describes the file.
-          onError(formatError(e));
+          publishDiagnostic(onError, diagnostic(e));
           return;
         }
         // A newer view owns its rows, but the user still needs the exact
@@ -237,7 +236,7 @@ export function useMoreHistory(onError: (msg: string) => void, ignoredNames?: re
       setHistory([]);
       setHistoryCorruptRows(0);
     } catch (e) {
-      onError(formatError(e));
+      publishDiagnostic(onError, diagnostic(e));
     } finally {
       finish();
     }
@@ -264,7 +263,7 @@ export function useMoreHistory(onError: (msg: string) => void, ignoredNames?: re
       if (partial) toast.info(L.historyPartial(Number(partial[1])));
       else toast.success(L.exportCsv);
     } catch (e) {
-      onError(formatError(e));
+      publishDiagnostic(onError, diagnostic(e));
     } finally {
       setExporting(false);
     }

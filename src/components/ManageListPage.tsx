@@ -11,6 +11,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { t } from "../i18n";
 import { ManageItemIcon } from "./AppIcon";
 import { cssStyles as css } from "../styles";
+import { diagnostic, publishDiagnostic } from "../hooks/useDiagnostic";
 import { formatError, isAccessDeniedError } from "../lib/format";
 import { requestConfirm } from "../lib/confirm";
 import { toast } from "../lib/toast";
@@ -168,12 +169,12 @@ export function ManageListPage({
           // Restoring the file name and updating StartupApproved are distinct writes.
           if (!item.location.toLowerCase().endsWith(".remova-disabled")) throw error;
           const message = /^manage:startup_(conflict|changed)::/.test(String(error instanceof Error ? error.message : error))
-            ? formatError(error) : t().wsUnconfirmed;
+            ? diagnostic(error) : () => t().wsUnconfirmed;
           if (!signal.aborted) {
             setUncertain(true);
-            onError?.(message);
+            publishDiagnostic(onError, message);
           }
-          toast.error(message);
+          toast.error(message());
           return;
         }
       } else if (tab === "services") {
@@ -189,9 +190,7 @@ export function ManageListPage({
         searchRef.current?.focus({ preventScroll: true });
       }
     } catch (error) {
-      const message = formatError(error);
-      if (!signal.aborted) onError?.(message);
-      toast.error(message);
+      toast.error(publishDiagnostic(signal.aborted ? undefined : onError, diagnostic(error)));
       if (!signal.aborted && isAccessDeniedError(error)) await ensureElevatedForManage(signal);
     } finally {
       operation.finish();

@@ -8,6 +8,7 @@ import { api, type FullCleanupOptions } from "../lib/api";
 import type { CleanupItem, CleanupReport, FullCleanupReport, InstalledApp, ScanResult } from "../types";
 import type { Strings } from "../i18n";
 import { formatSize, t } from "../i18n";
+import { diagnostic, publishDiagnostic } from "./useDiagnostic";
 import { formatError, prettyAppName, sourceLabel } from "../lib/format";
 import { startReportReview } from "../lib/rescanRounds";
 import { requestConfirmEx } from "../lib/confirm";
@@ -246,7 +247,7 @@ export function useCleanupHandlers({
     } catch (e) {
       if (seq !== dryRunSeqRef.current) return;
       invalidateReview(e);
-      setError(formatError(e, "cleanup"));
+      publishDiagnostic(setError, diagnostic(e, "cleanup"));
     } finally {
       if (seq === dryRunSeqRef.current) setDryRunning(false);
       busyRef.current = false;
@@ -325,13 +326,17 @@ export function useCleanupHandlers({
       }
       if (r.aborted) {
         invalidateReview(r.uninstall_message);
-        const msg = [cleanupAbortText(r, L), r.reboot_gate_persisted === false && L.rebootGateNotPersisted,
-          r.review_record_failed && L.pendingReviewSaveFailed].filter(Boolean).join(" ");
+        const {uninstall_message, errors, reboot_gate_persisted, review_record_failed} = r;
+        const msg = publishDiagnostic(setError, () => {
+          const labels = t();
+          return [cleanupAbortText({uninstall_message, errors}, labels),
+            reboot_gate_persisted === false && labels.rebootGateNotPersisted,
+            review_record_failed && labels.pendingReviewSaveFailed].filter(Boolean).join(" ");
+        });
         // A 1641/pending report is not a failure: the uninstaller succeeded and
         // deletion was postponed until the restart. Do not style it as one.
         if (r.reboot_pending) toast.info(msg);
         else toast.error(msg);
-        setError(msg);
         setAiReportNote(null);
         void refreshApps();
         return;
@@ -359,8 +364,7 @@ export function useCleanupHandlers({
     } catch (e) {
       if (e instanceof BeforeDispatch) { toast.info(L.cleanupSelectionChanged); return; }
       invalidateReview(e);
-      setError(formatError(e, "cleanup"));
-      toast.error(formatError(e, "cleanup"));
+      toast.error(publishDiagnostic(setError, diagnostic(e, "cleanup")));
     } finally {
       backupEnabledRef.current = false;
       busyRef.current = false;
@@ -637,9 +641,7 @@ export function useCleanupHandlers({
       }
     } catch (error) {
       if (preflight.current === ticket || dispatched) {
-        const message = formatError(error, "cleanup");
-        toast.error(message);
-        setError(message);
+        toast.error(publishDiagnostic(setError, diagnostic(error, "cleanup")));
       }
     } finally {
       if (preflight.current === ticket || dispatched) {

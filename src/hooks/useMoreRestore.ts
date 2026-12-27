@@ -1,4 +1,4 @@
-import { diagnostic, useDiagnostic } from "./useDiagnostic";
+import { diagnostic, publishDiagnostic, useDiagnostic } from "./useDiagnostic";
 import { useReadFailure } from "./useReadFailure";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, type IgnoreLists } from "../lib/api";
@@ -267,7 +267,7 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
           // page now owns the global message. A failed write still surfaces.
           setRestoreLoadError(error);
           if (view === viewGeneration.current) reportRead(error);
-        } else onError(error());
+        } else publishDiagnostic(onError, error);
       } finally {
         operation.current = false;
         setRestoreBusy(false);

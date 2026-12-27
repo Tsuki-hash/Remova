@@ -1209,6 +1209,26 @@ it("keeps the inventory total off home when an installation source is unavailabl
   expect(software().inventoryIncomplete).toBe(true);
 });
 
+it.each(["analysis","preview"] as const)("retranslates the active %s banner without starting another operation",async mode=>{
+  await mount();
+  if(mode==="analysis"){
+    native.analyze.mockRejectedValueOnce("inventory:rules");
+    act(()=>software().listAnalyze(demo));
+  }else{
+    await analyzeDemo();
+    native.dryRun.mockRejectedValueOnce("inventory:rules");
+    act(()=>software().onDryRun());
+  }
+  const initial=i18n.t().inventoryRules;
+  await waitFor(()=>expect(software().error).toBe(initial));
+  fireEvent.click(screen.getByRole("button",{name:i18n.t().langToggle}));
+  await waitFor(()=>expect(i18n.t().inventoryRules).not.toBe(initial));
+  expect.soft(software().error).toBe(i18n.t().inventoryRules);
+  expect(native.analyze).toHaveBeenCalledOnce();
+  expect(native.dryRun).toHaveBeenCalledTimes(Number(mode==="preview"));
+  expect(native.fullCleanup).not.toHaveBeenCalled();
+});
+
 it.each(["boot","refresh"])("retranslates a retained inventory failure from %s without retrying", async mode=>{
   if(mode==="boot")native.listApps.mockRejectedValueOnce("inventory:rules");
   await mount();

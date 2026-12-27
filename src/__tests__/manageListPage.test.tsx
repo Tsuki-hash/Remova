@@ -313,7 +313,8 @@ for (const lang of ["en", "zh"] as const) {
     fireEvent.click(await screen.findByRole("button", {name: t().manageEnable + ": Tool"}));
     const message = reason === "startup_conflict" ? t().startupFileConflict :
       reason === "startup_changed" ? t().wsChanged : t().wsUnconfirmed;
-    await waitFor(() => expect(onError).toHaveBeenCalledWith(message));
+    await waitFor(() => expect(onError).toHaveBeenCalledWith(message, expect.any(Function)));
+    expect(onError.mock.calls[0]![1]()).toBe(message);
     expect(native.setStartupEnabled).toHaveBeenCalledWith(location,true,"listed");
     expect(toast.error).toHaveBeenCalledWith(message);
   });

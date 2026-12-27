@@ -7,8 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { t } from "../i18n";
 import { cssStyles as css } from "../styles";
 import { api, type IgnoreLists } from "../lib/api";
-import { diagnostic, useDiagnostic } from "../hooks/useDiagnostic";
-import { formatError } from "../lib/format";
+import { diagnostic, publishDiagnostic, useDiagnostic } from "../hooks/useDiagnostic";
 import { toast } from "../lib/toast";
 
 /** App whitelist: list ignored publishers/names and remove them (undo). */
@@ -43,7 +42,7 @@ export function WhitelistPanel({
         onListsChange?.(next);
       }
     } catch (e) {
-      onError(formatError(e));
+      publishDiagnostic(onError, diagnostic(e));
     } finally {
       pendingRef.current = false;
       setPending(false);

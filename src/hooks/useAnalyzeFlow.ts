@@ -5,7 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { api } from "../lib/api";
 import type { CleanupReport, FullCleanupReport, InstalledApp, OfficialUninstallResult, ScanResult } from "../types";
 import { t } from "../i18n";
-import { formatError } from "../lib/format";
+import { diagnostic, publishDiagnostic } from "./useDiagnostic";
 import { vendorChanged } from "../lib/pendingSources";
 import { notifyUninstall, observeVendor } from "../lib/uninstallFeedback";
 import { uninstallNeedsRestart } from "../lib/backendText";
@@ -143,11 +143,11 @@ export function useAnalyzeFlow({
         const current = inventory.current?.find(row => appKey(row) === appKey(app));
         if (expected && (installIdentity(app) !== expected || (current && installIdentity(current) !== expected))) {
           if (afterUninstall) updateUninstallRescan({ app, receipt, rescan: {phase:"incomplete"} });
-          setError(t().batchItemChanged);
+          publishDiagnostic(setError, () => t().batchItemChanged);
           return false;
         }
         if (force && (!scanMatchesApp(r, app) || (inventory.current && !current))) {
-          setError(t().batchItemChanged);
+          publishDiagnostic(setError, () => t().batchItemChanged);
           return false;
         }
         setScan(force ? { ...r, forceOnly: true } : r, app, receipt);
@@ -178,8 +178,7 @@ export function useAnalyzeFlow({
           toast.info(t().scanCancelledIncomplete, { channel: "analyze-flow" });
           return false;
         }
-        setError(formatError(e, "analyze"));
-        toast.error(formatError(e, "analyze"), { channel: "analyze-flow" });
+        toast.error(publishDiagnostic(setError, diagnostic(e, "analyze")), { channel: "analyze-flow" });
         return false;
       } finally {
         if (opts?.reviewSession) recordReviewRound(opts.reviewSession, reviewRound);
@@ -286,8 +285,7 @@ export function useAnalyzeFlow({
       } catch (e) {
         if (!dispatched && !current()) return;
         if (!scanCancelled(e)) {
-          setError(formatError(e, "cleanup"));
-          toast.error(formatError(e, "cleanup"), { channel: "analyze-flow" });
+          toast.error(publishDiagnostic(setError, diagnostic(e, "cleanup")), { channel: "analyze-flow" });
         }
         if (dispatched) return outcome ?? {ok:false,had_command:true,message:"vendor:wait"};
       } finally {
