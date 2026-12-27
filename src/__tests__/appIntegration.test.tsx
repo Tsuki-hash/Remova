@@ -1209,6 +1209,24 @@ it("keeps the inventory total off home when an installation source is unavailabl
   expect(software().inventoryIncomplete).toBe(true);
 });
 
+it.each(["retry","same-message","dismissed"] as const)(
+  "retires only the failed preview banner on a successful retry (%s)",async mode=>{
+    await mount();
+    await analyzeDemo();
+    native.dryRun.mockRejectedValueOnce("inventory:rules").mockResolvedValueOnce({...dryReport,app_key:appKey(demo)});
+    act(()=>software().onDryRun());
+    await waitFor(()=>expect(software().error).toBe(i18n.t().inventoryRules));
+    const text=software().error;
+    if(mode==="same-message")act(()=>software().setError(text));
+    if(mode==="dismissed")act(()=>software().setError(null));
+    act(()=>software().onDryRun());
+    await waitFor(()=>expect(software().report?.dry_run).toBe(true));
+    expect(software().error).toBe(mode==="same-message"?text:null);
+    expect(native.dryRun).toHaveBeenCalledTimes(2);
+    expect(native.fullCleanup).not.toHaveBeenCalled();
+  },
+);
+
 it.each(["reject","late","identity","size"] as const)(
   "retires an obsolete dry run and preserves ordinary size updates (%s)",async mode=>{
     await mount();

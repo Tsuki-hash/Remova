@@ -8,6 +8,7 @@ import { api, type FullCleanupOptions } from "../lib/api";
 import type { CleanupItem, CleanupReport, FullCleanupReport, InstalledApp, ScanResult } from "../types";
 import type { Strings } from "../i18n";
 import { formatSize, t } from "../i18n";
+import { useReadFailure } from "./useReadFailure";
 import { diagnostic, publishDiagnostic } from "./useDiagnostic";
 import { formatError, prettyAppName, sourceLabel } from "../lib/format";
 import { startReportReview } from "../lib/rescanRounds";
@@ -142,6 +143,7 @@ export function useCleanupHandlers({
     setAiReportNote,
     setError,
   } = flow;
+  const reportPreviewFailure = useReadFailure(setError);
   const [dryRunning, setDryRunning] = useState(false);
   const [cleaning, setCleaning] = useState(false);
   const [cleanupId, setCleanupId] = useState<number>();
@@ -254,13 +256,14 @@ export function useCleanupHandlers({
       });
       if (seq !== dryRunSeqRef.current || currentIntent.current?.inventoryIdentity !== intent.inventoryIdentity) return;
       startReportReview(r, selected, source === "force", uninstallReviewReceipt);
+      reportPreviewFailure(null);
       setPreviewIntent(intent);
       setReport(r);
       setAiReportNote(null);
     } catch (e) {
       if (seq !== dryRunSeqRef.current) return;
       invalidateReview(e);
-      publishDiagnostic(setError, diagnostic(e, "cleanup"));
+      reportPreviewFailure(diagnostic(e, "cleanup"));
     } finally {
       if (seq === dryRunSeqRef.current) setDryRunning(false);
       busyRef.current = false;
@@ -272,10 +275,10 @@ export function useCleanupHandlers({
     uninstallReviewReceipt,
     source,
     intent,
+    reportPreviewFailure,
     retirePreview,
     setReport,
     setAiReportNote,
-    setError,
     busyRef,
     invalidateReview,
   ]);
