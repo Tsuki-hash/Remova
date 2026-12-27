@@ -259,6 +259,7 @@ fn push_dir_item(
     let Some(p) = crate::fsutil::path_utf8(path) else {
         return;
     };
+    let (user_data, user_library) = crate::safety::user_path_flags(&p);
     out.push(CleanupItem {
         path: p.clone(),
         kind: ItemKind::Dir,
@@ -274,9 +275,8 @@ fn push_dir_item(
         }],
         shared: false,
         service_bound: false,
-        user_data: crate::safety::is_user_data_path(&p),
-        user_library: crate::safety::is_user_library_path(&p)
-            && !crate::safety::is_user_data_path(&p),
+        user_data,
+        user_library,
         size_kb: None,
         size_capped: false,
         bucket: Some(bucket.into()),

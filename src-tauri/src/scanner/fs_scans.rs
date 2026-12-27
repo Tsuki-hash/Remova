@@ -5,12 +5,8 @@ use super::*;
 /// Red-line flags computed from the real path — hardcoding `false` shipped
 /// items inside user libraries as default-selectable (the FE decision logic
 /// trusts `user_data`).
-fn is_user_data(p: &std::path::Path) -> bool {
-    crate::safety::is_user_data_path(&p.to_string_lossy())
-}
-
-fn is_user_library(p: &std::path::Path) -> bool {
-    crate::safety::is_user_library_path(&p.to_string_lossy())
+fn user_flags(p: &std::path::Path) -> (bool, bool) {
+    crate::safety::user_path_flags(&p.to_string_lossy())
 }
 
 /// Shortcut peek budget : LNK target strings sit near the header.
@@ -93,6 +89,7 @@ fn scan_one_drive_root(
         let Some(m) = matches_product_dir(fname, name_slugs, &[]) else {
             continue;
         };
+        let (user_data, user_library) = user_flags(&p);
         items.push(CleanupItem {
             path: p.to_string_lossy().to_string(),
             kind: ItemKind::Dir,
@@ -116,8 +113,8 @@ fn scan_one_drive_root(
             }],
             shared: false,
             service_bound: false,
-            user_data: is_user_data(&p),
-            user_library: is_user_library(&p),
+            user_data,
+            user_library,
             size_kb: None,
             size_capped: false,
             bucket: None,
@@ -339,6 +336,7 @@ pub(super) fn scan_webview_masks(name_slugs: &[String], items: &mut Vec<CleanupI
             if !is_safe_fs(&p) {
                 continue;
             }
+            let (user_data, user_library) = user_flags(&p);
             items.push(CleanupItem {
                 path: p.to_string_lossy().to_string(),
                 kind: ItemKind::Dir,
@@ -359,8 +357,8 @@ pub(super) fn scan_webview_masks(name_slugs: &[String], items: &mut Vec<CleanupI
                 }],
                 shared: false,
                 service_bound: false,
-                user_data: is_user_data(&p),
-                user_library: is_user_library(&p),
+                user_data,
+                user_library,
                 size_kb: None,
                 size_capped: false,
                 bucket: None,
@@ -629,6 +627,7 @@ pub(super) fn scan_shortcuts(
         if !entry.path.try_exists().unwrap_or(false) {
             continue;
         }
+        let (user_data, user_library) = user_flags(&entry.path);
         items.push(CleanupItem {
             path: entry.path.to_string_lossy().to_string(),
             kind: ItemKind::File,
@@ -644,8 +643,8 @@ pub(super) fn scan_shortcuts(
             }],
             shared: false,
             service_bound: false,
-            user_data: is_user_data(&entry.path),
-            user_library: is_user_library(&entry.path),
+            user_data,
+            user_library,
             size_kb: None,
             size_capped: false,
             bucket: None,
@@ -763,6 +762,7 @@ pub(super) fn scan_temp(name_slugs: &[String], items: &mut Vec<CleanupItem>) -> 
         if !p.try_exists().unwrap_or(false) {
             continue;
         }
+        let (user_data, user_library) = user_flags(p);
         items.push(CleanupItem {
             path: p.to_string_lossy().to_string(),
             kind: if entry.is_dir {
@@ -786,8 +786,8 @@ pub(super) fn scan_temp(name_slugs: &[String], items: &mut Vec<CleanupItem>) -> 
             }],
             shared: false,
             service_bound: false,
-            user_data: is_user_data(p),
-            user_library: is_user_library(p),
+            user_data,
+            user_library,
             size_kb: None,
             size_capped: false,
             bucket: None,
@@ -956,15 +956,12 @@ mod user_flag_tests {
     #[test]
     fn red_line_flags_follow_the_real_path() {
         let under_lib = std::path::Path::new(r"D:\Users\a\Documents\SomeGame\cache");
-        assert!(!is_user_data(under_lib));
-        assert!(is_user_library(under_lib));
+        assert_eq!(user_flags(under_lib), (false, true));
         let lib_root = std::path::Path::new(r"D:\Users\a\Documents");
-        assert!(is_user_data(lib_root));
-        assert!(!is_user_library(lib_root));
+        assert_eq!(user_flags(lib_root), (true, false));
         // Non-library shapes stay unflagged.
         let plain = std::path::Path::new(r"D:\Games\SomeGame");
-        assert!(!is_user_data(plain));
-        assert!(!is_user_library(plain));
+        assert_eq!(user_flags(plain), (false, false));
     }
 }
 

@@ -973,13 +973,12 @@ pub(crate) fn analyze_with_rules(
             break;
         }
         it.shared = crate::shared::is_shared_item(name, &it.path, &it.reason);
-        if crate::safety::is_user_data_path(&it.path)
-            || crate::safety::looks_like_sync_conflict(&it.path)
-        {
+        let (user_data, user_library) = crate::safety::user_path_flags(&it.path);
+        if user_data || crate::safety::looks_like_sync_conflict(&it.path) {
             // Frontend i18n renders the user-data hint — keep reason English-neutral.
             it.user_data = true;
             it.risk = RiskLevel::High;
-        } else if crate::safety::is_user_library_path(&it.path) {
+        } else if user_library {
             // Library subpath (Documents/<App>, Downloads/pkg), confirm, never default-select.
             it.user_library = true;
         }

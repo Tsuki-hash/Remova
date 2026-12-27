@@ -234,7 +234,8 @@ pub fn gate_cleanup_item(
             _ => {}
         }
     }
-    if item.user_data || crate::safety::is_user_data_path(&item.path) {
+    let (user_data, user_library) = crate::safety::user_path_flags(&item.path);
+    if item.user_data || user_data {
         return GateDecision::Skip("user_data red line");
     }
     if crate::safety::looks_like_sync_conflict(&item.path) {
@@ -243,7 +244,7 @@ pub fn gate_cleanup_item(
     // Library subpaths (Documents/<App>, …) may be cleaned only with a proven link to the
     // app (or in scoped scans: orphan/monitor/installer). Never free-standing leftovers.
     // Always enforce for non-scoped sources — a forged install_location must not unlock libraries.
-    if crate::safety::is_user_library_path(&item.path)
+    if user_library
         && !matches!(
             source,
             CleanupSource::Orphan

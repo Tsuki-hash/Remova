@@ -801,6 +801,7 @@ fn push_item(
     } else {
         (RiskLevel::Medium, SCORE_SUSPECTED_MIN + 20)
     };
+    let (user_data, user_library) = crate::safety::user_path_flags(&p);
     out.push(CleanupItem {
         path: p.clone(),
         kind: ItemKind::Dir,
@@ -828,9 +829,8 @@ fn push_item(
         }],
         shared: false,
         service_bound: false,
-        user_data: crate::safety::is_user_data_path(&p),
-        user_library: crate::safety::is_user_library_path(&p)
-            && !crate::safety::is_user_data_path(&p),
+        user_data,
+        user_library,
         size_kb: None,
         size_capped: false,
         bucket: Some(domain.as_str().into()),
@@ -1503,6 +1503,37 @@ mod tests {
                 &it.path
             ));
         }
+    }
+
+    #[test]
+    fn one_cache_row_uses_one_library_observation() {
+        let tmp = unique_temp("library-count");
+        let library = tmp.subdir("Location");
+        let child = tmp.subdir("Location/Cache");
+        let sibling = tmp.subdir("LocationExtra");
+        seed_file(&child);
+        seed_file(&sibling);
+        crate::safety::with_test_libraries(vec![library.clone()], || {
+            assert!(crate::safety::is_user_data_path(library.to_str().unwrap()));
+            let mut rows = vec![];
+            let mut seen = HashSet::new();
+            let mut counts = vec![];
+            for (path, expected) in [
+                (child, (false, true)),
+                (sibling, (false, false)),
+                (library, (true, false)),
+            ] {
+                crate::safety::libraries::NAME_CHECKS.set(0);
+                assert_eq!(
+                    push_item(&mut rows, &mut seen, path, ToolDomain::Dev, "Cache", true),
+                    PushOutcome::Reported
+                );
+                let row = rows.last().unwrap();
+                assert_eq!((row.user_data, row.user_library), expected);
+                counts.push(crate::safety::libraries::NAME_CHECKS.get());
+            }
+            assert_eq!(counts, [1, 1, 1]);
+        });
     }
 
     #[test]

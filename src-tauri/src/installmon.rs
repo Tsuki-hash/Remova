@@ -741,9 +741,9 @@ pub fn diff_to_cleanup_items(diff: &MonitorDiff) -> Vec<crate::scanner::CleanupI
             ItemKind::File
         };
         let noisy = is_noise_path(f);
-        let user_data =
-            crate::safety::is_user_data_path(f) || crate::safety::looks_like_sync_conflict(f);
-        let user_library = !user_data && crate::safety::is_user_library_path(f);
+        let (root, under) = crate::safety::user_path_flags(f);
+        let user_data = root || crate::safety::looks_like_sync_conflict(f);
+        let user_library = !user_data && under;
         // A change under a shared root proves nothing about this install, so it is
         // never preselected and never labelled low-risk.
         let weak = !user_data && is_weak_evidence_path(f, &weak_keys);

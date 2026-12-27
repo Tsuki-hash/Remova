@@ -840,6 +840,7 @@ fn scan_candidates(
         // Orphans stay Suspected/Medium —never auto-select; user must confirm.
         let recent = write_age_days.is_some_and(|days| days < 3);
         let path_str = p.to_string_lossy().to_string();
+        let (user_data, user_library) = crate::safety::user_path_flags(&path_str);
         out.push(CleanupItem {
             path: path_str.clone(),
             kind: ItemKind::Dir,
@@ -859,10 +860,10 @@ fn scan_candidates(
                 .iter()
                 .any(|d| path_same_or_under(&path_str, d.to_string_lossy().as_ref())),
             service_bound: false,
-            user_data: crate::safety::is_user_data_path(&path_str),
+            user_data,
             // A candidate under a user library is confirm-class: the gate and
             // the UI never preselect user files, even app-shaped ones.
-            user_library: crate::safety::is_user_library_path(&path_str),
+            user_library,
             size_kb: None,
             size_capped: false,
             bucket: None,
