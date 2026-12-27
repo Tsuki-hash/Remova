@@ -203,6 +203,30 @@ it("a newly saved ignore rule invalidates even an outstanding tool read", async(
   expect(brokenInstalls).toHaveBeenCalledTimes(2);
 });
 
+it.each(["partial","failed","failed-root","complete"] as const)(
+  "reads the independent inventory only after a conclusive registration scan (%s)",async mode=>{
+    const {toast}=await import("../lib/toast");
+    const status=mode==="failed-root"?"complete":mode;
+    const next={items:[row],completeness:{status,roots_scanned:3,
+      failed_roots:mode==="failed-root"?["HKCU"]:[]}};
+    brokenInstalls.mockResolvedValueOnce(complete([row])).mockResolvedValueOnce(next)
+      .mockResolvedValue(complete([]));
+    officialUninstall.mockResolvedValue({ok:true,had_command:true,message:"done"});
+    panel();
+    await screen.findByText(row.app.name);
+    fireEvent.click(action(t().brokenInstallsRerun));
+    if(mode==="complete"){
+      await waitFor(()=>expect(officialUninstall).toHaveBeenCalledExactlyOnceWith(row.app,"reviewed"));
+      expect(listApps).toHaveBeenCalledOnce();
+    }else{
+      await waitFor(()=>expect(toast.info).toHaveBeenCalledWith(t().brokenInstallsRerunStale));
+      expect(listApps).not.toHaveBeenCalled();
+      expect(officialUninstall).not.toHaveBeenCalled();
+    }
+    expect(cleanupBrokenInstall).not.toHaveBeenCalled();
+  },
+);
+
 it("refreshes the main inventory and never reruns a filtered or changed product", async()=>{
   const {toast}=await import("../lib/toast");
   brokenInstalls.mockResolvedValue(complete([row]));
@@ -725,8 +749,8 @@ it.each(["zh","en"] as const)("names every matching registration after accessibl
 
 it.each(["zh","en"] as const)("follows the exact registration across a reordered list in %s",async lang=>{
   setLang(lang);
-  const first={...sameCode({registry_key:"Broken App"}),cleanup:undefined};
-  const other={...sameCode({registry_key:"Broken  App"}),cleanup:undefined};
+  const first={...sameCode({registry_key:"Registry Slot"}),cleanup:undefined};
+  const other={...sameCode({registry_key:"Registry  Slot"}),cleanup:undefined};
   const before={...twin,app:{...twin.app,name:"Earlier"}};
   const updated=complete([first,other]);
   brokenInstalls.mockResolvedValueOnce(complete([before,first,other])).mockResolvedValue(updated);
@@ -748,7 +772,9 @@ it.each(["zh","en"] as const)("follows the exact registration across a reordered
     expect.soft(current[index-1]!.getAttribute("aria-label")).toContain(t().brokenRecordPosition(index));
     expect.soft(progress).toContain(t().brokenRecordPosition(index));
     expect.soft(progress).not.toContain(t().brokenRecordPosition(2));
-    expect.soft(progress).toContain(first.app.registry_key);
+    const details=screen.getByRole("status").querySelector("div")!.textContent;
+    expect.soft(details.split("\n")[1]?.split(" · ").at(-1)).toBe(first.app.registry_key);
+    expect.soft(details).not.toContain(other.app.registry_key);
   };
   check(1);
   expect(officialUninstall).not.toHaveBeenCalled();
@@ -764,6 +790,8 @@ it.each(["zh","en"] as const)("follows the exact registration across a reordered
   }finally{await act(async()=>finish());}
   const detail=(await screen.findByLabelText(t().actionResult)).querySelector("details")!.textContent;
   expect.soft(detail).toContain(lang==="zh"?"选中时为第 2 条登记":"Record 2 when selected");
+  expect.soft(detail).toContain(first.app.registry_key);
+  expect.soft(detail).not.toContain(other.app.registry_key);
   expect(officialUninstall).toHaveBeenCalledExactlyOnceWith(first.app,"reviewed");
   expect(cleanupBrokenInstall).not.toHaveBeenCalled();
 });

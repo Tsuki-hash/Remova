@@ -11,7 +11,7 @@ import { api } from "../lib/api";
 import { t } from "../i18n";
 import { cssStyles as css } from "../styles";
 import { formatError } from "../lib/format";
-import { diagnostic } from "../hooks/useDiagnostic";
+import { diagnostic, publishDiagnostic } from "../hooks/useDiagnostic";
 import { installIdentity } from "../lib/batchSelection";
 import { backendErrorText, uninstallNeedsRestart } from "../lib/backendText";
 import { needsAdminRights, offerElevatedRestart } from "../lib/elevate";
@@ -110,7 +110,7 @@ export function BrokenInstallsPanel({
       const {ok} = await requestConfirmEx({...options, signal:operation.signal});
       if (ok && !operation.signal.aborted && mounted.current) return operation;
     } catch (error) {
-      if (!operation.signal.aborted && mounted.current) onError(formatError(error));
+      if (!operation.signal.aborted && mounted.current) publishDiagnostic(onError, diagnostic(error));
     }
     operation.finish();
   };
@@ -147,10 +147,10 @@ export function BrokenInstallsPanel({
       // uninstaller the user never chose. Only the record still listed once.
       const confirmed = latest.items.filter((r) => sameRecord(r, row));
       const candidate = confirmed.length === 1 ? confirmed[0] : undefined;
-      const inventory = candidate && !candidate.observing ? await readInventory() : undefined;
+      const complete = latest.completeness.status === "complete" && !latest.completeness.failed_roots.length;
+      const inventory = complete && candidate && !candidate.observing ? await readInventory() : undefined;
       if (!current()) return;
-      if (latest.completeness.status !== "complete" || latest.completeness.failed_roots.length ||
-          !candidate || inventory?.completeness.status !== "complete" || inventory.completeness.failed_roots.length ||
+      if (!complete || !candidate || inventory?.completeness.status !== "complete" || inventory.completeness.failed_roots.length ||
           inventory.apps.filter(app => appKey(app) === appKey(candidate.app)).length !== 1 ||
           !inventory.apps.some(app => installIdentity(app) === installIdentity(candidate.app))) {
         results.show(labels => ({subject:row.app.name, message:labels.brokenInstallsRerunStale, error:true,
@@ -207,7 +207,7 @@ export function BrokenInstallsPanel({
         // A later successful scan cannot retire a failed uninstall.
         setResult(null);
         setLoadError(message);
-        onError(message(), message);
+        publishDiagnostic(onError, message);
       }
     } finally {
       operation.finish();
