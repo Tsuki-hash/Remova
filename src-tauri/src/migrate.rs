@@ -622,7 +622,17 @@ fn copy_admission(
             let reasons = check_local_admission(source, target, roots, previous.is_some());
             (previous, reasons)
         }
-        Err(reason) => (None, vec![reason.into()]),
+        Err(reason) => {
+            // A receipt refusal and a geometric conflict can both apply.
+            // Keep the same path diagnostics as live admission without
+            // attempting a copy or continuing a cancelled inventory.
+            let mut reasons = Vec::new();
+            if reason != CANCELLED && !copy_cancelled() {
+                check_locations(source, target, None, roots, &mut reasons);
+            }
+            reasons.push(reason.into());
+            (None, reasons)
+        }
     }
 }
 

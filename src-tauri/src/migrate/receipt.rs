@@ -1097,6 +1097,171 @@ fn interrupted_atomic_writes_leave_the_last_good_move_recoverable() {
 
 #[cfg(all(test, windows))]
 #[test]
+fn a_newer_copy_record_never_releases_a_different_live_owners_files() {
+    use super::{backup_path, copy_phase, cutover, pending_path, plan};
+    let mut failures = Vec::new();
+    for phase in [
+        "linked",
+        "transition",
+        "pending",
+        "finished",
+        "other-linked",
+    ] {
+        let tmp = crate::test_support::TempDir::new("move-mixed");
+        let _root = TestReceipts::under(tmp.path());
+        let a = tmp.subdir("First");
+        let b = tmp.subdir("Second");
+        let c = tmp.subdir("External");
+        std::fs::write(c.join("private"), b"foreign").unwrap();
+        let target = tmp.join("Shared destination");
+        let (src, dst, other) = (
+            a.to_str().unwrap(),
+            target.to_str().unwrap(),
+            c.to_str().unwrap(),
+        );
+        copy_phase(src, dst).unwrap();
+        let record = Receipt::load(&a, &target).unwrap();
+        let backup = backup_path(&a);
+        let pending = pending_path(&a);
+        if phase == "transition" {
+            Receipt::prepare_transition(
+                &a,
+                &target,
+                record.source_id,
+                record.target_id,
+                Transition::Cutover,
+            )
+            .unwrap();
+            std::fs::rename(&a, &backup).unwrap();
+        } else {
+            assert!(cutover(src, dst).ok);
+            if phase == "pending" {
+                Receipt::prepare_cleanup(&a, &target, record.source_id, record.target_id).unwrap();
+                std::fs::rename(&backup, &pending).unwrap();
+            } else if phase == "finished" {
+                super::finish(src, dst, true).unwrap();
+            }
+        }
+        let legacy = legacy_copy_record(&target);
+        let before = std::fs::read(&legacy).unwrap();
+        // A subsequent installation recorded an empty second source by
+        // directory identity while the original path receipt remained.
+        let mut copy = Receipt::new(&b, &target).unwrap();
+        copy.complete = true;
+        let identity = receipt_root(&target)
+            .unwrap()
+            .join(identity_filename(copy.target_id));
+        let bytes = serde_json::to_vec(&copy).unwrap();
+        std::fs::write(&identity, &bytes).unwrap();
+        if phase == "other-linked" {
+            std::fs::rename(&b, backup_path(&b)).unwrap();
+            super::make_junction(&b, &target).unwrap();
+        }
+        let mut candidates = vec![pending.clone(), backup.clone(), target.join("Nested")];
+        for held in [&backup, &pending] {
+            if held.is_dir() {
+                candidates.push(held.join("Nested"));
+            }
+        }
+        for candidate in candidates {
+            let was = candidate.exists();
+            let name = candidate.to_str().unwrap();
+            let allowed = plan(other, name).ok;
+            let wrote = copy_phase(other, name).is_ok();
+            let arrived = candidate.join("private").exists();
+            eprintln!(
+                "mixed phase={phase} item={:?} plan={allowed} dispatched={wrote} payload={arrived}",
+                candidate.strip_prefix(tmp.path()).unwrap()
+            );
+            if allowed || wrote || arrived || candidate.exists() != was {
+                failures.push((phase, candidate));
+            }
+        }
+        assert_eq!(std::fs::read(&identity).unwrap(), bytes);
+        assert_eq!(std::fs::read(&legacy).unwrap(), before);
+        assert_eq!(
+            fsutil::local_directory_id(&target).unwrap(),
+            record.target_id
+        );
+        if phase != "finished" {
+            assert_eq!(
+                fsutil::local_directory_id(if phase == "pending" {
+                    &pending
+                } else {
+                    &backup
+                })
+                .unwrap(),
+                record.source_id
+            );
+        }
+        assert_eq!(std::fs::read(c.join("private")).unwrap(), b"foreign");
+        let free = tmp.join("Independent");
+        copy_phase(other, free.to_str().unwrap()).unwrap();
+        assert_eq!(std::fs::read(free.join("private")).unwrap(), b"foreign");
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn no_move_can_use_its_record_store_as_input_output_or_recovery_space() {
+    use super::{copy_phase, plan};
+    let mut wrong = Vec::new();
+    for mode in ["source", "target", "missing", "child", "ancestor", "normal"] {
+        let tmp = crate::test_support::TempDir::new("move-own-files");
+        let base = tmp.subdir("State container");
+        let _root = TestReceipts::under(&base);
+        let root = base.join("receipts");
+        if mode != "missing" {
+            std::fs::create_dir(&root).unwrap();
+        }
+        let original = tmp.subdir("App");
+        std::fs::write(original.join("item"), b"unchanged").unwrap();
+        let src = match mode {
+            "source" => root.clone(),
+            "ancestor" => base.clone(),
+            _ => original.clone(),
+        };
+        let dst = match mode {
+            "target" | "missing" => root.clone(),
+            "child" => root.join("new"),
+            _ => tmp.join("Other"),
+        };
+        let (s, t) = (src.to_str().unwrap(), dst.to_str().unwrap());
+        let decision = plan(s, t);
+        let run = copy_phase(s, t);
+        let count = if root.is_dir() {
+            std::fs::read_dir(&root).unwrap().count()
+        } else {
+            0
+        };
+        eprintln!(
+            "storage {mode}: plan={} result={:?} entries={count}",
+            decision.ok,
+            run.as_ref().err()
+        );
+        assert_eq!(std::fs::read(original.join("item")).unwrap(), b"unchanged");
+        if mode == "normal" {
+            assert!(decision.ok && run.is_ok());
+            assert_eq!(std::fs::read(dst.join("item")).unwrap(), b"unchanged");
+            assert_eq!(count, 1);
+        } else if decision.ok
+            || !decision
+                .rejections
+                .iter()
+                .any(|r| r == "migration_record_store")
+            || run.is_ok()
+            || count > 0
+            || (dst.exists() && mode != "target")
+        {
+            wrong.push(mode);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+#[cfg(all(test, windows))]
+#[test]
 fn pending_recoveries_share_one_listing_but_execution_still_rechecks() {
     let tmp = crate::test_support::TempDir::new("list-recoveries");
     let _root = TestReceipts::under(tmp.path());
@@ -2030,18 +2195,42 @@ impl DisplacedSources {
 #[derive(Default)]
 struct LegacyScope {
     choice: LegacyChoice,
+    // Only the authoritative generation can provide positive evidence.
+    // A superseded transition may still have an actual link or archive.
+    current: Restrictions,
+    physical: Restrictions,
+}
+
+#[derive(Default)]
+struct Restrictions {
     history: DisplacedSources,
     denied: bool,
     needs_owner: bool,
 }
 
+impl Restrictions {
+    fn observe(&mut self, saved: &Receipt, scope: &Scope) {
+        match scope.check(saved, &mut self.history) {
+            Ok(ScopeMatch::Clear) => {}
+            Ok(ScopeMatch::NeedsOwner) => self.needs_owner = true,
+            Err(_) => self.denied = true,
+        }
+    }
+}
+
 impl LegacyScope {
     fn observe(&mut self, saved: Receipt, scope: Option<&Scope>) {
         if let Some(scope) = scope {
-            match scope.check(&saved, &mut self.history) {
-                Ok(ScopeMatch::Clear) => {}
-                Ok(ScopeMatch::NeedsOwner) => self.needs_owner = true,
-                Err(_) => self.denied = true,
+            if saved.transition.is_some() || saved.cleanup_pending {
+                // Re-evaluate just the observed filesystem reservation if
+                // the transaction phase is subsequently superseded.
+                let mut live = saved.clone();
+                live.transition = None;
+                live.cleanup_pending = false;
+                self.physical.observe(&live, scope);
+                self.current.observe(&saved, scope);
+            } else {
+                self.physical.observe(&saved, scope);
             }
         }
         self.choice.add(saved);
@@ -2262,6 +2451,9 @@ impl Receipt {
     ) -> Result<Selection, &'static str> {
         let root = receipt_root(target).map_err(|_| UNVERIFIED)?;
         let scope = Scope::new(source, target);
+        if scope.overlaps(&super::Location::read(&root)) {
+            return Err("migration_record_store");
+        }
         let key = id.map(|id| target_key(target, id));
         Self::scan(&root, id.zip(key.as_deref()), Some(&scope), None)
     }
@@ -2327,10 +2519,9 @@ impl Receipt {
                 return Err(OCCUPIED);
             }
             if name == std::ffi::OsStr::new(&identity_filename(id)) {
-                // A verified identity file supersedes the entire older
-                // generation, including its obsolete transition flags.
+                // The current owner decides authority, independently of
+                // which older sources still have live files to protect.
                 verified.insert(id);
-                legacy.remove(&id);
                 if let Some(scope) = scope {
                     needs_owner |=
                         matches!(scope.check(&saved, &mut displaced)?, ScopeMatch::NeedsOwner);
@@ -2341,7 +2532,7 @@ impl Receipt {
                     }
                     current = Some(saved);
                 }
-            } else if !verified.contains(&id) && (scope.is_some() || same_id) {
+            } else if scope.is_some() || same_id {
                 let group = legacy.entry(id).or_default();
                 if same_id && wanted.is_some_and(|(_, key)| saved.location_key() != key) {
                     group.choice.ambiguous = true;
@@ -2352,21 +2543,28 @@ impl Receipt {
         let mut fallback = None;
         for (id, group) in legacy {
             super::check_copy_active()?;
-            if group.denied {
-                return Err(OCCUPIED);
-            }
-            needs_owner |= group.needs_owner;
-            displaced.intersections.extend(group.history.intersections);
+            let superseded = verified.contains(&id);
             let broken = damaged.contains(std::ffi::OsStr::new(&identity_filename(id)));
-            let candidate = group.choice.finish().filter(|_| !broken);
-            // Damaged or conflicting aliases can still prevent a write,
-            // but only an unambiguous owner can establish a disjoint root.
-            if candidate.is_some() {
+            let candidate = group.choice.finish().filter(|_| !broken && !superseded);
+            // Physical reservations can veto a change in every generation.
+            // The recorded phase applies only without a verified successor.
+            for restriction in
+                std::iter::once(group.physical).chain((!superseded).then_some(group.current))
+            {
+                if restriction.denied {
+                    return Err(OCCUPIED);
+                }
+                needs_owner |= restriction.needs_owner;
                 displaced
-                    .disjoint_roots
-                    .extend(group.history.disjoint_roots);
+                    .intersections
+                    .extend(restriction.history.intersections);
+                if candidate.is_some() {
+                    displaced
+                        .disjoint_roots
+                        .extend(restriction.history.disjoint_roots);
+                }
             }
-            if wanted.is_some_and(|(target_id, _)| id == target_id) {
+            if !superseded && wanted.is_some_and(|(target_id, _)| id == target_id) {
                 fallback = Some(candidate.ok_or(UNVERIFIED)?);
             }
         }
@@ -2375,6 +2573,18 @@ impl Receipt {
             None if unreadable => return Err(UNVERIFIED),
             None => fallback,
         };
+        if let (Some(paths), Some(owner)) = (scope, &selected) {
+            // A different origin may only reuse a target with a real,
+            // ordinary source. A link or missing origin cannot claim the
+            // newer record as its own evidence for recovery.
+            if paths.source.id.is_none()
+                && !paths
+                    .source
+                    .same(&super::Location::read(Path::new(&owner.source)))
+            {
+                return Err(OCCUPIED);
+            }
+        }
         if !displaced.resolved() {
             return Err(OCCUPIED);
         }
