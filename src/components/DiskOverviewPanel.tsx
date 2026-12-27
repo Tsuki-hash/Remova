@@ -356,10 +356,6 @@ export function DiskOverviewPanel({
     const stamp = regenScan.data?.rules_stamp;
     if (!stamp) { toast.error(L.inventoryRules); return; }
     const totalKb = selected.reduce((sum, item) => sum + item.size_kb, 0);
-    const size = totalKb === 0 ? "0 KB" : formatSize(totalKb);
-    const message = selected.some(item => item.size_capped)
-      ? L.regenCleanConfirmFloor(chosen.length, totalKb ? size : null)
-      : L.regenCleanConfirm(chosen.length, size);
     const review = beginReview();
     setRegenBusy(true);
     onCacheBusy?.(true);
@@ -369,15 +365,20 @@ export function DiskOverviewPanel({
       try {
         await api.loadIgnore();
       } catch {
-        if (stillReviewing(review)) toast.error(L.inventoryRules);
+        if (stillReviewing(review)) toast.error(t().inventoryRules);
         return;
       }
       if (!stillReviewing(review)) return;
+      const prompt = t();
+      const size = totalKb === 0 ? "0 KB" : formatSize(totalKb);
+      const message = selected.some(item => item.size_capped)
+        ? prompt.regenCleanConfirmFloor(chosen.length, totalKb ? size : null)
+        : prompt.regenCleanConfirm(chosen.length, size);
       const { ok } = await requestConfirmEx({
-        title: L.regenTitle,
+        title: prompt.regenTitle,
         message: focused ? `${message}\n\n${chosen[0]}` : message,
         targets: chosen,
-        confirmLabel: L.regenClean,
+        confirmLabel: prompt.regenClean,
         danger: true,
       });
       if (!ok || !stillReviewing(review)) return;
@@ -388,15 +389,16 @@ export function DiskOverviewPanel({
         if (stillReviewing(review)) await regenScan.reload();
         throw error;
       });
+      const outcome = t();
       if (report.skipped.length) {
-        toast.error(L.regenSkipped(report.skipped.length), {
+        toast.error(outcome.regenSkipped(report.skipped.length), {
           detail: report.skipped.map((s) => `${s.path}: ${s.message}`).join("\n"),
         });
       }
       if (report.reclaimed_kb === null) {
-        toast.info(L.regenReclaimedUnknown(report.cleaned.length));
+        toast.info(outcome.regenReclaimedUnknown(report.cleaned.length));
       } else if (report.cleaned.length) {
-        toast.success(L.regenDone(report.cleaned.length, formatSize(report.reclaimed_kb)));
+        toast.success(outcome.regenDone(report.cleaned.length, formatSize(report.reclaimed_kb)));
       }
       await Promise.all(scans.filter(scan => !scan.pending).map(scan => scan.reload()));
     } catch (e) {

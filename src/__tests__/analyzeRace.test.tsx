@@ -216,6 +216,27 @@ describe("useAnalyzeFlow request sequencing", () => {
     expect(busyRef.current).toBe(true);
   });
 
+  it("updates the uninstall checkbox language after preflight",async () => {
+    const {api} = await import("../lib/api");
+    const {setLang} = await import("../i18n");
+    const {requestConfirmEx} = await import("../lib/confirm");
+    vi.mocked(api.reviewBeforeUninstall).mockImplementationOnce(async () => {
+      setLang("en");
+      return {id:"reviewed", reasons:[], locations:[], siblings:[]};
+    });
+    vi.mocked(requestConfirmEx).mockResolvedValueOnce({ok:false,checked:false});
+    try {
+      setLang("zh");
+      const { result } = renderHook(() => useAnalyzeFlow({ goNav: () => {}, flow: flow as never,
+        refreshApps: async () => {}, busyRef: { current: false } }));
+      await act(async () => { await result.current.startUninstall(app("Sample")); });
+      expect(officialMock).not.toHaveBeenCalled();
+      expect(requestConfirmEx).toHaveBeenLastCalledWith(expect.objectContaining({
+        title:t().reviewVendorTitle, checkbox:expect.objectContaining({label:t().uninstallRescanAfter}),
+      }));
+    } finally { setLang("zh"); }
+  });
+
   it("skips the post-uninstall rescan when the uninstaller initiated a reboot", async () => {
     officialMock.mockResolvedValue({
       ok: true, had_command: true, reboot_initiated: true,

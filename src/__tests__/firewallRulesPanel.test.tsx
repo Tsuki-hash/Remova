@@ -312,3 +312,19 @@ it("shows a retryable error instead of loading forever when the scan fails", asy
   await screen.findByText(rule.rule_name);
   expect(screen.queryByRole("alert")).toBeNull();
 });
+
+it("updates the rule confirmation language after preflight", async () => {
+  firewallOrphans.mockResolvedValue({rules:[rule], omitted:0});
+  isElevated.mockImplementationOnce(async () => { setLang("en"); return true; });
+  requestConfirmEx.mockResolvedValueOnce({ok:false, checked:false});
+  panel();
+  await screen.findByText(rule.rule_name);
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button",{name:new RegExp(t().firewallDeleteSelected)}));
+  await waitFor(()=>expect(requestConfirmEx).toHaveBeenCalledOnce());
+  expect(deleteFirewallRules).not.toHaveBeenCalled();
+  expect(requestConfirmEx).toHaveBeenCalledWith(expect.objectContaining({
+    title:t().firewallDeleteSelected, message:t().firewallDeleteConfirm(1),
+    targets:[expect.stringContaining(t().firewallDirectionIn)],
+  }));
+});

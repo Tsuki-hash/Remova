@@ -69,48 +69,50 @@ export function FirewallRulesPanel({
     try {
       const needsRestart = await isKnownNonElevated();
       if (!isCurrentRemoval(id)) return;
+      const prompt = t();
       if (needsRestart) {
-        await offerElevatedRestart(L.firewallNeedAdmin);
+        await offerElevatedRestart(prompt.firewallNeedAdmin);
         return;
       }
       const { ok } = await requestConfirmEx({
-        title: L.firewallDeleteSelected,
-        message: L.firewallDeleteConfirm(selections.length),
+        title: prompt.firewallDeleteSelected,
+        message: prompt.firewallDeleteConfirm(selections.length),
         targets: picked.map(row => [
-          row.rule_name, row.direction === "Out" ? L.firewallDirectionOut : L.firewallDirectionIn,
-          row.action === "Block" ? L.firewallActionBlock : L.firewallActionAllow,
+          row.rule_name, row.direction === "Out" ? prompt.firewallDirectionOut : prompt.firewallDirectionIn,
+          row.action === "Block" ? prompt.firewallActionBlock : prompt.firewallActionAllow,
           row.protocol, row.app_path, row.value_name,
         ].filter(Boolean).join(" · ")),
-        confirmLabel: L.firewallDeleteSelected,
+        confirmLabel: prompt.firewallDeleteSelected,
         danger: true,
       });
       if (!ok || !isCurrentRemoval(id)) return;
       const report = await api.deleteFirewallRules(selections);
+      const outcome = t();
       if (isCurrentRemoval(id)) {
         setLastResult({
           failed: report.failed.map(name => ({
             path: name,
             kind: "registry",
             status: "failed",
-            message: L.firewallDeletePartial(report.failed.length),
+            message: outcome.firewallDeletePartial(report.failed.length),
           })),
           removed: report.removed,
           backupDir: report.backup_dir,
         });
       }
       if (report.failed.length > 0) {
-        toast.error(L.firewallDeletePartial(report.failed.length), {
+        toast.error(outcome.firewallDeletePartial(report.failed.length), {
           detail: report.backup_dir,
         });
       } else {
-        toast.success(L.firewallDeleteOk, { detail: report.backup_dir });
+        toast.success(outcome.firewallDeleteOk, { detail: report.backup_dir });
       }
       afterWrite();
     } catch (e) {
       if (isCurrentRemoval(id) && needsAdminRights(e)) {
-        await offerElevatedRestart(L.firewallNeedAdmin);
+        await offerElevatedRestart(t().firewallNeedAdmin);
       } else {
-        toast.error(L.firewallDeleteFailed(backendErrorText(formatError(e))));
+        toast.error(t().firewallDeleteFailed(backendErrorText(formatError(e))));
       }
     } finally {
       if (isCurrentRemoval(id)) setRemoving(false);

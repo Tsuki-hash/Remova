@@ -152,3 +152,25 @@ it.each([true, false])("checks recovered batches while collapsed, late exit %s",
     expect(verify.mock.calls.map(args=>args[1].length)).toEqual([64,16]);
   } finally {vi.restoreAllMocks();}
 });
+
+it("uses the language at each batch confirmation after preflight", async () => {
+  const { setLang, t } = await import("../i18n");
+  vi.stubGlobal("localStorage", {setItem: vi.fn()});
+  const check = vi.spyOn(api,"prepareBatch").mockImplementationOnce(async () => {
+    setLang("en");
+    return { ...state, states:["ready","ready"] };
+  }).mockImplementationOnce(async () => { setLang("zh"); return state; });
+  const ask = vi.spyOn(confirm, "requestConfirmEx").mockResolvedValueOnce({ok:true,checked:false})
+    .mockResolvedValueOnce({ ok:false, checked:false });
+  try {
+    setLang("zh");
+    expect(await confirmAttempt(candidates(initial,"resume"),"resume",undefined,()=>true,()=>true)).toBeUndefined();
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(ask.mock.calls[1]![0].title).toBe(t().batchResume);
+    setLang("en");
+    expect(ask.mock.calls[0]![0]).toMatchObject({title:t().batchResume, confirmLabel:t().batchResume,
+      checkbox:{label:t().confirmBackupBeforeCleanup}, toggle:{label:t().batchStopped}});
+  } finally {
+    check.mockRestore(); ask.mockRestore(); setLang("zh"); vi.unstubAllGlobals();
+  }
+});

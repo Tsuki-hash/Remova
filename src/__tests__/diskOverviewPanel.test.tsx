@@ -623,3 +623,19 @@ it("offers retry directly in the overview and reruns only the failed scan", asyn
   expect(api.regenerableLayouts).toHaveBeenCalledOnce();
   await act(async () => { finish([]); });
 });
+
+it("updates the cache confirmation language after preflight", async () => {
+  mockLoads();
+  vi.mocked(api.loadIgnore).mockImplementationOnce(async () => {
+    setLang("en");
+    return { names: [], publishers: [], paths: [] };
+  });
+  vi.mocked(requestConfirmEx).mockResolvedValueOnce({ ok:false, checked:false });
+  render(<DiskOverviewPanel onClose={vi.fn()} initialCleanup />);
+  fireEvent.click(await screen.findByRole("checkbox",{name:/C:\\Windows\\Temp/}));
+  fireEvent.click(screen.getByRole("button",{name:t().regenClean}));
+  await waitFor(()=>expect(requestConfirmEx).toHaveBeenCalledOnce());
+  expect(api.deleteRegenerableLayouts).not.toHaveBeenCalled();
+  expect(requestConfirmEx).toHaveBeenCalledWith(expect.objectContaining({title:t().regenTitle,
+    confirmLabel:t().regenClean, message:t().regenCleanConfirm(1,formatSize(1200)), targets:["C:\\Windows\\Temp"]}));
+});

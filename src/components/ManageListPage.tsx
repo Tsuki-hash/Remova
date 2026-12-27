@@ -136,16 +136,17 @@ export function ManageListPage({
     }
     if (tab === "startup" && (uncertain || startupPending.current)) return;
     if (!nextEnabled) {
+      const labels = t();
       const message =
         tab === "services"
-          ? L.confirmDisableServiceVsStop(name)
+          ? labels.confirmDisableServiceVsStop(name)
           : tab === "tasks"
-            ? L.confirmDisableTask(item.location)
-            : L.confirmDisableStartup(name);
+            ? labels.confirmDisableTask(item.location)
+            : labels.confirmDisableStartup(name);
       const ok = await requestConfirm({
-        title: L.manageDisable,
+        title: labels.manageDisable,
         message,
-        confirmLabel: L.manageDisable,
+        confirmLabel: labels.manageDisable,
         danger: tab === "services",
       });
       if (!ok) return;
@@ -162,7 +163,7 @@ export function ManageListPage({
           if (item.location.toLowerCase().endsWith(".remova-disabled")) {
             setUncertain(true);
             const message = /^manage:startup_(conflict|changed)::/.test(String(error instanceof Error ? error.message : error))
-              ? formatError(error) : L.wsUnconfirmed;
+              ? formatError(error) : t().wsUnconfirmed;
             onError?.(message);
             toast.error(message);
             return;
@@ -174,7 +175,7 @@ export function ManageListPage({
       } else {
         await api.setTaskEnabled(item.name, nextEnabled);
       }
-      toast.success(nextEnabled ? L.manageEnabledDone(name) : L.manageDisabledDone(name));
+      toast.success(nextEnabled ? t().manageEnabledDone(name) : t().manageDisabledDone(name));
       if (tab === "tasks" && document.activeElement?.closest(".remova-task-detail")) {
         searchRef.current?.focus({ preventScroll: true });
       }
@@ -194,25 +195,26 @@ export function ManageListPage({
     if (!(await ensureElevatedForManage())) {
       return;
     }
+    const labels = t();
     if (run) {
       const ok = await requestConfirm({
-        title: L.manageStartBtn,
-        message: L.confirmStartService(displayName(item)),
-        confirmLabel: L.manageStartBtn,
+        title: labels.manageStartBtn,
+        message: labels.confirmStartService(displayName(item)),
+        confirmLabel: labels.manageStartBtn,
       });
       if (!ok) return;
     } else {
       const ok = await requestConfirm({
-        title: L.manageStop,
-        message: L.confirmStopService(displayName(item)),
-        confirmLabel: L.manageStop,
+        title: labels.manageStop,
+        message: labels.confirmStopService(displayName(item)),
+        confirmLabel: labels.manageStop,
         danger: true,
       });
       if (!ok) return;
     }
     try {
       await api.setServiceRunning(item.name, run);
-      toast.success(run ? L.manageStartDone(displayName(item)) : L.manageStopDone(displayName(item)));
+      toast.success(run ? t().manageStartDone(displayName(item)) : t().manageStopDone(displayName(item)));
       await reload();
     } catch (e) {
       const msg = formatError(e);

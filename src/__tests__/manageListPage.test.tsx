@@ -318,3 +318,16 @@ for (const lang of ["en", "zh"] as const) {
     expect(toast.error).toHaveBeenCalledWith(message);
   });
 }
+
+it.each(["stop","disable"])("updates the %s service confirmation language after preflight", async mode => {
+  native.isElevated.mockImplementationOnce(async () => { setLang("en"); return true; });
+  vi.mocked(requestConfirm).mockResolvedValueOnce(false);
+  renderServices([service()]);
+  const button = mode === "stop" ? t().manageStop : t().manageDisable;
+  fireEvent.click(await screen.findByRole("button", { name: button + ": Acme Cache Service" }));
+  await waitFor(() => expect(requestConfirm).toHaveBeenCalledOnce());
+  expect(native.setServiceRunning).not.toHaveBeenCalled();
+  expect(native.setServiceStartDisabled).not.toHaveBeenCalled();
+  const title = mode === "stop" ? t().manageStop : t().manageDisable;
+  expect(requestConfirm).toHaveBeenCalledWith(expect.objectContaining({ title, confirmLabel:title }));
+});

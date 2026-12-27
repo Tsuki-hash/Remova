@@ -155,7 +155,6 @@ export function observation(row: BatchItemResult, report: FullCleanupReport | nu
 export async function confirmAttempt(targets: Target[], intent: Intent, session: Session | undefined,
   visible: (app: InstalledApp) => boolean, valid: () => boolean,
   onChecked?: (excluded: Exclusion[]) => void) {
-  const L = t();
   let backup = session?.backup ?? false;
   let stop = session?.stop ?? true;
   const removed = new Set<string>();
@@ -172,6 +171,7 @@ export async function confirmAttempt(targets: Target[], intent: Intent, session:
   const initial = new Map(review.accepted.map(x => [installIdentity(x.app),x.stamp]));
   targets = targets.map(x => ({...x, stamp: x.stamp ?? initial.get(installIdentity(x.app))}));
   while (valid()) {
+    const L = t();
     const permitted = review.accepted.filter(target => !removed.has(installIdentity(target.app)));
     const excluded = [...review.excluded, ...review.accepted.filter(x => removed.has(installIdentity(x.app)))
       .map(({app}) => ({app, reason:"excluded" as const}))];
@@ -195,14 +195,14 @@ export async function confirmAttempt(targets: Target[], intent: Intent, session:
       } })),
     });
     if (!ok && !changed) return;
-    if (!valid()) { toast.info(L.cleanupSelectionChanged); return; }
+    if (!valid()) { toast.info(t().cleanupSelectionChanged); return; }
     if (ok) backup = checked;
     const fresh = await inspect();
     if (!valid()) return;
     if (fresh.account !== review.account) throw new Error("batch:state");
     if (changed || JSON.stringify(fresh) !== JSON.stringify(review)) {
       review = fresh;
-      toast.info(L.cleanupSelectionChanged);
+      toast.info(t().cleanupSelectionChanged);
       continue;
     }
     return { queue: permitted.map(x => x.app), backup, stop, account: review.account, excluded,

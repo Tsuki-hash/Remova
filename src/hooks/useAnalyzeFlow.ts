@@ -231,7 +231,6 @@ export function useAnalyzeFlow({
   const runVendor = useCallback(
     async (app: InstalledApp, deep: boolean, onDispatch?: (id: number) => void, onApproved?: () => void, current: () => boolean = () => true) => {
       if (busyRef.current) return;
-      const strings = t();
       busyRef.current = true;
       setUninstallingKey(appKey(app));
       let dispatched = false;
@@ -239,6 +238,7 @@ export function useAnalyzeFlow({
       try {
         const review = await runReadOnly(id => api.reviewBeforeUninstall(app, id), value => value.locations.length);
         if (!current()) return;
+        const strings = t();
         if (!review.id) throw new Error(strings.reviewIdentity);
         const options = vendorOptions(app, review, false);
         const rescan = loadRescanAfterUninstall();
