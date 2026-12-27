@@ -1517,6 +1517,11 @@ impl DirPin {
         streams::check(self.handle)
     }
 
+    #[cfg(windows)]
+    pub(crate) fn read_scan_text(&self) -> std::io::Result<String> {
+        read_pin_text(self, SCAN_TEXT_LIMIT)
+    }
+
     /// Exact temporary entry held open by this pin, if one was created.
     pub(crate) fn guard_name(&self) -> Option<&std::ffi::OsStr> {
         #[cfg(windows)]
@@ -3591,12 +3596,20 @@ fn retry_file_operation<T>(
 /// Write bytes to a unique tmp sibling, fsync, then rename over `p` — a
 /// crash mid-write never tears `p`, and a failed write leaves no tmp.
 pub fn write_bytes_atomic(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    publish_bytes(p, bytes, rename_with_retry)
+    publish_bytes(p, p, bytes, rename_with_retry)
 }
 
-/// Publish the first record for a directory without replacing a concurrent claim.
-pub(crate) fn write_bytes_new(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    publish_bytes(p, bytes, |from, to| {
+/// The caller holds the index and its ancestors. Stage next to the index
+/// on the same volume, so even a crash after sync cannot consume another
+/// entry in the bounded record set. Never replace a concurrent first claim.
+pub(crate) fn write_index_record(p: &Path, bytes: &[u8], replace: bool) -> std::io::Result<()> {
+    let index = p
+        .parent()
+        .ok_or_else(|| std::io::Error::other("missing record directory"))?;
+    if replace {
+        return publish_bytes(p, index, bytes, rename_with_retry);
+    }
+    publish_bytes(p, index, bytes, |from, to| {
         #[cfg(windows)]
         {
             use windows::core::PCWSTR;
@@ -3620,17 +3633,38 @@ pub(crate) fn write_bytes_new(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
     })
 }
 
+#[cfg(all(test, windows))]
+thread_local! {
+    static INTERRUPT_RENAME: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
+}
+
+#[cfg(all(test, windows))]
+pub(crate) fn interrupt_publication(operation: impl FnOnce() + std::panic::UnwindSafe) -> PathBuf {
+    INTERRUPT_RENAME.set(true);
+    let result = std::panic::catch_unwind(operation);
+    INTERRUPT_RENAME.set(false);
+    let failure = result.expect_err("the write never reached the publication point");
+    *failure
+        .downcast::<PathBuf>()
+        .unwrap_or_else(|other| std::panic::resume_unwind(other))
+}
+
 fn publish_bytes(
     p: &Path,
+    temporary_sibling_of: &Path,
     bytes: &[u8],
     publish: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
     use std::io::Write as _;
-    let (tmp, mut f) = create_atomic_tmp_with(|| atomic_tmp_path(p))?;
+    let (tmp, mut f) = create_atomic_tmp(temporary_sibling_of)?;
     let result = (|| -> std::io::Result<()> {
         f.write_all(bytes)?;
         f.sync_all()?;
         drop(f);
+        #[cfg(all(test, windows))]
+        if INTERRUPT_RENAME.replace(false) {
+            std::panic::panic_any(tmp.clone());
+        }
         publish(&tmp, p)
     })();
     if result.is_err() {
