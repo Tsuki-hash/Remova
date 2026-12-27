@@ -31,6 +31,31 @@ afterEach(() => { cleanup(); setLang("zh"); vi.restoreAllMocks(); vi.unstubAllGl
 const demoEntry = { id: "first", app_name: "First completed cleanup", deleted: 1, failed: 0, skipped: 0,
   aborted: false, dry_run: false, backup_dir: "", created_at: "1700000000" };
 
+it.each([0,1,2,"clear"] as const)("reports a completed history write after a view switch (%s)", async removed=>{
+  vi.clearAllMocks();
+  const rows = [demoEntry, {...demoEntry,id:"other",app_name:"Other"}];
+  vi.mocked(api.history).mockResolvedValue(rows);
+  vi.mocked(requestConfirm).mockResolvedValue(true);
+  let finish!: () => void;
+  if (removed==="clear") vi.mocked(api.clearHistory).mockImplementationOnce(()=>new Promise<void>(resolve=>{finish=resolve;}));
+  else vi.mocked(api.deleteHistory).mockImplementationOnce(()=>new Promise(resolve=>{finish=()=>resolve(removed);}));
+  const {result}=renderHook(()=>useMoreHistory(vi.fn()));
+  await act(async()=>{await result.current.loadHistory();});
+  let work!:Promise<void>;
+  await act(async()=>{
+    work=removed==="clear" ? result.current.clearHistory() : result.current.deleteHistory(rows.map(row=>row.id));
+    await Promise.resolve();
+  });
+  expect(removed==="clear"?api.clearHistory:api.deleteHistory).toHaveBeenCalledOnce();
+  act(()=>result.current.closeHistory());
+  await act(async()=>{finish();await work;});
+  expect(result.current.openHistory).toBe(false);
+  expect(api.history).toHaveBeenCalledOnce();
+  const L=t();
+  if(removed===0||removed===1)expect(toast.info).toHaveBeenCalledExactlyOnceWith(removed===0?L.historyDeleteNoMatch:L.historyPartialRemoval(1,2));
+  else expect(toast.success).toHaveBeenCalledExactlyOnceWith(removed==="clear"?L.historyCleared:L.historyDeleted);
+});
+
 it.each(["delete", "clear", "failed-clear", "late-read"] as const)("refreshes the mounted home across a history write (%s)", async action => {
   const noop = () => {};
   const { result, unmount } = renderHook(() => useMoreHistory(noop));

@@ -179,18 +179,25 @@ export function useMoreHistory(onError: (msg: string) => void, ignoredNames?: re
           onError(formatError(e));
           return;
         }
+        // A newer view owns its rows, but the user still needs the exact
+        // outcome of the write they confirmed in the previous view.
+        const reportRemoval = () => {
+          if (removed > 0 && removed < ids.length) toast.info(L.historyPartialRemoval(removed, ids.length));
+          else if (removed > 0) toast.success(L.historyDeleted);
+          else toast.info(L.historyDeleteNoMatch);
+        };
         if (removed > 0) announceChange();
-        if (sequence !== loadSequence.current) return;
+        if (sequence !== loadSequence.current) return reportRemoval();
         try {
           const h = historyResult(await api.history(true));
-          if (sequence !== loadSequence.current) return;
+          if (sequence !== loadSequence.current) return reportRemoval();
           reportRead(null);
           setHistory(h.entries);
           setHistoryCorruptRows(h.corrupt_rows);
         } catch (e) {
           // The record is gone and the list cannot say what remains. Keeping
           // the old rows would offer the deleted record for deletion again.
-          if (sequence !== loadSequence.current) return;
+          if (sequence !== loadSequence.current) return reportRemoval();
           const message = formatError(e);
           setHistory([]);
           setHistoryCorruptRows(0);
@@ -198,9 +205,7 @@ export function useMoreHistory(onError: (msg: string) => void, ignoredNames?: re
           reportRead(message);
           return;
         }
-        if (removed > 0 && removed < ids.length) toast.info(L.historyPartialRemoval(removed, ids.length));
-        else if (removed > 0) toast.success(L.historyDeleted);
-        else toast.info(L.historyDeleteNoMatch);
+        reportRemoval();
       } finally {
         finish();
       }
@@ -226,10 +231,10 @@ export function useMoreHistory(onError: (msg: string) => void, ignoredNames?: re
     try {
       await api.clearHistory();
       announceChange();
+      toast.success(L.historyCleared);
       if (sequence !== loadSequence.current) return;
       setHistory([]);
       setHistoryCorruptRows(0);
-      toast.success(L.historyCleared);
     } catch (e) {
       onError(formatError(e));
     } finally {
