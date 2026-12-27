@@ -67,7 +67,7 @@ Get-FileHash -LiteralPath '.\Remova_1.6.0_x64-setup.exe' -Algorithm SHA256
 - 卸载前集中显示目标版本、保留的数据、无法核实的位置和备份范围。联合卸载与清理时，如已勾选备份，会先备份符合条件的残留，再启动厂商卸载器。卸载核实成功后会自动清理仍符合条件的已选项。
 - 卸载器响应较慢时继续等待，不强行结束进程。MSI 要求重启时延后处理当前项，已经发起重启时停止队列。
 - 备份和删除前重新核对目录内容、对象身份及其他软件的归属。厂商卸载器退出后，清理范围仍限于已确认的项目，未选择的父目录会保留。
-- 报告区分只读属性、权限不足和已核实的文件占用。只有确认进程占用文件后才会提示处理该进程。多项操作的读屏提示可区分路径和进程。
+- 报告区分只读属性、权限不足和已核实的文件占用。只有确认进程占用文件后才会提示处理该进程。重试后按新报告核对占用进程，关闭报告会取消未提交的进程确认。重新预览时撤下旧计划。读屏可区分软件、目录和进程。
 - 复制前可预览复核摘要。详细审计报告按类别显示原因，即使启用完整路径也会隐藏受保护的位置。
 - 只在你主动请求时生成扫描解读、风险简报或报告摘要。切换语言或模型会清除旧文本，不会自动发送请求。
 - 智能筛选只用于筛选和分析。批量操作前可在批量操作栏核对勾选项，默认只处理当前筛选结果中的选择。
@@ -222,7 +222,7 @@ Updates require a manual download. Before upgrading, let any uninstaller finish,
 - Review the target version, retained data, uncertain locations, and backup scope together. For combined uninstall and cleanup, optional backups run before the vendor uninstaller. After verified removal, Remova automatically cleans the selected items that still qualify.
 - Wait for slow uninstallers without terminating them. An MSI restart request defers the current item. An initiated restart stops the queue.
 - Recheck directory contents, object identity, and ownership by other apps before backup and deletion. After the vendor uninstaller exits, cleanup stays within the confirmed selection and leaves unselected parent folders intact.
-- Distinguish read-only files, permission failures, and verified file locks. Remova offers to stop a process only after confirming that it holds the file. Screen readers can distinguish the paths and processes when multiple actions are available.
+- Distinguish read-only files, permission failures, and verified file locks. Remova offers to stop a process only after confirming that it holds the file. Retries start with a fresh report. Closing it cancels a pending process confirmation. Requesting another preview retires the old plan. Screen readers can distinguish the apps, folders and processes.
 - Preview the verification summary before copying. Detailed audit reports use reason categories and hide protected locations even with full paths enabled.
 - Generate scan explanations, risk briefs, and report summaries only on request. Changing the language or model clears old text without sending a request.
 - Use smart filters for filtering and analysis. Review selections in the batch bar before taking action. By default, only selected apps in the current results are included.

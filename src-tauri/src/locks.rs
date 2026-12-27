@@ -1,8 +1,9 @@
 //! Locking-process diagnosis via the Windows Restart Manager (SOP §9.3).
 //!
-//! Diagnosis is read-only. Ending a process is a separate, explicit command
-//! that re-reads the live image path and refuses anything outside the app's
-//! install directory.
+//! Diagnosis is read-only. An explicit stop checks the latest failed target,
+//! the current holder and its live image under the cleanup lock. The image
+//! must be within the recorded root: the app directory, or for app-less
+//! cleanup the failed directory or the parent of a failed file.
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
