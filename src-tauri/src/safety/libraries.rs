@@ -58,7 +58,14 @@ pub(super) fn reset_test_settings() {
     SETTINGS.with_borrow_mut(|slot| *slot = None);
 }
 
-fn with_names(test: impl FnOnce(&[String]) -> bool) -> bool {
+#[cfg(test)]
+thread_local! {
+    pub(crate) static NAME_CHECKS: std::cell::Cell<usize> = const {std::cell::Cell::new(0)};
+}
+
+fn with_names<T>(test: impl FnOnce(&[String]) -> T) -> T {
+    #[cfg(test)]
+    NAME_CHECKS.set(NAME_CHECKS.get() + 1);
     SETTINGS.with_borrow_mut(|slot| {
         if !slot.as_ref().is_some_and(Settings::current) {
             let watch = InstallationWatch::library_settings();
@@ -83,11 +90,16 @@ pub(crate) fn includes_root(path: &str) -> bool {
     })
 }
 
-pub(super) fn under_root(path: &str) -> bool {
+pub(super) fn classify(path: &str) -> (bool, bool) {
     with_names(|libraries| {
-        libraries
-            .iter()
-            .any(|root| crate::ignore::resolved_path_contains(root, path))
+        let mut under = false;
+        for root in libraries {
+            if crate::ignore::resolved_path_contains(path, root) {
+                return (true, false);
+            }
+            under |= crate::ignore::resolved_path_contains(root, path);
+        }
+        (false, under)
     })
 }
 
@@ -162,10 +174,18 @@ impl Guard {
             if !watch.unchanged() {
                 return Err(UNKNOWN);
             }
-            if checked {
-                self.index.verify_links()?;
+            // A new link can protect the current object or an unrelated
+            // sibling. Only reuse a pinned decision while both kinds of
+            // evidence are current. A stale index can never grant permission.
+            let original = if checked {
+                self.index.verify_links()
             } else {
-                self.index.verify_library_target(path, identity)?;
+                self.index.verify_library_target(path, identity)
+            };
+            if original == Err(UNKNOWN) {
+                roots(&locations()).verify_library_target(path, identity)?;
+            } else {
+                original?;
             }
             if !watch.unchanged() {
                 return Err(UNKNOWN);

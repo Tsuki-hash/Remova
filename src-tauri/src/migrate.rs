@@ -2693,6 +2693,83 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn rollback_rechecks_a_new_library_link_after_verification() {
+        let mut changed = vec![];
+        for mode in ["target", "archive", "elsewhere"] {
+            let tmp = crate::test_support::TempDir::new("library-late-link");
+            let source = seed_source(tmp.path());
+            let backup = backup_path(&source);
+            let target = tmp.join("tgt");
+            let src = source.to_str().unwrap();
+            let dst = target.to_str().unwrap();
+            copy_phase(src, dst).unwrap();
+            assert!(cutover(src, dst).ok);
+            let external = tmp.subdir("External");
+            let link = external.join("location");
+            std::fs::create_dir(&link).unwrap();
+            let elsewhere = tmp.subdir("Other");
+            let selected = match mode {
+                "target" => &target,
+                "archive" => &backup,
+                _ => &elsewhere,
+            };
+            let count = std::cell::Cell::new(0);
+            let result = crate::safety::with_test_libraries(vec![link.clone()], || {
+                rollback_transaction(
+                    src,
+                    dst,
+                    false,
+                    || {
+                        std::fs::rename(&link, external.join("prior")).unwrap();
+                        make_junction(&link, selected).unwrap();
+                    },
+                    || count.set(count.get() + 1),
+                )
+            });
+            assert!(crate::fsutil::is_reparse_point(&link));
+            eprintln!("late link {mode} unlinks={} ok={}", count.get(), result.ok);
+            assert_eq!(std::fs::read(target.join("a.txt")).unwrap(), b"hello");
+            if mode == "elsewhere" {
+                assert_eq!(count.get(), 1);
+                assert!(result.ok && !backup.exists());
+                assert_eq!(std::fs::read(source.join("a.txt")).unwrap(), b"hello");
+            } else if count.get() != 0 || result.ok {
+                changed.push(mode);
+            } else {
+                assert_eq!(lower(&std::fs::read_link(&source).unwrap()), lower(&target));
+                assert_eq!(std::fs::read(backup.join("a.txt")).unwrap(), b"hello");
+            }
+        }
+        assert!(
+            changed.is_empty(),
+            "changed after verification: {changed:?}"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn library_names_refresh_when_a_linked_leaf_appears() {
+        let tmp = crate::test_support::TempDir::new("library-late-child");
+        let link = tmp.join("configured");
+        let parent = tmp.subdir("elsewhere");
+        make_junction(&link, &parent).unwrap();
+        crate::safety::with_test_libraries(vec![link.join("Photos")], || {
+            let selected = |p: &Path| crate::safety::is_user_data_path(p.to_str().unwrap());
+            let target = parent.join("Photos");
+            let _ = selected(&target);
+            std::fs::create_dir(&target).unwrap();
+            assert!(selected(&target));
+            assert!(selected(&parent));
+            assert_eq!(
+                crate::safety::user_path_flags(target.join("Studio").to_str().unwrap()),
+                (false, true)
+            );
+            assert!(!selected(&tmp.join("Other")));
+        });
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn library_link_changes_refresh_both_names_and_held_decisions() {
         let tmp = crate::test_support::TempDir::new("library-link-retarget");
         let first = tmp.subdir("first");

@@ -213,6 +213,148 @@ mod tests {
     }
 
     #[test]
+    fn personal_library_aliases_are_checked_until_each_handle_closes() {
+        let mut failures = vec![];
+        for backed in [false, true] {
+            for timing in ["before", "pending", "next", "outside"] {
+                let tmp = TempDir::new("library-transition");
+                let current = tmp.subdir("Reviewed");
+                let other = tmp.subdir("Other");
+                let external = tmp.subdir("External");
+                let link = external.join("Library");
+                if timing != "before" {
+                    std::fs::create_dir(&link).unwrap();
+                }
+                let files = [current.join("one"), current.join("two")];
+                for file in &files {
+                    std::fs::write(file, b"keep").unwrap();
+                }
+                std::fs::write(other.join("file"), b"untouched").unwrap();
+                let tree = fsutil::PinnedLocalDeleteTree::new(&current).unwrap();
+                let original = tree.root_pin().object_id().unwrap();
+                let closes = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+                let trace = closes.clone();
+                let outcome: io::Result<()> =
+                    crate::safety::with_test_libraries(vec![link.clone()], || {
+                        fsutil::with_delete_observer(
+                            move |path, done| {
+                                if done {
+                                    trace.borrow_mut().push(path.to_owned())
+                                }
+                            },
+                            || {
+                                let mut calls = 0;
+                                let check = || {
+                                    calls += 1;
+                                    if calls
+                                        == match timing {
+                                            "pending" => 3,
+                                            "next" => 4,
+                                            _ => 2,
+                                        }
+                                    {
+                                        if timing != "before" {
+                                            std::fs::rename(&link, external.join("previous"))?;
+                                        }
+                                        junction(
+                                            &link,
+                                            if timing == "outside" {
+                                                &other
+                                            } else {
+                                                &current
+                                            },
+                                        );
+                                    }
+                                    Ok::<(), io::Error>(())
+                                };
+                                if backed {
+                                    tree.remove_backed_up_checked(check)
+                                } else {
+                                    tree.remove_scanned_checked(check)
+                                }
+                            },
+                        )
+                    });
+                let outside = timing == "outside";
+                let count = closes.borrow().len();
+                let expected = if outside {
+                    3
+                } else {
+                    usize::from(timing == "next")
+                };
+                let remaining = files
+                    .iter()
+                    .filter(|p| std::fs::read(p).is_ok_and(|b| b == b"keep"))
+                    .count();
+                eprintln!(
+                    "new alias backed={backed} timing={timing} closes={count} files={remaining}"
+                );
+                assert_eq!(std::fs::read(other.join("file")).unwrap(), b"untouched");
+                if count != expected
+                    || outcome.is_ok() != outside
+                    || remaining != 2 - expected.min(2)
+                {
+                    failures.push((backed, timing));
+                    continue;
+                }
+                if outside {
+                    assert!(!current.exists());
+                } else {
+                    assert_eq!(
+                        fsutil::pin_local_scan_path(&current)
+                            .unwrap()
+                            .last()
+                            .unwrap()
+                            .object_id()
+                            .unwrap(),
+                        original
+                    );
+                    for file in &files {
+                        assert_eq!(file.exists(), !closes.borrow().contains(file));
+                    }
+                }
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "stale disposition decisions: {failures:?}"
+        );
+    }
+
+    #[test]
+    fn ordinary_and_missing_owner_references_cannot_become_unchecked_links() {
+        for mode in ["ordinary", "absent", "parent"] {
+            let root = TempDir::new("owner-transition");
+            let package = root.subdir("Package");
+            let child = root.subdir("Package/Child");
+            let link = root.join("Location");
+            if mode != "absent" {
+                root.subdir("Location/Child");
+            }
+            let reference = if mode == "parent" {
+                link.join("Child")
+            } else {
+                link.clone()
+            };
+            let owner =
+                super::super::ProtectedRoots::collect([reference.to_str().unwrap()].into_iter());
+            owner.verify(package.to_str().unwrap()).unwrap();
+            if mode != "absent" {
+                std::fs::rename(&link, root.join("Previous")).unwrap();
+            }
+            junction(&link, &package);
+            assert!(owner.verify_links().is_err(), "{mode}");
+            assert!(owner.verify(child.to_str().unwrap()).is_err());
+            let refreshed =
+                super::super::ProtectedRoots::collect([reference.to_str().unwrap()].into_iter());
+            assert!(refreshed.verify(package.to_str().unwrap()).is_err());
+            refreshed
+                .verify(root.subdir("Other").to_str().unwrap())
+                .unwrap();
+        }
+    }
+
+    #[test]
     fn external_links_protect_real_members_at_every_write_boundary() {
         // The link is an external *reference*. There is no link in the delete tree.
         for service in [false, true] {

@@ -62,8 +62,8 @@ pub(crate) fn same_registration(a: &InstalledApp, b: &InstalledApp) -> bool {
 pub(crate) struct ProtectedRoots {
     paths: Vec<String>,
     incomplete: bool,
-    // The registration can stay unchanged while its link target changes.
-    // Only these exceptional paths need to be re-read at each boundary.
+    // A stable registration says nothing about the directory entries it names.
+    references: crate::fsutil::References,
     links: Vec<(std::path::PathBuf, crate::fsutil::OwnershipReference)>,
     roots: std::collections::HashSet<(u32, u64)>,
     ancestors: std::collections::HashSet<(u32, u64)>,
@@ -165,7 +165,7 @@ impl ProtectedRoots {
             return;
         }
         self.paths.push(key.clone());
-        let ids = match walk.read(&path) {
+        let ids = match self.references.read(walk, &path) {
             Ok(ids) => ids,
             // The literal form of an expanded value is also compared as
             // text. Only a local absolute reference can be opened.
@@ -212,9 +212,12 @@ impl ProtectedRoots {
         self.ancestors.extend(ids);
     }
 
-    /// Link target changes do not signal registry watchers. Reconfirm only
-    /// the external references, including when the per-tree check was cached.
+    /// Linked names are always re-resolved. Ordinary and missing names also
+    /// need current evidence even when the per-tree check was cached.
     pub(crate) fn verify_links(&self) -> Result<(), &'static str> {
+        if self.incomplete || !self.references.current() {
+            return Err(UNKNOWN);
+        }
         for (reference, expected) in &self.links {
             let current = crate::fsutil::linked_reference(reference).map_err(|_| UNKNOWN)?;
             if current.as_ref() != Some(expected) {

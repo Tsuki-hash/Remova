@@ -2,6 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
+mod references;
+pub(crate) use references::References;
+
 pub(crate) fn check_record_size(size: usize, limit: usize) -> std::io::Result<()> {
     if size > limit {
         return Err(std::io::Error::new(
@@ -483,6 +486,14 @@ pub(crate) struct IdentityWalk {
 
 impl IdentityWalk {
     pub(crate) fn read(&mut self, path: &Path) -> std::io::Result<Vec<(u32, u64)>> {
+        self.read_observed(path, |_, _| {})
+    }
+
+    fn read_observed(
+        &mut self,
+        path: &Path,
+        mut observe: impl FnMut((u32, u64), &DirPin),
+    ) -> std::io::Result<Vec<(u32, u64)>> {
         validate_local_scan_path(path)?;
         while self
             .chain
@@ -493,7 +504,8 @@ impl IdentityWalk {
         }
         let pieces = path.ancestors().collect::<Vec<_>>();
         for part in pieces.into_iter().rev().skip(self.chain.len()) {
-            let pin = if let Some((_, parent, _)) = self.chain.last() {
+            let pin = if let Some((_, parent, id)) = self.chain.last() {
+                observe(*id, parent);
                 let name = part
                     .file_name()
                     .ok_or_else(|| std::io::Error::other("missing name"))?;

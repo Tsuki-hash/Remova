@@ -791,18 +791,29 @@ fn profile_library_key(trimmed: &str) -> bool {
 /// Path sits **under** a user library folder but is not the root itself. Cleanable when
 /// associated; never default-selected (may hold saves / personal files).
 pub fn is_user_library_path(p: &str) -> bool {
-    if is_user_data_path(p) {
-        return false;
-    }
+    user_path_flags(p).1
+}
+
+/// Compute (protected root or ancestor, library descendant) from one
+/// observation. A root takes precedence over membership in another library.
+pub(crate) fn user_path_flags(p: &str) -> (bool, bool) {
     #[cfg(windows)]
-    if libraries::under_root(p) {
-        return true;
+    let (root, under) = libraries::classify(p);
+    #[cfg(not(windows))]
+    let (root, under) = (false, false);
+    let low = normalize_path_segments(p);
+    if root || profile_library_key(&low) {
+        return (true, false);
     }
     // Compare each parent with the same normalized profile layout as a
     // root. An unrelated intermediate segment named Music is not a library.
-    let low = normalize_path_segments(p);
-    low.match_indices('\\')
-        .any(|(i, _)| profile_library_key(&low[..i]))
+    (
+        false,
+        under
+            || low
+                .match_indices('\\')
+                .any(|(i, _)| profile_library_key(&low[..i])),
+    )
 }
 
 /// Sync-conflict style folders often hold real user files.
@@ -1147,27 +1158,28 @@ mod tests {
 
     #[test]
     fn library_descendants_use_the_same_profile_boundaries_as_their_roots() {
-        super::with_test_libraries(
-            vec![std::path::PathBuf::from(r"D:\Relocated\My files")],
-            || {
-                for path in [
-                    r"C:\Users\ExampleUser\Music\Studio",
-                    r"C:\Users\ExampleUser\OneDrive - Work\Documents\Studio",
-                    r"C:\Users\Public\Downloads\Editor",
-                    r"D:\Relocated\My files\Editor",
-                ] {
-                    assert!(super::is_user_library_path(path), "{path}");
-                }
-                for path in [
-                    r"C:\Users\ExampleUser\AppData\Local\Vendor\Music\Studio",
-                    r"C:\Users\ExampleUser\AppData\Roaming\Desktop\MyApp",
-                    r"C:\Users\ExampleUser\AppData\Local\Vendor\Audio\Studio",
-                    r"D:\Relocated\My files copy\Editor",
-                ] {
-                    assert!(!super::is_user_library_path(path), "{path}");
-                }
-            },
-        );
+        let tmp = crate::test_support::TempDir::new("library-descendants");
+        let library = tmp.subdir("My files");
+        let editor = tmp.subdir("My files/Editor");
+        let sibling = tmp.subdir("My files copy/Editor");
+        super::with_test_libraries(vec![library], || {
+            for path in [
+                r"C:\Users\ExampleUser\Music\Studio",
+                r"C:\Users\ExampleUser\OneDrive - Work\Documents\Studio",
+                r"C:\Users\Public\Downloads\Editor",
+                editor.to_str().unwrap(),
+            ] {
+                assert!(super::is_user_library_path(path), "{path}");
+            }
+            for path in [
+                r"C:\Users\ExampleUser\AppData\Local\Vendor\Music\Studio",
+                r"C:\Users\ExampleUser\AppData\Roaming\Desktop\MyApp",
+                r"C:\Users\ExampleUser\AppData\Local\Vendor\Audio\Studio",
+                sibling.to_str().unwrap(),
+            ] {
+                assert!(!super::is_user_library_path(path), "{path}");
+            }
+        });
     }
 
     #[test]

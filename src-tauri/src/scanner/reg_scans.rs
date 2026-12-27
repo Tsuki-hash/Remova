@@ -328,7 +328,7 @@ fn service_key_cache() -> &'static ServiceKeyCache {
 fn service_keys_for(snapshot: &[ServiceSnapshot]) -> Arc<ProtectedRoots> {
     if let Ok(guard) = service_key_cache().lock() {
         if let Some((rows, keys)) = guard.as_ref() {
-            if rows == snapshot {
+            if rows == snapshot && keys.verify_links().is_ok() {
                 return Arc::clone(keys);
             }
         }
@@ -1187,6 +1187,26 @@ mod tests {
             items[2].service_bound,
             "the service image itself must be bound"
         );
+    }
+
+    #[test]
+    fn service_display_refreshes_file_identities_with_unchanged_settings() {
+        let dir = crate::test_support::TempDir::new("service-refresh");
+        let folder = dir.subdir("Service");
+        let other = dir.subdir("Other");
+        let image = folder.join("Helper.exe");
+        let list = [super::ServiceSnapshot {
+            name: "Example".into(),
+            key_path: String::new(),
+            image: format!("\"{}\" --run", image.display()),
+            svc_type: Some(16),
+        }];
+        assert!(super::service_uses_directory(&folder, &list));
+        assert!(!super::service_uses_directory(&other, &list));
+        std::fs::write(&image, b"test").unwrap();
+        assert!(super::service_uses_directory(&folder, &list));
+        assert!(!super::service_uses_directory(&other, &list));
+        super::invalidate_service_snapshot();
     }
 
     #[test]

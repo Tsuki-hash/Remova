@@ -589,6 +589,98 @@ mod tests {
     }
 
     #[test]
+    fn npm_rechecks_a_new_library_link_before_the_first_disposition() {
+        let _lock = crate::backup::lock_backup_env();
+        let mut affected = Vec::new();
+        for mode in ["ordinary", "missing", "ancestor", "sibling"] {
+            let tmp = crate::test_support::TempDir::new("npm-library-transition");
+            let _backup = crate::test_support::EnvVar::set("REMOVA_BACKUP_DIR", tmp.join("Backup"));
+            let _store = crate::path_seal::TestStore::new(tmp.join("seals"));
+            let name = "toolkit";
+            let (prefix, nm) = seed(tmp.path(), name);
+            let folder = nm.join(name);
+            let data = if mode == "sibling" {
+                tmp.subdir("Other")
+            } else {
+                folder.clone()
+            };
+            let marker = data.join("photos").join("note.txt");
+            std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+            std::fs::write(&marker, b"personal").unwrap();
+            let external = tmp.subdir("External");
+            let link = external.join("Library");
+            if mode != "missing" {
+                tmp.subdir("External/Library/photos");
+            }
+            let setting = if mode == "ancestor" {
+                link.join("photos")
+            } else {
+                link.clone()
+            };
+            let previous = external.join("previous");
+            let closes = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+            let writes = closes.clone();
+            let mut switched = false;
+            crate::executor::begin_cleanup_control();
+            crate::safety::with_test_libraries(vec![setting], || {
+                let path = folder.to_str().unwrap();
+                assert!(!crate::safety::is_user_data_path(path));
+                let current = link.clone();
+                let report = crate::fsutil::with_delete_observer(
+                    move |entry, done| {
+                        if done {
+                            writes.borrow_mut().push(entry.to_owned());
+                        } else if !switched {
+                            switched = true;
+                            if mode != "missing" {
+                                std::fs::rename(&link, &previous).unwrap();
+                            }
+                            let status =
+                                std::process::Command::new(crate::regops::sys_tool("cmd.exe"))
+                                    .args(["/D", "/C", "mklink", "/J"])
+                                    .arg(&link)
+                                    .arg(&data)
+                                    .output()
+                                    .unwrap();
+                            assert!(status.status.success());
+                        }
+                    },
+                    || remove_with(&prefix, &nm, &wanted(name)),
+                )
+                .unwrap();
+                assert!(crate::fsutil::is_reparse_point(&current));
+                let blocked = crate::safety::is_user_data_path(path);
+                let kept = std::fs::read(&marker).ok().as_deref() == Some(&b"personal"[..]);
+                let count = closes.borrow().len();
+                eprintln!(
+                    "transition {mode} protected={blocked} closes={count} kept={kept} removed={:?}",
+                    report.removed
+                );
+                let session = Path::new(&report.backup_dir);
+                crate::path_seal::verified_seal(session).unwrap();
+                if mode == "sibling" {
+                    assert!(!blocked && kept && report.failed.is_empty());
+                    assert_eq!(report.removed, [name]);
+                    assert_eq!(count, 6);
+                    assert!(!folder.exists());
+                    crate::restore::restore_session(session).unwrap();
+                } else if !blocked || !kept || count != 0 || !report.removed.is_empty() {
+                    affected.push(mode);
+                    return;
+                } else {
+                    assert_eq!(report.failed.len(), 1);
+                    assert!(report.failed[0].starts_with("toolkit: "));
+                }
+                intact(&prefix, &nm, name);
+            });
+        }
+        assert!(
+            affected.is_empty(),
+            "library changed under operation: {affected:?}"
+        );
+    }
+
+    #[test]
     fn npm_keeps_a_physical_package_containing_a_linked_library() {
         let _lock = crate::backup::lock_backup_env();
         let mut affected = vec![];
