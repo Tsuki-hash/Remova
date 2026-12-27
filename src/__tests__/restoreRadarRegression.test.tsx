@@ -569,6 +569,69 @@ it("only exposes removal and size for a pending session after its own preview va
   expect(props.onDelete).toHaveBeenCalledWith(name);
 });
 
+it.each(["zh","en"] as const)("confirms a rechecked restore in the current language after leaving %s", async lang => {
+  setLang(lang);
+  const {result,rerender} = renderVisibleRestore();
+  await act(async () => { await result.current.loadRestore(); });
+  const preview = { name:"older-backup", files:3, registry:1, path_entries:1, path_scopes:["Machine"],
+    existing:1, resumable:1, unavailable:1, entries:[] };
+  let resolve!: (value: typeof preview) => void;
+  native.previewRestore.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  vi.mocked(requestConfirm).mockResolvedValueOnce(false);
+  let running!: Promise<void>;
+  act(() => { running = result.current.runRestore(); });
+  expect(native.previewRestore).toHaveBeenLastCalledWith(preview.name, expect.any(String));
+  setLang(lang === "zh" ? "en" : "zh");
+  rerender();
+  await act(async () => { resolve(preview); await running; });
+  const labels = t();
+  expect(native.restoreSessionByName).not.toHaveBeenCalled();
+  expect(requestConfirm).toHaveBeenCalledTimes(1);
+  expect(requestConfirm).toHaveBeenCalledWith(expect.objectContaining({
+    title: labels.restore, confirmLabel: labels.restoreRun,
+    message: [labels.restorePlan(preview.name, 3, 1, 1, false, true), labels.restoreConflict(1),
+       labels.restoreResumable(1), labels.restoreUnavailable(1)].join("\n"),
+  }));
+});
+
+it.each(["zh","en"] as const)("uses current manual recovery instructions after rechecking in %s", async lang => {
+  setLang(lang);
+  const { result, rerender } = renderVisibleRestore();
+  await act(async () => { await result.current.loadRestore(); });
+  let release!: () => void;
+  native.previewRestore.mockImplementationOnce(() => new Promise(done => { release = () => done({
+    name: "older-backup", files: 1, registry: 1, path_entries: 0, existing: 0, unavailable: 1,
+    manual_file_restore: true, files_need_newer_windows: true, entries: [],
+  }); }));
+  vi.mocked(requestConfirm).mockResolvedValueOnce(false);
+  let running!: Promise<void>;
+  act(() => { running = result.current.runRestore(); });
+  setLang(lang === "zh" ? "en" : "zh");
+  rerender();
+  await act(async () => { release(); await running; });
+  expect(native.restoreSessionByName).not.toHaveBeenCalled();
+  expect(requestConfirm).toHaveBeenCalledWith(expect.objectContaining({
+    title: t().restore, confirmLabel: t().restoreRun, message: expect.stringContaining(t().restoreManualFilesOnWindows),
+  }));
+});
+
+it.each(["zh","en"] as const)("offers only applicable restore details for non-file backups in %s", lang => {
+  setLang(lang);
+  const props = { sessions: [{ name: "older-backup", size_kb: 1, created_at: "1700000000", sealed: true }],
+    pick: "older-backup", setPick: vi.fn(), busy: false, msgs: [], onRun: vi.fn(), onDelete: vi.fn(), onClose: vi.fn() };
+  const empty = { name: "older-backup", files: 0, registry: 0, path_entries: 0, existing: 0, unavailable: 0, entries: [] };
+  for (const preview of [{...empty, registry: 1}, {...empty, path_entries: 1, path_scopes: ["Machine"]},
+    {...empty, registry: 1, path_entries: 1, path_scopes: ["User"]}]) {
+    const view = render(<RestorePanel {...props} preview={preview} />);
+    expect(screen.getByText(t().restorePreviewSummary(0, preview.registry, preview.path_entries))).toBeTruthy();
+    expect(screen.getByRole("button", { name: t().restoreRun })).toHaveProperty("disabled", false);
+    expect.soft(screen.queryByText(t().restoreTargets)).toBeNull();
+    view.unmount();
+  }
+  expect(props.onRun).not.toHaveBeenCalled();
+  expect(props.onDelete).not.toHaveBeenCalled();
+});
+
 it("refreshes conflict counts before confirmation and locks duplicate restore requests", async () => {
   const { result } = renderVisibleRestore();
   await act(async () => { await result.current.loadRestore(); });

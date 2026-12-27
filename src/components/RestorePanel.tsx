@@ -223,9 +223,9 @@ export function RestorePanel({
               </p>
               : selectedPreview.unavailable > 0 && <p style={{ color: "var(--warn-ink)", margin: "6px 0" }}>{L.restoreUnavailable(selectedPreview.unavailable)}</p>}
             <p style={{ ...css.muted, fontSize: 12, lineHeight: 1.5, margin: "6px 0" }}>{L.restorePreviewHint}</p>
-            <details open={selectedPreview.existing > 0 || !!selectedPreview.resumable || selectedPreview.unavailable > 0} style={{ marginTop: 8 }}>
+            {previewEntries.length < selectedPreview.files && <p style={css.muted}>{L.restorePreviewLimited(previewEntries.length, selectedPreview.files)}</p>}
+            {previewEntries.length > 0 && <details open={selectedPreview.existing > 0 || !!selectedPreview.resumable || selectedPreview.unavailable > 0} style={{ marginTop: 8 }}>
               <summary style={{ cursor: "pointer" }}>{L.restoreTargets}</summary>
-              {selectedPreview.entries.length < selectedPreview.files && <p style={css.muted}>{L.restorePreviewLimited(selectedPreview.entries.length, selectedPreview.files)}</p>}
               <ul style={{ listStyle: "none", margin: "6px 0", padding: 0, maxHeight: 220, overflow: "auto" }}>
                 {previewEntries.map((entry, index) => <li key={`${entry.target}-${index}`} style={{ display: "flex", flexWrap: "wrap", gap: 8, padding: "6px 8px", borderBottom: "1px solid var(--border)",
                   borderLeft: entry.status === "available" ? undefined : "3px solid var(--warn-ink)", background: entry.status === "available" ? undefined : "var(--surface-2)" }}>
@@ -240,7 +240,7 @@ export function RestorePanel({
                   </span>
                 </li>)}
               </ul>
-            </details>
+            </details>}
           </>}
         <button
           style={{ ...css.btn, height: 32, opacity: canRestore ? 1 : 0.5, marginTop: 8 }}

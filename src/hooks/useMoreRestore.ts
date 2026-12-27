@@ -273,7 +273,6 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
   );
 
   const runRestore = useCallback(async () => {
-    const L = t();
     if (!restorePick || operation.current || listPending.current) return;
     operation.current = true;
     setRestoreBusy(true);
@@ -302,6 +301,8 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
       setRestorePreview(preview);
       setPreviewError(null);
       if (preview.manual_file_restore && !preview.registry && !preview.path_entries) return;
+      // Both the scope and the language can change while the final preview is pending.
+      const L = t();
       const manualHelp = preview.files_need_newer_windows ? L.restoreManualFilesOnWindows : L.restoreManualFiles;
       const scopes = preview.path_scopes?.map(scope => scope.toLowerCase());
       const plan = preview.files || preview.registry || preview.path_entries
