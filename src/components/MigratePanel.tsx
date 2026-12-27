@@ -644,7 +644,7 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
       </div>
 
       {waiting && operation && (
-        <div role="status" style={{ ...css.muted, fontSize: 12, marginTop: 6 }}>
+        <div role="status" style={{ ...css.muted, ...css.exactText, fontSize: 12, marginTop: 6 }}>
           {L.migrateAnotherRunning(operation.source, operation.target)}
           <button type="button" style={{ ...css.btnGhost, height: 28, marginLeft: 8 }} onClick={() => {
             // Switch the panel to the running pair and keep it there after the

@@ -74,6 +74,22 @@ it("shows read failures, retries, and publishes enabled state only after success
   await waitFor(() => expect(onEnabledChange).toHaveBeenCalledWith(true, { ...config, enabled:true }));
 });
 
+it("distinguishes ignored paths before removing exactly the selected rule", async () => {
+  const keep = "C:\\Sample\\App Data";
+  const remove = "C:\\Sample\\App  Data";
+  vi.mocked(api.loadIgnore).mockResolvedValue({ publishers: [], names: [], paths: [keep, remove] });
+  vi.mocked(api.unignorePath).mockResolvedValue({ publishers: [], names: [], paths: [keep] });
+  render(<WhitelistPanel onClose={() => {}} onError={vi.fn()} />);
+  const target = await screen.findByTitle(remove, { normalizer: value => value });
+  expect(target.textContent).toBe(remove);
+  expect(getComputedStyle(target).whiteSpace).toBe("pre-wrap");
+  fireEvent.click(target.parentElement!.querySelector("button")!);
+  await waitFor(() => expect(target.isConnected).toBe(false));
+  expect(api.unignorePath).toHaveBeenCalledTimes(1);
+  expect(api.unignorePath).toHaveBeenCalledWith(remove);
+  expect(screen.getByText(keep)).toBeTruthy();
+});
+
 it("shows and removes an existing path-only ignore rule", async () => {
   const path = "C:\\ProgramData\\Shared";
   vi.mocked(api.loadIgnore).mockResolvedValue({ publishers: [], names: [], paths: [path] });

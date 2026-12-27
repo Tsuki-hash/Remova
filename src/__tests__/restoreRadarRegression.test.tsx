@@ -580,6 +580,55 @@ it("refreshes conflict counts before confirmation and locks duplicate restore re
   expect(native.restoreSessionByName).toHaveBeenCalledOnce();
 });
 
+it.each(["zh", "en"] as const)("preserves distinct restore paths and manual backup locations in %s", lang => {
+  setLang(lang);
+  const L = t();
+  const prefix = "D:\\Sample\\" + "Long directory\\".repeat(12);
+  const targets = [prefix + "App  Data\\x", prefix + "App Data\\x", prefix + "App   Data\\x"] as const;
+  const props = { sessions: [{ name: "older-backup", size_kb: 1, created_at: "1700000000", sealed: true }],
+    pick: "older-backup", setPick: vi.fn(), busy: false, msgs: [], onRun: vi.fn(), onDelete: vi.fn(), onClose: vi.fn() };
+  const preview = { name: "older-backup", files: 3, registry: 0, path_entries: 0, existing: 1, resumable: 1, unavailable: 0,
+    entries: [{ target: targets[1], status: "available" as const }, { target: targets[2], status: "resumable" as const },
+      { target: targets[0], status: "existing" as const }] };
+  const view = render(<RestorePanel {...props} preview={preview} />);
+  const assertPath = (el: Element, expected: string) => {
+    expect(el.textContent).toBe(expected);
+    expect(getComputedStyle(el).whiteSpace).toBe("pre-wrap");
+    expect(getComputedStyle(el).overflowWrap).toBe("anywhere");
+    expect(getComputedStyle(el).userSelect).toBe("text");
+    expect(el.tagName === "BDI" || getComputedStyle(el).unicodeBidi === "isolate").toBe(true);
+  };
+  const summary = screen.getByText(L.restoreTargets);
+  summary.focus();
+  expect(document.activeElement).toBe(summary);
+  fireEvent.click(summary);
+  expect(summary.closest("details")?.open).toBe(false);
+  fireEvent.click(summary);
+  expect(summary.closest("details")?.open).toBe(true);
+  const rows = screen.getAllByRole("listitem");
+  expect(rows.map(row => row.lastElementChild?.textContent))
+    .toEqual([L.restoreTargetExisting, L.restoreTargetResumable, L.restoreTargetAvailable]);
+  ([0, 2, 1] as const).forEach((index, i) => assertPath(rows[i]!.firstElementChild!, targets[index]));
+  const manual = { ...preview, files: 2, existing: 0, resumable: 0, manual_file_restore: true, unavailable: 2,
+    entries: targets.slice(0, 2).map((target, i) => ({ target, status: "unverified" as const,
+      backup_entry: i ? "files\\App Data\\entry" : "files\\App  Data\\entry" })) };
+  view.rerender(<RestorePanel {...props} preview={manual} />);
+  const manualRows = screen.getAllByRole("listitem");
+  expect(manualRows).toHaveLength(2);
+  manual.entries.forEach((entry, i) => {
+    const row = manualRows[i]!;
+    expect(row.lastElementChild?.textContent).toBe(L.restoreTargetUnverified);
+    const path = row.firstElementChild!;
+    expect(path.firstChild?.textContent).toBe(entry.target);
+    expect(getComputedStyle(path).whiteSpace).toBe("pre-wrap");
+    assertPath(path.lastElementChild!, L.restoreBackupEntry(entry.backup_entry));
+  });
+  expect(screen.getByRole("button", { name: L.restoreRun })).toHaveProperty("disabled", true);
+  view.unmount();
+  expect(props.onRun).not.toHaveBeenCalled();
+  expect(props.onDelete).not.toHaveBeenCalled();
+});
+
 it("shows restore target conflicts and missing entries while rejecting stale or failed previews", () => {
   const props = { sessions: [{ name: "older-backup", size_kb: 1, created_at: "1700000000", sealed: true }],
     pick: "older-backup", setPick: vi.fn(), busy: false, msgs: [], onRun: vi.fn(), onDelete: vi.fn(), onClose: vi.fn() };

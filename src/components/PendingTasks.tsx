@@ -60,7 +60,7 @@ export function PendingTasks({ inline = false, busy, monitoring, monitorRecovery
         )}
         {snapshot.migrations.map(({ source, target, state, manual_only }) => (
           <div className="remova-inbox-item" key={`${source}\n${target}`}>
-            <div><strong>{L.toolboxMigrate}</strong><p>{source} → {target}</p>
+            <div><strong>{L.toolboxMigrate}</strong><p style={css.exactTarget}>{source} → {target}</p>
               <p>{manual_only ? L.pendingMoveManualVolume : moveState[state] ?? L.pendingMoveCheck}</p></div>
             {!manual_only && <button type="button" style={css.btnGhost} disabled={busy}
               aria-label={`${L.pendingOpenMove} ${source}`}

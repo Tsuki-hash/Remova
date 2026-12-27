@@ -278,7 +278,7 @@ export function DiskRadarPanel({
             <LocalItemIcon path={r.path} kind="dir" />
             <div style={{ minWidth: 0, flex: 1 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-                <span className="ell" style={{ fontWeight: 600 }}>
+                <span className="ell" style={{ fontWeight: 600, whiteSpace: "pre" }}>
                   {r.name}
                 </span>
                 {r.aggregate && (
@@ -311,11 +311,8 @@ export function DiskRadarPanel({
                 title={r.path}
                 style={{
                   ...css.muted,
-                  fontFamily: "var(--mono)",
+                  ...css.exactTarget,
                   fontSize: 11.5,
-                  // Long Windows paths must wrap instead of pushing the two
-                  // action buttons out of the row.
-                  overflowWrap: "anywhere",
                 }}
               >
                 {r.capped

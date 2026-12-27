@@ -3,7 +3,12 @@
  * Tokens live in lib/theme.ts. Keep desktop controls, rows and panels on a shared scale.
  */
 
+// Paths that differ only by internal whitespace still identify different objects.
+// Use wrapping text for full paths and preserve the original string for copying.
+const exactText = { whiteSpace: "pre-wrap", overflowWrap: "anywhere" } as const;
 export const cssStyles = {
+  exactText,
+  exactTarget: { ...exactText, fontFamily: "var(--mono)", userSelect: "text", unicodeBidi: "isolate" } as const,
   page: {
     padding: "12px 14px 12px",
     maxWidth: "100%",

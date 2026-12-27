@@ -229,9 +229,11 @@ export function RestorePanel({
               <ul style={{ listStyle: "none", margin: "6px 0", padding: 0, maxHeight: 220, overflow: "auto" }}>
                 {previewEntries.map((entry, index) => <li key={`${entry.target}-${index}`} style={{ display: "flex", flexWrap: "wrap", gap: 8, padding: "6px 8px", borderBottom: "1px solid var(--border)",
                   borderLeft: entry.status === "available" ? undefined : "3px solid var(--warn-ink)", background: entry.status === "available" ? undefined : "var(--surface-2)" }}>
-                  <span style={{ flex: "1 1 240px", overflowWrap: "anywhere", fontFamily: "var(--mono)", fontSize: 12 }}>
+                  <span style={{ ...css.exactTarget, flex: "1 1 240px", minWidth: 0, fontSize: 12 }}>
                     {entry.target}
-                    {entry.backup_entry && <span style={{ display: "block", color: "var(--muted)" }}>{L.restoreBackupEntry(entry.backup_entry)}</span>}
+                    {entry.backup_entry && <span style={{ ...css.exactTarget, display: "block", color: "var(--muted)" }}>
+                      {L.restoreBackupEntry(entry.backup_entry)}
+                    </span>}
                   </span>
                   <span style={{ color: entry.status === "available" ? "var(--muted)" : "var(--warn-ink)", fontWeight: entry.status === "available" ? 400 : 650 }}>
                     {targetLabels[entry.status]}

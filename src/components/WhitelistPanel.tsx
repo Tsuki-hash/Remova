@@ -129,7 +129,7 @@ export function WhitelistPanel({
               <span style={{ ...css.muted, fontSize: 11, minWidth: 56 }}>
                 {{ publisher: L.ignorePub, name: L.ignoreApp, path: L.ignorePath }[r.kind]}
               </span>
-              <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere", userSelect: "text" }} title={r.value}>
+              <span style={{ ...css.exactText, flex: 1, minWidth: 0, userSelect: "text", unicodeBidi: "isolate" }} title={r.value}>
                 {r.value}
               </span>
               <button

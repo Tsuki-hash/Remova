@@ -575,7 +575,7 @@ export function DiskOverviewPanel({
                     >
                       <span
                         className="ell"
-                        style={{ flex: 1, minWidth: 0, color: "var(--warn-ink)" }}
+                        style={{ flex: 1, minWidth: 0, color: "var(--warn-ink)", whiteSpace: "pre" }}
                         title={L.diskOverviewDeadLink(e.path, e.target ?? "?")}
                       >
                         {L.diskOverviewDeadLink(e.path, e.target ?? "?")}
@@ -684,7 +684,7 @@ export function DiskOverviewPanel({
                         className={focused ? undefined : "ell"}
                         style={{
                           minWidth: 0,
-                          ...(focused && { flex: "1 1 140px", overflowWrap: "anywhere" }),
+                          ...(focused ? { flex: "1 1 140px", overflowWrap: "anywhere" } : { whiteSpace: "pre" }),
                           color: row.regen && !row.regen.deletable ? "var(--muted)" : "var(--fg)",
                         }}
                       >

@@ -12,10 +12,7 @@ import {
 
 type HoldInput = { pointerId: number } | { key: string };
 
-// Two Windows entries can differ by a single space. Keep exactly the text
-// being confirmed, including in the controls for narrowing the selection.
-const exactText: CSSProperties = { whiteSpace: "pre-wrap", overflowWrap: "anywhere" };
-const exactTarget: CSSProperties = { ...exactText, fontFamily: "var(--mono)", userSelect: "text" };
+const { exactText, exactTarget } = css;
 
 function preventRepeatedActivation(event: KeyboardEvent<HTMLButtonElement>) {
   // Focus moves between steps, so a held Enter must not activate both.
@@ -237,7 +234,7 @@ function ConfirmBody({ opts }: { opts: NonNullable<ReturnType<typeof getConfirm>
             fontSize: 13,
             lineHeight: 1.55,
             color: "var(--muted)",
-            whiteSpace: "pre-wrap" as const,
+            ...exactText,
             ...(opts.sections && { maxHeight: "22dvh", overflow: "auto", flexShrink: 0 }),
           }}
         >

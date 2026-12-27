@@ -456,7 +456,15 @@
     background: var(--accent-soft) !important;
     border-color: var(--accent) !important;
   }
+  /* Preserve literal file and registration names without expanding single-line rows. */
+  :where(code, .remova-task-path, .remova-manage-dialog dd, .disk-radar-comparison-path,
+    .disk-radar-comparison-note, .remova-restore-row-text strong) {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    unicode-bidi: isolate;
+  }
   .ell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ell[title], .ell code { white-space: pre; }
   ::selection { background: var(--accent-soft); color: var(--fg); }
   /* Slim scrollbars for the tool aesthetic */
   ::-webkit-scrollbar { width: 10px; height: 10px; }

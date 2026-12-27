@@ -67,7 +67,7 @@ export function ToastHost() {
             }}
           />
           <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontWeight: 600, color: "var(--fg)", overflowWrap: "anywhere" }}>{item.message}</div>
+            <div style={{ fontWeight: 600, color: "var(--fg)", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{item.message}</div>
             {item.detail && (
               <div
                 // The detail often carries the actionable reason — wrap it
