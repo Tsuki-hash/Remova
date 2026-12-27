@@ -211,16 +211,17 @@ pub(super) fn recover_interrupted(
     let target = Target::open(target).map_err(verification_refused)?;
     let mut archive = PinnedLocalDeleteTree::with_security(backup, COPY_FILE_CAP)
         .map_err(verification_refused)?;
-    let transition = Receipt::interrupted(
-        source,
-        target.path(),
-        archive
-            .root_pin()
-            .file_identity()
-            .map_err(verification_refused)?,
-        target.receipt_id().map_err(verification_refused)?,
-    )
-    .ok_or(("receipt_missing", "migrate:recovery_refused".into()))?;
+    let transition = super::receipt::Lookup::Live
+        .interrupted(
+            source,
+            target.path(),
+            archive
+                .root_pin()
+                .file_identity()
+                .map_err(verification_refused)?,
+            target.receipt_id().map_err(verification_refused)?,
+        )
+        .ok_or(("receipt_missing", "migrate:recovery_refused".into()))?;
     let _target_pins = target
         .verify_copy(&archive, true)
         .map_err(verification_refused)?;

@@ -2001,6 +2001,10 @@ fn metadata_or_absent(path: &Path) -> std::io::Result<Option<std::fs::Metadata>>
 
 /// Where the migration currently stands, derived from the filesystem.
 pub fn state_of(source: &Path, target: &Path) -> MigrationState {
+    state_from(source, target, receipt::Lookup::Live)
+}
+
+fn state_from(source: &Path, target: &Path, receipts: receipt::Lookup<'_>) -> MigrationState {
     let backup = backup_path(source);
     let pending = pending_path(source);
     let (Ok(src), Ok(tgt), Ok(bak), Ok(queued)) = (
@@ -2035,7 +2039,7 @@ pub fn state_of(source: &Path, target: &Path) -> MigrationState {
     if queued.is_some() {
         let matches_receipt = linked_target.is_some_and(|(linked, target_id)| {
             crate::fsutil::local_directory_id(&pending).is_ok_and(|backup_id| {
-                receipt::Receipt::matches_cleanup(source, [&linked, target], backup_id, target_id)
+                receipts.matches_cleanup(source, [&linked, target], backup_id, target_id)
             })
         });
         if bak.is_none() && matches_receipt {
@@ -2048,7 +2052,9 @@ pub fn state_of(source: &Path, target: &Path) -> MigrationState {
         let matches = crate::fsutil::local_directory_id(&backup)
             .and_then(|backup_id| {
                 let target_id = crate::fsutil::local_directory_id(target)?;
-                Ok(receipt::Receipt::interrupted(source, target, backup_id, target_id).is_some())
+                Ok(receipts
+                    .interrupted(source, target, backup_id, target_id)
+                    .is_some())
             })
             .unwrap_or(false);
         if matches && check_destructive(source, target, &backup).is_empty() {
@@ -2061,7 +2067,7 @@ pub fn state_of(source: &Path, target: &Path) -> MigrationState {
             Ok(Some(metadata)) if meta_is_directory(&metadata) && !meta_is_reparse(&metadata) => {
                 let confirmed_unrelated =
                     crate::fsutil::local_directory_id(&misplaced).is_ok_and(|id| {
-                        receipt::Receipt::finished_with_other_backup(
+                        receipts.finished_with_other_backup(
                             source,
                             [linked, target],
                             *target_id,
@@ -2081,7 +2087,7 @@ pub fn state_of(source: &Path, target: &Path) -> MigrationState {
         (false, false, false, false) => MigrationState::Absent,
         // Plain source, no target yet (or rolled back with the target gone).
         (true, _, false, false) => MigrationState::Idle,
-        (true, _, false, true) => match receipt::Receipt::load(source, target) {
+        (true, _, false, true) => match receipts.load(source, target) {
             Some(receipt) if receipt.complete => MigrationState::Copied,
             Some(_) => MigrationState::CopyPending,
             None => MigrationState::Idle,

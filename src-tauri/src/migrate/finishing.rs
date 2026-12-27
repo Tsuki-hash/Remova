@@ -84,7 +84,7 @@ fn verify_pending(
     let snapshot = PinnedLocalDeleteTree::with_security(pending, COPY_FILE_CAP)?;
     let target_pins = target.verify_copy(&snapshot, false)?;
     let linked = junction.verify_target(target)?;
-    if !Receipt::matches_cleanup(
+    if !super::receipt::Lookup::Live.matches_cleanup(
         source,
         [linked.path(), target.path()],
         snapshot.root_pin().file_identity()?,
