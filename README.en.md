@@ -84,7 +84,7 @@ Deep uninstall runs the app’s uninstaller first and scans for leftovers after 
 ### Batch tasks and personal data in the 1.6.0 preview
 
 - Remova checks the MSI product code, installation scope and action. Removing a patch or feature and repairing a product cannot trigger a full uninstall. If the regular and silent commands use different programs, Remova must verify that both belong to the same installation. If verification fails, refresh the list and check the installation source.
-- Another app or Windows service may use a folder through a directory junction. Remova keeps the remaining contents if it detects a reference or cannot verify ownership. Check the report before scanning again.
+- A personal library, another app or a Windows service can start using a folder through a directory junction during cleanup. Remova keeps the remaining contents if it detects a protected reference or cannot verify ownership. Check the report before scanning again.
 - Reopen a batch summary during the same session to continue only items that never started. Retry confirmed failures separately. Check any pending result before trying the app again.
 - If a folder may contain conversations or keys, or cannot be fully checked, the batch leaves that app for individual review. Remova keeps protected folders and their parents. The vendor uninstaller may still delete personal data. If you have only one copy, cancel and export your data first.
 - A requested backup must succeed before cleanup proceeds. You can continue without a backup, which leaves no recovery copy. If a report flags partial removal, rescan and check your backup. If the original folder still exists, copy missing files to a new empty folder.

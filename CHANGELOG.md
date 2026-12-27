@@ -94,7 +94,7 @@ Get-FileHash -LiteralPath '.\Remova_1.6.0_x64-setup.exe' -Algorithm SHA256
 - 清理、还原、移除 npm 和 Yarn Classic 全局包时都会核对个人及公共文件夹的位置。操作会保留这些文件夹及其上级目录。
 - 重叠的扫描范围只统计一次。离开只读检查页会取消当前查询。开发环境检查会区分未找到和无法核实。系统痕迹会同时显示已知省略数和扫描不完整提示。
 - 重新读取成功或切换记录页后，过期提示会自动收起。删除记录后，即使切换页面也能看到执行结果。
-- 目录迁移会核对连接指向和个人库位置。回退提示会保留完整路径。
+- 清理与目录迁移会复查个人库位置，包括操作期间新建的目录联接。回退提示会分行显示完整路径，方便复制。
 - 目录读不到或候选数超出上限时，体检和卸载残留标明扫描不完整。连续两次完整扫描才比较结果。防火墙和全局命令行工具也会区分读取失败、数量受限和确实为空。
 - 隐藏软件名称后，报告仍会区分取消官方卸载、取消清理和重启。缺失的短目录名不会影响对已核实上级的判断。
 - 同名清单和 MSI 诊断在无法读取规则时提示重试。目录反查覆盖本地路径前缀，普通长文件夹名里的波浪号会按原名核对。
@@ -234,7 +234,7 @@ Updates require a manual download. Before upgrading, let any uninstaller finish,
 - Cleanup, restore and removal of global npm or Yarn Classic packages protect personal and public folders and their parents, including after a move.
 - Overlapping scans count each item once. Leaving a read-only check cancels its query. Developer tools distinguish a failed check from a missing component. System traces report known omissions even when the scan is incomplete.
 - Successful retries and changes of view in Activity clear stale read errors. You still see the result if you leave while deleting entries.
-- Folder moves recheck junction targets and library locations. Rollback notices preserve the full paths.
+- Cleanup and folder moves recheck personal library locations, including newly created junctions. Rollback notices show full paths on separate lines for copying.
 - Checkup and Leftovers now flag unreadable folders and limits on candidates. Comparisons require two complete scans. Firewall and global CLI results also distinguish incomplete scans from empty lists.
 - Reports distinguish a cancelled uninstall, cancelled cleanup and a restart even when app names are hidden. A missing short folder name no longer affects verified parent folders.
 - The installation list and MSI diagnostics prompt you to retry unreadable rules. Folder lookups handle local path prefixes and literal tildes in long names.
