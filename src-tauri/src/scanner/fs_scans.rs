@@ -2,13 +2,8 @@
 
 use super::*;
 
-/// Red-line flags computed from the real path — hardcoding `false` shipped
-/// items inside user libraries as default-selectable (the FE decision logic
-/// trusts `user_data`).
-fn user_flags(p: &std::path::Path) -> (bool, bool) {
-    crate::safety::user_path_flags(&p.to_string_lossy())
-}
-
+// These are provisional rows. Only the deduplicated result receives
+// library and shared-data classifications in classify_candidates.
 /// Shortcut peek budget : LNK target strings sit near the header.
 const SHORTCUT_PEEK_BYTES: usize = 8 * 1024;
 
@@ -89,7 +84,7 @@ fn scan_one_drive_root(
         let Some(m) = matches_product_dir(fname, name_slugs, &[]) else {
             continue;
         };
-        let (user_data, user_library) = user_flags(&p);
+
         items.push(CleanupItem {
             path: p.to_string_lossy().to_string(),
             kind: ItemKind::Dir,
@@ -113,8 +108,8 @@ fn scan_one_drive_root(
             }],
             shared: false,
             service_bound: false,
-            user_data,
-            user_library,
+            user_data: false,
+            user_library: false,
             size_kb: None,
             size_capped: false,
             bucket: None,
@@ -310,6 +305,10 @@ pub(super) fn scan_webview_masks(name_slugs: &[String], items: &mut Vec<CleanupI
         }
         roots
     };
+    scan_webview_roots(roots, name_slugs, items);
+}
+
+fn scan_webview_roots(roots: Vec<PathBuf>, name_slugs: &[String], items: &mut Vec<CleanupItem>) {
     for base in roots {
         if crate::scan_task::cancelled() {
             break;
@@ -336,7 +335,7 @@ pub(super) fn scan_webview_masks(name_slugs: &[String], items: &mut Vec<CleanupI
             if !is_safe_fs(&p) {
                 continue;
             }
-            let (user_data, user_library) = user_flags(&p);
+
             items.push(CleanupItem {
                 path: p.to_string_lossy().to_string(),
                 kind: ItemKind::Dir,
@@ -357,8 +356,8 @@ pub(super) fn scan_webview_masks(name_slugs: &[String], items: &mut Vec<CleanupI
                 }],
                 shared: false,
                 service_bound: false,
-                user_data,
-                user_library,
+                user_data: false,
+                user_library: false,
                 size_kb: None,
                 size_capped: false,
                 bucket: None,
@@ -609,7 +608,17 @@ pub(super) fn scan_shortcuts(
     items: &mut Vec<CleanupItem>,
 ) {
     let entries = scan_cache::shortcuts(collect_shortcut_entries);
-    for entry in entries.iter() {
+    scan_shortcut_entries(&entries, name_slugs, exe_stems, install_low, items);
+}
+
+fn scan_shortcut_entries(
+    entries: &[ShortcutEntry],
+    name_slugs: &[String],
+    exe_stems: &[String],
+    install_low: &str,
+    items: &mut Vec<CleanupItem>,
+) {
+    for entry in entries {
         if crate::scan_task::cancelled() {
             break;
         }
@@ -627,7 +636,7 @@ pub(super) fn scan_shortcuts(
         if !entry.path.try_exists().unwrap_or(false) {
             continue;
         }
-        let (user_data, user_library) = user_flags(&entry.path);
+
         items.push(CleanupItem {
             path: entry.path.to_string_lossy().to_string(),
             kind: ItemKind::File,
@@ -643,8 +652,8 @@ pub(super) fn scan_shortcuts(
             }],
             shared: false,
             service_bound: false,
-            user_data,
-            user_library,
+            user_data: false,
+            user_library: false,
             size_kb: None,
             size_capped: false,
             bucket: None,
@@ -737,12 +746,16 @@ pub(super) fn scan_temp(name_slugs: &[String], items: &mut Vec<CleanupItem>) -> 
         }
         (out, complete)
     });
+    scan_temp_entries(&entries, &slugs, items);
+    !complete
+}
+
+fn scan_temp_entries(entries: &[TempEntry], slug_norms: &[String], items: &mut Vec<CleanupItem>) {
     // Match with the SAME length-filtered slugs the admission check used. This
     // used to rebuild an unfiltered list from `name_slugs`, so a short prefix
     // slug ("ab" from "A B Studio") matched unrelated TEMP files even though
     // the pre-check had already discarded it.
-    let slug_norms = &slugs;
-    for entry in entries.iter() {
+    for entry in entries {
         if crate::scan_task::cancelled() {
             break;
         }
@@ -762,7 +775,7 @@ pub(super) fn scan_temp(name_slugs: &[String], items: &mut Vec<CleanupItem>) -> 
         if !p.try_exists().unwrap_or(false) {
             continue;
         }
-        let (user_data, user_library) = user_flags(p);
+
         items.push(CleanupItem {
             path: p.to_string_lossy().to_string(),
             kind: if entry.is_dir {
@@ -786,14 +799,13 @@ pub(super) fn scan_temp(name_slugs: &[String], items: &mut Vec<CleanupItem>) -> 
             }],
             shared: false,
             service_bound: false,
-            user_data,
-            user_library,
+            user_data: false,
+            user_library: false,
             size_kb: None,
             size_capped: false,
             bucket: None,
         });
     }
-    !complete
 }
 
 #[cfg(test)]
@@ -948,7 +960,9 @@ mod cache_tests {
 
 #[cfg(test)]
 mod user_flag_tests {
-    use super::*;
+    fn user_flags(p: &std::path::Path) -> (bool, bool) {
+        crate::safety::user_path_flags(&p.to_string_lossy())
+    }
 
     /// Items inside a user library must carry the red-line flags — the
     /// cross-drive scan's `D:\Users\a\Documents\...` shape previously shipped
@@ -1006,6 +1020,102 @@ mod tests {
             !temp_entry_matches("table.tmp", &admitted),
             "the short prefix slug must not claim unrelated files"
         );
+    }
+
+    #[test]
+    fn association_sources_classify_the_final_set_and_drop_cancelled_results() {
+        let data = crate::test_support::TempDir::new("association-sources");
+        let drive = data.subdir("Drive");
+        let product = drive.join("FixtureApp");
+        std::fs::create_dir(&product).unwrap();
+        let web = data.subdir("AppData");
+        let cache = web.join("FixtureApp.exe");
+        std::fs::create_dir(&cache).unwrap();
+        let shortcut = data.join("FixtureApp.lnk");
+        let conflict = data.subdir("同步冲突").join("FixtureApp.tmp");
+        for file in [&shortcut, &conflict] {
+            std::fs::write(file, b"fixture").unwrap();
+        }
+        let slugs = vec![normalize_for_match("FixtureApp")];
+        let link = ShortcutEntry {
+            path: shortcut,
+            stem: "FixtureApp".into(),
+            peek_lc: vec![],
+            text_lc: String::new(),
+        };
+        let temp = TempEntry {
+            path: conflict,
+            is_dir: false,
+            name_norm: normalize_for_match("FixtureApp.tmp"),
+        };
+        crate::safety::with_test_libraries(vec![], || {
+            let mut items = Vec::new();
+            crate::safety::libraries::NAME_CHECKS.set(0);
+            scan_one_drive_root(&drive, "Q:", &slugs, &mut items);
+            scan_webview_roots(vec![web.clone()], &slugs, &mut items);
+            scan_shortcut_entries(&[link], &slugs, &[], "", &mut items);
+            scan_temp_entries(&[temp], &slugs, &mut items);
+            assert_eq!(items.len(), 4);
+            assert_eq!(crate::safety::libraries::NAME_CHECKS.get(), 0);
+            let task = crate::scan_task::begin().unwrap();
+            let mut interrupted = items.clone();
+            let cancelled = crate::scan_task::run(task, || {
+                assert!(crate::scan_task::cancel(task).unwrap());
+                super::super::classify_candidates("FixtureApp", &mut interrupted);
+                interrupted
+            });
+            assert_eq!(cancelled.err().as_deref(), Some("scan:cancelled"));
+            assert_eq!(crate::safety::libraries::NAME_CHECKS.get(), 0);
+            items.extend_from_within(..);
+            crate::safety::replace_test_libraries(vec![product, web]);
+            super::super::classify_candidates("FixtureApp", &mut items);
+            assert_eq!(crate::safety::libraries::NAME_CHECKS.get(), 4);
+            let flags: Vec<_> = items
+                .iter()
+                .map(|row| {
+                    (
+                        row.evidence[0].code.as_str(),
+                        row.user_data,
+                        row.user_library,
+                    )
+                })
+                .collect();
+            assert_eq!(
+                flags,
+                [
+                    ("cross_drive", true, false),
+                    ("webview_mask", false, true),
+                    ("shortcut_target", false, false),
+                    ("recent_temp_match", true, false)
+                ]
+            );
+            assert!(items
+                .iter()
+                .filter(|row| row.user_data)
+                .all(|row| matches!(row.risk, RiskLevel::High)));
+        });
+    }
+
+    #[test]
+    fn duplicate_scan_sources_classify_only_surviving_rows() {
+        let folder = crate::test_support::TempDir::new("scan-classification");
+        let product = folder.subdir("FixtureApp");
+        let slugs = vec![normalize_for_match("FixtureApp")];
+        crate::safety::with_test_libraries(vec![], || {
+            crate::safety::libraries::NAME_CHECKS.set(0);
+            let mut items = vec![];
+            for _ in 0..2 {
+                scan_one_drive_root(folder.path(), "Q:", &slugs, &mut items);
+            }
+            assert_eq!(items.len(), 2);
+            assert_eq!(crate::safety::libraries::NAME_CHECKS.get(), 0);
+            crate::safety::replace_test_libraries(vec![product.clone()]);
+            super::super::classify_candidates("FixtureApp", &mut items);
+            assert_eq!(items.len(), 1);
+            assert_eq!(crate::safety::libraries::NAME_CHECKS.get(), 1);
+            assert!(items[0].user_data && !items[0].user_library);
+            assert!(matches!(items[0].risk, RiskLevel::High));
+        });
     }
 
     /// The cross-drive scan collects every top-level directory, orders the

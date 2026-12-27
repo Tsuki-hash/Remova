@@ -962,27 +962,7 @@ pub(crate) fn analyze_with_rules(
         degraded.push("muicache_truncated".to_string());
     }
 
-    // Overlapping scanners can name the same path twice: the install root and a
-    // named root, WebView masks and AppData products, cross-drive roots and
-    // named roots. Keep the first row (install roots come first and carry the
-    // stronger evidence) so sizing, backup and the report see one item.
-    dedup_items(&mut items);
-
-    for it in &mut items {
-        if crate::scan_task::cancelled() {
-            break;
-        }
-        it.shared = crate::shared::is_shared_item(name, &it.path, &it.reason);
-        let (user_data, user_library) = crate::safety::user_path_flags(&it.path);
-        if user_data || crate::safety::looks_like_sync_conflict(&it.path) {
-            // Frontend i18n renders the user-data hint — keep reason English-neutral.
-            it.user_data = true;
-            it.risk = RiskLevel::High;
-        } else if user_library {
-            // Library subpath (Documents/<App>, Downloads/pkg), confirm, never default-select.
-            it.user_library = true;
-        }
-    }
+    classify_candidates(name, &mut items);
 
     // M2 (SOP §2.3): a directory hosting a registered service image is live
     // service data, not a leftover — mark it keep-class before sizing.
@@ -1002,6 +982,30 @@ pub(crate) fn analyze_with_rules(
         app_key: format!("{source}\0{registry_key}\0{name}"),
         items,
         degraded,
+    }
+}
+
+fn classify_candidates(name: &str, items: &mut Vec<CleanupItem>) {
+    // Overlapping scanners can name the same path twice: the install root and a
+    // named root, WebView masks and AppData products, cross-drive roots and
+    // named roots. Keep the first row (install roots come first and carry the
+    // stronger evidence) so sizing, backup and the report see one item.
+    dedup_items(items);
+
+    for it in items.iter_mut() {
+        if crate::scan_task::cancelled() {
+            break;
+        }
+        it.shared = crate::shared::is_shared_item(name, &it.path, &it.reason);
+        let (user_data, user_library) = crate::safety::user_path_flags(&it.path);
+        if user_data || crate::safety::looks_like_sync_conflict(&it.path) {
+            // Frontend i18n renders the user-data hint — keep reason English-neutral.
+            it.user_data = true;
+            it.risk = RiskLevel::High;
+        } else if user_library {
+            // Library subpath (Documents/<App>, Downloads/pkg), confirm, never default-select.
+            it.user_library = true;
+        }
     }
 }
 
