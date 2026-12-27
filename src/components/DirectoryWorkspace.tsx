@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { formatSize, t } from "../i18n";
 import { api } from "../lib/api";
 import { appKey } from "../lib/appKey";
-import { diagnostic, useDiagnostic } from "../hooks/useDiagnostic";
+import { useOpenLocation } from "../hooks/useOpenLocation";
 import { dialogLayer, useDialogFocus } from "../lib/useDialogFocus";
 import { scanCancelled, useAssociationScan } from "../hooks/useAssociationScan";
 import { cssStyles as css } from "../styles";
@@ -52,12 +52,12 @@ export function DirectoryWorkspace({
   const backButton = useRef<HTMLButtonElement>(null);
   const radarPosition = useRef<ReturnPosition | null>(null);
   const referencePosition = useRef<ReturnPosition | null>(null);
-  const [error, setError] = useDiagnostic();
   const [opened, setOpened] = useState<OpenedDetail | null>(null);
   const [cacheBusy, setCacheBusy] = useState(false);
   const detail = opened?.inspection === inspection ? opened : null;
   const app = detail?.kind === "app" ? apps.find(item => appKey(item) === detail.key) : undefined;
   const cachePath = detail?.kind === "cache" ? detail.path : null;
+  const {open: openPath, error} = useOpenLocation(detail ?? inspection);
   const back = () => {
     if (cacheBusy) return;
     if (detail && (app || cachePath !== null)) {
@@ -80,10 +80,6 @@ export function DirectoryWorkspace({
     }
   }, [inspection, app, cachePath, radar]);
 
-  const openPath = (path: string) => {
-    setError(null);
-    void api.openPath(path).catch(error => setError(diagnostic(error)));
-  };
   return createPortal(
     <div className="directory-backdrop" style={{ zIndex: dialogLayer.overview }}>
       <div className="directory-dialog" ref={dialog} role="dialog" aria-modal="true" aria-labelledby={title} tabIndex={-1}>
@@ -95,7 +91,7 @@ export function DirectoryWorkspace({
             label={app || cachePath !== null ? L.folderInspectBack
               : inspection && (radar || inspection.returnToRadar) ? L.folderInspectRadar : fallbackLabel ?? L.returnSoftwareList} />
         </header>
-        {error && <p role="alert" className="folder-reference-incomplete">{error}</p>}
+        {error && <p role="alert" className="folder-reference-incomplete" style={css.exactTarget}>{error}</p>}
         {radar && (
           <div className="directory-radar-view" hidden={Boolean(inspection)}>
             <DiskRadarPanel
@@ -110,7 +106,7 @@ export function DirectoryWorkspace({
           <div hidden={Boolean(app || cachePath !== null)}>
             <FolderReferencePanel key={inspection.path} inspection={inspection} apps={apps}
               onInspect={path => onInspect({ path, returnToRadar: inspection.returnToRadar })}
-              onOpenPath={openPath}
+              onOpenPath={path => void openPath(path)}
               onApp={(item, opener) => setOpened({ kind: "app", inspection, key: appKey(item), ...capturePosition(opener, dialog.current) })}
               onCache={(path, opener) => setOpened({ kind: "cache", inspection, path, ...capturePosition(opener, dialog.current) })}
             />
@@ -125,7 +121,7 @@ export function DirectoryWorkspace({
             uninstalling={false}
             onAnalyze={item => onOpenSoftware(item, "analyze")}
             onDeepUninstall={item => onOpenSoftware(item, "uninstall")}
-            onOpenPath={openPath}
+            onOpenPath={path => void openPath(path)}
           />
         )}
       </div>

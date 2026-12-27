@@ -2,7 +2,7 @@
 // M4 (SOP §9.3): lock diagnosis is read-only; "end and retry" is only offered
 // for images inside the app's install directory and always asks first.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { CleanupResultDetails } from "../components/CleanupResultDetails";
 import { setLang, t } from "../i18n";
 import type { LockingProcess } from "../types";
@@ -74,6 +74,67 @@ it.each(["diagnose","end","retry","rescan","open"] as const)(
     expect(followUp).toHaveBeenCalledTimes(Number(step==="retry"||step==="rescan"));
   },
 );
+
+it.each(["zh","en"] as const)("identifies the file and process on each lock action in %s",async lang=>{
+  setLang(lang);
+  const first={...item,path:root+"\\File A"};
+  const second={...item,path:root+"\\File  A"};
+  const targets=[first,second];
+  const workers=[procs[0]!,{...procs[0]!,pid:789}];
+  diagnoseLockedPath.mockResolvedValue(workers);
+  requestConfirmEx.mockResolvedValue({ok:false,checked:false});
+  const retry=vi.fn();
+  render(<CleanupResultDetails items={targets} lockRoot={root} onRetry={retry}/>);
+  const names=(label:string)=>{
+    const captured:string[]=[];
+    const buttons=screen.getAllByRole("button",{name:name=>{
+      if(!name.startsWith(label))return false;
+      captured.push(name);
+      return true;
+    }});
+    expect.soft(new Set(captured).size).toBe(buttons.length);
+    return {buttons,captured};
+  };
+  const location=names(t().openLocation);
+  expect(location.buttons).toHaveLength(2);
+  const read=names(t().lockDiagnose);
+  expect(read.buttons).toHaveLength(2);
+  for(const name of read.captured)expect.soft(name).toContain(first.path);
+  for(const b of read.buttons)fireEvent.click(b);
+  await waitFor(()=>expect(screen.getAllByText(workers[0]!.path!)).toHaveLength(4));
+  const stop=names(t().lockEndRetry);
+  expect(stop.buttons).toHaveLength(4);
+  for(const [index,label] of stop.captured.entries()){
+    expect.soft(label).toContain(first.path);
+    expect.soft(label).toContain(workers[index%2]!.name);
+    expect.soft(label).toContain(String(workers[index%2]!.pid));
+  }
+  fireEvent.click(stop.buttons[3]!);
+  await waitFor(()=>expect(requestConfirmEx).toHaveBeenCalledOnce());
+  expect(requestConfirmEx.mock.calls[0]![0].message).toContain("789");
+  expect(diagnoseLockedPath).toHaveBeenNthCalledWith(1,first.path);
+  expect(diagnoseLockedPath).toHaveBeenNthCalledWith(2,second.path);
+  expect(endLockingProcess).not.toHaveBeenCalled();
+  expect(retry).not.toHaveBeenCalled();
+});
+
+it.each(["before","after"] as const)("retires path diagnostics when the report changes %s failure",async mode=>{
+  const old={...item,path:root+"\\File  A"};
+  const view=render(<CleanupResultDetails items={[old]}/>);
+  let fail!:()=>void;
+  openPath.mockImplementationOnce(()=>new Promise((_,reject)=>{fail=()=>reject(new Error("open_path:not_found"));}));
+  fireEvent.click(screen.getByRole("button",{name:t().openLocation+": "+root+"\\File A"}));
+  if(mode==="after"){
+    await act(async()=>fail());
+    const alert=screen.getByRole("alert");
+    expect.soft(getComputedStyle(alert).whiteSpace).toMatch(/pre-wrap|break-spaces/);
+    expect(alert.textContent).toContain(old.path);
+  }
+  view.rerender(<CleanupResultDetails items={[item]}/>);
+  if(mode==="before")await act(async()=>fail());
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(openPath).toHaveBeenCalledExactlyOnceWith(old.path);
+});
 
 it("offers end-and-retry only for images under the install root", async () => {
   const onRetry = vi.fn();

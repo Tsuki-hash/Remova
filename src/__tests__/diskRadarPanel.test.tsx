@@ -3,7 +3,7 @@
 // a root aggregate must be labelled as a total, and a missing entry count must
 // not be rendered as a definite zero.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { DiskRadarPanel } from "../components/DiskRadarPanel";
 import { ScanProgressBar } from "../components/ScanProgressBar";
 import { api } from "../lib/api";
@@ -56,6 +56,37 @@ function mockDrives() {
     { letter: "C", free_gb: 58.3, total_gb: 214.75, is_system: true },
   ]);
 }
+
+it.each(["refresh","another","close"])("retires outdated radar open failures after %s",async mode=>{
+  mockDrives();
+  const first={path:"C:\\Test\\older",parent:"C:\\Test",name:"older",size_kb:177};
+  const last={...first,name:"newer",path:"C:\\Test\\newer",size_kb:120};
+  vi.mocked(api.listTopDirSizes).mockResolvedValueOnce([first,last]).mockResolvedValueOnce([last]);
+  let fail!:()=>void;
+  vi.mocked(api.openPath).mockImplementationOnce(()=>new Promise((_,reject)=>{
+    fail=()=>reject(new Error("open_path:not_found"));
+  })).mockResolvedValueOnce(undefined);
+  const retire=vi.fn();
+  const onError=vi.fn(()=>retire);
+  const view=render(<DiskRadarPanel onError={onError}/>);
+  const buttons=await screen.findAllByRole("button",{name:new RegExp("^"+t().openLocation)});
+  expect(buttons).toHaveLength(2);
+  fireEvent.click(buttons[0]!);
+  if(mode==="refresh"){
+    await act(async()=>fail());
+    expect((await screen.findByRole("alert")).textContent).toBeTruthy();
+    fireEvent.click(screen.getByRole("button",{name:t().manageReload}));
+    await waitFor(()=>expect(screen.queryAllByRole("button",{name:new RegExp("^"+t().openLocation)})).toHaveLength(1));
+    expect.soft(retire).toHaveBeenCalledOnce();
+  }else{
+    if(mode==="another")fireEvent.click(buttons[1]!);
+    else view.unmount();
+    await act(async()=>fail());
+    expect.soft(onError).not.toHaveBeenCalled();
+  }
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(api.openPath).toHaveBeenCalledTimes(mode==="another"?2:1);
+});
 
 describe("DiskRadarPanel", () => {
   it("recovers the drive identity and clears stale scan errors after refresh", async () => {

@@ -36,6 +36,8 @@ import { MsiPanel, VectorsPanel } from "./AuditPanels";
 import { ToolchainPanel } from "./ToolchainPanel";
 import { Section } from "./MoreSection";
 import { useMoreHistory } from "../hooks/useMoreHistory";
+import { diagnostic, publishDiagnostic } from "../hooks/useDiagnostic";
+import { useOpenLocation } from "../hooks/useOpenLocation";
 import type { useMoreRestore } from "../hooks/useMoreRestore";
 import { useMoreTools } from "../hooks/useMoreTools";
 import { loadNav, saveLaunchPage, type LaunchPage } from "../lib/theme";
@@ -197,7 +199,7 @@ export function MorePage({
       const state = await readGate(request);
       if (request !== gateRead.current) return;
       const code = e instanceof Error ? e.message : String(e);
-      if (code !== "reboot:gate_not_corrupt") onError(formatError(e));
+      if (code !== "reboot:gate_not_corrupt") publishDiagnostic(onError, diagnostic(e));
       else if (state === "clear") toast.info(L.rebootGateClear);
     } finally {
       repairing.current = false;
@@ -220,6 +222,10 @@ export function MorePage({
     clearBackupSessionRequest(requestedBackup.id);
   }, [settingsOnly, spaceOnly, handleBackupRequests, requestedBackup, restoreArea, loadRestore, openFromTrigger, restoreBusy, restoreLoading]);
   const openTool = tools.openTool;
+  const { open: openBackup } = useOpenLocation(
+    openTool === "restore" ? rest.sessions : null, onError,
+    reason => t().restoreOpenFolderFailed + " " + reason,
+  );
   // Migration retains the previous view for Back. A fresh tool selection
   // always owns its own scope, including when opened from the expanded catalog.
   const diskView = openTool === "migrate" ? migrateFromOverview : openTool;
@@ -593,9 +599,7 @@ export function MorePage({
           onCancelRestore={() => void rest.cancelRestore()}
           onRun={rest.runRestore}
           onDelete={rest.deleteSession}
-          onOpenFolder={(folder) => {
-            void api.openPath(folder).catch((error) => onError(`${L.restoreOpenFolderFailed} ${formatError(error)}`));
-          }}
+          onOpenFolder={openBackup}
           onClose={returnToRoot}
         />
       )}

@@ -17,6 +17,7 @@ vi.mock("../lib/api", () => ({
     associationScanProgress: vi.fn(async () => null),
     inspectFolderReferences: vi.fn(),
     pickReferenceFolder: vi.fn(),
+    openPath: vi.fn(),
     listLocalDrives: vi.fn(),
     listTopDirSizes: vi.fn(),
     diskRadarVolumeId: vi.fn(async () => "volume-guid"),
@@ -64,6 +65,32 @@ const cache: RegenerableItem = {
   path: "D:\\Windows\\Temp", reason: "win_temp", deletable: true,
   size_kb: 180, block_reason: null, size_capped: false,
 };
+
+it.each(["early","late"])("retires the old folder open failure on a new inspection (%s)",async mode=>{
+  const a="D:\\Test\\Old";
+  const b="D:\\Test\\Current";
+  const inspect=vi.mocked(api.inspectFolderReferences);
+  inspect.mockResolvedValue({references:[],incomplete:[],omitted:0});
+  let fail!:()=>void;
+  vi.mocked(api.openPath).mockImplementationOnce(()=>new Promise((_,reject)=>{
+    fail=()=>reject(new Error("open_path:not_found"));
+  })).mockResolvedValueOnce(undefined);
+  render(<Fixture radar={false} path={a}/>);
+  fireEvent.click(await screen.findByRole("button",{name:t().openLocation}));
+  if(mode==="early"){
+    await act(async()=>fail());
+    expect((await screen.findByRole("alert")).textContent).toBeTruthy();
+  }
+  fireEvent.change(screen.getByRole("textbox"),{target:{value:b}});
+  fireEvent.click(screen.getByRole("button",{name:t().folderInspectRun}));
+  const open=await screen.findByRole("button",{name:t().openLocation});
+  if(mode==="late")await act(async()=>fail());
+  expect.soft(screen.queryByRole("alert")).toBeNull();
+  fireEvent.click(open);
+  expect(api.openPath).toHaveBeenNthCalledWith(1,a);
+  expect(api.openPath).toHaveBeenNthCalledWith(2,b);
+  expect(inspect).toHaveBeenCalledTimes(2);
+});
 
 it("opens a fresh, unselected cache preview and restores focus and scroll on both returns", async () => {
   const L = t();

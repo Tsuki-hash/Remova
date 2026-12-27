@@ -1,5 +1,6 @@
+import { useLocationLabel, useOpenLocation } from "../hooks/useOpenLocation";
 import { useReadFailure } from "../hooks/useReadFailure";
-import { diagnostic } from "../hooks/useDiagnostic";
+import { diagnostic, publishDiagnostic } from "../hooks/useDiagnostic";
 import { ToolEmpty } from "./MoreToolCard";
 import { ToolPageHeader } from "./ToolPage";
 import { ResultReview } from "./ResultReview";
@@ -8,9 +9,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type CleanupSourceId } from "../lib/api";
 import { currentLang, t, formatSize } from "../i18n";
 import { cssStyles as css } from "../styles";
-import { formatError } from "../lib/format";
 import { backendText } from "../lib/backendText";
-import { cleanupAccomplishedSomething, cleanupFeedback } from "../lib/cleanupFeedback";
+import { cleanupAbortText, cleanupAccomplishedSomething, cleanupFeedback } from "../lib/cleanupFeedback";
 import { requestConfirmEx } from "../lib/confirm";
 import { toast } from "../lib/toast";
 import { LocalItemIcon } from "./AppIcon";
@@ -49,7 +49,7 @@ function modifiedTime(item: CleanupItem, unknown: string) {
 /** A rendered row is either a bucket header or one cleanup candidate. */
 type Row =
   | { kind: "header"; key: string; bucket: string; count: number }
-  | { kind: "item"; key: string; item: CleanupItem };
+  | { kind: "item"; key: string; item: CleanupItem; index: number };
 
 const rowKey = (row: Row) => row.key;
 
@@ -139,14 +139,17 @@ export function ScopedScanPanel({
   // insertion order buried a multi-GB browser cache under KB-sized npm dirs.
   const rows = useMemo<Row[]>(() => {
     const out: Row[] = [];
+    let index = 0;
     for (const group of groupScannedItems(items || [])) {
       out.push({ kind: "header", key: `bucket:${group.bucket}`, bucket: group.bucket, count: group.items.length });
-      for (const item of group.items) out.push({ kind: "item", key: `${item.kind}:${item.path}`, item });
+      for (const item of group.items) out.push({ kind: "item", key: `${item.kind}:${item.path}`, item, index: index++ });
     }
     return out;
   }, [items]);
 
   const reportRead = useReadFailure(onError);
+  const { open } = useOpenLocation(items, onError);
+  const locationLabel = useLocationLabel(items);
   const runScan = useCallback(async (quiet = false, recheck = false) => {
     const round = nextScanRound();
     setBusy(true);
@@ -259,31 +262,34 @@ export function ScopedScanPanel({
       onLastReport(report);
       const current = isCurrentScanRound(round);
       const feedbackChannel = current ? (quiet ? `${channel}-refresh` : channel) : `${channel}-cleanup`;
-      const message = cleanupFeedback(report, L, feedbackChannel);
+      cleanupFeedback(report, t(), feedbackChannel);
       if (!current) return false;
       setResult(report);
-      if (report.aborted) onError(message);
+      if (report.aborted) {
+        const {uninstall_message, errors} = report;
+        publishDiagnostic(onError, () => cleanupAbortText({uninstall_message, errors}, t()));
+      }
       // Keep the authorized scan live when there are failed rows to retry.
       if (!report.aborted && report.failed === 0) {
         await runScan(true);
       }
       return cleanupAccomplishedSomething(report);
     } catch (e) {
-      const msg = formatError(e, "cleanup");
+      const msg = diagnostic(e, "cleanup");
       // the IPC never ran, so the previous report and its retry button
       // must not stay on screen as if they described this attempt.
       const current = isCurrentScanRound(round);
       if (current) {
         setResult(null);
         submitted.current = [];
-        onError(msg);
+        publishDiagnostic(onError, msg);
       }
-      toast.error(msg, { channel: current ? channel : `${channel}-cleanup` });
+      toast.error(msg(), { channel: current ? channel : `${channel}-cleanup` });
       return false;
     } finally {
       if (isCurrentScanRound(round)) setBusy(false);
     }
-  }, [busy, buildApp, cleanupSource, L, onError, onLastReport, runScan, channel,
+  }, [busy, buildApp, cleanupSource, onError, onLastReport, runScan, channel,
       nextScanRound, isCurrentScanRound, setBusy, setResult]);
 
   const cleanSelected = async () => {
@@ -522,14 +528,15 @@ export function ScopedScanPanel({
           <button
             type="button"
             style={{ ...css.btnGhost, height: 26, padding: "0 8px", flexShrink: 0, alignSelf: "flex-start" }}
-            onClick={() => void api.openPath(row.item.path).catch(e => onError(formatError(e)))}
+            aria-label={items && items.length > 1 ? L.openLocation + " · " + locationLabel(row.item.path, row.index) : undefined}
+            onClick={() => void open(row.item.path)}
           >
             {L.openLocation}
           </button>
           <button
             type="button"
             style={{ ...css.btnGhost, height: 26, padding: "0 8px", flexShrink: 0, alignSelf: "flex-start" }}
-            aria-label={`${L.copyPath}: ${row.item.path}`}
+            aria-label={`${L.copyPath}: ${locationLabel(row.item.path, row.index)}`}
             onClick={() => copyPath(row.item.path)}
           >
             {L.copyPath}
@@ -546,7 +553,6 @@ export function ScopedScanPanel({
       {result && <ResultReview report={result} />}
       {result && !!result.item_details.length && (
         <CleanupResultDetails
-          key={JSON.stringify(result.item_details)}
           items={result.item_details}
           title={L.cleanupResultTitle}
           onRetry={result.aborted ? undefined : (paths) => retryFailed(paths)}

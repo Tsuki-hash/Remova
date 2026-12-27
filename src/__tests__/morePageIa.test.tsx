@@ -73,6 +73,27 @@ function mountMore(records = true) {
   return view;
 }
 
+it("retires the backup open failure on retry without changing the selected backup",async()=>{
+  const name="1700000000_npm-globals_1";
+  const folder="C:\\ProgramData\\Remova\\Backup\\"+name;
+  vi.mocked(api.backupSessions).mockResolvedValueOnce([{name,folder,status:"missing_metadata",
+    size_kb:null,sealed:false,created_at:"1700000000"}]);
+  vi.mocked(api.openPath).mockRejectedValueOnce("open_path:not_found").mockResolvedValueOnce(undefined);
+  const retire=vi.fn();
+  props.onError.mockReturnValueOnce(retire);
+  mountMore();
+  fireEvent.click(screen.getByText(t().restore).closest("button")!);
+  const open=await screen.findByRole("button",{name:new RegExp(t().restoreOpenFolder)});
+  fireEvent.click(open);
+  await waitFor(()=>expect(props.onError).toHaveBeenCalledOnce());
+  expect(props.onError.mock.calls[0]![0]).toContain(t().restoreOpenFolderFailed);
+  fireEvent.click(open);
+  await waitFor(()=>expect(retire).toHaveBeenCalledOnce());
+  expect(api.openPath).toHaveBeenCalledTimes(2);
+  expect(api.openPath).toHaveBeenLastCalledWith(folder);
+  expect(api.restoreSessionByName).not.toHaveBeenCalled();
+});
+
 it("groups the toolbox into the new sections and offers a search", async () => {
   mountMore(false);
   const L = t();

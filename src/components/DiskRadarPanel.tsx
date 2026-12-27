@@ -7,6 +7,7 @@ import { api, type DriveInfo } from "../lib/api";
 import { t, formatSize } from "../i18n";
 import { cssStyles as css } from "../styles";
 import { diagnostic, useDiagnostic } from "../hooks/useDiagnostic";
+import { useLocationLabel, useOpenLocation } from "../hooks/useOpenLocation";
 import { useReadFailure } from "../hooks/useReadFailure";
 import type { DirSizeRow } from "../types";
 import { useAssociationScan, scanCancelled } from "../hooks/useAssociationScan";
@@ -44,11 +45,11 @@ export function DiskRadarPanel({
   onInspect?: RadarInspectHandler;
 }) {
   const L = t();
-  const [openError, setOpenError] = useDiagnostic();
   const [scanError, setScanError] = useDiagnostic();
   const reportScan = useReadFailure(onError);
-  const reportOpen = useReadFailure(onError);
+  const { open, error: openError, clear: clearOpen } = useOpenLocation(null, onError);
   const [rows, setRows] = useState<DirSizeRow[] | null>(null);
+  const locationLabel = useLocationLabel(rows);
   const [partial, setPartial] = useState<PartialInfo | null>(null);
   const [drives, setDrives] = useState<DriveInfo[]>([]);
   const [drive, setDrive] = useState<string>("");
@@ -106,6 +107,7 @@ export function DiskRadarPanel({
       if (isCurrentRequest(seq)) {
         setScanError(null);
         reportScan(null);
+        clearOpen();
         setRows(result.rows);
         setPartial(result.partial);
         setCrumbs(nextCrumbs);
@@ -219,7 +221,7 @@ export function DiskRadarPanel({
         </div>
       </ToolPageHeader>
       {scanError && <p role="alert" className="folder-reference-incomplete">{scanError}</p>}
-      {openError && <p role="alert" className="folder-reference-incomplete">{openError}</p>}
+      {openError && <p role="alert" className="folder-reference-incomplete" style={css.exactTarget}>{openError}</p>}
       <ScanProgressBar
         progress={progress}
         onCancel={cancel}
@@ -341,15 +343,8 @@ export function DiskRadarPanel({
             )}
             <button
               style={{ ...css.btnGhost, height: 26, padding: "0 8px", flexShrink: 0 }}
-              onClick={() => {
-                setOpenError(null);
-                reportOpen(null);
-                void api.openPath(r.path).catch(e => {
-                  const message = diagnostic(e);
-                  setOpenError(message);
-                  reportOpen(message);
-                });
-              }}
+              aria-label={rows && rows.length > 1 ? L.openLocation + " · " + locationLabel(r.path, index) : undefined}
+              onClick={() => void open(r.path)}
             >
               {L.openLocation}
             </button>

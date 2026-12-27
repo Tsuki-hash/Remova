@@ -69,6 +69,25 @@ const report = (over: Partial<FullCleanupReport> = {}): FullCleanupReport => ({
   errors: [], item_details: [], ...over,
 });
 
+it.each(["retry","close"] as const)("retires only the scoped open failure on %s",async mode=>{
+  const path="C:\\cache\\index";
+  const retire=vi.fn();
+  const onError=vi.fn(()=>retire);
+  vi.mocked(api.openPath).mockRejectedValueOnce("open_path:not_found").mockResolvedValueOnce(undefined);
+  const scan=vi.fn(async()=>result([toolCache(path,"dev",10)]));
+  const view=render(<ScopedScanPanel title={t().toolcacheTitle} hint="" appName={t().toolcacheTitle}
+    scan={scan} cleanupSource="toolcache" onClose={vi.fn()} onError={onError} onLastReport={vi.fn()}/>);
+  const open=await screen.findByRole("button",{name:new RegExp("^"+t().openLocation)});
+  fireEvent.click(open);
+  await waitFor(()=>expect(onError).toHaveBeenCalledOnce());
+  if(mode==="close")view.unmount();
+  else fireEvent.click(open);
+  await waitFor(()=>expect(retire).toHaveBeenCalledOnce());
+  expect(scan).toHaveBeenCalledOnce();
+  expect(api.openPath).toHaveBeenCalledTimes(mode==="close"?1:2);
+  expect(api.openPath).toHaveBeenCalledWith(path);
+});
+
 const panel = (scan: () => Promise<ScopedScanResult>) =>
   render(<ScopedScanPanel title={t().toolcacheTitle} hint="" appName={t().toolcacheTitle}
     scan={scan} cleanupSource="toolcache" onClose={vi.fn()} onError={vi.fn()} onLastReport={vi.fn()} />);

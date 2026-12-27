@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api } from "../lib/api";
-import { diagnostic, useDiagnostic, type Diagnostic } from "../hooks/useDiagnostic";
+import { useLocationLabel, useOpenLocation } from "../hooks/useOpenLocation";
+import { diagnostic, type Diagnostic } from "../hooks/useDiagnostic";
 import { cleanupItemReasonText } from "../lib/cleanupFeedback";
 import { backendErrorText } from "../lib/backendText";
 import { requestConfirmEx } from "../lib/confirm";
@@ -67,7 +68,8 @@ function ResultGroup({
 }) {
   const L = t();
   const [limit, setLimit] = useState(50);
-  const [openError, setOpenError] = useDiagnostic();
+  const {open, error: openError} = useOpenLocation(null);
+  const locationLabel = useLocationLabel(outcome === "failed" ? items : null);
   const [lockInfo, setLockInfo] = useState<Record<string, LockState>>({});
   const [canRestartElevated, setCanRestartElevated] = useState(false);
   const failedForPermissions = allowElevatedRestart && items.some(item =>
@@ -141,7 +143,7 @@ function ResultGroup({
   const failed = items.filter((item) => item.status === "failed");
   return <details data-cleanup-outcome={outcome} open={expanded} style={{ marginTop: 8 }}>
     <summary>{label} · {items.length}</summary>
-    {openError && <p role="alert">{openError}</p>}
+    {openError && <p role="alert" style={css.exactTarget}>{openError}</p>}
     {onRetry && failed.length > 0 && (
       <button
         type="button"
@@ -173,20 +175,16 @@ function ResultGroup({
               ? parentDirOf(item.path)
               : undefined;
         const effectiveLockRoot = lockRoot || fallbackRoot;
+        const multiple = items.length > 1;
+        const target = locationLabel(item.path, index);
+        const multipleProcesses = lock && lock.procs.filter(proc => imageUnderRoot(proc.path, effectiveLockRoot)).length > 1;
         return <div key={`${item.path}-${index}`} style={{ padding: "6px 0", borderBottom: "1px solid var(--border)" }}>
           {item.scope && <span>{item.scope === "User" ? L.rvScopeUser : L.rvScopeMachine}</span>}
           <code style={{ display: "block", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{item.path}</code>
           {item.message && <div>{reason}</div>}
           {item.status === "failed" && <button style={{ ...css.btnGhost, height: 28 }} disabled={!canLocate}
-            title={canLocate ? item.path : L.reportLocateUnavailable} aria-label={`${L.openLocation}: ${item.path}`}
-            onClick={() => {
-                setOpenError(null);
-                const path = item.path;
-                void api.openPath(path).catch(e => {
-                  const reason = diagnostic(e);
-                  setOpenError(() => path + ": " + reason());
-                });
-              }}>{L.openLocation}</button>}
+            title={canLocate ? item.path : L.reportLocateUnavailable} aria-label={`${L.openLocation}: ${target}`}
+            onClick={() => void open(item.path)}>{L.openLocation}</button>}
           {allowElevatedRestart && item.status === "failed" && canRestartElevated && cleanupItemReasonText(item.message, L) === L.reportPermissionDenied && (
             <button type="button" style={{ ...css.btnGhost, height: 28 }}
               onClick={() => void offerElevatedRestart(L.reportElevateRetry)}>
@@ -195,6 +193,7 @@ function ResultGroup({
           )}
           {canDiagnose && (
             <button type="button" style={{ ...css.btnGhost, height: 28 }}
+              aria-label={multiple ? L.lockDiagnose + " · " + target : undefined}
               onClick={() => void diagnose(item.path)}>{L.lockDiagnose}</button>
           )}
           {lock && (
@@ -210,6 +209,8 @@ function ResultGroup({
                         {reason === L.reportFileBusy && followUp && imageUnderRoot(proc.path, effectiveLockRoot) && (
                           <button
                             style={{ ...css.btnGhost, height: 24, marginLeft: 6 }}
+                            aria-label={multiple || multipleProcesses
+                              ? [followUp.label, target, proc.name, "PID " + proc.pid].join(" · ") : undefined}
                             disabled={lock.busyPid !== undefined}
                             onClick={() => void endAndContinue(item.path, proc, effectiveLockRoot)}
                           >
@@ -260,11 +261,14 @@ export function CleanupResultDetails({
   allowElevatedRestart?: boolean;
 }) {
   const L = t();
+  // Keep view state for a language change, but never carry an open error
+  // or a set of locking processes across different cleanup reports.
+  const reportKey = useMemo(() => JSON.stringify([lockRoot, items]), [lockRoot, items]);
   const groups = [["failed", L.reportFailed], ["delayed", L.reportPendingReboot], ["skipped", L.reportSkipped],
     ["deleted", L.reportDeleted], ["planned", L.dryRunPlanned]] as const;
   const known = new Set<string>(groups.map(([status]) => status));
   const other = items.filter(item => !known.has(item.status));
-  return <div style={{ color: "var(--muted)", fontSize: 12 }}>
+  return <div key={reportKey} style={{ color: "var(--muted)", fontSize: 12 }}>
     {title && <h3 style={{ margin: "8px 0 0", fontSize: 13, fontWeight: 650, color: "var(--fg)" }}>{title}</h3>}
     {groups.map(([status, label]) => {
       const entries = items.filter(item => item.status === status);
