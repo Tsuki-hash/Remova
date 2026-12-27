@@ -620,7 +620,14 @@ mod tests {
             let name = "toolkit";
             let (prefix, nm) = seed(tmp.path(), name);
             let folder = nm.join(name);
-            let original = std::fs::read(prefix.join("tool.cmd")).unwrap();
+            let identity = crate::fsutil::local_directory_id(&folder).unwrap();
+            let members = ["package.json", "cli.js"]
+                .map(|name| (name, std::fs::read(folder.join(name)).unwrap()));
+            let commands = ["tool.cmd", "tool.ps1", "tool"].map(|name| {
+                let path = prefix.join(name);
+                let bytes = std::fs::read(&path).unwrap();
+                (path, bytes)
+            });
             let closes = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
             let writes = closes.clone();
             crate::executor::begin_cleanup_control();
@@ -675,9 +682,89 @@ mod tests {
             for path in changed.iter().filter(|path| path.parent() == Some(&prefix)) {
                 copies.hold(copies.key_for(path).unwrap()).unwrap();
             }
+            let key = copies.key_for(&folder).unwrap();
+            let separate = tmp.join("Recovered");
+            let missing: Vec<_> = changed
+                .iter()
+                .filter(|path| path.parent() == Some(&folder))
+                .collect();
+            assert_eq!(missing.len(), limit.saturating_sub(3));
+            if let Some(member) = missing.first() {
+                // A readable command backup must not suffice for a broken
+                // package. Move just the missing member out of this fixture.
+                let member_name = member.file_name().unwrap();
+                let payload = session.join(key).join(member_name);
+                let held = tmp.join("HeldBack");
+                std::fs::rename(&payload, &held).unwrap();
+                assert!(copies.hold(key).is_err());
+                std::fs::rename(&held, &payload).unwrap();
+                eprintln!("partial package missing={member_name:?}, damaged payload refused");
+            }
+            // Check the actual package bytes even when it cannot be merged
+            // into the existing directory. Only use an empty fixture target.
+            copies.hold(key).unwrap().copy_to(&separate).unwrap();
+            for (name, bytes) in &members {
+                assert_eq!(&std::fs::read(separate.join(name)).unwrap(), bytes);
+            }
             drop(copies);
-            crate::restore::restore_session(session).unwrap();
-            assert_eq!(std::fs::read(prefix.join("tool.cmd")).unwrap(), original);
+            let sentinel = folder.join("user-note");
+            std::fs::write(&sentinel, b"later").unwrap();
+            let notes = crate::restore::restore_session(session).unwrap();
+            let skipped = |p: &Path| format!("skipped existing restore target: {}", p.display());
+            assert!(notes.contains(&skipped(&folder)), "{notes:?}");
+            assert_eq!(std::fs::read(&sentinel).unwrap(), b"later");
+            assert_eq!(
+                crate::fsutil::local_directory_id(&folder).unwrap(),
+                identity
+            );
+            for (path, bytes) in &commands {
+                let expected = if changed.contains(path) {
+                    format!("restored {}", path.display())
+                } else {
+                    skipped(path)
+                };
+                assert!(notes.contains(&expected), "{notes:?}");
+                assert_eq!(&std::fs::read(path).unwrap(), bytes);
+            }
+            assert_eq!(notes.len(), 4);
+            for (name, bytes) in &members {
+                let path = folder.join(name);
+                if changed.contains(&path) {
+                    assert!(!path.exists());
+                } else {
+                    assert_eq!(&std::fs::read(&path).unwrap(), bytes);
+                }
+            }
+            if !missing.is_empty() {
+                // Preserve the occupied tree. A second restore may publish
+                // the original package only after its exact name is free.
+                let previous = tmp.join("Partial");
+                std::fs::rename(&folder, &previous).unwrap();
+                let second = crate::restore::restore_session(session).unwrap();
+                assert!(
+                    second.contains(&format!("restored {}", folder.display())),
+                    "{second:?}"
+                );
+                assert_eq!(second.len(), 4);
+                for (path, bytes) in &commands {
+                    assert!(second.contains(&skipped(path)));
+                    assert_eq!(&std::fs::read(path).unwrap(), bytes);
+                }
+                for (name, bytes) in &members {
+                    assert_eq!(&std::fs::read(folder.join(name)).unwrap(), bytes);
+                    assert_eq!(
+                        previous.join(name).exists(),
+                        !changed.contains(&folder.join(name))
+                    );
+                }
+                assert_eq!(std::fs::read(previous.join("user-note")).unwrap(), b"later");
+                assert_eq!(
+                    crate::fsutil::local_directory_id(&previous).unwrap(),
+                    identity
+                );
+                assert!(!sentinel.exists());
+                eprintln!("occupied package skipped; both original members recovered at free name");
+            }
         }
         assert!(wrong.is_empty(), "missing partial reports: {wrong:?}");
     }
