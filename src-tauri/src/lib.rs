@@ -1889,9 +1889,12 @@ async fn migrate_rollback(
 
 /// Where the migration stands, derived from the filesystem.
 #[tauri::command]
-async fn migrate_status(source: String, target: String) -> Result<migrate::MigrationState, String> {
+async fn migrate_status(
+    source: String,
+    target: String,
+) -> Result<migrate::MigrationStatus, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        Ok(migrate::state_of(
+        Ok(migrate::status(
             std::path::Path::new(source.trim()),
             std::path::Path::new(target.trim()),
         ))

@@ -1,4 +1,5 @@
 {
   "states": ["absent", "idle", "copy_pending", "copied", "cutover", "finished", "inconsistent", "cleanup_pending", "recovery_pending"],
+  "short_source": {"original_source":"C:\\Original  folder"},
   "legacy_cutover": "cut_over"
 }

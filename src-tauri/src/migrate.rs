@@ -916,7 +916,16 @@ fn copy_space(_: &Path, _: &Path, _: bool) -> Result<(u64, u64, u64), &'static s
     Err("target_space_unknown")
 }
 
+fn check_copy_active() -> Result<(), &'static str> {
+    if copy_cancelled() {
+        Err(CANCELLED)
+    } else {
+        Ok(())
+    }
+}
+
 fn check_copy_space(required_kb: u64, free_kb: Option<i64>) -> Result<(), &'static str> {
+    check_copy_active()?;
     let free = free_kb
         .and_then(|value| u64::try_from(value).ok())
         .ok_or("target_space_unknown")?;
@@ -942,8 +951,13 @@ fn plan_with_free(
     free_space: impl FnOnce() -> Option<i64>,
 ) -> MigrationPlan {
     let roots = crate::triage::roots_from_env();
-    let resuming = receipt::Receipt::load(source, target).is_some();
-    let mut rejections = check_admission(source, target, &roots, resuming);
+    let (resuming, mut rejections) = match receipt::Receipt::for_copy(source, target) {
+        Ok(previous) => {
+            let resuming = previous.is_some();
+            (resuming, check_admission(source, target, &roots, resuming))
+        }
+        Err(reason) => (false, vec![reason.into()]),
+    };
     let root_permissions_pending = if rejections.is_empty() {
         match existing_root_permissions_match(source, target) {
             Some(true) => false,
@@ -1273,6 +1287,7 @@ fn compare_trees(a: &Path, b: &Path, allow_extra_in_b: bool) -> Result<Vec<Strin
         diffs.push("root directory streams or permissions".into());
     }
     for (k, va) in &ma {
+        check_copy_active()?;
         match mb.get(k) {
             Some(vb) if vb == va => {
                 if !entries_equal(&a.join(k), &b.join(k))? {
@@ -1283,11 +1298,12 @@ fn compare_trees(a: &Path, b: &Path, allow_extra_in_b: bool) -> Result<Vec<Strin
         }
     }
     if !allow_extra_in_b {
-        diffs.extend(
-            mb.keys()
-                .filter(|key| !ma.contains_key(*key))
-                .map(|key| key.display().to_string()),
-        );
+        for key in mb.keys() {
+            check_copy_active()?;
+            if !ma.contains_key(key) {
+                diffs.push(key.display().to_string());
+            }
+        }
     }
     Ok(diffs)
 }
@@ -1318,7 +1334,7 @@ fn copy_phase_before_pin(
     let target_parent = target.parent().ok_or("target_parent_missing")?;
     let target_name = target.file_name().ok_or("target_parent_missing")?;
     let target_parent_pins = crate::fsutil::pin_local_scan_path(target_parent);
-    let receipt = receipt::Receipt::load(&source, &target);
+    let receipt = receipt::Receipt::for_copy(&source, &target)?;
     let rejections = check_admission(&source, &target, &roots, receipt.is_some());
     if copy_cancelled() {
         return Err(CANCELLED.into());
@@ -1374,7 +1390,9 @@ fn copy_phase_before_pin(
         .map_err(|err| err.to_string())?;
     let result = (|| {
         let mut receipt = match receipt {
-            Some(_) => receipt::Receipt::load(&source, &target).ok_or("migrate:copy_required")?,
+            Some(_) => {
+                receipt::Receipt::for_copy(&source, &target)?.ok_or("migrate:copy_required")?
+            }
             None => {
                 if std::fs::read_dir(&target)
                     .map_err(|err| err.to_string())?
@@ -1394,6 +1412,7 @@ fn copy_phase_before_pin(
         if let Some(free_space) = free_space {
             check_copy_space(required, free_space(&target))?;
         }
+        check_copy_active()?;
         if !resuming {
             receipt.save(&target).map_err(|err| err.to_string())?;
             #[cfg(windows)]
@@ -2124,29 +2143,83 @@ fn rollback_result(
     }
 }
 
-fn metadata_or_absent(path: &Path) -> std::io::Result<Option<std::fs::Metadata>> {
+// When a directory is the source, check its name and metadata on the
+// same handle, including the junction itself after cutover.
+fn inspect_entry(
+    path: &Path,
+    source: bool,
+) -> std::io::Result<(Option<std::fs::Metadata>, Option<PathBuf>)> {
     #[cfg(windows)]
-    let metadata = crate::fsutil::open_local_scan_leaf(path, 0x80, 1)
-        .and_then(|(_parents, pin)| crate::fsutil::pin_metadata(&pin));
+    let entry = crate::fsutil::open_local_scan_leaf(path, 0x80, 1).and_then(|(_parents, pin)| {
+        let metadata = crate::fsutil::pin_metadata(&pin)?;
+        let original = if source {
+            pin.original_spelling(path)?
+        } else {
+            None
+        };
+        Ok((Some(metadata), original))
+    });
     #[cfg(not(windows))]
-    let metadata = std::fs::symlink_metadata(path);
-    match metadata {
-        Ok(metadata) => Ok(Some(metadata)),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(err),
+    let entry = {
+        let _ = source;
+        std::fs::symlink_metadata(path).map(|md| (Some(md), None))
+    };
+    match entry {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok((None, None)),
+        other => other,
     }
 }
 
-/// Where the migration currently stands, derived from the filesystem.
+fn metadata_or_absent(path: &Path) -> std::io::Result<Option<std::fs::Metadata>> {
+    inspect_entry(path, false).map(|(metadata, _)| metadata)
+}
+
+/// A suggested source spelling is for review, never an actionable phase.
+/// Existing states keep their original string representation.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum MigrationStatus {
+    State(MigrationState),
+    ReviewSource { original_source: String },
+}
+
+pub fn status(source: &Path, target: &Path) -> MigrationStatus {
+    status_from(source, target, receipt::Lookup::Live)
+}
+
 pub fn state_of(source: &Path, target: &Path) -> MigrationState {
     state_from(source, target, receipt::Lookup::Live)
 }
 
 fn state_from(source: &Path, target: &Path, receipts: receipt::Lookup<'_>) -> MigrationState {
+    match status_from(source, target, receipts) {
+        MigrationStatus::State(state) => state,
+        MigrationStatus::ReviewSource { .. } => MigrationState::Inconsistent,
+    }
+}
+
+fn status_from(source: &Path, target: &Path, receipts: receipt::Lookup<'_>) -> MigrationStatus {
+    let src = match inspect_entry(source, true) {
+        Ok((_, Some(original))) => {
+            return MigrationStatus::ReviewSource {
+                original_source: original.to_string_lossy().into_owned(),
+            }
+        }
+        Ok((metadata, None)) => metadata,
+        Err(_) => return MigrationStatus::State(MigrationState::Inconsistent),
+    };
+    MigrationStatus::State(derive_state(source, target, receipts, src))
+}
+
+fn derive_state(
+    source: &Path,
+    target: &Path,
+    receipts: receipt::Lookup<'_>,
+    src: Option<std::fs::Metadata>,
+) -> MigrationState {
     let backup = backup_path(source);
     let pending = pending_path(source);
-    let (Ok(src), Ok(tgt), Ok(bak), Ok(queued)) = (
-        metadata_or_absent(source),
+    let (Ok(tgt), Ok(bak), Ok(queued)) = (
         metadata_or_absent(target),
         metadata_or_absent(&backup),
         metadata_or_absent(&pending),
@@ -2427,6 +2500,19 @@ mod tests {
             MigrationState::RecoveryPending,
         ];
         assert_eq!(serde_json::to_value(states).unwrap(), fixture["states"]);
+        assert_eq!(
+            serde_json::to_value(MigrationStatus::ReviewSource {
+                original_source: r"C:\Original  folder".into()
+            })
+            .unwrap(),
+            fixture["short_source"]
+        );
+        for phase in states {
+            assert_eq!(
+                serde_json::to_value(MigrationStatus::State(phase)).unwrap(),
+                serde_json::to_value(phase).unwrap()
+            );
+        }
         for state in states {
             let wire = serde_json::to_string(&state).unwrap();
             assert_eq!(
@@ -2835,6 +2921,73 @@ mod tests {
             local_app_data: root.join("nolocal"),
             roaming_app_data: root.join("noroam"),
             user_profile: root.join("noprofile"),
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_source_alias_never_reports_finished_while_cleanup_remains() {
+        let tmp = crate::test_support::TempDir::new("alias-state");
+        let source = tmp.subdir("Application long original directory");
+        let target = tmp.join("target");
+        let (src, dst) = (source.to_str().unwrap(), target.to_str().unwrap());
+        let file = "remain.txt";
+        std::fs::write(source.join(file), b"keep").unwrap();
+        copy_phase(src, dst).unwrap();
+        assert!(cutover(src, dst).ok);
+        let alias = crate::fsutil::short_path_form(&source)
+            .map(PathBuf::from)
+            .unwrap_or_else(|| source.clone());
+        let different = alias.file_name() != source.file_name();
+        assert_eq!(state_of(&source, &target), MigrationState::CutOver);
+        let initial = state_of(&alias, &target);
+        let permissions = std::fs::metadata(target.join(file)).unwrap().permissions();
+        let mut locked = permissions.clone();
+        locked.set_readonly(true);
+        for dir in [backup_path(&source), target.clone()] {
+            std::fs::set_permissions(dir.join(file), locked.clone()).unwrap();
+        }
+        let error = finish(src, dst, true).unwrap_err();
+        assert!(error.starts_with("migrate:cleanup_pending:"), "{error}");
+        assert_eq!(state_of(&source, &target), MigrationState::CleanupPending);
+        let observed = state_of(&alias, &target);
+        if different {
+            let MigrationStatus::ReviewSource { original_source } = status(&alias, &target) else {
+                panic!("a source alias must require review")
+            };
+            assert_eq!(Path::new(&original_source).file_name(), source.file_name());
+            assert!(matches!(
+                status(Path::new(&original_source), &target),
+                MigrationStatus::State(MigrationState::CleanupPending)
+            ));
+        }
+        eprintln!("short junction={different} long states=CutOver/CleanupPending alternate states={initial:?}/{observed:?}");
+        let pending = pending_path(&source);
+        if different {
+            let alt = alias.to_str().unwrap();
+            assert!(finish(alt, dst, true).is_err());
+            assert!(!rollback(alt, dst).ok);
+        }
+        for dir in [&pending, &source, &target] {
+            assert_eq!(std::fs::read(dir.join(file)).unwrap(), b"keep");
+        }
+        for dir in [&pending, &target] {
+            std::fs::set_permissions(dir.join(file), permissions.clone()).unwrap();
+        }
+        finish(src, dst, true).unwrap();
+        assert_eq!(state_of(&source, &target), MigrationState::Finished);
+        assert!(!pending.exists());
+        assert_eq!(std::fs::read(source.join(file)).unwrap(), b"keep");
+        if different {
+            assert_eq!(
+                (initial, observed),
+                (MigrationState::Inconsistent, MigrationState::Inconsistent)
+            );
+        } else {
+            assert_eq!(
+                (initial, observed),
+                (MigrationState::CutOver, MigrationState::CleanupPending)
+            );
         }
     }
 

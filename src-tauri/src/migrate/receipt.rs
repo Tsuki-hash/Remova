@@ -419,6 +419,65 @@ fn verified_legacy_volume_receipt_is_listed_for_manual_recovery() {
 #[cfg(test)]
 thread_local! {
     static RECEIPT_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static CANCEL_ON_READ: std::cell::Cell<Option<(usize, u32)>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn cancelled_plans_and_copies_stop_old_receipt_reads_before_reusing_any_result() {
+    use super::copy_operation::{begin, plan, Operation, CANCELLED};
+
+    let tmp = crate::test_support::TempDir::new("cancel-legacy-receipts");
+    let source = tmp.subdir("source");
+    let root = tmp.subdir("receipts");
+    std::fs::write(source.join("payload"), b"verified").unwrap();
+    let mut records = Vec::new();
+    const COUNT: usize = 8;
+    for n in 0..COUNT {
+        let target = tmp.subdir(&format!("target-{n}"));
+        let old = Receipt::new(&source, &target).unwrap();
+        let path = root.join(receipt_filename(&old.target));
+        let bytes = serde_json::to_vec(&old).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        records.push((path, bytes));
+    }
+    let target = tmp.join("target-0");
+    let src = source.to_str().unwrap();
+    let dst = target.to_str().unwrap();
+    let mut actual = Vec::new();
+    for (planning, at) in [(true, 1), (false, 1), (false, COUNT + 1)] {
+        let id = begin(src.into(), dst.into()).unwrap();
+        RECEIPT_READS.set(0);
+        CANCEL_ON_READ.set(Some((at, id)));
+        let error = if planning {
+            plan(id, src, dst).err()
+        } else {
+            Operation::claim(id).unwrap().run().err()
+        };
+        CANCEL_ON_READ.set(None);
+        let reads = RECEIPT_READS.get();
+        eprintln!("planning={planning} cancel_at={at} reads={reads} result={error:?}");
+        actual.push((reads, error));
+        assert_eq!(Operation::claim(id).err().as_deref(), Some(CANCELLED));
+        assert!(std::fs::read_dir(&target).unwrap().next().is_none());
+        assert_eq!(std::fs::read(source.join("payload")).unwrap(), b"verified");
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), COUNT);
+        for (path, expected) in &records {
+            assert_eq!(&std::fs::read(path).unwrap(), expected);
+        }
+    }
+    RECEIPT_READS.set(0);
+    let normal = begin(src.into(), dst.into()).unwrap();
+    assert!(plan(normal, src, dst).unwrap().ok);
+    assert_eq!(RECEIPT_READS.get(), COUNT);
+    let report = Operation::claim(normal).unwrap().run().unwrap();
+    assert_eq!(report.files, 1);
+    assert_eq!(std::fs::read(target.join("payload")).unwrap(), b"verified");
+    assert_eq!(super::state_of(&source, &target), MigrationState::Copied);
+    assert_eq!(
+        actual,
+        [1, 1, COUNT + 1].map(|reads| (reads, Some(CANCELLED.into())))
+    );
 }
 
 #[cfg(all(test, windows))]
@@ -780,7 +839,15 @@ impl Receipt {
                 || name == std::ffi::OsStr::new(&receipt_filename(&saved.target))
         }) {
             #[cfg(test)]
-            RECEIPT_READS.set(RECEIPT_READS.get() + 1);
+            {
+                let reads = RECEIPT_READS.get() + 1;
+                RECEIPT_READS.set(reads);
+                if let Some((at, id)) = CANCEL_ON_READ.get() {
+                    if reads == at {
+                        super::copy_operation::cancel(id).unwrap();
+                    }
+                }
+            }
             Ok(saved)
         } else {
             Err(io::Error::other(
@@ -797,7 +864,7 @@ impl Receipt {
             let _pins = fsutil::pin_local_scan_path(&root).ok()?;
             let mut legacy = LegacyChoice::default();
             for (index, entry) in std::fs::read_dir(&root).ok()?.enumerate() {
-                if index >= LEGACY_LIMIT {
+                if index >= LEGACY_LIMIT || super::copy_cancelled() {
                     return None;
                 }
                 let entry = entry.ok()?;
@@ -807,6 +874,9 @@ impl Receipt {
                 let Ok(saved) = Self::read(&entry.path()) else {
                     continue;
                 };
+                if super::copy_cancelled() {
+                    return None;
+                }
                 if saved.target_id == target_id && saved.location_key() == key {
                     legacy.add(saved);
                 }
@@ -840,6 +910,15 @@ impl Receipt {
             cleanup_pending: false,
             transition: None,
         })
+    }
+
+    // A cancelled search must never be interpreted as permission to start
+    // a fresh copy or as a missing receipt when the target is checked again.
+    pub(super) fn for_copy(source: &Path, target: &Path) -> Result<Option<Self>, &'static str> {
+        super::check_copy_active()?;
+        let receipt = Self::load(source, target);
+        super::check_copy_active()?;
+        Ok(receipt)
     }
 
     pub(super) fn load(source: &Path, target: &Path) -> Option<Self> {

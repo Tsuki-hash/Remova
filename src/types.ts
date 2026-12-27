@@ -281,6 +281,9 @@ export type MigrationState =
   | "cleanup_pending"
   | "recovery_pending";
 
+/** A source suggestion is read-only. Recheck the edited pair before offering any action. */
+export type MigrationStatus = MigrationState | { original_source: string };
+
 /** M4E.2: one install vector of a product family (read-only). */
 export type InstallationVector = {
   vector_id: string;

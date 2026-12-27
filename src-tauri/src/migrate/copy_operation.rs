@@ -238,6 +238,33 @@ mod tests {
         assert!(!target.exists());
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn cancellation_during_the_last_capacity_check_leaves_an_empty_target_unclaimed() {
+        let tmp = crate::test_support::TempDir::new("cancel-last-check");
+        let source = tmp.subdir("source");
+        let target = tmp.subdir("empty");
+        std::fs::write(source.join("file"), b"source").unwrap();
+        let (from, to) = (source.to_str().unwrap(), target.to_str().unwrap());
+        let id = begin(from.into(), to.into()).unwrap();
+        let op = Operation::claim(id).unwrap();
+        let scope = CancellationScope(CURRENT.replace(Some(Arc::clone(&op.cancelled))));
+        let result = super::super::copy_phase_before_pin(
+            from,
+            to,
+            || {},
+            |_| {
+                cancel(id).unwrap();
+                Some(8192)
+            },
+        );
+        drop(scope);
+        assert_eq!(result.err().as_deref(), Some(CANCELLED));
+        assert!(std::fs::read_dir(&target).unwrap().next().is_none());
+        assert_eq!(std::fs::read(source.join("file")).unwrap(), b"source");
+        assert!(!tmp.join("receipts").exists());
+    }
+
     #[test]
     fn abandoned_reservations_expire_without_affecting_claimed_copies() {
         let mut requests = Requests::default();

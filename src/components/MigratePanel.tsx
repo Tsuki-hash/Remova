@@ -8,7 +8,7 @@ import { formatError } from "../lib/format";
 import { backendErrorText } from "../lib/backendText";
 import { requestConfirmEx } from "../lib/confirm";
 import { toast } from "../lib/toast";
-import type { MigrationPlan, MigrationState, MigrationRollbackReport } from "../types";
+import type { MigrationPlan, MigrationState, MigrationStatus, MigrationRollbackReport } from "../types";
 
 const REJECTION_TEXT: Record<string, string> = {
   source_short_name: "migrateRejSourceShortName",
@@ -209,7 +209,10 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
   const target = handedOver ? targetInput : operation?.target ?? targetInput;
   const recoveryChannel = migrationChannel(source, target);
   const [plan, setPlan] = useState<MigrationPlan | null>(null);
-  const [state, setState] = useState<MigrationState | null>(null);
+  const [status, setState] = useState<MigrationStatus | null>(null);
+  const state = status !== null && typeof status === "object" ? "inconsistent" : status;
+  const sourceReview = status !== null && typeof status === "object" ? status.original_source : null;
+  const sourceField = useRef<HTMLInputElement>(null);
   const [statusFailed, setStatusFailed] = useState(false);
   const [actionFocus, setActionFocus] = useState<HTMLButtonElement | null>(null);
   const primaryAction = useRef<HTMLButtonElement>(null);
@@ -542,10 +545,22 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
   };
 
 
+  const suggestedName = sourceReview ?? (plan?.rejections.includes("source_short_name") &&
+    plan.target === target.trim() ? plan.source : null);
+  const useOriginalName = suggestedName && suggestedName !== source.trim() && <>
+    <div style={{ ...css.exactTarget, marginBlock: 8 }}>{suggestedName}</div>
+    <button type="button" style={css.btnGhost} disabled={busy || waiting} onClick={event => {
+      editPath(setSource, suggestedName);
+      // The suggestion disappears on edit. Keep keyboard focus on the
+      // revised input without starting the next action or waiting for I/O.
+      if (event.detail === 0) sourceField.current?.focus();
+    }}>{L.migrateUseSourceName}</button>
+  </>;
+
   return (
     <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }} aria-label={L.migrateTitle}>
       <ToolPageHeader tool="migrate" title={L.toolboxMigrate} titleRef={title}
-        headline={recoveryPending || cleanupPending || copyPending || state === "inconsistent" ? L.introMoveRecover
+        headline={sourceReview ? L.introMove : recoveryPending || cleanupPending || copyPending || state === "inconsistent" ? L.introMoveRecover
           : state === "copied" ? L.introMoveVerified : state === "cutover" ? L.introMoved
           : state === "finished" ? L.introMoveFinished : L.introMove}
         hint={state === "finished" || recoveryPending || cleanupPending || state === "inconsistent" ? undefined
@@ -579,7 +594,7 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
       <div className="move-fields" role="group" aria-label={L.introDirectories}>
       <label>
         <span style={{ ...css.muted, fontSize: 12, minWidth: 96 }}>{L.migrateSource}</span>
-        <input style={{ ...css.input, height: 40 }} value={source} disabled={busy || waiting}
+        <input ref={sourceField} style={{ ...css.input, height: 40 }} value={source} disabled={busy || waiting}
           onChange={(e) => editPath(setSource, e.target.value)}
           placeholder={"C:\\Users\\me\\AppData\\Local\\SomeApp"} />
       </label>
@@ -606,7 +621,7 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
           : <div role="status" ref={statusChecking} tabIndex={-1}>{L.migrateStatusChecking}</div>
       )}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 6, justifyContent: "flex-end" }}>
-        {(!hasPaths || state !== null || busy) && <button
+        {!sourceReview && (!hasPaths || state !== null || busy) && <button
           ref={primaryAction}
           type="button"
           style={{ ...css.btn, height: 34 }}
@@ -673,7 +688,7 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
 
       {state === "inconsistent" && (
         <div role="alert" style={{ color: "var(--danger-text)", fontSize: 12, marginTop: 6 }}>
-          {L.migrateStateInconsistent}
+          {sourceReview ? <>{L.migrateRejSourceShortName}{useOriginalName}</> : L.migrateStateInconsistent}
         </div>
       )}
       {recoveryPending && (
@@ -687,14 +702,14 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
         </div>
       )}
 
-      {plan?.ok && state !== "finished" && <div className="tool-data">
+      {!sourceReview && plan?.ok && state !== "finished" && <div className="tool-data">
         <div><span>{L.introSize}</span><strong>{plan.source_kb_capped ? "≥ " : ""}{formatSize(plan.source_kb)}</strong></div>
         <div><span>{L.introFree}</span><strong>{formatSize(plan.target_free_kb)}</strong></div>
         {state !== "cleanup_pending" && state !== "inconsistent" && !recoveryPending && <div>
           <span>{L.introMoveSource}</span><strong>{L.introMoveKeep}</strong>
         </div>}
       </div>}
-      {plan && state !== "finished" && (
+      {!sourceReview && plan && state !== "finished" && (
         <div style={{ marginTop: 10, borderTop: "1px solid var(--border)", paddingTop: 8 }}>
           {plan.ok ? (
             <div role={operation?.phase === "copying" ? undefined : "status"}>
@@ -712,12 +727,7 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
               {plan.rejections.map((r) => (
                 <div key={r} style={{ ...css.muted, marginTop: 2 }}>{rejectionText(L, r)}</div>
               ))}
-              {plan.rejections.includes("source_short_name") && plan.source && plan.source !== source.trim() &&
-                plan.target === target.trim() && <>
-                  <div style={{ ...css.exactTarget, marginBlock: 8 }}>{plan.source}</div>
-                  <button type="button" style={css.btnGhost} disabled={busy || waiting}
-                    onClick={() => editPath(setSource, plan.source)}>{L.migrateUseSourceName}</button>
-                </>}
+              {useOriginalName}
             </div>
           )}
         </div>

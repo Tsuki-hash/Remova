@@ -1274,6 +1274,43 @@ it("a retry answer that lands after the user moved on does not take focus back",
   expect(document.activeElement).toBe(source);
 });
 
+it.each(["zh","en"] as const)("reviews the source name before showing a pending cleanup in %s", async lang => {
+  setLang(lang);
+  const original = "C:\\Original  folder";
+  const target = "D:\\moved";
+  vi.mocked(api.migrateStatus).mockResolvedValueOnce(migrationWire.short_source).mockResolvedValue("cleanup_pending");
+  render(<MigratePanel onClose={vi.fn()} initialSource="C:\ORIGIN~1" initialTarget={target}/>);
+  const useName = await screen.findByRole("button", {name:t().migrateUseSourceName});
+  expect(screen.queryByText(t().introMoveFinished)).toBeNull();
+  expect(screen.queryByRole("button", {name:t().migrateFinish})).toBeNull();
+  expect(screen.queryByRole("button", {name:t().migrateRollback})).toBeNull();
+  const other = screen.getByLabelText(t().migrateTarget);
+  other.focus();
+  fireEvent.click(useName, {detail:1});
+  expect(await screen.findByRole("button", {name:t().migrateRetryCleanup})).toBeTruthy();
+  expect(document.activeElement).toBe(other);
+  expect(api.migrateStatus).toHaveBeenLastCalledWith(original,target);
+  expect(api.migratePlan).not.toHaveBeenCalled();
+  expect(api.migrateCopy).not.toHaveBeenCalled();
+  expect(api.migrateFinish).not.toHaveBeenCalled();
+  expect(api.migrateRollback).not.toHaveBeenCalled();
+});
+
+it("discards a former source spelling after the paths change", async () => {
+  let answer!: (value:{original_source:string}) => void;
+  vi.mocked(api.migrateStatus).mockImplementationOnce(() => new Promise(resolve=>{answer=resolve;}))
+    .mockResolvedValue("copied");
+  render(<MigratePanel onClose={vi.fn()} initialSource="C:\OLDNA~1" initialTarget="D:\moved"/>);
+  await waitFor(()=>expect(answer).toBeTypeOf("function"));
+  const source = screen.getByLabelText(t().migrateSource);
+  fireEvent.change(source,{target:{value:"C:\\Updated"}});
+  await act(async()=>answer({original_source:"C:\\Old name"}));
+  expect(await screen.findByRole("button",{name:t().migrateCutover})).toBeTruthy();
+  expect(screen.queryByRole("button",{name:t().migrateUseSourceName})).toBeNull();
+  expect(source).toHaveProperty("value","C:\\Updated");
+  expect(api.beginMigrateCopy).not.toHaveBeenCalled();
+});
+
 it.each(["zh","en"] as const)("requires a fresh review of the real source name in %s", async lang=>{
   setLang(lang);
   const src="C:\\EXAMPL~1";
@@ -1291,8 +1328,13 @@ it.each(["zh","en"] as const)("requires a fresh review of the real source name i
   expect(api.cancelMigrateCopy).toHaveBeenCalledWith(41);
   expect(screen.getByRole("alert").textContent).toContain(original);
   expect(screen.getByLabelText(t().migrateSource)).toHaveProperty("value",src);
-  fireEvent.click(replacement);
-  expect(screen.getByLabelText(t().migrateSource)).toHaveProperty("value",original);
+  replacement.focus();
+  fireEvent.click(replacement,{detail:0});
+  const field=screen.getByLabelText(t().migrateSource);
+  expect(field).toHaveProperty("value",original);
+  expect.soft(document.activeElement === field).toBe(true);
+  await screen.findByRole("button",{name:t().migrateStart});
+  expect.soft(document.activeElement === field).toBe(true);
   expect(api.migratePlan).toHaveBeenCalledTimes(1);
   expect(api.migrateCopy).not.toHaveBeenCalled();
   fireEvent.click(await screen.findByRole("button",{name:t().migrateStart}));

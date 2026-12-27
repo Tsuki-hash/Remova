@@ -32,6 +32,7 @@ import type {
   MigrationFinishReport,
   MigrationRollbackReport,
   MigrationState,
+  MigrationStatus,
   ToolchainAuditResult,
   PortableScanResult,
   CleanupItem,
@@ -323,7 +324,7 @@ export const api = {
   migrateRecover: (source: string, target: string) =>
     invoke<MigrationRollbackReport>("migrate_rollback", { source, target, recoverInterrupted: true }),
   migrateStatus: (source: string, target: string) =>
-    invoke<MigrationState>("migrate_status", { source, target }),
+    invoke<MigrationStatus>("migrate_status", { source, target }),
   pendingMigrations: () => invoke<{ entries: { source: string; target: string; state: MigrationState; manual_only?: boolean }[]; incomplete: boolean }>("list_pending_migrations"),
   installVectors: (signal?: AbortSignal) => panelRead(signal, scanId => invoke<ProductFamilyInventory>("scan_install_vectors", { scanId })),
   msiConsistency: (signal?: AbortSignal) => panelRead(signal, scanId => invoke<MsiConsistencyReport>("scan_msi_consistency", { scanId })),
