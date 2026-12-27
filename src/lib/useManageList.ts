@@ -1,7 +1,7 @@
 import { useReadFailure } from "../hooks/useReadFailure";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
-import { formatError } from "./format";
+import { diagnostic } from "../hooks/useDiagnostic";
 import type { ManageItem } from "../types";
 import { useAssociationScan, scanCancelled } from "../hooks/useAssociationScan";
 import { useRequestSeq } from "../hooks/useRequestSeq";
@@ -32,7 +32,7 @@ export function useManageList(tab: ManageTabId, onError?: (msg: string) => void,
       const list = await runItems(LIST_FN[tab]);
       if (isCurrentRequest(seq)) { setItems(list); reportRead(null); }
     } catch (e) {
-      if (isCurrentRequest(seq) && !scanCancelled(e)) reportRead(formatError(e));
+      if (isCurrentRequest(seq) && !scanCancelled(e)) reportRead(diagnostic(e));
     } finally {
       if (isCurrentRequest(seq)) {
         busyRef.current = false;

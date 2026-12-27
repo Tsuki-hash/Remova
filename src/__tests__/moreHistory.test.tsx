@@ -632,3 +632,23 @@ it("does not drop appends that race with the read after a deletion", async () =>
   await waitFor(()=>expect(result.current.history).toEqual([later]));
   expect(read).toHaveBeenCalledTimes(3);
 });
+
+it("retranslates a retained history read without replaying it or displacing another error",async()=>{
+  const {useAppCoreState}=await import("../hooks/useAppCoreState");
+  vi.mocked(api.history).mockClear().mockRejectedValueOnce("inventory:rules");
+  const view=renderHook(()=>{
+    const core=useAppCoreState();
+    return {core,history:useMoreHistory(core.setError)};
+  });
+  await act(async()=>view.result.current.history.loadHistory());
+  expect(view.result.current.history.historyLoadError).toBe(t().inventoryRules);
+  setLang("en");
+  view.rerender();
+  expect.soft(view.result.current.core.error).toBe(t().inventoryRules);
+  expect.soft(view.result.current.history.historyLoadError).toBe(t().inventoryRules);
+  act(()=>{view.result.current.core.setError("unrelated");});
+  setLang("zh");
+  view.rerender();
+  expect(view.result.current.core.error).toBe("unrelated");
+  expect(api.history).toHaveBeenCalledOnce();
+});

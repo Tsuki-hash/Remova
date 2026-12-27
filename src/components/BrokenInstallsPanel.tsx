@@ -11,6 +11,7 @@ import { api } from "../lib/api";
 import { t } from "../i18n";
 import { cssStyles as css } from "../styles";
 import { formatError } from "../lib/format";
+import { diagnostic } from "../hooks/useDiagnostic";
 import { installIdentity } from "../lib/batchSelection";
 import { backendErrorText, uninstallNeedsRestart } from "../lib/backendText";
 import { needsAdminRights, offerElevatedRestart } from "../lib/elevate";
@@ -36,9 +37,11 @@ const brokenSource = panelSource(scanBroken);
 const recordKey = (row: BrokenInstall) => `${appKey(row.app)}\0${row.guid}`;
 const recordContext = ({app}: BrokenInstall) =>
   [app.version, app.publisher, app.install_date, app.source, app.registry_key].filter(Boolean).join(" · ");
-const recordDetails = (row: BrokenInstall, labels: ReturnType<typeof t>, position?:number) =>
-  [position && labels.brokenRecordPosition(position), recordContext(row), labels.brokenInstallsTarget(row.app.install_location, row.guid)]
+const recordDetails = (row: BrokenInstall, labels: ReturnType<typeof t>, position?: string) =>
+  [position, recordContext(row), labels.brokenInstallsTarget(row.app.install_location, row.guid)]
     .filter(Boolean).join("\n");
+const selectedDetails = (row: BrokenInstall, labels: ReturnType<typeof t>, position?: number) =>
+  recordDetails(row, labels, position ? labels.brokenSelectedPosition(position) : undefined);
 const sameRecord = (a: BrokenInstall, b: BrokenInstall) =>
   recordKey(a) === recordKey(b) && a.app.version === b.app.version &&
   a.app.install_location === b.app.install_location && a.app.publisher === b.app.publisher &&
@@ -56,13 +59,13 @@ export function BrokenInstallsPanel({
 }: {
   readInventory?: () => Promise<import("../types").InstalledAppsSnapshot | undefined>;
   onClose: () => void;
-  onError: (msg: string) => void;
+  onError: (msg: string, render?: () => string) => void;
 }) {
   const L = t();
   const writes = usePanelWrites(recordWrites, "broken");
   // Every newer inventory (including a vendor exit or a failed refresh)
   // retires preflight checks and dialogs. Dispatched results remain valid.
-  const { result, setResult, setLoadError, loadError, mounted, reading, scan, afterWrite } =
+  const { result, setResult, setLoadError, failRead, loadError, mounted, reading, scan, afterWrite } =
     usePanelRead(brokenSource, onError, {onStart:writes.retire});
   useEffect(() => onVendorChange(() => { void scan(); }), [scan]);
   const rows = result?.items;
@@ -73,12 +76,13 @@ export function BrokenInstallsPanel({
   // Only the unique, confirmed record may inherit a row-level activity label.
   const activeRow = running && rows?.filter(row => sameRecord(running.row,row));
   const identified = activeRow?.length === 1 ? activeRow[0] : undefined;
+  const normalized = (value: string) => value.replace(/\s+/g," ").trim();
   const showIdentity = running && (!identified ||
-    rows?.some(row => row !== identified && row.app.name === running.row.app.name));
+    rows?.some(row => row !== identified && normalized(row.app.name) === normalized(running.row.app.name)));
   const busy = reading || writes.busy;
   const labelFor = (action: string, item: BrokenInstall) =>
     L.brokenInstallsActionFor(action, item.app.name, item.app.install_location, item.guid);
-  const keyFor = (item: BrokenInstall) => labelFor("",item).replace(/\s+/g," ").trim();
+  const keyFor = (item: BrokenInstall) => normalized(labelFor("",item));
   const counts = new Map<string,number>();
   for (const item of rows ?? []) {
     const id=keyFor(item);
@@ -86,6 +90,12 @@ export function BrokenInstallsPanel({
   }
   const positionOf = (item:BrokenInstall, index:number) =>
     counts.get(keyFor(item)) === 1 ? undefined : index + 1;
+  // A rescan may reorder or replace records. Only a unique match can
+  // borrow the current row number. Receipts refer to the original list.
+  const currentPosition = identified && rows ? positionOf(identified, rows.indexOf(identified)) : undefined;
+  const progressDetails = running && showIdentity && (identified
+    ? recordDetails(running.row, L, currentPosition ? L.brokenRecordPosition(currentPosition) : undefined)
+    : selectedDetails(running.row, L, running.position));
   const actionName = (action:string,item:BrokenInstall,index:number) => {
     const label=labelFor(action,item);
     // Only a hint for this list. Requests still use the confirmed record.
@@ -116,7 +126,7 @@ export function BrokenInstallsPanel({
     const operation = await prepare({
       title: L.brokenInstallsRerun,
       message: L.brokenInstallsRerunConfirm(row.app.name, target),
-      targets: [recordDetails(row,L,position)],
+      targets: [selectedDetails(row,L,position)],
       targetsLabel: L.actionDetails,
       confirmLabel: L.brokenInstallsRerun,
       danger: true,
@@ -144,7 +154,7 @@ export function BrokenInstallsPanel({
           inventory.apps.filter(app => appKey(app) === appKey(candidate.app)).length !== 1 ||
           !inventory.apps.some(app => installIdentity(app) === installIdentity(candidate.app))) {
         results.show(labels => ({subject:row.app.name, message:labels.brokenInstallsRerunStale, error:true,
-          detail:recordDetails(row,labels,position)}));
+          detail:selectedDetails(row,labels,position)}));
         toast.info(t().brokenInstallsRerunStale);
         return;
       }
@@ -165,7 +175,7 @@ export function BrokenInstallsPanel({
           message:[summary, result.review_record_failed && labels.pendingReviewSaveFailed].filter(Boolean).join(" "),
           error:outcome.kind === "error" || result.review_record_failed,
           restart:result.reboot_initiated || uninstallNeedsRestart(result.message) || result.message.startsWith("vendor:"),
-          detail:[recordDetails(row,labels,position), remains && labels.brokenInstallsStillBroken]
+          detail:[selectedDetails(row,labels,position), remains && labels.brokenInstallsStillBroken]
             .filter(Boolean).join("\n"),
         };
       }, resultToShow !== result);
@@ -188,13 +198,17 @@ export function BrokenInstallsPanel({
       // can deliver its outcome to a panel opened later.
       if (!dispatched && !current()) return;
       (dispatched ?? results.show)(labels => ({subject:row.app.name,message:formatError(e),error:true,
-        detail:recordDetails(row,labels,position)}));
+        detail:selectedDetails(row,labels,position)}));
       if (!mounted.current) return;
-      onError(formatError(e));
-      // The rows are now older than the last failed read; drop them so no
-      // action can start from evidence the backend could not refresh.
-      setResult(null);
-      setLoadError(formatError(e));
+      if (!dispatched) {
+        failRead(e);
+      } else {
+        const message = diagnostic(e);
+        // A later successful scan cannot retire a failed uninstall.
+        setResult(null);
+        setLoadError(message);
+        onError(message(), message);
+      }
     } finally {
       operation.finish();
     }
@@ -209,7 +223,7 @@ export function BrokenInstallsPanel({
         L.brokenInstallsTarget(row.app.install_location, row.guid),
       ),
       targets: row.cleanup?.map(key => key.path),
-      targetContext: [recordContext(row), position && L.brokenRecordPosition(position)].filter(Boolean).join(" · "),
+      targetContext: [recordContext(row), position && L.brokenSelectedPosition(position)].filter(Boolean).join(" · "),
       confirmLabel: L.brokenInstallsRemove,
       danger: true,
     });
@@ -227,7 +241,7 @@ export function BrokenInstallsPanel({
             (_, reason: string) => " · " + formatError(reason),
           )),
         },
-        detail: recordDetails(row,labels,position),
+        detail: selectedDetails(row,labels,position),
       }));
       if (report.failed.length > 0) {
         toast.error(t().brokenInstallsRemovePartial(report.failed.length), {
@@ -242,7 +256,7 @@ export function BrokenInstallsPanel({
       const raw = typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
       show(labels => ({ subject:row.app.name, error:true,
         message:needsAdminRights(raw) ? labels.brokenInstallsNeedAdmin : labels.brokenInstallsRemoveFailed(backendErrorText(formatError(e))),
-        detail:recordDetails(row,labels,position) }));
+        detail:selectedDetails(row,labels,position) }));
       if (needsAdminRights(raw)) {
         if (signal.aborted) toast.error(t().brokenInstallsNeedAdmin);
         else await offerElevatedRestart(t().brokenInstallsNeedAdmin, signal);
@@ -270,7 +284,7 @@ export function BrokenInstallsPanel({
       {running && <div role="status" style={{...css.muted,...css.exactText}}>
         <span>{running.row.app.name} · {running.phase === "review" ? L.brokenInstallsVerifying
           : running.phase === "remove" ? L.brokenInstallsRemoving : L.brokenInstallsRunning}</span>
-        {showIdentity && <div style={css.exactTarget}>{recordDetails(running.row,L,running.position)}</div>}
+        {progressDetails && <div style={css.exactTarget}>{progressDetails}</div>}
       </div>}
       <ActionResult source={results}/>
       {result && <ScanCompletenessNotice completeness={result.completeness} />}

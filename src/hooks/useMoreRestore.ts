@@ -1,3 +1,4 @@
+import { diagnostic, useDiagnostic } from "./useDiagnostic";
 import { useReadFailure } from "./useReadFailure";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, type IgnoreLists } from "../lib/api";
@@ -99,9 +100,9 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
   const [previewVisible, setPreviewVisibility] = useState(false);
   const reportRead = useReadFailure(onError);
   const viewGeneration = useRef(0);
-  const [restoreLoadError, setRestoreLoadError] = useState<string | null>(null);
+  const [restoreLoadError, setRestoreLoadError] = useDiagnostic();
   const [restorePreview, setRestorePreview] = useState<RestorePreview | null>(null);
-  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewError, setPreviewError] = useDiagnostic();
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewTick, setPreviewTick] = useState(0);
   const operation = useRef(false);
@@ -130,7 +131,7 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
     setRestoreLoadError(null);
     setRestorePick("");
     setSessions([]);
-  }, [reportRead]);
+  }, [reportRead, setRestoreLoadError]);
 
   const setPreviewVisible = useCallback((visible: boolean) => {
     if (!visible) {
@@ -156,7 +157,7 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
       void api.previewRestore(restorePick, id).then(preview => {
         if (current && sequence === previewSequence.current) setRestorePreview(preview);
       }).catch(error => {
-        if (current && sequence === previewSequence.current) setPreviewError(formatError(error));
+        if (current && sequence === previewSequence.current) setPreviewError(diagnostic(error));
       }).finally(() => {
         settled = true;
         if (current && sequence === previewSequence.current) setPreviewLoading(false);
@@ -167,7 +168,7 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
       };
     }
     return () => { current = false; };
-  }, [restorePick, openRestore, previewVisible, previewTick]);
+  }, [restorePick, openRestore, previewVisible, previewTick, setPreviewError]);
 
   const loadRestore = useCallback(async (requestedName?: string, area: "records" | "more" = "more", refresh = false) => {
     if (operation.current) return;
@@ -188,23 +189,25 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
       const restorable = list.filter(canPreviewBackup);
       setSessions(list);
       if (requestedName && !restorable.some(session => session.name === requestedName)) {
-        setRestoreLoadError(t().restoreSessionMissing);
-        reportRead(t().restoreSessionMissing);
+        const missing = () => t().restoreSessionMissing;
+        setRestoreLoadError(missing);
+        reportRead(missing);
         return;
       }
       reportRead(null);
       setRestorePick(requestedName ?? restorable[0]?.name ?? "");
     } catch (e) {
       if (!current()) return;
-      setRestoreLoadError(formatError(e));
-      reportRead(formatError(e));
+      const message = diagnostic(e);
+      setRestoreLoadError(message);
+      reportRead(message);
     } finally {
       if (current()) {
         listPending.current = false;
         setRestoreLoading(false);
       }
     }
-  }, [reportRead, scope]);
+  }, [reportRead, scope, setRestoreLoadError]);
 
   useLayoutEffect(() => {
     // A cleanup can finish on another page while this list is open. Retire
@@ -258,19 +261,19 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
           return restorable.some(session => session.name === cur) ? cur : "";
         });
       } catch (e) {
-        const error = formatError(e);
+        const error = diagnostic(e);
         if (deleted) {
           // Preserve the reload action for this inventory, even if another
           // page now owns the global message. A failed write still surfaces.
           setRestoreLoadError(error);
           if (view === viewGeneration.current) reportRead(error);
-        } else onError(error);
+        } else onError(error());
       } finally {
         operation.current = false;
         setRestoreBusy(false);
       }
     },
-    [onError, reportRead, restorePreview, rules, sessions],
+    [onError, reportRead, restorePreview, rules, sessions, setRestoreLoadError],
   );
 
   const runRestore = useCallback(async () => {
@@ -291,7 +294,7 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
         // A failed pre-confirm preview owns its own surface (alert + retry);
         // the restore-result block must stay reserved for a confirmed run.
         setRestorePreview(null);
-        setPreviewError(formatError(error));
+        setPreviewError(diagnostic(error));
         toast.error(formatError(error));
         return;
       } finally {
@@ -355,7 +358,7 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
       operation.current = false;
       setRestoreBusy(false);
     }
-  }, [restorePick]);
+  }, [restorePick, setPreviewError]);
 
   const cancelRestore = useCallback(async () => {
     const current = activeRestore.current;
@@ -380,7 +383,7 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
     reportRead(null);
     setRestoreLoadError(null);
     setRestorePick(name);
-  }, [sessions, reportRead]);
+  }, [sessions, reportRead, setRestoreLoadError]);
   const retryPreview = useCallback(() => {
     if (!operation.current) setPreviewTick((v) => v + 1);
   }, []);

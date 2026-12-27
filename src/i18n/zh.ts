@@ -377,7 +377,7 @@ export const dict = {
     diskOverviewAnalyzing: "正在分析（约需 1–2 分钟）…",
     diskOverviewDismTimeout: "组件存储分析超时，请稍后重试。",
     diskOverviewDismOutputLimit: "组件存储分析输出过多，请稍后重试。",
-    diskOverviewDismFailed: (reason: string) => `本次组件存储分析失败：${reason}上方的容量和建议已不是当前结果，请重新分析。`,
+    diskOverviewDismFailed: (reason: string) => `组件分析失败。${reason}`,
     diskOverviewWinSxsResult: (actual: string, explorer: string, verdict: string) =>
       `实际 ${actual} · 资源管理器显示 ${explorer}；${verdict}`,
     diskOverviewRecommendedYes: "DISM 认为组件清理有收益",
@@ -860,6 +860,7 @@ export const dict = {
     rebootGateRenameFailed: "无法重命名损坏的重启保护记录。请保留原文件和重启保护，使用原操作账户检查 %LOCALAPPDATA%\\Remova 下的文件占用、改名权限和 reboot-pending.json.corrupt 同名冲突后重试。",
     brokenInstallsWaiting: "厂商卸载结果待确认，暂时无法操作。",
     brokenRecordPosition: (n: number) => `第 ${n} 条登记`,
+    brokenSelectedPosition: (n: number) => `选中时为第 ${n} 条登记`,
     brokenInstallsTitle: "损坏的安装记录",
     brokenInstallsHint: "安装目录已丢失、但卸载记录仍在的 MSI 应用",
     brokenInstallsEmpty: "没有发现损坏的安装记录",

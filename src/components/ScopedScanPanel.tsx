@@ -1,4 +1,5 @@
 import { useReadFailure } from "../hooks/useReadFailure";
+import { diagnostic } from "../hooks/useDiagnostic";
 import { ToolEmpty } from "./MoreToolCard";
 import { ToolPageHeader } from "./ToolPage";
 import { ResultReview } from "./ResultReview";
@@ -194,10 +195,10 @@ export function ScopedScanPanel({
         if (!quiet) toast.info(L.scanCancelledIncomplete, { channel });
         return;
       }
-      const msg = formatError(e, "analyze");
+      const msg = diagnostic(e, "analyze");
       setFailure("failed");
       reportRead(msg);
-      toast.error(msg, { channel: quiet ? `${channel}-refresh` : channel });
+      toast.error(msg(), { channel: quiet ? `${channel}-refresh` : channel });
     } finally {
       if (isCurrentScanRound(round)) setBusy(false);
     }

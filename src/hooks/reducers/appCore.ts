@@ -12,7 +12,7 @@ import { ignoredPath, isAppIgnored } from "../../lib/ignoreApps";
 export type AppCoreState = {
   apps: InstalledApp[];
   loading: boolean;
-  error: string | null;
+  error: string | (() => string) | null;
   errorOwner?: symbol;
   selected: InstalledApp | null;
   multi: Set<string>;
@@ -41,7 +41,7 @@ export type AppCoreState = {
 export type AppCoreAction =
   | { type: "apps/set"; value: InstalledApp[] }
   | { type: "loading/set"; value: boolean }
-  | { type: "error/set"; value: string | null; owner?: symbol }
+  | { type: "error/set"; value: AppCoreState["error"]; owner?: symbol }
   | { type: "error/retire"; owner: symbol }
   | { type: "selected/set"; value: InstalledApp | null }
   | { type: "multi/toggle"; key: string }

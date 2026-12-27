@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useReducer } from "react";
+import type { Diagnostic } from "./useDiagnostic";
 import type {
   CleanupReport,
   FullCleanupReport,
@@ -14,9 +15,9 @@ export function useAppCoreState() {
 
   const setApps = useCallback((value: InstalledApp[]) => dispatch({ type: "apps/set", value }), []);
   const setLoading = useCallback((value: boolean) => dispatch({ type: "loading/set", value }), []);
-  const setError = useCallback((value: string | null) => {
+  const setError = useCallback((value: string | null, render?: Diagnostic) => {
     const owner = Symbol();
-    dispatch({ type: "error/set", value, owner });
+    dispatch({ type: "error/set", value: value === null ? null : render ?? value, owner });
     return () => dispatch({ type: "error/retire", owner });
   }, []);
   const setSelected = useCallback(
@@ -62,9 +63,11 @@ export function useAppCoreState() {
     dispatch({ type: "ignore/set", value }), []);
   const closePreviewCore = useCallback(() => dispatch({ type: "preview/close" }), []);
 
+  const error = typeof state.error === "function" ? state.error() : state.error;
   return useMemo(
     () => ({
       ...state,
+      error,
       setApps,
       setLoading,
       setError,
@@ -84,6 +87,7 @@ export function useAppCoreState() {
     }),
     [
       state,
+      error,
       setApps,
       setLoading,
       setError,

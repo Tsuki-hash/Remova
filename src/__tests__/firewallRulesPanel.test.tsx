@@ -497,3 +497,30 @@ it("updates the rule confirmation language after preflight", async () => {
     targets:[expect.stringContaining(t().firewallDirectionIn)],
   }));
 });
+
+it("retranslates a retained firewall read without restoring a dismissed banner",async()=>{
+  const {useAppCoreState}=await import("../hooks/useAppCoreState");
+  firewallOrphans.mockRejectedValueOnce("inventory:rules");
+  function Page(){
+    const core=useAppCoreState();
+    return <>
+      <button data-testid="banner" onClick={()=>core.setError(null)}>{core.error}</button>
+      <FirewallRulesPanel onClose={vi.fn()} onError={core.setError}/>
+    </>;
+  }
+  const view=render(<Page/>);
+  const alert=await screen.findByRole("alert");
+  const banner=screen.getByTestId("banner");
+  expect(banner.textContent).toBe(t().inventoryRules);
+  setLang("en");
+  view.rerender(<Page/>);
+  expect.soft(alert.textContent).toContain(t().inventoryRules);
+  expect.soft(banner.textContent).toBe(t().inventoryRules);
+  fireEvent.click(banner);
+  setLang("zh");
+  view.rerender(<Page/>);
+  expect(banner.textContent).toBe("");
+  expect(alert.textContent).toContain(t().inventoryRules);
+  expect(firewallOrphans).toHaveBeenCalledOnce();
+  expect(deleteFirewallRules).not.toHaveBeenCalled();
+});

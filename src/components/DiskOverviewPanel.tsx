@@ -5,7 +5,7 @@ import { panelWrites, usePanelWrites } from "../hooks/usePanelWrites";
 import { api } from "../lib/api";
 import { t, formatSize } from "../i18n";
 import { cssStyles as css } from "../styles";
-import { formatError } from "../lib/format";
+import { diagnosticReason, formatError } from "../lib/format";
 import { backendErrorText } from "../lib/backendText";
 import { isKnownNonElevated, needsAdminRights, offerElevatedRestart } from "../lib/elevate";
 import { toast } from "../lib/toast";
@@ -111,10 +111,6 @@ const scanComponentStore = sharePendingScan(api.analyzeComponentStore);
 
 // Store the native diagnostic only. Both the scan banners and component
 // report are rendered again when the user changes the interface language.
-function diagnostic(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 function componentFailure(reason: string) {
   const L = t();
   if (reason === "dism:timeout") return L.diskOverviewDismTimeout;
@@ -136,7 +132,7 @@ function useDiskScan<T>(scan: (() => Promise<T>) | null) {
       const data = await scan();
       if (revision === cacheWrites.revision() && isCurrent(id)) setState({ data, pending: false, error: null });
     } catch (error) {
-      if (revision === cacheWrites.revision() && isCurrent(id)) setState({ data: null, pending: false, error: diagnostic(error) });
+      if (revision === cacheWrites.revision() && isCurrent(id)) setState({ data: null, pending: false, error: diagnosticReason(error) });
     }
   }, [isCurrent, next, scan, revision]);
   useEffect(() => {
@@ -321,10 +317,10 @@ export function DiskOverviewPanel({
         if (signal && !signal.aborted) {
           await offerElevatedRestart(strings.diskOverviewElevateHint, signal);
         } else {
-          setDismError(diagnostic(e));
+          setDismError(diagnosticReason(e));
         }
       } else {
-        const raw = diagnostic(e);
+        const raw = diagnosticReason(e);
         setDismError(raw);
         toast.error(componentFailure(raw));
       }

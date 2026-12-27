@@ -73,10 +73,14 @@ function isKnownIpcCode(code: string): boolean {
   return IPC_CODE_PREFIXES.some((p) => code.startsWith(p));
 }
 
+export function diagnosticReason(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 /** Stable backend error codes → user-facing text. */
 export function formatError(e: unknown, ctx: ErrorContext = "invoke"): string {
   const L = t();
-  const raw = typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
+  const raw = diagnosticReason(e);
   // update:* tokens from the update slot and the update commands — the single
   // token table (installUpdate.updateErrorMessage delegates here).
   if (raw === "ai:recipient_changed") return L.aiRecipientChanged;
@@ -220,7 +224,7 @@ export function formatError(e: unknown, ctx: ErrorContext = "invoke"): string {
 
 /** True when the backend said this is an elevation / ACL problem. */
 export function isAccessDeniedError(e: unknown): boolean {
-  const raw = typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
+  const raw = diagnosticReason(e);
   const low = raw.toLowerCase();
   return (
     low.includes("manage:access_denied") ||

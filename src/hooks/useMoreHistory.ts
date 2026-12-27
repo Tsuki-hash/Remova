@@ -1,3 +1,4 @@
+import { diagnostic, useDiagnostic } from "./useDiagnostic";
 import { useReadFailure } from "./useReadFailure";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { api } from "../lib/api";
@@ -58,7 +59,7 @@ export function useMoreHistory(onError: (msg: string) => void, ignoredNames?: re
   const [openHistory, setOpenHistory] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
   const reportRead = useReadFailure(onError);
-  const [historyLoadError, setHistoryLoadError] = useState<string | null>(null);
+  const [historyLoadError, setHistoryLoadError] = useDiagnostic();
   /** True while a delete/clear is in flight; the list controls stay disabled. */
   const historyMutating = useSyncExternalStore(subscribe, isWriting);
   const historyExporting = useSyncExternalStore(subscribe, isExporting);
@@ -105,7 +106,7 @@ export function useMoreHistory(onError: (msg: string) => void, ignoredNames?: re
       setOpenHistory(true);
     } catch (e) {
       if (sequence !== loadSequence.current) return;
-      const message = formatError(e);
+      const message = diagnostic(e);
       // Rows left from before a failed read are not the current list.
       if (!clear) {
         setHistory([]);
@@ -116,7 +117,7 @@ export function useMoreHistory(onError: (msg: string) => void, ignoredNames?: re
     } finally {
       if (sequence === loadSequence.current) setHistoryLoading(false);
     }
-  }, [reportRead, projection]);
+  }, [reportRead, projection, setHistoryLoadError]);
 
   const loadHistory = useCallback(async (reuse = false) => {
     viewing.current = true;
@@ -198,7 +199,7 @@ export function useMoreHistory(onError: (msg: string) => void, ignoredNames?: re
           // The record is gone and the list cannot say what remains. Keeping
           // the old rows would offer the deleted record for deletion again.
           if (sequence !== loadSequence.current) return reportRemoval();
-          const message = formatError(e);
+          const message = diagnostic(e);
           setHistory([]);
           setHistoryCorruptRows(0);
           setHistoryLoadError(message);
@@ -210,7 +211,7 @@ export function useMoreHistory(onError: (msg: string) => void, ignoredNames?: re
         finish();
       }
     },
-    [history, onError, reportRead, announceChange],
+    [history, onError, reportRead, announceChange, setHistoryLoadError],
   );
 
   const clearHistory = useCallback(async () => {
@@ -240,7 +241,7 @@ export function useMoreHistory(onError: (msg: string) => void, ignoredNames?: re
     } finally {
       finish();
     }
-  }, [onError, announceChange]);
+  }, [onError, announceChange, setHistoryLoadError]);
 
   const exportCsv = useCallback(async () => {
     if (isWriting() || isExporting()) return;
@@ -276,7 +277,7 @@ export function useMoreHistory(onError: (msg: string) => void, ignoredNames?: re
     setOpenHistory(false);
     setHistoryLoadError(null);
     setHistoryLoading(false);
-  }, [reportRead]);
+  }, [reportRead, setHistoryLoadError]);
 
   return {
     history,

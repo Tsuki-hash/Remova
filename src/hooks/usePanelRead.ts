@@ -1,7 +1,7 @@
 import { useReadFailure } from "./useReadFailure";
 import {useCallback, useEffect, useLayoutEffect, useRef, useState} from "react";
 import {pendingRevision, sharePendingRead} from "../lib/pendingSources";
-import {formatError} from "../lib/format";
+import {diagnostic, useDiagnostic} from "./useDiagnostic";
 import {useRequestSeq} from "./useRequestSeq";
 
 /** Only opening reads of the same revision can join. A completed write or
@@ -21,11 +21,19 @@ export function usePanelRead<T>(
   {onStart, clearOnStart = false}: {onStart?: () => void; clearOnStart?: boolean} = {},
 ) {
   const [result, setResult] = useState<T | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useDiagnostic();
   const [reading, setReading] = useState(false);
   const {next, isCurrent, invalidate} = useRequestSeq();
   const mounted = useRef(false);
   const reportRead = useReadFailure(onError);
+  // A rejected preflight invalidates the list like a failed read. Only its
+  // own banner may retire on recovery. A failed write remains independent.
+  const failRead = useCallback((error: unknown) => {
+    const message = diagnostic(error);
+    setLoadError(message);
+    setResult(null);
+    reportRead(message);
+  }, [setLoadError, reportRead]);
   const callbacks = useRef({onStart, clearOnStart});
   useLayoutEffect(() => { callbacks.current = {onStart, clearOnStart}; }, [onStart, clearOnStart]);
 
@@ -51,17 +59,14 @@ export function usePanelRead<T>(
         } catch (error) {
           if (!current()) return;
           if (revision !== pendingRevision()) continue;
-          const message = formatError(error);
-          setLoadError(message);
-          setResult(null);
-          reportRead(message);
+          failRead(error);
           return;
         }
       }
     } finally {
       if (current()) setReading(false);
     }
-  }, [next, isCurrent, source, reportRead]);
+  }, [next, isCurrent, source, reportRead, setLoadError, failRead]);
 
   useEffect(() => {
     mounted.current = true;
@@ -82,5 +87,5 @@ export function usePanelRead<T>(
     void scan().then(value => { if (value !== undefined) onCurrent?.(value); });
   }, [source, scan]);
 
-  return {result, setResult, loadError, setLoadError, mounted, reading, scan, afterWrite};
+  return {result, setResult, loadError, setLoadError, failRead, mounted, reading, scan, afterWrite};
 }

@@ -413,7 +413,11 @@ it("selects the requested backup by identity and never falls back to the newest 
   expect(result.current.restorePick).toBe("");
   expect(result.current.restoreLoadError).toBe(t().restoreSessionMissing);
   expect(result.current.openRestore).toBe(true);
-  expect(onError).toHaveBeenCalledWith(t().restoreSessionMissing);
+  expect(onError).toHaveBeenCalledWith(t().restoreSessionMissing,expect.any(Function));
+  const render=onError.mock.calls[0]![1] as ()=>string;
+  expect(render()).toBe(t().restoreSessionMissing);
+  setLang("en");
+  expect(render()).toBe(t().restoreSessionMissing);
 });
 
 it("discards an old backup preview after selection changes", async () => {
@@ -863,4 +867,16 @@ it.each(["zh","en"] as const)("separates manual files from automatic restore con
     expect.soft(message).toContain(t().restorePlan("older-backup",0,1,1,true,false));
     expect.soft(message).not.toContain(t().restorePlan("older-backup",2,1,1,true,false));
   }
+});
+
+it("retranslates a retained restore read without choosing a different backup",async()=>{
+  native.backupSessions.mockClear().mockResolvedValueOnce([]);
+  const view=renderVisibleRestore();
+  await act(async()=>view.result.current.loadRestore("missing"));
+  expect(view.result.current.restoreLoadError).toBe(t().restoreSessionMissing);
+  setLang("en");
+  view.rerender();
+  expect.soft(view.result.current.restoreLoadError).toBe(t().restoreSessionMissing);
+  expect(view.result.current.restorePick).toBe("");
+  expect(native.backupSessions).toHaveBeenCalledOnce();
 });

@@ -401,8 +401,8 @@ it.each([
   fireEvent.click(screen.getByRole("button", { name: L.diskOverviewAnalyze }));
   const alert = await screen.findByRole("alert");
   expect(alert.textContent).toContain(L[key]);
-  // The previous answer is gone, not merely annotated.
-  expect(screen.queryByText(L.diskOverviewRecommendedYes)).toBeNull();
+  expect(alert.textContent).not.toMatch(/上方|above|\.The/);
+  expect(document.body.textContent).not.toContain(L.diskOverviewRecommendedYes);
   expect(screen.queryByRole("status")).toBeNull();
   expect(toast.error).toHaveBeenCalledWith(L[key]);
 
@@ -429,8 +429,9 @@ it("clears the previous verdict as soon as a new analysis starts", async () => {
 
   fireEvent.click(screen.getByRole("button", { name: L.diskOverviewAnalyze }));
   await waitFor(() => expect(api.analyzeComponentStore).toHaveBeenCalledTimes(2));
-  // In flight: the old verdict must already be gone.
-  expect(screen.queryByText(L.diskOverviewRecommendedYes)).toBeNull();
+  // The verdict is part of a longer status with sizes. Check the entire result.
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(document.body.textContent).not.toContain(L.diskOverviewRecommendedYes);
   await act(async () => finish({ cleanup_recommended: false, explorer_size_bytes: null, actual_size_bytes: null }));
   expect(screen.getByRole("status").textContent).toContain(L.diskOverviewRecommendedNo);
 });
@@ -655,11 +656,13 @@ it.each(["dism:timeout","dism:output_limit","inventory:rules","volume"] as const
     const reason=()=>token==="dism:timeout"?t().diskOverviewDismTimeout:token==="dism:output_limit"?t().diskOverviewDismOutputLimit:t().inventoryRules;
     const zh=reason();
     expect((await screen.findByRole("alert")).textContent).toContain(zh);
+    expect.soft(screen.getByRole("alert").textContent).not.toMatch(/上方|above/);
     setLang("en");
     view.rerender(<DiskOverviewPanel onClose={vi.fn()}/>);
     const alert=screen.getByRole("alert");
     expect.soft(alert.textContent).toContain(reason());
     expect.soft(alert.textContent).not.toContain(zh);
+    expect.soft(alert.textContent).not.toMatch(/above|\.The/);
     setLang("zh");
     view.rerender(<DiskOverviewPanel onClose={vi.fn()}/>);
     expect(screen.getByRole("alert").textContent).toContain(zh);

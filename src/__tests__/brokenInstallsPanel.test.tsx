@@ -723,6 +723,98 @@ it.each(["zh","en"] as const)("names every matching registration after accessibl
   expect(cleanupBrokenInstall).not.toHaveBeenCalled();
 });
 
+it.each(["zh","en"] as const)("follows the exact registration across a reordered list in %s",async lang=>{
+  setLang(lang);
+  const first={...sameCode({registry_key:"Broken App"}),cleanup:undefined};
+  const other={...sameCode({registry_key:"Broken  App"}),cleanup:undefined};
+  const before={...twin,app:{...twin.app,name:"Earlier"}};
+  const updated=complete([first,other]);
+  brokenInstalls.mockResolvedValueOnce(complete([before,first,other])).mockResolvedValue(updated);
+  let inventory!:()=>void;
+  listApps.mockImplementationOnce(()=>new Promise(resolve=>{
+    inventory=()=>resolve({apps:[first.app],completeness:updated.completeness});
+  }));
+  let finish!:()=>void;
+  officialUninstall.mockImplementationOnce(()=>new Promise(resolve=>{
+    finish=()=>resolve({ok:true,had_command:true,message:"done"});
+  }));
+  const view=panel();
+  const buttons=await screen.findAllByRole("button",{name:anyAction(t().brokenInstallsRerun)});
+  fireEvent.click(buttons[1]!);
+  await waitFor(()=>expect(inventory).toBeTypeOf("function"));
+  const check=(index:number)=>{
+    const current=screen.getAllByRole("button",{name:anyAction(t().brokenInstallsRerun)});
+    const progress=screen.getByRole("status").textContent;
+    expect.soft(current[index-1]!.getAttribute("aria-label")).toContain(t().brokenRecordPosition(index));
+    expect.soft(progress).toContain(t().brokenRecordPosition(index));
+    expect.soft(progress).not.toContain(t().brokenRecordPosition(2));
+    expect.soft(progress).toContain(first.app.registry_key);
+  };
+  check(1);
+  expect(officialUninstall).not.toHaveBeenCalled();
+  await act(async()=>inventory());
+  await waitFor(()=>expect(finish).toBeTypeOf("function"));
+  try {
+    check(1);
+    view.unmount();
+    brokenInstalls.mockResolvedValueOnce(complete([before,other,first]));
+    panel();
+    await screen.findByText("Earlier");
+    check(3);
+  }finally{await act(async()=>finish());}
+  const detail=(await screen.findByLabelText(t().actionResult)).querySelector("details")!.textContent;
+  expect.soft(detail).toContain(lang==="zh"?"选中时为第 2 条登记":"Record 2 when selected");
+  expect(officialUninstall).toHaveBeenCalledExactlyOnceWith(first.app,"reviewed");
+  expect(cleanupBrokenInstall).not.toHaveBeenCalled();
+});
+
+it.each(["retry","leave","supersede","dispatched"] as const)(
+  "keeps the record failure in the current language and retires only its own read (%s)",async mode=>{
+    const {useAppCoreState}=await import("../hooks/useAppCoreState");
+    const vendor=await import("../lib/vendorReview");
+    const review=vi.spyOn(vendor,"confirmVendor");
+    const sent=mode==="dispatched";
+    if(sent)officialUninstall.mockRejectedValueOnce(new Error("personal:identity"));
+    else review.mockRejectedValueOnce(new Error("personal:identity"));
+    brokenInstalls.mockResolvedValue(complete([row]));
+    function Page({open=true}:{open?:boolean}){
+      const core=useAppCoreState();
+      return <>
+        <output data-testid="banner">{core.error}</output>
+        <button onClick={()=>core.setError("later")}>replace</button>
+        {open&&<BrokenInstallsPanel onClose={vi.fn()} onError={core.setError}/>}
+      </>;
+    }
+    const view=render(<Page/>);
+    try {
+      await screen.findByText(row.app.name);
+      fireEvent.click(action(t().brokenInstallsRerun));
+      const banner=screen.getByTestId("banner");
+      await waitFor(()=>expect(banner.textContent).toBe(t().reviewIdentity));
+      const old=t().reviewIdentity;
+      setLang("en");
+      view.rerender(<Page/>);
+      expect.soft(banner.textContent).toBe(t().reviewIdentity);
+      const alerts=screen.getAllByRole("alert");
+      expect(alerts).toHaveLength(2);
+      for(const alert of alerts){
+        expect.soft(alert.textContent).toContain(t().reviewIdentity);
+        expect.soft(alert.textContent).not.toContain(old);
+      }
+      expect(brokenInstalls).toHaveBeenCalledTimes(2);
+      if(mode==="supersede")fireEvent.click(screen.getByText("replace"));
+      if(mode==="leave")view.rerender(<Page open={false}/>);
+      else{
+        fireEvent.click(screen.getAllByRole("button",{name:t().manageReload})[0]!);
+        await screen.findByRole("button",{name:anyAction(t().brokenInstallsRerun)});
+      }
+      expect.soft(banner.textContent).toBe(sent?t().reviewIdentity:mode==="supersede"?"later":"");
+      expect(officialUninstall).toHaveBeenCalledTimes(Number(sent));
+      expect(cleanupBrokenInstall).not.toHaveBeenCalled();
+    } finally {review.mockRestore();setLang("zh");}
+  },
+);
+
 it.each(["empty", "failed"] as const)("never revives a stale review after a newer %s scan",async mode=>{
   const vendor = await import("../lib/vendorReview");
   const confirm = vi.spyOn(vendor,"confirmVendor").mockResolvedValueOnce("reviewed").mockResolvedValueOnce("would-confirm");

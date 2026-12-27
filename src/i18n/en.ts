@@ -389,7 +389,7 @@ export const dict: EnDict = {
     diskOverviewAnalyzing: "Analyzing (takes a minute or two)…",
     diskOverviewDismTimeout: "Component store analysis timed out. Try again later.",
     diskOverviewDismOutputLimit: "Component store analysis produced too much output. Try again later.",
-    diskOverviewDismFailed: (reason: string) => `This component store analysis failed: ${reason}The sizes and recommendation above are no longer current; analyze again.`,
+    diskOverviewDismFailed: (reason: string) => `Component analysis failed. ${reason}`,
     diskOverviewWinSxsResult: (actual: string, explorer: string, verdict: string) =>
       `Actual ${actual} · Explorer shows ${explorer}; ${verdict}`,
     diskOverviewRecommendedYes: "DISM says component cleanup would pay off",
@@ -857,6 +857,7 @@ export const dict: EnDict = {
     rebootGateRenameFailed: "The damaged restart-protection record could not be renamed. Keep the original file and restart protection in place. In the Windows account that ran the operation, check %LOCALAPPDATA%\\Remova for file locks, rename permissions and an existing reboot-pending.json.corrupt before retrying.",
     brokenInstallsWaiting: "Actions are paused while the uninstaller result is pending.",
     brokenRecordPosition: (n: number) => `Record ${n}`,
+    brokenSelectedPosition: (n: number) => `Record ${n} when selected`,
     brokenInstallsTitle: "Broken install records",
     brokenInstallsHint: "MSI apps whose install directory is gone but whose uninstall record remains",
     brokenInstallsEmpty: "No broken install records found",

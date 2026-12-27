@@ -1,4 +1,5 @@
 import { useReadFailure } from "../hooks/useReadFailure";
+import { diagnostic } from "../hooks/useDiagnostic";
 import { AppStack } from "./AppStack";
 import { ResultReview } from "./ResultReview";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -138,9 +139,9 @@ export function OrphanPage({
         if (!quiet) toast.info(L.scanCancelledIncomplete, { channel: ORPHAN_CHANNEL });
         return;
       }
-      const msg = formatError(e, "analyze");
+      const msg = diagnostic(e, "analyze");
       reportRead(msg);
-      toast.error(msg, { channel: quiet ? `${ORPHAN_CHANNEL}-refresh` : ORPHAN_CHANNEL });
+      toast.error(msg(), { channel: quiet ? `${ORPHAN_CHANNEL}-refresh` : ORPHAN_CHANNEL });
     } finally {
       if (progressToast !== undefined) toast.dismiss(progressToast);
       if (isCurrentScanRound(round)) setBusy(false);
