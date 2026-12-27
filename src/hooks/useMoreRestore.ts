@@ -107,12 +107,13 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
   const operation = useRef(false);
   const activeRestore = useRef<{ id: string; cancelling: boolean } | null>(null);
   const previewSequence = useRef(0);
-  const pendingConfirmation = useRef<{ id: string; cancelled: boolean; settled: boolean } | null>(null);
+  const pendingConfirmation = useRef<{ id: string; cancelled: boolean; settled: boolean; owner: AbortController } | null>(null);
 
   const cancelPendingConfirmation = useCallback(() => {
     const pending = pendingConfirmation.current;
     if (!pending || pending.cancelled) return;
     pending.cancelled = true;
+    pending.owner.abort();
     if (!pending.settled) void api.cancelRestorePreview(pending.id).catch(() => {});
   }, []);
 
@@ -276,7 +277,7 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
     if (!restorePick || operation.current || listPending.current) return;
     operation.current = true;
     setRestoreBusy(true);
-    const pending = { id: crypto.randomUUID(), cancelled: false, settled: false };
+    const pending = { id: crypto.randomUUID(), cancelled: false, settled: false, owner: new AbortController() };
     pendingConfirmation.current = pending;
     try {
       // Invalidate any older preview still in flight for this same selection.
@@ -305,16 +306,20 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
       const L = t();
       const manualHelp = preview.files_need_newer_windows ? L.restoreManualFilesOnWindows : L.restoreManualFiles;
       const scopes = preview.path_scopes?.map(scope => scope.toLowerCase());
-      const plan = preview.files || preview.registry || preview.path_entries
-        ? L.restorePlan(restorePick, preview.files, preview.registry, preview.path_entries,
+      const automaticFiles = preview.manual_file_restore ? 0 : preview.files;
+      const plan = automaticFiles || preview.registry || preview.path_entries
+        ? L.restorePlan(restorePick, automaticFiles, preview.registry, preview.path_entries,
           scopes?.includes("user") ?? true, scopes?.includes("machine") ?? true)
         : L.restoreConfirm(restorePick);
-      const ok = await requestConfirm({
-        title: L.restore,
-        message: [plan,
-          preview.existing ? L.restoreConflict(preview.existing) : "",
+      const fileDetails = preview.manual_file_restore
+        ? [L.restoreManualCount(preview.files), manualHelp]
+        : [preview.existing ? L.restoreConflict(preview.existing) : "",
           preview.resumable ? L.restoreResumable(preview.resumable) : "",
-          preview.manual_file_restore ? manualHelp : preview.unavailable ? L.restoreUnavailable(preview.unavailable) : ""].filter(Boolean).join("\n"),
+          preview.unavailable ? L.restoreUnavailable(preview.unavailable) : ""];
+      const ok = await requestConfirm({
+        signal: pending.owner.signal,
+        title: L.restore,
+        message: [plan, ...fileDetails].filter(Boolean).join("\n"),
         confirmLabel: L.restoreRun,
         danger: true,
       });

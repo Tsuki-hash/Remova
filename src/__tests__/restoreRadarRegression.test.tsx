@@ -846,3 +846,21 @@ it.each(["zh","en"] as const)("distinguishes unsealed backups from the same sour
   }
   expect(onDelete).not.toHaveBeenCalled();
 });
+
+it.each(["zh","en"] as const)("separates manual files from automatic restore consent in %s",async lang=>{
+  setLang(lang);
+  const { result } = renderVisibleRestore();
+  await act(async()=>{await result.current.loadRestore();});
+  for (const windows of [false,true]) {
+    native.previewRestore.mockResolvedValueOnce({name:"older-backup",files:2,registry:1,path_entries:1,
+      path_scopes:["User"], existing:0, unavailable:2, manual_file_restore:true, files_need_newer_windows:windows,entries:[]});
+    vi.mocked(requestConfirm).mockResolvedValueOnce(false);
+    await act(async()=>{await result.current.runRestore();});
+    const message=vi.mocked(requestConfirm).mock.calls.at(-1)![0].message!;
+    expect(native.restoreSessionByName).not.toHaveBeenCalled();
+    expect(message).toContain(windows?t().restoreManualFilesOnWindows:t().restoreManualFiles);
+    expect(message).toContain(t().restoreManualCount(2));
+    expect.soft(message).toContain(t().restorePlan("older-backup",0,1,1,true,false));
+    expect.soft(message).not.toContain(t().restorePlan("older-backup",2,1,1,true,false));
+  }
+});
