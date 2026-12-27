@@ -28,7 +28,14 @@ fn locations() -> Vec<PathBuf> {
     ])
 }
 
+#[cfg(test)]
+thread_local! {
+    static ROOT_BUILDS:std::cell::Cell<usize> = const {std::cell::Cell::new(0)};
+}
+
 fn roots(paths: &[PathBuf]) -> ProtectedRoots {
+    #[cfg(test)]
+    ROOT_BUILDS.set(ROOT_BUILDS.get() + 1);
     ProtectedRoots::resolved(paths)
 }
 
@@ -107,17 +114,38 @@ pub(super) fn classify(path: &str) -> (bool, bool) {
 /// again both before a disposition and before closing the pending handle.
 pub(crate) struct Guard {
     watch: Option<InstallationWatch>,
+    snapshot: std::cell::RefCell<Snapshot>,
+}
+struct Snapshot {
+    names: Vec<PathBuf>,
     index: ProtectedRoots,
+    generation: u64,
+}
+impl Snapshot {
+    fn replace(&mut self, names: Vec<PathBuf>) -> Result<(), &'static str> {
+        self.generation = self.generation.checked_add(1).ok_or(UNKNOWN)?;
+        self.index = roots(&names);
+        self.names = names;
+        Ok(())
+    }
 }
 impl Guard {
     pub(crate) fn new() -> Self {
         let watch = InstallationWatch::library_settings();
-        let index = roots(&locations());
-        Self { watch, index }
+        let names = locations();
+        let index = roots(&names);
+        Self {
+            watch,
+            snapshot: std::cell::RefCell::new(Snapshot {
+                names,
+                index,
+                generation: 0,
+            }),
+        }
     }
 
     pub(crate) fn check(&self, path: &str) -> Result<(), &'static str> {
-        self.verify(path, None, false)
+        self.verify(path, None, None).map(|_| ())
     }
 
     pub(crate) fn check_path(&self, path: &std::path::Path) -> std::io::Result<()> {
@@ -137,8 +165,9 @@ impl Guard {
             path.to_str()
                 .ok_or_else(|| std::io::Error::other(UNKNOWN))?,
             Some(pin.file_identity()?),
-            false,
+            None,
         )
+        .map(|_| ())
         .map_err(std::io::Error::other)
     }
 
@@ -153,11 +182,16 @@ impl Guard {
             .to_str()
             .ok_or_else(|| std::io::Error::other(UNKNOWN))?;
         let identity = Some(pin.file_identity()?);
-        self.verify(path, identity, false)
+        let initial = self
+            .verify(path, identity, None)
             .map_err(std::io::Error::other)?;
+        let generation = std::cell::Cell::new(initial);
         Ok(move || {
-            self.verify(path, identity, true)
-                .map_err(std::io::Error::other)
+            let current = self
+                .verify(path, identity, Some(generation.get()))
+                .map_err(std::io::Error::other)?;
+            generation.set(current);
+            Ok(())
         })
     }
 
@@ -165,36 +199,41 @@ impl Guard {
         &self,
         path: &str,
         identity: Option<(u32, u64)>,
-        checked: bool,
-    ) -> Result<(), &'static str> {
-        if !checked && super::is_profile_library_root(path) {
+        checked: Option<u64>,
+    ) -> Result<u64, &'static str> {
+        if checked.is_none() && super::is_profile_library_root(path) {
             return Err(crate::protection::tree::PROTECTED);
         }
-        if let Some(watch) = &self.watch {
-            if !watch.unchanged() {
-                return Err(UNKNOWN);
-            }
-            // A new link can protect the current object or an unrelated
-            // sibling. Only reuse a pinned decision while both kinds of
-            // evidence are current. A stale index can never grant permission.
-            let original = if checked {
-                self.index.verify_links()
-            } else {
-                self.index.verify_library_target(path, identity)
-            };
-            if original == Err(UNKNOWN) {
-                roots(&locations()).verify_library_target(path, identity)?;
-            } else {
-                original?;
-            }
-            if !watch.unchanged() {
-                return Err(UNKNOWN);
-            }
-        } else {
-            // Never reuse either a target decision or the old names without a subscription.
-            roots(&locations()).verify_library_target(path, identity)?;
+        let changed = || self.watch.as_ref().is_some_and(|watch| !watch.unchanged());
+        if changed() {
+            return Err(UNKNOWN);
         }
-        Ok(())
+        let mut state = self.snapshot.try_borrow_mut().map_err(|_| UNKNOWN)?;
+        // Without a settings subscription, always read the live locations
+        // and recheck the target. Unchanged names may share directory watches.
+        if self.watch.is_none() {
+            let current = locations();
+            if current != state.names {
+                state.replace(current)?;
+            }
+        }
+        let decision = if self.watch.is_some() && checked == Some(state.generation) {
+            state.index.verify_links()
+        } else {
+            state.index.verify_library_target(path, identity)
+        };
+        if decision == Err(UNKNOWN) {
+            // Publish the replacement to every bound decision. Another
+            // package may still hold an approval from the older generation.
+            state.replace(locations())?;
+            state.index.verify_library_target(path, identity)?;
+        } else {
+            decision?;
+        }
+        if changed() {
+            return Err(UNKNOWN);
+        }
+        Ok(state.generation)
     }
 }
 
@@ -205,7 +244,7 @@ pub(crate) struct PinnedLibraryCheck<'a> {
     guard: Guard,
     path: &'a str,
     identity: Option<(u32, u64)>,
-    checked: bool,
+    checked: Option<u64>,
 }
 
 impl<'a> PinnedLibraryCheck<'a> {
@@ -214,13 +253,12 @@ impl<'a> PinnedLibraryCheck<'a> {
             guard: Guard::new(),
             path,
             identity,
-            checked: false,
+            checked: None,
         }
     }
 
     pub(crate) fn verify(&mut self) -> Result<(), &'static str> {
-        self.guard.verify(self.path, self.identity, self.checked)?;
-        self.checked = true;
+        self.checked = Some(self.guard.verify(self.path, self.identity, self.checked)?);
         Ok(())
     }
 }
@@ -228,6 +266,56 @@ impl<'a> PinnedLibraryCheck<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stable_refreshed_library_decisions_do_not_rebuild_per_chunk() {
+        let tmp = crate::test_support::TempDir::new("refreshed-libraries");
+        let one = tmp.subdir("One");
+        let two = tmp.subdir("Two");
+        let location = tmp.subdir("External");
+        let link = location.join("Library");
+        let redirect = |target: &std::path::Path| {
+            let status = std::process::Command::new(crate::regops::sys_tool("cmd.exe"))
+                .args(["/D", "/C", "mklink", "/J"])
+                .arg(&link)
+                .arg(target)
+                .output()
+                .unwrap();
+            assert!(status.status.success());
+        };
+        for subscribed in [true, false] {
+            std::fs::create_dir(&link).unwrap();
+            crate::safety::with_test_libraries(vec![link.clone()], || {
+                let mut guard = Guard::new();
+                if !subscribed {
+                    guard.watch = None;
+                }
+                let first = crate::fsutil::pin_local_scan_path(&one).unwrap();
+                let second = crate::fsutil::pin_local_scan_path(&two).unwrap();
+                let first = guard.bind_pin(&one, first.last().unwrap()).unwrap();
+                let second = guard.bind_pin(&two, second.last().unwrap()).unwrap();
+                std::fs::rename(&link, location.join(format!("original-{subscribed}"))).unwrap();
+                redirect(&tmp.subdir("Separate"));
+                first().unwrap();
+                ROOT_BUILDS.set(0);
+                for _ in 0..32 {
+                    first().unwrap();
+                    second().unwrap();
+                }
+                let builds = ROOT_BUILDS.get();
+                std::fs::rename(&link, location.join(format!("other-{subscribed}"))).unwrap();
+                redirect(&two);
+                first().unwrap();
+                assert!(
+                    second().is_err(),
+                    "the second bound approval must expire too"
+                );
+                eprintln!("subscribed={subscribed} steady builds={builds}");
+                assert_eq!(builds, 0);
+            });
+            std::fs::rename(&link, location.join(format!("last-{subscribed}"))).unwrap();
+        }
+    }
 
     #[test]
     fn unsubscribed_guard_rereads_even_after_a_positive_check() {

@@ -27,6 +27,12 @@ use windows::Win32::{
 
 type Id = (u32, u64);
 
+#[cfg(test)]
+thread_local! {
+    static DENY_PARENT:std::cell::Cell<Option<Id>>=const {std::cell::Cell::new(None)};
+    static FULL_READS:std::cell::Cell<usize>=const {std::cell::Cell::new(0)};
+}
+
 struct Pending {
     state: UnsafeCell<OVERLAPPED>,
     // The notification is only an invalidation hint. Never parse its names.
@@ -46,7 +52,7 @@ struct Subscription {
 unsafe impl Send for Subscription {}
 
 impl Subscription {
-    fn start(parent: &DirPin) -> Option<Self> {
+    fn start(parent: &DirPin, subtree: bool) -> Option<Self> {
         // Reopen the already checked directory, never its potentially changed
         // path. Full sharing keeps these read-only watches out of the way.
         use windows::Wdk::Foundation::OBJECT_ATTRIBUTES;
@@ -55,6 +61,13 @@ impl Subscription {
         };
         use windows::Win32::Foundation::UNICODE_STRING;
         use windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES;
+        #[cfg(test)]
+        if DENY_PARENT
+            .get()
+            .is_some_and(|id| parent.file_identity().ok() == Some(id))
+        {
+            return None;
+        }
         let directory = {
             let name = UNICODE_STRING::default();
             let request = OBJECT_ATTRIBUTES {
@@ -115,7 +128,7 @@ impl Subscription {
                 directory.handle,
                 pending.buffer.get().cast(),
                 std::mem::size_of::<[u32; 32]>() as u32,
-                false,
+                subtree,
                 FILE_NOTIFY_CHANGE_DIR_NAME
                     | FILE_NOTIFY_CHANGE_FILE_NAME
                     | FILE_NOTIFY_CHANGE_ATTRIBUTES
@@ -147,52 +160,226 @@ impl Drop for Subscription {
     }
 }
 
+// Each ordinary reference records its complete chain. For a missing
+// name the chain stops at the last existing directory. Watching this
+// parent is essential even when the remaining suffix is several levels deep.
+struct Reference {
+    path: PathBuf,
+    ids: Vec<Id>,
+    exists: bool,
+}
+
+impl Reference {
+    fn matches(&self, walk: &mut IdentityWalk, observe: impl FnMut(Id, &DirPin)) -> bool {
+        #[cfg(test)]
+        FULL_READS.set(FULL_READS.get() + 1);
+        match walk.read_observed(&self.path, observe) {
+            Ok(ids) => self.exists && ids == self.ids,
+            Err(e) => {
+                !self.exists
+                    && e.kind() == io::ErrorKind::NotFound
+                    && walk.chain.iter().map(|v| v.2).eq(self.ids.iter().copied())
+            }
+        }
+    }
+
+    fn parents(&self) -> &[Id] {
+        &self.ids[..self.ids.len().saturating_sub(usize::from(self.exists))]
+    }
+}
+
+const MAX_PARENTS: usize = 512;
+type Plan = std::sync::Arc<HashMap<Id, bool>>;
+
+// Cover the same directory chains within the handle budget. Start at the
+// volume roots and split into narrower watches while there is space. Only
+// descend recursively below a verified local directory, never a whole drive.
+// A recursive watch is still an invalidation signal, never identity evidence.
+fn compact(names: &[Reference]) -> Option<Plan> {
+    use std::collections::{BTreeMap, BTreeSet, VecDeque};
+    let mut roots = BTreeSet::new();
+    let mut children: BTreeMap<Id, BTreeSet<Id>> = BTreeMap::new();
+    for entry in names {
+        let parents = entry.parents();
+        if let Some(root) = parents.first() {
+            roots.insert(*root);
+        }
+        for edge in parents.windows(2) {
+            children.entry(edge[0]).or_default().insert(edge[1]);
+        }
+    }
+    let mut queue: VecDeque<_> = roots.iter().copied().collect();
+    let mut plan: HashMap<_, _> = roots.iter().map(|id| (*id, false)).collect();
+    while let Some(parent) = queue.pop_front() {
+        let Some(group) = children.get(&parent) else {
+            continue;
+        };
+        if plan.len() + group.len() > MAX_PARENTS && !roots.contains(&parent) {
+            plan.insert(parent, true);
+            continue;
+        }
+        for child in group {
+            if plan.insert(*child, false).is_some() {
+                return None;
+            }
+            queue.push_back(*child);
+        }
+    }
+    Some(std::sync::Arc::new(plan))
+}
+
 #[derive(Default)]
 struct Watches {
+    plan: Option<Plan>,
+    overflow: bool,
     parents: HashMap<Id, Subscription>,
+    // A denied directory must not disable the rest of the index.
+    direct: std::collections::HashSet<Id>,
     unavailable: bool,
 }
 
 impl Watches {
     fn observe(&mut self, id: Id, parent: &DirPin) {
-        if self.unavailable || self.parents.contains_key(&id) {
+        if self.unavailable
+            || self.overflow
+            || self.parents.contains_key(&id)
+            || self.direct.contains(&id)
+        {
             return;
         }
-        // Bound kernel resources even with an unusually large inventory.
-        if self.parents.len() < 512 {
-            if let Some(subscription) = Subscription::start(parent) {
-                self.parents.insert(id, subscription);
+        let recursive = match &self.plan {
+            Some(plan) => match plan.get(&id) {
+                Some(value) => *value,
+                None => return,
+            },
+            None => false,
+        };
+        if self.parents.len() == MAX_PARENTS {
+            if self.plan.is_none() {
+                self.overflow = true;
+                self.parents.clear();
+                self.direct.clear();
                 return;
             }
+        } else if let Some(subscription) = Subscription::start(parent, recursive) {
+            self.parents.insert(id, subscription);
+            return;
         }
-        self.unavailable = true;
-        self.parents.clear();
+        self.direct.insert(id);
     }
 
-    fn changed(&self) -> bool {
+    fn pending(&self) -> Result<Option<Id>, ()> {
         let mut events = [HANDLE::default(); 64];
-        let mut remaining = self.parents.values();
+        let mut ids = [Id::default(); 64];
+        let mut remaining = self.parents.iter();
         loop {
             let mut count = 0;
-            for sub in remaining.by_ref().take(events.len()) {
+            for (id, sub) in remaining.by_ref().take(events.len()) {
                 events[count] = HANDLE(sub.event.as_raw_handle());
+                ids[count] = *id;
                 count += 1;
             }
             if count == 0 {
-                return false;
+                return Ok(None);
             }
-            // Any completion (including overflow) or wait error invalidates
-            // the cached evidence. Never reset an event and lose a change.
-            if unsafe { WaitForMultipleObjects(&events[..count], false, 0) } != WAIT_TIMEOUT {
-                return true;
+            // Each event is unique. A wait error cannot count as quiet.
+            let result = unsafe { WaitForMultipleObjects(&events[..count], false, 0) };
+            if result != WAIT_TIMEOUT {
+                return ids[..count]
+                    .get(result.0 as usize)
+                    .copied()
+                    .map(Some)
+                    .ok_or(());
             }
         }
+    }
+
+    fn confirm(&mut self, names: &[Reference]) -> bool {
+        if !self.direct.is_empty() {
+            let mut walk = IdentityWalk::default();
+            for entry in names {
+                if entry.parents().iter().any(|id| self.direct.contains(id))
+                    && !entry.matches(&mut walk, |_, _| {})
+                {
+                    return false;
+                }
+            }
+        }
+        // A concurrent change may arrive during validation. Drain a bounded
+        // number of events, then refuse rather than use a moving snapshot.
+        for _ in 0..self.parents.len() + 8 {
+            let id = match self.pending() {
+                Ok(None) => return true,
+                Ok(Some(id)) => id,
+                Err(()) => return false,
+            };
+            let recursive = self
+                .plan
+                .as_ref()
+                .and_then(|p| p.get(&id))
+                .copied()
+                .unwrap_or(false);
+            let Some(previous) = self.parents.get_mut(&id) else {
+                return false;
+            };
+            // Subscribe on the same object before reading. Another parent
+            // watch covers replacement of this directory itself.
+            let Some(next) = Subscription::start(&previous.directory, recursive) else {
+                return false;
+            };
+            *previous = next;
+            if !previous.confirm_entries(id, recursive, names) {
+                return false;
+            }
+        }
+        false
+    }
+}
+
+impl Subscription {
+    fn confirm_entries(&self, id: Id, recursive: bool, names: &[Reference]) -> bool {
+        let mut seen = std::collections::HashSet::new();
+        let mut walk = IdentityWalk::default();
+        for entry in names {
+            let Some(at) = entry.parents().iter().position(|&ancestor| ancestor == id) else {
+                continue;
+            };
+            if recursive {
+                if !entry.matches(&mut walk, |_, _| {}) {
+                    return false;
+                }
+                continue;
+            }
+            // A direct notification concerns one component. Verify each
+            // distinct registered child once, without walking sibling trees.
+            let Some(name) = entry
+                .path
+                .components()
+                .filter_map(|c| match c {
+                    std::path::Component::Normal(p) => Some(p),
+                    _ => None,
+                })
+                .nth(at)
+            else {
+                return false;
+            };
+            let expected = entry.ids.get(at + 1).copied();
+            if !seen.insert((name, expected)) {
+                continue;
+            }
+            match super::open_relative_with_share(&self.directory, name, 0x80, 7, false) {
+                Ok(pin) if expected.is_some() && pin.file_identity().ok() == expected => {}
+                Err(e) if expected.is_none() && e.kind() == io::ErrorKind::NotFound => {}
+                _ => return false,
+            }
+        }
+        true
     }
 }
 
 #[derive(Default)]
 pub(crate) struct References {
-    ordinary: Vec<(PathBuf, Option<Vec<Id>>)>,
+    ordinary: Vec<Reference>,
     watches: Mutex<Watches>,
 }
 
@@ -204,10 +391,16 @@ impl References {
             .map_err(|_| io::Error::other("location watch unavailable"))?;
         let read = walk.read_observed(path, |id, parent| watches.observe(id, parent));
         match &read {
-            Ok(ids) => self.ordinary.push((path.to_owned(), Some(ids.clone()))),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                self.ordinary.push((path.to_owned(), None))
-            }
+            Ok(ids) => self.ordinary.push(Reference {
+                path: path.to_owned(),
+                ids: ids.clone(),
+                exists: true,
+            }),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => self.ordinary.push(Reference {
+                path: path.to_owned(),
+                ids: walk.chain.iter().map(|v| v.2).collect(),
+                exists: false,
+            }),
             // Links and denied references are checked separately on every use.
             Err(_) => {}
         }
@@ -221,14 +414,28 @@ impl References {
         let Ok(mut watches) = self.watches.lock() else {
             return false;
         };
-        if !watches.unavailable && !watches.changed() {
-            return true;
+        if !watches.unavailable && !watches.overflow {
+            if watches.confirm(&self.ordinary) {
+                return true;
+            }
+            // Never let a new subscription bless an old, rejected snapshot.
+            *watches = Watches {
+                unavailable: true,
+                ..Default::default()
+            };
+            return false;
         }
         // An unrelated sibling can share the same parent. Arm fresh watches
         // before comparing all identities. If unsupported, perform a full
         // fresh comparison on every call. Never reuse a failed observation.
+        let plan = if watches.overflow {
+            compact(&self.ordinary)
+        } else {
+            watches.plan.clone()
+        };
         let mut next = Watches {
-            unavailable: watches.unavailable,
+            unavailable: watches.unavailable || (watches.overflow && plan.is_none()),
+            plan,
             ..Default::default()
         };
         *watches = Watches {
@@ -236,17 +443,17 @@ impl References {
             ..Default::default()
         };
         let mut walk = IdentityWalk::default();
-        for (path, expected) in &self.ordinary {
-            match (
-                walk.read_observed(path, |id, parent| next.observe(id, parent)),
-                expected,
-            ) {
-                (Ok(ids), Some(original)) if ids == *original => {}
-                (Err(e), None) if e.kind() == io::ErrorKind::NotFound => {}
-                _ => return false,
+        for entry in &self.ordinary {
+            if !entry.matches(&mut walk, |id, parent| next.observe(id, parent)) {
+                return false;
             }
         }
-        if next.changed() {
+        if next.overflow
+            || next.plan.as_ref().is_some_and(|plan| {
+                !next.unavailable && next.parents.len() + next.direct.len() != plan.len()
+            })
+            || !next.confirm(&self.ordinary)
+        {
             return false;
         }
         *watches = next;
@@ -258,6 +465,74 @@ impl References {
 mod tests {
     use super::*;
     use crate::test_support::TempDir;
+
+    #[test]
+    fn deep_registrations_keep_bounded_change_detection() {
+        let tmp = TempDir::new("deep-registration");
+        let mut names = References::default();
+        let mut walk = IdentityWalk::default();
+        let mut targets = vec![];
+        for i in 0..110 {
+            let path = tmp.subdir(&format!("Vendor{i}/Layer/Cache/Version/Local/Files"));
+            names.read(&mut walk, &path).unwrap();
+            targets.push(path);
+        }
+        drop(walk);
+        assert!(names.current());
+        for _ in 0..128 {
+            assert!(names.current());
+        }
+        // A sibling in the common temp parent does not affect any registration.
+        for i in 0..4 {
+            tmp.subdir(&format!("Other{i}"));
+            assert!(names.current());
+        }
+        let observations = names.watches.get_mut().unwrap();
+        assert!(!observations.unavailable);
+        assert!(observations.parents.len() <= MAX_PARENTS);
+        assert!(observations.direct.is_empty());
+        let old = targets.last().unwrap();
+        let parent = old.parent().unwrap();
+        std::fs::rename(old, parent.join("previous")).unwrap();
+        std::fs::create_dir(old).unwrap();
+        assert!(!names.current(), "the last branch must be covered too");
+        assert!(!names.current(), "the rejected decision must stay invalid");
+    }
+
+    #[test]
+    fn one_unavailable_parent_does_not_discard_unrelated_watches() {
+        let tmp = TempDir::new("one-unavailable");
+        let unobserved = tmp.subdir("Limited");
+        let ordinary = tmp.subdir("Other");
+        let file = unobserved.join("tool");
+        let other = ordinary.join("tool");
+        std::fs::write(&file, b"one").unwrap();
+        std::fs::write(&other, b"two").unwrap();
+        let mut names = References::default();
+        let mut walk = IdentityWalk::default();
+        DENY_PARENT.set(
+            super::super::path_id_chain(&unobserved)
+                .unwrap()
+                .last()
+                .copied(),
+        );
+        names.read(&mut walk, &file).unwrap();
+        names.read(&mut walk, &other).unwrap();
+        drop(walk);
+        DENY_PARENT.set(None);
+        assert!(names.current());
+        let state = names.watches.get_mut().unwrap();
+        assert!(!state.unavailable && !state.parents.is_empty());
+        assert_eq!(state.direct.len(), 1);
+        FULL_READS.set(0);
+        for _ in 0..3 {
+            assert!(names.current());
+        }
+        assert_eq!(FULL_READS.get(), 3);
+        std::fs::rename(&file, unobserved.join("old")).unwrap();
+        std::fs::write(&file, b"replacement").unwrap();
+        assert!(!names.current());
+    }
 
     #[test]
     fn quiet_parent_is_reused_and_rearmed_after_sibling_changes() {
@@ -279,7 +554,13 @@ mod tests {
         }
         assert!(names.current());
         tmp.subdir("unrelated");
-        assert!(names.watches.get_mut().unwrap().changed());
+        assert!(names
+            .watches
+            .get_mut()
+            .unwrap()
+            .pending()
+            .unwrap()
+            .is_some());
         assert!(names.current());
         std::thread::scope(|s| {
             s.spawn(|| std::fs::create_dir(&absent).unwrap())
