@@ -2,8 +2,8 @@ import { ToolPageHeader } from "./ToolPage";
 import { ToolEmpty } from "./MoreToolCard";
 import { confirmVendor } from "../lib/vendorReview";
 import { BackButton } from "./ui/BackButton";
-import { useEffect, useLayoutEffect, useState } from "react";
-import { usePanelRequest } from "../hooks/useRequestSeq";
+import { useEffect, useState } from "react";
+import { panelWrites, usePanelWrites } from "../hooks/usePanelWrites";
 import { onVendorChange } from "../lib/pendingSources";
 import { panelSource, usePanelRead } from "../hooks/usePanelRead";
 import { InstalledAppIcon } from "./AppIcon";
@@ -26,6 +26,7 @@ import { ScanCompletenessNotice } from "./ScanCompletenessNotice";
 /** A record is its registration and its product code. Two registrations can
  * share a product code, so neither alone names the record the user chose. */
 const results = actionResults();
+const recordWrites = panelWrites();
 const scanBroken = async () => normalizeScan(await api.brokenInstalls());
 // Opening a panel may join another initial read. Confirmation, explicit
 // reloads and post-write checks always have their own observation window.
@@ -51,20 +52,33 @@ export function BrokenInstallsPanel({
   onError: (msg: string) => void;
 }) {
   const L = t();
-  const { next: startRemoval, invalidate: retireRemoval } = usePanelRequest();
+  const writes = usePanelWrites(recordWrites, "broken");
   // Every newer inventory (including a vendor exit or a failed refresh)
   // retires preflight checks and dialogs. Dispatched results remain valid.
   const { result, setResult, setLoadError, loadError, mounted, reading, scan, afterWrite } =
-    usePanelRead(brokenSource, onError, {onStart:retireRemoval});
+    usePanelRead(brokenSource, onError, {onStart:writes.retire});
   useEffect(() => onVendorChange(() => { void scan(); }), [scan]);
-  useLayoutEffect(() => retireRemoval, [retireRemoval]);
   const rows = result?.items;
   const canRemove = (row: BrokenInstall) => !row.observing && !!row.cleanup?.length &&
     result?.completeness.status === "complete" && !result.completeness.failed_roots.length;
   const [running, setRunning] = useState<{
     key: string; name: string; phase: "review" | "vendor" | "remove";
   } | null>(null);
-  const busy = reading || running !== null;
+  const busy = reading || writes.busy;
+
+  const prepare = async (options: Parameters<typeof requestConfirmEx>[0]) => {
+    const operation = writes.begin(active => {
+      if (!active && mounted.current) setRunning(null);
+    });
+    if (!operation) return;
+    try {
+      const {ok} = await requestConfirmEx({...options, signal:operation.signal});
+      if (ok && !operation.signal.aborted && mounted.current) return operation;
+    } catch (error) {
+      if (!operation.signal.aborted && mounted.current) onError(formatError(error));
+    }
+    operation.finish();
+  };
 
   const rerun = async (row: BrokenInstall) => {
     if (busy || row.observing || !rows) return;
@@ -73,16 +87,15 @@ export function BrokenInstallsPanel({
     // State the app and the silent start, then re-check the record itself.
     // Two records can share a display name; the path and product code say
     // which one this action is for.
-    const signal = startRemoval();
     const target = L.brokenInstallsTarget(row.app.install_location, row.guid);
-    const { ok } = await requestConfirmEx({
-      signal,
+    const operation = await prepare({
       title: L.brokenInstallsRerun,
       message: L.brokenInstallsRerunConfirm(row.app.name, target),
       confirmLabel: L.brokenInstallsRerun,
       danger: true,
     });
-    if (!ok || signal.aborted || !mounted.current) return;
+    if (!operation || operation.signal.aborted) return;
+    const {signal} = operation;
     const current = () => !signal.aborted && mounted.current;
     setRunning({key:recordKey(row),name:row.app.name,phase:"review"});
     let dispatched: ReturnType<typeof results.begin> | undefined;
@@ -109,7 +122,7 @@ export function BrokenInstallsPanel({
         return;
       }
       const review = await confirmVendor(candidate.app, false, undefined, current, undefined, signal);
-      if (!review || !current()) return;
+      if (!review || !current() || !operation.dispatch()) return;
       // Starting a check must not retire an earlier vendor observation.
       // Commit ownership only when this exact uninstaller is dispatched.
       const show = results.begin();
@@ -157,15 +170,13 @@ export function BrokenInstallsPanel({
       setResult(null);
       setLoadError(formatError(e));
     } finally {
-      if (mounted.current) setRunning(null);
+      operation.finish();
     }
   };
 
   const remove = async (row: BrokenInstall) => {
     if (busy || !canRemove(row)) return;
-    const signal = startRemoval();
-    const { ok } = await requestConfirmEx({
-      signal,
+    const operation = await prepare({
       title: L.brokenInstallsRemove,
       message: L.brokenInstallsRemoveConfirm(
         row.app.name,
@@ -176,7 +187,8 @@ export function BrokenInstallsPanel({
       confirmLabel: L.brokenInstallsRemove,
       danger: true,
     });
-    if (!ok || signal.aborted || !mounted.current) return;
+    if (!operation || !operation.dispatch()) return;
+    const {signal} = operation;
     const show = results.begin();
     setRunning({key:recordKey(row),name:row.app.name,phase:"remove"});
     try {
@@ -213,7 +225,7 @@ export function BrokenInstallsPanel({
         toast.error(t().brokenInstallsRemoveFailed(backendErrorText(formatError(e))));
       }
     } finally {
-      if (mounted.current) setRunning(null);
+      operation.finish();
     }
   };
 

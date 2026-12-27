@@ -1,7 +1,7 @@
 import { ToolPageHeader } from "./ToolPage";
 import { ToolEmpty } from "./MoreToolCard";
 import { BackButton } from "./ui/BackButton";
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useId, useState } from "react";
 import { api } from "../lib/api";
 import { LocalItemIcon } from "./AppIcon";
 import { t } from "../i18n";
@@ -12,12 +12,13 @@ import { isKnownNonElevated, needsAdminRights, offerElevatedRestart } from "../l
 import { toast } from "../lib/toast";
 import { requestConfirmEx } from "../lib/confirm";
 import { panelSource, usePanelRead } from "../hooks/usePanelRead";
-import { useRequestSeq } from "../hooks/useRequestSeq";
+import { panelWrites, usePanelWrites } from "../hooks/usePanelWrites";
 import type { ItemDetail, ScanCompleteness } from "../types";
 import { scanCoverage } from "../lib/scopedScan";
 import { ScanCompletenessNotice } from "./ScanCompletenessNotice";
 import { CleanupResultDetails } from "./CleanupResultDetails";
 
+const firewallWrites = panelWrites();
 const firewallSource = panelSource(() => api.firewallOrphans());
 const unknownScan: ScanCompleteness = {status:"unknown",roots_scanned:0,failed_roots:["legacy_payload"]};
 
@@ -42,14 +43,16 @@ export function FirewallRulesPanel({
     backupDir: string;
   } | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const clearSelection = useCallback(() => setSelected(new Set()), []);
+  const writes = usePanelWrites(firewallWrites, "firewall");
+  const {retire, busy:removing} = writes;
+  const clearSelection = useCallback(() => {
+    retire();
+    setSelected(new Set());
+  }, [retire]);
   const {result, loadError, reading: busy, scan, afterWrite} = usePanelRead(firewallSource, onError, {onStart:clearSelection, clearOnStart:true});
   const rows = result?.rules ?? (loadError ? [] : null);
   const completeness = scanCoverage(result?.completeness ?? unknownScan, result?.omitted ?? 0, "firewall");
-  const [removing, setRemoving] = useState(false);
-  const { next: nextRemoval, isCurrent: isCurrentRemoval, invalidate: invalidateRemoval } = useRequestSeq();
   const hintId = useId();
-  useEffect(() => invalidateRemoval, [invalidateRemoval]);
   const toggle = (name: string, on: boolean) => {
     setSelected((prev) => {
       const next = new Set(prev);
@@ -64,17 +67,19 @@ export function FirewallRulesPanel({
     const picked = (rows ?? []).filter(row => selected.has(row.value_name));
     const selections = picked.map(({ value_name, revision }) => ({ value_name, revision }));
     if (!selections.length) return;
-    const id = nextRemoval();
-    setRemoving(true);
+    const operation = writes.begin();
+    if (!operation) return;
+    const {signal} = operation;
     try {
       const needsRestart = await isKnownNonElevated();
-      if (!isCurrentRemoval(id)) return;
+      if (signal.aborted) return;
       const prompt = t();
       if (needsRestart) {
-        await offerElevatedRestart(prompt.firewallNeedAdmin);
+        await offerElevatedRestart(prompt.firewallNeedAdmin, signal);
         return;
       }
       const { ok } = await requestConfirmEx({
+        signal,
         title: prompt.firewallDeleteSelected,
         message: prompt.firewallDeleteConfirm(selections.length),
         targets: picked.map(row => [
@@ -85,10 +90,10 @@ export function FirewallRulesPanel({
         confirmLabel: prompt.firewallDeleteSelected,
         danger: true,
       });
-      if (!ok || !isCurrentRemoval(id)) return;
+      if (!ok || !operation.dispatch()) return;
       const report = await api.deleteFirewallRules(selections);
       const outcome = t();
-      if (isCurrentRemoval(id)) {
+      if (!signal.aborted) {
         setLastResult({
           failed: report.failed.map(name => ({
             path: name,
@@ -109,13 +114,13 @@ export function FirewallRulesPanel({
       }
       afterWrite();
     } catch (e) {
-      if (isCurrentRemoval(id) && needsAdminRights(e)) {
-        await offerElevatedRestart(t().firewallNeedAdmin);
+      if (!signal.aborted && needsAdminRights(e)) {
+        await offerElevatedRestart(t().firewallNeedAdmin, signal);
       } else {
         toast.error(t().firewallDeleteFailed(backendErrorText(formatError(e))));
       }
     } finally {
-      if (isCurrentRemoval(id)) setRemoving(false);
+      operation.finish();
     }
   };
 

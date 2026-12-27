@@ -40,6 +40,7 @@ vi.mock("../lib/toast", () => ({
 afterEach(cleanup);
 beforeEach(() => {
   vi.clearAllMocks();
+  requestConfirmEx.mockReset().mockResolvedValue({ok:true, checked:false});
   isElevated.mockReset().mockResolvedValue(true);
   setLang("zh");
 });
@@ -261,6 +262,58 @@ it("lets the backend decide when the token check fails and still handles its adm
   );
   await waitFor(() => expect(elevateRestart).toHaveBeenCalledTimes(1));
   expect(toast.error).not.toHaveBeenCalled();
+});
+
+it.each(["permission","approval","error"] as const)("does not reuse firewall selections while a write settles during %s",async mode=>{
+  const done={removed:[rule.value_name],failed:[],backup_dir:"backup"};
+  let finish!:()=>void;
+  deleteFirewallRules.mockImplementationOnce(()=>new Promise(resolve=>{finish=()=>resolve(done);})).mockResolvedValue(done);
+  const snapshot={rules:[rule],omitted:0,completeness:{status:"complete",roots_scanned:1,failed_roots:[]}};
+  firewallOrphans.mockResolvedValue(snapshot);
+  const button=()=>screen.getByRole("button",{name:new RegExp(t().firewallDeleteSelected)});
+  const first=render(<FirewallRulesPanel onClose={vi.fn()} onError={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole("checkbox"));
+  fireEvent.click(button());
+  await waitFor(()=>expect(deleteFirewallRules).toHaveBeenCalledOnce());
+  first.unmount();
+  let resume:(()=>void)|undefined;
+  if(mode==="permission") isElevated.mockImplementationOnce(()=>new Promise(resolve=>{resume=()=>resolve(true);}));
+  else requestConfirmEx.mockImplementationOnce(()=>new Promise(resolve=>{resume=()=>resolve({ok:true,checked:false});}));
+  render(<FirewallRulesPanel onClose={vi.fn()} onError={vi.fn()}/>);
+  const box=await screen.findByRole("checkbox");
+  expect.soft(box).toHaveProperty("disabled",true);
+  fireEvent.click(box);
+  fireEvent.click(button());
+  await act(async()=>{});
+  expect.soft(isElevated).toHaveBeenCalledOnce();
+  expect.soft(requestConfirmEx).toHaveBeenCalledOnce();
+  if(mode==="error") firewallOrphans.mockRejectedValue(new Error("inventory unavailable"));
+  else firewallOrphans.mockResolvedValue({...snapshot,rules:[]});
+  await act(async()=>finish());
+  await waitFor(()=>expect(screen.queryByRole("checkbox")).toBeNull());
+  await act(async()=>resume?.());
+  expect(deleteFirewallRules).toHaveBeenCalledExactlyOnceWith([selection(rule)]);
+  expect(elevateRestart).not.toHaveBeenCalled();
+});
+
+it.each(["permission","approval"] as const)("retires an unsent firewall check on leaving during %s", async mode=>{
+  const snapshot={rules:[rule],omitted:0,completeness:{status:"complete",roots_scanned:1,failed_roots:[]}};
+  firewallOrphans.mockResolvedValue(snapshot);
+  let allow!:()=>void;
+  if(mode==="permission") isElevated.mockImplementationOnce(()=>new Promise(resolve=>{allow=()=>resolve(true);}));
+  else requestConfirmEx.mockImplementationOnce(()=>new Promise(resolve=>{allow=()=>resolve({ok:true,checked:false});}));
+  const first=panel();
+  fireEvent.click(await screen.findByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button",{name:new RegExp(t().firewallDeleteSelected)}));
+  await waitFor(()=>expect(allow).toBeTypeOf("function"));
+  first.unmount();
+  panel();
+  expect(await screen.findByRole("checkbox")).toHaveProperty("disabled",false);
+  await act(async()=>allow());
+  expect(deleteFirewallRules).not.toHaveBeenCalled();
+  expect(elevateRestart).not.toHaveBeenCalled();
+  if(mode==="permission")expect(requestConfirmEx).not.toHaveBeenCalled();
+  else expect(requestConfirmEx).toHaveBeenCalledWith(expect.objectContaining({signal:expect.objectContaining({aborted:true})}));
 });
 
 it("reports the result of an approved deletion even after leaving the panel", async () => {

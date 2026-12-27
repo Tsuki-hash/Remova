@@ -593,6 +593,39 @@ it.each(["empty", "failed"] as const)("never revives a stale review after a newe
   } finally { confirm.mockRestore(); }
 });
 
+it("releases a superseded record check without waiting for its old response",async()=>{
+  const vendor = await import("../lib/vendorReview");
+  const confirm = vi.spyOn(vendor,"confirmVendor").mockResolvedValueOnce("reviewed").mockResolvedValueOnce("would-confirm");
+  const finish=observeExit();
+  officialUninstall.mockResolvedValue({ok:true,had_command:true,message:"done"});
+  brokenInstalls.mockResolvedValueOnce(complete([row])).mockResolvedValueOnce(complete([row]))
+    .mockResolvedValueOnce(complete([{...row,observing:true}])).mockResolvedValue(complete([row]));
+  panel();
+  try {
+    await screen.findByText(row.app.name);
+    fireEvent.click(action(t().brokenInstallsRerun));
+    await waitFor(()=>expect(brokenInstalls).toHaveBeenCalledTimes(3));
+    expect(screen.getByLabelText(t().actionResult).textContent).toContain(t().batchMonitor);
+    const reload=screen.getByRole("button",{name:t().manageReload});
+    await waitFor(()=>expect(reload).toHaveProperty("disabled",false));
+    fireEvent.click(reload);
+    await waitFor(()=>expect(action(t().brokenInstallsRerun)).toHaveProperty("disabled",false));
+    let resume!:()=>void;
+    brokenInstalls.mockImplementationOnce(()=>new Promise(resolve=>{ resume=()=>resolve(complete([row])); }));
+    fireEvent.click(action(t().brokenInstallsRerun));
+    await waitFor(()=>expect(resume).toBeTypeOf("function"));
+    brokenInstalls.mockResolvedValue(complete([twin]));
+    await act(async()=>finish(true));
+    const next = await screen.findByRole("button",{name:t().brokenInstallsActionFor(t().brokenInstallsRerun,twin.app.name,twin.app.install_location,twin.guid)});
+    expect.soft(next).toHaveProperty("disabled",false);
+    await act(async()=>resume());
+    expect.soft(confirm).toHaveBeenCalledOnce();
+
+    expect.soft(officialUninstall).toHaveBeenCalledOnce();
+    expect(screen.getByLabelText(t().actionResult).textContent).toContain(t().brokenInstallsRerunOk);
+  } finally { confirm.mockRestore(); }
+});
+
 it("keeps a previous terminal result through an abandoned preflight", async () => {
   const vendor = await import("../lib/vendorReview");
   let resume!:()=>void;

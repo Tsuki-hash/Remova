@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { useCallback, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 
 // Only a live view can turn a permission check into a write. Once dispatched,
 // the operation owns its slot until the native response, even across remounts.
@@ -48,12 +48,14 @@ export function panelWrites() {
 export function usePanelWrites(store: ReturnType<typeof panelWrites>, scope: string) {
   const state = useSyncExternalStore(store.subscribe, store.snapshot);
   const active = useRef<ReturnType<typeof store.begin>>(null);
-  useLayoutEffect(() => () => {
+  const retire = useCallback(() => {
     active.current?.leave();
     active.current = null;
-  }, [store, scope]);
+  }, []);
+  useLayoutEffect(() => retire, [store, scope, retire]);
   return {
     ...state,
+    retire,
     begin(onBusy?: (busy: boolean) => void) {
       const action = store.begin(onBusy);
       if (action) active.current = action;
