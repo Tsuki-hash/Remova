@@ -69,9 +69,29 @@ pub(crate) struct ProtectedRoots {
     ancestors: std::collections::HashSet<(u32, u64)>,
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static LIBRARY_TARGET_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl ProtectedRoots {
     pub(crate) fn collect<'a>(paths: impl Iterator<Item = &'a str>) -> Self {
         Self::collect_until(paths, || false)
+    }
+
+    /// Shell locations are already resolved. Percent signs in their names
+    /// are literal, unlike environment substitutions in registration data.
+    pub(crate) fn resolved(paths: &[std::path::PathBuf]) -> Self {
+        let mut index = Self::default();
+        let mut seen = std::collections::HashSet::new();
+        let mut walk = crate::fsutil::IdentityWalk::default();
+        for path in paths {
+            match path.to_str() {
+                Some(name) if !name.is_empty() => index.insert_literal(name, &mut seen, &mut walk),
+                _ => index.incomplete = true,
+            }
+        }
+        index
     }
 
     pub(crate) fn collect_until<'a>(
@@ -206,7 +226,9 @@ impl ProtectedRoots {
     /// Unlike a protected installation, a personal library permits a separate
     /// review of an application *below* it. Its own root and ancestors cannot
     /// be treated as individual applications.
-    pub(crate) fn includes_root(&self, path: &str) -> bool {
+    fn includes_root(&self, path: &str, identity: Option<(u32, u64)>) -> bool {
+        #[cfg(test)]
+        LIBRARY_TARGET_READS.with(|n| n.set(n.get() + 1));
         if self.paths.is_empty() {
             return false;
         }
@@ -219,18 +241,25 @@ impl ProtectedRoots {
         }) {
             return true;
         }
-        crate::fsutil::path_id_chain(Path::new(path))
-            .ok()
-            .and_then(|ids| ids.last().copied())
+        identity
+            .or_else(|| {
+                crate::fsutil::path_id_chain(Path::new(path))
+                    .ok()
+                    .and_then(|ids| ids.last().copied())
+            })
             .is_some_and(|id| self.ancestors.contains(&id))
     }
 
-    pub(crate) fn verify_library_target(&self, path: &str) -> Result<(), &'static str> {
+    pub(crate) fn verify_library_target(
+        &self,
+        path: &str,
+        identity: Option<(u32, u64)>,
+    ) -> Result<(), &'static str> {
         if self.incomplete {
             return Err(UNKNOWN);
         }
         self.verify_links()?;
-        if self.includes_root(path) {
+        if self.includes_root(path, identity) {
             return Err(tree::PROTECTED);
         }
         Ok(())

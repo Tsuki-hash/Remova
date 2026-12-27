@@ -107,11 +107,14 @@ impl ChangeEvent {
         Self::arm(key, false)
     }
 
+    fn new() -> Result<Self, String> {
+        unsafe { CreateEventW(None, true, false, PCWSTR::null()) }
+            .map(Self)
+            .map_err(|error| error.to_string())
+    }
+
     fn arm(key: HKEY, missing: bool) -> Result<Self, String> {
-        let event = Self(
-            unsafe { CreateEventW(None, true, false, PCWSTR::null()) }
-                .map_err(|error| error.to_string())?,
-        );
+        let event = Self::new()?;
         let filter = if missing {
             REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_SECURITY | REG_NOTIFY_THREAD_AGNOSTIC
         } else {
@@ -142,7 +145,15 @@ impl Drop for ChangeEvent {
 
 /// Arm before reading the inventory. Every handle stays open until the
 /// operation finishes or a change invalidates this generation.
-pub(crate) struct InstallationWatch(Vec<WatchedRoot>);
+pub(crate) struct InstallationWatch(
+    Vec<WatchedRoot>,
+    #[cfg(test)] Option<std::rc::Rc<ChangeEvent>>,
+);
+
+#[cfg(test)]
+thread_local! {
+    static TEST_LIBRARY_EVENTS: std::cell::RefCell<Vec<std::rc::Weak<ChangeEvent>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
 
 struct WatchedRoot {
     key: OpenKey,
@@ -191,7 +202,31 @@ impl InstallationWatch {
                 .collect::<Option<Vec<_>>>()?,
         )
     }
+    #[cfg(test)]
+    fn fixture_event() -> Option<Self> {
+        let event = std::rc::Rc::new(ChangeEvent::new().ok()?);
+        TEST_LIBRARY_EVENTS.with_borrow_mut(|events| {
+            events.retain(|e| e.strong_count() != 0);
+            events.push(std::rc::Rc::downgrade(&event));
+        });
+        Some(Self(Vec::new(), Some(event)))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn notify_test_libraries() {
+        TEST_LIBRARY_EVENTS.with_borrow_mut(|events| {
+            for event in events.drain(..).filter_map(|w| w.upgrade()) {
+                // Drive the same one-shot event read as a registry notification.
+                unsafe { windows::Win32::System::Threading::SetEvent(event.0) }.unwrap();
+            }
+        });
+    }
+
     pub(crate) fn library_settings() -> Option<Self> {
+        #[cfg(test)]
+        if crate::safety::test_library_paths().is_some() {
+            return Self::fixture_event();
+        }
         let sources = [
             r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders",
             r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders",
@@ -253,10 +288,18 @@ impl InstallationWatch {
                 }
             }
         }
-        Some(Self(watched))
+        Some(Self(
+            watched,
+            #[cfg(test)]
+            None,
+        ))
     }
 
     pub(crate) fn unchanged(&self) -> bool {
+        #[cfg(test)]
+        if self.1.as_ref().is_some_and(|event| !event.unchanged()) {
+            return false;
+        }
         self.0.iter().all(WatchedRoot::unchanged)
     }
 }

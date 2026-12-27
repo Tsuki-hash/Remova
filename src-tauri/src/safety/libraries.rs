@@ -36,7 +36,7 @@ fn locations() -> Vec<PathBuf> {
 }
 
 fn roots(paths: &[PathBuf]) -> ProtectedRoots {
-    ProtectedRoots::collect(paths.iter().filter_map(|p| p.to_str()))
+    ProtectedRoots::resolved(paths)
 }
 
 // Cache only the shell locations while the corresponding settings have not
@@ -68,11 +68,13 @@ fn names() -> crate::ignore::IgnoreList {
     }
 }
 
+#[cfg(test)]
+pub(super) fn reset_test_settings() {
+    InstallationWatch::notify_test_libraries();
+    SETTINGS.with_borrow_mut(|slot| *slot = None);
+}
+
 fn with_names(test: impl FnOnce(&crate::ignore::IgnoreList) -> bool) -> bool {
-    #[cfg(test)]
-    if super::test_library_paths().is_some() {
-        return test(&names());
-    }
     SETTINGS.with_borrow_mut(|slot| {
         if !slot.as_ref().is_some_and(Settings::current) {
             let watch = InstallationWatch::library_settings();
@@ -111,37 +113,111 @@ pub(super) fn under_root(path: &str) -> bool {
 pub(crate) struct Guard {
     watch: Option<InstallationWatch>,
     index: ProtectedRoots,
-    #[cfg(test)]
-    fixture: Option<Vec<PathBuf>>,
 }
 impl Guard {
     pub(crate) fn new() -> Self {
         let watch = InstallationWatch::library_settings();
         let index = roots(&locations());
-        Self {
-            watch,
-            index,
-            #[cfg(test)]
-            fixture: super::test_library_paths(),
-        }
+        Self { watch, index }
     }
+
     pub(crate) fn check(&self, path: &str) -> Result<(), &'static str> {
-        #[cfg(test)]
-        if self.fixture != super::test_library_paths() {
-            return Err(UNKNOWN);
+        self.verify(path, None, false)
+    }
+
+    pub(crate) fn check_path(&self, path: &std::path::Path) -> std::io::Result<()> {
+        self.check(
+            path.to_str()
+                .ok_or_else(|| std::io::Error::other(UNKNOWN))?,
+        )
+        .map_err(std::io::Error::other)
+    }
+
+    pub(crate) fn check_pin(
+        &self,
+        path: &std::path::Path,
+        pin: &crate::fsutil::DirPin,
+    ) -> std::io::Result<()> {
+        self.verify(
+            path.to_str()
+                .ok_or_else(|| std::io::Error::other(UNKNOWN))?,
+            Some(pin.file_identity()?),
+            false,
+        )
+        .map_err(std::io::Error::other)
+    }
+
+    /// Keep the package check active while working on its separate shims.
+    /// The package handle is held and consumed last by the caller.
+    pub(crate) fn bind_pin<'a>(
+        &'a self,
+        path: &'a std::path::Path,
+        pin: &crate::fsutil::DirPin,
+    ) -> std::io::Result<impl Fn() -> std::io::Result<()> + use<'a>> {
+        let path = path
+            .to_str()
+            .ok_or_else(|| std::io::Error::other(UNKNOWN))?;
+        let identity = Some(pin.file_identity()?);
+        self.verify(path, identity, false)
+            .map_err(std::io::Error::other)?;
+        Ok(move || {
+            self.verify(path, identity, true)
+                .map_err(std::io::Error::other)
+        })
+    }
+
+    fn verify(
+        &self,
+        path: &str,
+        identity: Option<(u32, u64)>,
+        checked: bool,
+    ) -> Result<(), &'static str> {
+        if !checked && super::is_profile_library_root(path) {
+            return Err(crate::protection::tree::PROTECTED);
         }
         if let Some(watch) = &self.watch {
             if !watch.unchanged() {
                 return Err(UNKNOWN);
             }
-            self.index.verify_library_target(path)?;
+            if checked {
+                self.index.verify_links()?;
+            } else {
+                self.index.verify_library_target(path, identity)?;
+            }
             if !watch.unchanged() {
                 return Err(UNKNOWN);
             }
         } else {
-            // A missing subscription is never a reason to reuse an older list.
-            roots(&locations()).verify_library_target(path)?;
+            // Never reuse either a target decision or the old names without a subscription.
+            roots(&locations()).verify_library_target(path, identity)?;
         }
+        Ok(())
+    }
+}
+
+/// Bound to a single target whose handle and parent chain remain pinned.
+/// Only the target identity check can be reused. Each call still verifies
+/// notifications and checks references that can change outside that chain.
+pub(crate) struct PinnedLibraryCheck<'a> {
+    guard: Guard,
+    path: &'a str,
+    identity: Option<(u32, u64)>,
+    checked: bool,
+}
+
+impl<'a> PinnedLibraryCheck<'a> {
+    pub(crate) fn new(path: &'a str, identity: Option<(u32, u64)>) -> Self {
+        Self {
+            guard: Guard::new(),
+            path,
+            identity,
+            checked: false,
+        }
+    }
+
+    pub(crate) fn verify(&mut self) -> Result<(), &'static str> {
+        self.guard.verify(self.path, self.identity, self.checked)?;
+        self.checked = true;
         Ok(())
     }
 }
@@ -149,6 +225,56 @@ impl Guard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unsubscribed_guard_rereads_even_after_a_positive_check() {
+        let dir = crate::test_support::TempDir::new("unsubscribed-library");
+        let safe = dir.subdir("Target");
+        crate::safety::with_test_libraries(vec![], || {
+            let mut guard = PinnedLibraryCheck::new(safe.to_str().unwrap(), None);
+            guard.guard.watch = None;
+            guard.verify().unwrap();
+            crate::safety::replace_test_libraries(vec![safe.clone()]);
+            assert!(guard.verify().is_err());
+        });
+    }
+
+    #[test]
+    fn relocating_and_reverting_before_the_next_write_invalidates_the_original_watch() {
+        let tmp = crate::test_support::TempDir::new("changed-library");
+        let safe = tmp.subdir("separate");
+        let name = safe.to_str().unwrap();
+        crate::safety::with_test_libraries(vec![], || {
+            let original = Guard::new();
+            assert!(original.watch.is_some());
+            original.check(name).unwrap();
+            assert!(!includes_root(name));
+            crate::safety::replace_test_libraries(vec![safe.clone()]);
+            assert!(includes_root(name));
+            crate::safety::replace_test_libraries(vec![]);
+            assert!(!includes_root(name));
+            assert!(original.check(name).is_err());
+            Guard::new().check(name).unwrap();
+        });
+    }
+
+    #[test]
+    fn resolved_library_names_are_not_environment_expressions() {
+        let tmp = crate::test_support::TempDir::new("literal-libraries");
+        let parent = tmp.subdir("100% local");
+        let library = parent.join("100% photos");
+        std::fs::create_dir_all(&library).unwrap();
+        let safe = tmp.subdir("separate");
+        crate::safety::with_test_libraries(vec![library.clone()], || {
+            let guard = Guard::new();
+            assert!(guard.check(library.to_str().unwrap()).is_err());
+            assert!(guard.check(parent.to_str().unwrap()).is_err());
+            assert!(guard.check(safe.to_str().unwrap()).is_ok());
+        });
+        let unresolved =
+            ProtectedRoots::collect([r"C:\%REMOVA_UNRESOLVED_LOCATION_FOR_TEST%\App"].into_iter());
+        assert!(unresolved.verify(safe.to_str().unwrap()).is_err());
+    }
 
     #[test]
     fn relocated_libraries_restrict_whole_trees_and_allow_separate_children() {

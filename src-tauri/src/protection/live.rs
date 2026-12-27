@@ -81,7 +81,7 @@ impl<'a> LiveOwnership<'a> {
         path: &'b str,
     ) -> impl FnMut() -> Result<(), &'static str> + 'b + use<'a, 'b> {
         let mut checked = false;
-        let libraries = crate::safety::libraries::Guard::new();
+        let mut libraries = crate::safety::libraries::PinnedLibraryCheck::new(path, None);
         move || {
             #[cfg(test)]
             let simulated = crate::apps::inventory_test_support::current().is_some();
@@ -144,7 +144,7 @@ impl<'a> LiveOwnership<'a> {
                 }
                 services.index.verify_links()?;
             }
-            libraries.check(path)?;
+            libraries.verify()?;
             if generation.invalidated() || services.invalidated() {
                 return Err(UNKNOWN);
             }
@@ -667,6 +667,29 @@ mod tests {
                 });
             assert_eq!(result.unwrap_err().to_string(), "changed");
             assert!(!out.join("cache.bin").exists());
+        });
+    }
+
+    #[test]
+    fn pinned_backup_checks_the_same_library_identity_once_and_stops_on_change() {
+        let tmp = TempDir::new("fixed-library");
+        let target = tmp.subdir("Cache");
+        let original = app(&target);
+        let row = original.clone();
+        let _source =
+            fixture::use_source(move || (vec![row.clone()], ScanCompleteness::complete()));
+        let _pinned = crate::fsutil::pin_local_scan_path(&target).unwrap();
+        crate::safety::with_test_libraries(vec![tmp.subdir("Files")], || {
+            let mut live = LiveOwnership::new(RemovalOwner::Registered(Some(&original)), None);
+            let mut check = live.for_tree(&original.install_location);
+            super::super::LIBRARY_TARGET_READS.with(|n| n.set(0));
+            for _ in 0..257 {
+                check().unwrap();
+            }
+            let reads = super::super::LIBRARY_TARGET_READS.with(|n| n.get());
+            crate::safety::replace_test_libraries(vec![target.clone()]);
+            assert!(check().is_err());
+            assert_eq!(reads, 1);
         });
     }
 

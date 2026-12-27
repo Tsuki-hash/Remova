@@ -2061,13 +2061,13 @@ pub(crate) fn remove_regenerable_contents(
     }
     let limit = crate::path_seal::MAX_PAYLOAD_NODES;
     let policy = crate::ignore::WriteRules::new(rules.clone());
-    let libraries = crate::safety::libraries::Guard::new();
-    let layout_name = layout
-        .to_str()
-        .ok_or_else(|| std::io::Error::other("invalid cache root"))?;
-    libraries
-        .check(layout_name)
-        .map_err(std::io::Error::other)?;
+    let mut libraries = crate::safety::libraries::PinnedLibraryCheck::new(
+        layout
+            .to_str()
+            .ok_or_else(|| std::io::Error::other("invalid cache root"))?,
+        Some(root.file_identity()?),
+    );
+    libraries.verify().map_err(std::io::Error::other)?;
     let mut first_error = None;
     for name in relative_names_with_limit(root, limit)? {
         if crate::executor::cleanup_cancelled() {
@@ -2086,13 +2086,11 @@ pub(crate) fn remove_regenerable_contents(
             let target = child_path
                 .to_str()
                 .ok_or_else(|| std::io::Error::other("invalid cache name"))?;
-            let check = || {
+            let mut check = || {
                 if crate::executor::cleanup_cancelled() {
                     return Err(std::io::Error::other("cleanup cancelled"));
                 }
-                libraries
-                    .check(layout_name)
-                    .map_err(std::io::Error::other)?;
+                libraries.verify().map_err(std::io::Error::other)?;
                 protected.verify(target).map_err(std::io::Error::other)?;
                 policy.hold().map_err(std::io::Error::other)
             };
@@ -2829,6 +2827,23 @@ impl PinnedLocalDeleteTree {
     ) -> Result<(), E> {
         #[cfg(not(windows))]
         let _ = (verify_streams, ignore_readonly);
+        // Every removal, including package shims, staged profiles and expired
+        // sessions, must keep the original target out of personal libraries.
+        // Check before each mark and again while a pending mark can be undone.
+        #[cfg(windows)]
+        let mut check = {
+            let mut libraries = crate::safety::libraries::PinnedLibraryCheck::new(
+                self.path
+                    .to_str()
+                    .ok_or_else(|| std::io::Error::other("invalid removal path"))?,
+                Some(self.root_pin().file_identity()?),
+            );
+            move || {
+                let approval = check()?;
+                libraries.verify().map_err(std::io::Error::other)?;
+                Ok::<G, E>(approval)
+            }
+        };
         // Reject a newly owned tree before entering the member loop.
         check()?;
         let initial = self.objects.len();

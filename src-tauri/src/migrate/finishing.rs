@@ -23,6 +23,11 @@ pub(crate) fn rename_to_sibling(
     if source.parent().is_none() || source.parent() != destination.parent() {
         return Err(io::Error::other("rename destination must be a sibling"));
     }
+    // A directory handoff can remove a library from its original location
+    // just as surely as deletion. Check the held source and the new name.
+    let libraries = crate::safety::libraries::Guard::new();
+    libraries.check_pin(source, root)?;
+    libraries.check_path(destination)?;
     let name: Vec<_> = destination
         .file_name()
         .ok_or_else(|| io::Error::other("pending cleanup path has no name"))?

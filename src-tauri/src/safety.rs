@@ -715,6 +715,8 @@ pub(crate) fn test_library_paths() -> Option<Vec<std::path::PathBuf>> {
 #[cfg(test)]
 pub(crate) fn replace_test_libraries(paths: Vec<std::path::PathBuf>) {
     TEST_LIBRARIES.with(|slot| slot.replace(Some(paths)));
+    #[cfg(windows)]
+    crate::regops::InstallationWatch::notify_test_libraries();
 }
 
 #[cfg(test)]
@@ -723,8 +725,12 @@ pub(crate) fn with_test_libraries<T>(paths: Vec<std::path::PathBuf>, f: impl FnO
     impl Drop for Reset {
         fn drop(&mut self) {
             TEST_LIBRARIES.with(|slot| slot.replace(self.0.take()));
+            #[cfg(windows)]
+            libraries::reset_test_settings();
         }
     }
+    #[cfg(windows)]
+    libraries::reset_test_settings();
     let _reset = Reset(TEST_LIBRARIES.with(|slot| slot.replace(Some(paths))));
     f()
 }

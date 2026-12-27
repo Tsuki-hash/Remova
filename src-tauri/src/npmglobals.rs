@@ -306,6 +306,18 @@ fn remove_with_backup(
     backup: impl FnOnce(&[PackageTargets], &Path) -> Result<(), String>,
 ) -> Result<NpmCleanupReport, String> {
     let targets = collect_targets(prefix, node_modules, wanted)?;
+    // A shim lives outside the package. Keep the package decision in force
+    // even when the first object to be removed is a sibling command.
+    #[cfg(windows)]
+    let libraries = crate::safety::libraries::Guard::new();
+    #[cfg(windows)]
+    for target in &targets {
+        for file in &target.files {
+            libraries
+                .check_pin(file.path(), file.root_pin())
+                .map_err(|e| e.to_string())?;
+        }
+    }
     let session = crate::backup::create_session("npm-globals")
         .map_err(|e| format!("backup session failed: {e}"))?;
     if let Err(error) = backup(&targets, &session) {
@@ -340,13 +352,34 @@ fn remove_with_backup(
                 continue;
             }
         };
+        #[cfg(windows)]
+        let package = package_path(node_modules, &target.name)?;
+        #[cfg(windows)]
+        let verify_package = {
+            let root = target
+                .files
+                .last()
+                .filter(|file| file.is_dir() && file.path() == package)
+                .ok_or("npm:package_changed")?;
+            match libraries.bind_pin(&package, root.root_pin()) {
+                Ok(check) => check,
+                Err(error) => {
+                    report.failed.push(format!("{}: {error}", target.name));
+                    continue;
+                }
+            }
+        };
         let mut error = None;
         for file in target.files {
             if crate::executor::cleanup_cancelled() {
                 error = Some("cleanup cancelled".into());
                 break;
             }
-            if let Err(e) = file.remove_backed_up() {
+            #[cfg(windows)]
+            let result = file.remove_backed_up_checked(&verify_package);
+            #[cfg(not(windows))]
+            let result = file.remove_backed_up();
+            if let Err(e) = result {
                 error = Some(e.to_string());
                 break;
             }
@@ -552,6 +585,100 @@ mod tests {
         assert_eq!(
             std::fs::read(root.join("shim-255.cmd")).unwrap(),
             b"fixture"
+        );
+    }
+
+    #[test]
+    fn npm_preserves_personal_libraries_and_package_shims_as_a_group() {
+        let _lock = crate::backup::lock_backup_env();
+        let mut unexpected = vec![];
+        for mode in ["root", "child", "after_backup", "before_write", "separate"] {
+            let tmp = crate::test_support::TempDir::new("npm-library");
+            let _backup = crate::test_support::EnvVar::set("REMOVA_BACKUP_DIR", tmp.join("Backup"));
+            let _store = crate::path_seal::TestStore::new(tmp.join("seals"));
+            let name = "@scope/test";
+            let (prefix, nm) = seed(tmp.path(), name);
+            let folder = nm.join(name);
+            let library = match mode {
+                "root" => folder.clone(),
+                "separate" => tmp.subdir("other"),
+                _ => folder.join("personal"),
+            };
+            std::fs::create_dir_all(&library).unwrap();
+            let marker = library.join("my-note.txt");
+            std::fs::write(&marker, b"keep").unwrap();
+            let id = crate::fsutil::pin_local_scan_path(&folder)
+                .unwrap()
+                .last()
+                .unwrap()
+                .object_id()
+                .unwrap();
+            let selected = serde_json::from_value::<NpmPackageRef>(
+                serde_json::json!({"name":name,"path":folder,"object_id":id,"version":null}),
+            )
+            .unwrap();
+            let roots = if matches!(mode, "before_write" | "after_backup") {
+                vec![]
+            } else {
+                vec![library.clone()]
+            };
+            let writes = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+            let seen = writes.clone();
+            crate::executor::begin_cleanup_control();
+            crate::safety::with_test_libraries(roots, || {
+                let redirected = library.clone();
+                let result = crate::fsutil::with_delete_observer(
+                    move |path, done| {
+                        if done {
+                            seen.borrow_mut().push(path.to_owned());
+                        } else if mode == "before_write" {
+                            crate::safety::replace_test_libraries(vec![library.clone()]);
+                        }
+                    },
+                    || {
+                        remove_with_backup(&prefix, &nm, &[selected], |targets, session| {
+                            backup_targets(targets, session)?;
+                            if mode == "after_backup" {
+                                crate::safety::replace_test_libraries(vec![redirected]);
+                            }
+                            Ok(())
+                        })
+                    },
+                );
+                let count = writes.borrow().len();
+                let removed = result
+                    .as_ref()
+                    .is_ok_and(|report| !report.removed.is_empty());
+                let kept = std::fs::read(&marker).as_deref().ok() == Some(&b"keep"[..]);
+                eprintln!("npm {mode} removed={removed} closes={count} marker={kept}");
+                if mode == "separate" {
+                    let report = result.unwrap();
+                    assert_eq!(report.removed, [name]);
+                    assert!(report.failed.is_empty());
+                    assert_eq!(count, 6);
+                    assert!(!folder.exists() && kept);
+                    let session = Path::new(&report.backup_dir);
+                    crate::path_seal::verified_seal(session).unwrap();
+                    crate::restore::restore_session(session).unwrap();
+                    intact(&prefix, &nm, name);
+                } else if count != 0 || removed || !kept {
+                    unexpected.push(mode);
+                } else {
+                    intact(&prefix, &nm, name);
+                    if matches!(mode, "before_write" | "after_backup") {
+                        let report = result.unwrap();
+                        assert_eq!(report.failed.len(), 1);
+                        crate::path_seal::verified_seal(Path::new(&report.backup_dir)).unwrap();
+                    } else {
+                        assert!(result.is_err());
+                        assert!(!tmp.join("Backup").exists());
+                    }
+                }
+            });
+        }
+        assert!(
+            unexpected.is_empty(),
+            "protected packages affected: {unexpected:?}"
         );
     }
 

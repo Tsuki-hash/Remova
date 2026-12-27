@@ -329,6 +329,8 @@ fn path_has_cmd_metachars(path_lower: &str) -> bool {
 }
 
 fn migration_location_rejections(paths: &[(&str, &Path)]) -> Vec<String> {
+    #[cfg(windows)]
+    let libraries = crate::safety::libraries::Guard::new();
     let protected = crate::yarn_classic::state_parent();
     let mut rejections = Vec::new();
     for &(label, path) in paths {
@@ -346,6 +348,17 @@ fn migration_location_rejections(paths: &[(&str, &Path)]) -> Vec<String> {
             rejections.push(format!("{label}_protected_tree"));
         } else if !migration_volume_supported(path) {
             rejections.push("migration_volume_unsupported".into());
+        } else {
+            // Reject before copying the first byte, including the sibling
+            // names used for reversible cutover and finalization.
+            #[cfg(windows)]
+            if libraries.check_path(path).is_err()
+                || (label == "source"
+                    && (libraries.check_path(&backup_path(path)).is_err()
+                        || libraries.check_path(&pending_path(path)).is_err()))
+            {
+                rejections.push(format!("{label}_protected_tree"));
+            }
         }
     }
     rejections
@@ -2382,6 +2395,38 @@ mod tests {
             std::fs::read(source.join("data")).unwrap(),
             b"matching data"
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn migration_checks_library_scope_before_copying_or_reserving_space() {
+        let tmp = crate::test_support::TempDir::new("migration-library");
+        let source = seed_source(tmp.path());
+        let destination = tmp.join("destination");
+        let trial = || plan_with_free(&source, &destination, || Some(i64::MAX));
+        crate::safety::with_test_libraries(vec![tmp.subdir("separate")], || {
+            let plan = trial();
+            assert!(plan.ok, "{:?}", plan.rejections);
+        });
+        for (root, expected) in [
+            (source.clone(), "source_protected_tree"),
+            (source.join("sub"), "source_protected_tree"),
+            (destination.clone(), "target_protected_tree"),
+            (backup_path(&source), "source_protected_tree"),
+            (pending_path(&source), "source_protected_tree"),
+        ] {
+            crate::safety::with_test_libraries(vec![root], || {
+                let plan = trial();
+                assert!(
+                    plan.rejections.iter().any(|r| r == expected),
+                    "{expected} {:?}",
+                    plan.rejections
+                );
+                assert!(!plan.ok && !plan.free_space_known);
+                assert_eq!(std::fs::read(source.join("sub/b.txt")).unwrap(), b"world!!");
+                assert!(!destination.exists());
+            });
+        }
     }
 
     fn seed_source(root: &Path) -> PathBuf {
