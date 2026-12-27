@@ -2511,6 +2511,53 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn target_alias_resumes_only_the_original_directory_across_copy_and_rollback() {
+        let tmp = crate::test_support::TempDir::new("move-target-name");
+        let source = seed_source(tmp.path());
+        let target = tmp.join("Original Destination");
+        let src = source.to_str().unwrap();
+        let dst = target.to_str().unwrap();
+        copy_phase(src, dst).unwrap();
+        let alias = crate::fsutil::short_path_form(&target).unwrap_or_else(|| dst.to_owned());
+        let short = Path::new(&alias);
+        let identity = crate::fsutil::local_directory_id(&target).unwrap();
+        assert_eq!(crate::fsutil::local_directory_id(short).unwrap(), identity);
+        eprintln!(
+            "alternate name={} copied={:?}",
+            alias.contains('~'),
+            state_of(&source, short)
+        );
+        assert_eq!(state_of(&source, short), MigrationState::Copied);
+        let unfinished = receipt::Receipt::new(&source, &target).unwrap();
+        unfinished.save(&target).unwrap();
+        assert_eq!(state_of(&source, short), MigrationState::CopyPending);
+        assert!(plan(src, &alias).rejections.is_empty());
+        copy_phase(src, &alias).unwrap();
+        assert_eq!(state_of(&source, &target), MigrationState::Copied);
+        assert_eq!(std::fs::read(target.join("a.txt")).unwrap(), b"hello");
+        assert!(cutover(src, dst).ok);
+        assert!(rollback(src, &alias).ok);
+        assert_eq!(state_of(&source, &target), MigrationState::Copied);
+        assert_eq!(state_of(&source, short), MigrationState::Copied);
+        assert_eq!(crate::fsutil::local_directory_id(short).unwrap(), identity);
+        assert_eq!(std::fs::read(source.join("a.txt")).unwrap(), b"hello");
+        let moved = tmp.join("Elsewhere");
+        std::fs::rename(&target, &moved).unwrap();
+        assert_eq!(crate::fsutil::local_directory_id(&moved).unwrap(), identity);
+        assert_eq!(state_of(&source, &moved), MigrationState::Idle);
+        assert!(!cutover(src, moved.to_str().unwrap()).ok);
+        let next = tmp.subdir("Original Destination");
+        std::fs::write(next.join("a.txt"), b"occupant").unwrap();
+        assert!(!cutover(src, dst).ok);
+        assert!(!cutover(src, &alias).ok);
+        assert_eq!(std::fs::read(next.join("a.txt")).unwrap(), b"occupant");
+        assert_eq!(std::fs::read(moved.join("a.txt")).unwrap(), b"hello");
+        assert_eq!(std::fs::read(source.join("a.txt")).unwrap(), b"hello");
+        assert!(!backup_path(&source).exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn short_target_spelling_keeps_the_verified_migration_identity() {
         let tmp = crate::test_support::TempDir::new("migration-notice");
         let source = seed_source(tmp.path());
@@ -3424,6 +3471,14 @@ mod tests {
                 panic!("probe did not reach the crash checkpoint");
             }
             Ok("cutover") => panic!("{:?}", cutover_with(src, dst, crash)),
+            Ok("rollback-short") => {
+                let alias =
+                    crate::fsutil::short_path_form(&target).unwrap_or_else(|| dst.to_owned());
+                panic!(
+                    "{:?}",
+                    rollback_transaction(src, &alias, false, || {}, crash)
+                )
+            }
             Ok("rollback") => {
                 panic!("{:?}", rollback_transaction(src, dst, false, || {}, crash))
             }
@@ -3443,7 +3498,7 @@ mod tests {
         let src = source.to_str().unwrap();
         let dst = target.to_str().unwrap();
         copy_phase(src, dst).unwrap();
-        if stage == "rollback" {
+        if stage == "rollback" || stage == "rollback-short" {
             let report = cutover(src, dst);
             assert!(report.ok, "{report:?}");
             assert!(
@@ -3469,6 +3524,19 @@ mod tests {
             String::from_utf8_lossy(&result.stdout),
             String::from_utf8_lossy(&result.stderr),
         );
+        if stage == "rollback-short" {
+            let alias = crate::fsutil::short_path_form(&target).unwrap_or_else(|| dst.to_owned());
+            eprintln!(
+                "interrupted alternate={} long={:?} short={:?}",
+                alias.contains('~'),
+                state_of(&source, &target),
+                state_of(&source, Path::new(&alias))
+            );
+            assert_eq!(
+                state_of(&source, Path::new(&alias)),
+                MigrationState::RecoveryPending
+            );
+        }
         assert_eq!(state_of(&source, &target), MigrationState::RecoveryPending);
         assert!(!rollback(src, dst).ok);
         assert_eq!(std::fs::read(backup.join("data")).unwrap(), b"original");
@@ -3521,6 +3589,12 @@ mod tests {
     #[test]
     fn interrupted_rollback_recovers_the_original_name_without_overwriting() {
         exercise_interrupted_migration("rollback");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn interrupted_target_alias_rollback_recovers_by_the_original_path() {
+        exercise_interrupted_migration("rollback-short");
     }
 
     #[cfg(windows)]

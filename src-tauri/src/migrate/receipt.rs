@@ -59,6 +59,56 @@ fn comparison_key(path: &str) -> String {
 type DirectoryId = (u32, u64);
 const LEGACY_LIMIT: usize = 4096;
 
+// A spelling is interchangeable only while both local paths open as
+// the recorded directory. Neither the ID alone nor a UI notice authorizes a
+// renamed directory, a replacement, a junction, or an unresolved suffix.
+fn verified_long_directory(path: &Path, expected: DirectoryId) -> Option<String> {
+    #[cfg(windows)]
+    {
+        if !path.as_os_str().as_encoded_bytes().contains(&b'~') {
+            return None;
+        }
+        let expanded = fsutil::expand_short_prefix(path)?;
+        if expanded.uncertain_tail != 0
+            || fsutil::local_directory_id(path).ok()? != expected
+            || fsutil::local_directory_id(Path::new(&expanded.spelling)).ok()? != expected
+        {
+            return None;
+        }
+        Some(expanded.spelling)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (path, expected);
+        None
+    }
+}
+
+fn target_key(path: &Path, id: DirectoryId) -> String {
+    match verified_long_directory(path, id) {
+        Some(long) => comparison_key(&long),
+        None => migration_path_key(path),
+    }
+}
+
+// The source itself may be absent or a junction after cutover. Its leaf
+// determines the backup and cleanup siblings and must never be substituted.
+// Only an ordinary parent proven to be the same directory can be expanded.
+fn verified_source_path(source: &Path) -> Option<PathBuf> {
+    let parent = source.parent()?;
+    if !parent.as_os_str().as_encoded_bytes().contains(&b'~') {
+        return None;
+    }
+    let parent_id = fsutil::local_directory_id(parent).ok()?;
+    let expanded = verified_long_directory(parent, parent_id)?;
+    Some(PathBuf::from(expanded).join(source.file_name()?))
+}
+
+fn source_key(source: &str) -> String {
+    let path = Path::new(source);
+    migration_path_key(verified_source_path(path).as_deref().unwrap_or(path))
+}
+
 fn receipt_name(name: &std::ffi::OsStr) -> bool {
     name.to_str()
         .and_then(|value| value.strip_suffix(".json"))
@@ -86,7 +136,7 @@ impl LegacyChoice {
         };
         if let Some(previous) = &self.best {
             if previous.source_id != saved.source_id
-                || comparison_key(&previous.source) != comparison_key(&saved.source)
+                || source_key(&previous.source) != source_key(&saved.source)
                 || (phase(previous) == phase(&saved) && previous.transition != saved.transition)
             {
                 self.ambiguous = true;
@@ -120,8 +170,6 @@ fn pending_at_with_locations(
     root: &Path,
     locations: impl Fn(&[(&str, &Path)]) -> Vec<String>,
 ) -> io::Result<PendingMigrations> {
-    const ENTRY_LIMIT: usize = 256;
-    const RESULT_LIMIT: usize = 24;
     let _pins = match fsutil::pin_local_scan_path(root) {
         Ok(pins) => pins,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -129,6 +177,16 @@ fn pending_at_with_locations(
         }
         Err(error) => return Err(error),
     };
+    Ok(pending_entries(root, locations, std::fs::read_dir(root)?))
+}
+
+fn pending_entries(
+    root: &Path,
+    locations: impl Fn(&[(&str, &Path)]) -> Vec<String>,
+    entries: impl Iterator<Item = io::Result<std::fs::DirEntry>>,
+) -> PendingMigrations {
+    const ENTRY_LIMIT: usize = 256;
+    const RESULT_LIMIT: usize = 24;
     let mut result = PendingMigrations::default();
     let mut seen = std::collections::HashSet::new();
     let mut include = |result: &mut PendingMigrations, saved: Receipt| {
@@ -177,9 +235,13 @@ fn pending_at_with_locations(
         Legacy(DirectoryId, String),
     }
     let mut order = Vec::new();
-    let mut aliases = std::collections::HashMap::new();
+    let mut aliases = std::collections::HashMap::<_, LegacyChoice>::new();
     let mut complete = true;
-    for (index, entry) in std::fs::read_dir(root)?.enumerate() {
+    // A current receipt is authoritative regardless of enumeration order.
+    // Do not defer the remaining current rows just because an older name
+    // for the same directory was encountered.
+    let mut current_names = std::collections::HashSet::new();
+    for (index, entry) in entries.enumerate() {
         if result.entries.len() >= RESULT_LIMIT {
             result.incomplete = true;
             break;
@@ -200,7 +262,7 @@ fn pending_at_with_locations(
             continue;
         };
         let name = entry.file_name();
-        if !receipt_name(&name) {
+        if !receipt_name(&name) || current_names.contains(&name) {
             continue;
         }
         let Ok(saved) = Receipt::read(&entry.path()) else {
@@ -208,22 +270,45 @@ fn pending_at_with_locations(
             continue;
         };
         let id = saved.target_id;
-        if name == std::ffi::OsStr::new(&identity_filename(id)) {
-            if order.is_empty() {
-                // Current-only listings can stream and stop as soon as the view is full.
-                include(&mut result, saved);
-            } else if index < ENTRY_LIMIT {
-                order.push(Candidate::Current(saved));
-            }
+        let current_name = std::ffi::OsString::from(identity_filename(id));
+        if current_names.contains(&current_name) {
             continue;
         }
-        let key = (id, comparison_key(&saved.target));
-        if index < ENTRY_LIMIT && !aliases.contains_key(&key) {
-            order.push(Candidate::Legacy(id, key.1.clone()));
-            aliases.insert(key.clone(), LegacyChoice::default());
-        }
-        if let Some(choice) = aliases.get_mut(&key) {
-            choice.add(saved);
+        let saved = if name == current_name {
+            saved
+        } else {
+            // A legacy file can appear first. Prefer the current file only
+            // after checking the target. A damaged record blocks fallback.
+            let key = (id, saved.location_key());
+            if let Some(choice) = aliases.get_mut(&key) {
+                choice.add(saved);
+                continue;
+            }
+            if index >= ENTRY_LIMIT {
+                continue;
+            }
+            match Receipt::read(&root.join(&current_name)) {
+                Ok(primary) if primary.target_id == id && primary.location_key() == key.1 => {
+                    primary
+                }
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                    let mut choice = LegacyChoice::default();
+                    choice.add(saved);
+                    order.push(Candidate::Legacy(id, key.1.clone()));
+                    aliases.insert(key, choice);
+                    continue;
+                }
+                _ => {
+                    result.incomplete = true;
+                    continue;
+                }
+            }
+        };
+        current_names.insert(current_name);
+        if order.is_empty() {
+            include(&mut result, saved);
+        } else if index < ENTRY_LIMIT {
+            order.push(Candidate::Current(saved));
         }
     }
 
@@ -249,7 +334,7 @@ fn pending_at_with_locations(
         };
         include(&mut result, saved);
     }
-    Ok(result)
+    result
 }
 
 #[cfg(all(test, windows))]
@@ -314,6 +399,145 @@ fn verified_legacy_volume_receipt_is_listed_for_manual_recovery() {
 #[cfg(test)]
 thread_local! {
     static RECEIPT_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn a_verified_short_parent_does_not_change_the_recovery_location() {
+    let tmp = crate::test_support::TempDir::new("pending-parent");
+    let dir = tmp.subdir("Original parent directory");
+    let source = dir.join("source");
+    let target = tmp.subdir("Original target directory");
+    std::fs::create_dir(&source).unwrap();
+    let parent =
+        fsutil::short_path_form(&dir).unwrap_or_else(|| dir.to_string_lossy().into_owned());
+    let alternate = Path::new(&parent).join("source");
+    let target_alias =
+        fsutil::short_path_form(&target).unwrap_or_else(|| target.to_string_lossy().into_owned());
+    let alias = Path::new(&target_alias);
+    let root = tmp.subdir("receipts");
+    let mut old = Receipt::new(&alternate, alias).unwrap();
+    old.complete = true;
+    let legacy = root.join(receipt_filename(&old.target));
+    std::fs::write(&legacy, serde_json::to_vec(&old).unwrap()).unwrap();
+    eprintln!(
+        "short parent={} target={} listed={:?}",
+        parent.contains('~'),
+        target_alias.contains('~'),
+        super::state_of(&source, &target)
+    );
+    assert_eq!(super::state_of(&source, &target), MigrationState::Copied);
+    assert_eq!(super::state_of(&alternate, alias), MigrationState::Copied);
+    let incomplete = Receipt::new(&source, &target).unwrap();
+    std::fs::write(
+        root.join(receipt_filename(&incomplete.target)),
+        serde_json::to_vec(&incomplete).unwrap(),
+    )
+    .unwrap();
+    if old.target != incomplete.target {
+        let listed = pending_at(&root).unwrap();
+        assert_eq!(listed.entries.len(), 1);
+        assert_eq!(listed.entries[0].state, MigrationState::Copied);
+        assert!(!listed.incomplete);
+    }
+    old.save(alias).unwrap();
+    let fresh = Receipt::read(&root.join(identity_filename(old.target_id))).unwrap();
+    assert_eq!(
+        comparison_key(&fresh.source),
+        source_key(&source.to_string_lossy())
+    );
+    assert_eq!(
+        comparison_key(&fresh.target),
+        target_key(&target, old.target_id)
+    );
+    let second = tmp.subdir("different");
+    assert!(Receipt::load(&second, &target).is_none());
+    assert!(Receipt::load(&source, alias).unwrap().complete);
+    let backup = super::backup_path(&source);
+    std::fs::rename(&source, &backup).unwrap();
+    assert_eq!(
+        fsutil::local_directory_id(&super::backup_path(&alternate)).unwrap(),
+        old.source_id
+    );
+    Receipt::prepare_transition(
+        &alternate,
+        alias,
+        old.source_id,
+        old.target_id,
+        Transition::Rollback,
+    )
+    .unwrap();
+    assert!(Lookup::Live
+        .interrupted(&source, &target, old.source_id, old.target_id)
+        .is_some());
+    assert!(Lookup::Live
+        .interrupted(&second, &target, old.source_id, old.target_id)
+        .is_none());
+    Receipt::prepare_cleanup(&alternate, alias, old.source_id, old.target_id).unwrap();
+    assert!(Lookup::Live.matches_cleanup(
+        &source,
+        [&target, &target],
+        old.source_id,
+        old.target_id
+    ));
+    assert!(!Lookup::Live.matches_cleanup(
+        &second,
+        [&target, &target],
+        old.source_id,
+        old.target_id
+    ));
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn covered_legacy_receipts_do_not_extend_a_full_listing() {
+    let tmp = crate::test_support::TempDir::new("mixed-moves");
+    let root = tmp.subdir("receipts");
+    let mut pair = Vec::new();
+    for n in 0..32 {
+        let source = tmp.subdir(&format!("src-{n}"));
+        let target = tmp.subdir(&format!("dst-{n}"));
+        let mut receipt = Receipt::new(&source, &target).unwrap();
+        if n == 0 {
+            let legacy = root.join(receipt_filename(&receipt.target));
+            std::fs::write(&legacy, serde_json::to_vec(&receipt).unwrap()).unwrap();
+            pair.push(legacy);
+            pair.push(root.join(identity_filename(receipt.target_id)));
+        }
+        receipt.complete = true;
+        receipt.save(&target).unwrap();
+    }
+    let mut counts = Vec::new();
+    for _ in 0..2 {
+        let mut entries = std::fs::read_dir(&root)
+            .unwrap()
+            .collect::<io::Result<Vec<_>>>()
+            .unwrap();
+        entries.sort_by_key(|entry| pair.iter().position(|p| p == &entry.path()).unwrap_or(2));
+        RECEIPT_READS.set(0);
+        let list = pending_entries(
+            &root,
+            super::migration_location_rejections,
+            entries.into_iter().map(Ok),
+        );
+        assert!(list.incomplete);
+        assert_eq!(list.entries.len(), 24);
+        assert!(list
+            .entries
+            .iter()
+            .all(|r| r.state == MigrationState::Copied));
+        assert_eq!(
+            list.entries
+                .iter()
+                .filter(|r| r.target.ends_with("dst-0"))
+                .count(),
+            1
+        );
+        counts.push(RECEIPT_READS.get());
+        pair.reverse();
+    }
+    eprintln!("mixed reads (legacy first, identity first)={counts:?}");
+    assert_eq!(counts, [25, 25]);
 }
 
 #[cfg(all(test, windows))]
@@ -444,6 +668,10 @@ fn pending_legacy_aliases_need_agreement_and_never_replace_a_broken_identity_rec
 }
 
 impl Receipt {
+    fn location_key(&self) -> String {
+        target_key(Path::new(&self.target), self.target_id)
+    }
+
     fn read(path: &Path) -> io::Result<Self> {
         let saved: Self = serde_json::from_str(&fsutil::read_local_scan_text(path)?)?;
         if path.file_name().is_some_and(|name| {
@@ -462,7 +690,7 @@ impl Receipt {
 
     fn authoritative(target: &Path, target_id: DirectoryId) -> Option<Self> {
         let root = receipt_root(target).ok()?;
-        let key = comparison_key(&target.to_string_lossy());
+        let key = target_key(target, target_id);
         Self::resolve(&root, target_id, &key, || {
             // A single operation must inspect the current directory again.
             let _pins = fsutil::pin_local_scan_path(&root).ok()?;
@@ -478,7 +706,7 @@ impl Receipt {
                 let Ok(saved) = Self::read(&entry.path()) else {
                     continue;
                 };
-                if saved.target_id == target_id && comparison_key(&saved.target) == key {
+                if saved.target_id == target_id && saved.location_key() == key {
                     legacy.add(saved);
                 }
             }
@@ -495,9 +723,7 @@ impl Receipt {
         legacy: impl FnOnce() -> Option<Self>,
     ) -> Option<Self> {
         match Self::read(&root.join(identity_filename(id))) {
-            Ok(saved) => {
-                (saved.target_id == id && comparison_key(&saved.target) == key).then_some(saved)
-            }
+            Ok(saved) => (saved.target_id == id && saved.location_key() == key).then_some(saved),
             Err(error) if error.kind() == io::ErrorKind::NotFound => legacy(),
             Err(_) => None,
         }
@@ -568,7 +794,23 @@ impl Receipt {
         let root = receipt_root(target)?;
         let _pins = fsutil::create_dirs_pinned(&root)?;
         let path = root.join(identity_filename(self.target_id));
-        fsutil::write_bytes_atomic(&path, &serde_json::to_vec(self)?)
+        // Persist a verified long spelling when possible, so a subsequent
+        // reassignment of the short name cannot redirect a pending record.
+        let target = verified_long_directory(Path::new(&self.target), self.target_id);
+        let source = verified_source_path(Path::new(&self.source));
+        let bytes = if target.is_none() && source.is_none() {
+            serde_json::to_vec(self)?
+        } else {
+            let mut normalized = self.clone();
+            if let Some(long) = target {
+                normalized.target = long;
+            }
+            if let Some(long) = source {
+                normalized.source = long.to_string_lossy().into_owned();
+            }
+            serde_json::to_vec(&normalized)?
+        };
+        fsutil::write_bytes_atomic(&path, &bytes)
     }
 }
 
@@ -585,9 +827,7 @@ impl Lookup<'_> {
         let saved = match self {
             Self::Live => Receipt::authoritative(target, id)?,
             Self::Listed(saved) => {
-                if saved.target_id != id
-                    || comparison_key(&saved.target) != comparison_key(&target.to_string_lossy())
-                {
+                if saved.target_id != id || saved.location_key() != target_key(target, id) {
                     return None;
                 }
                 (*saved).clone()
@@ -597,12 +837,12 @@ impl Lookup<'_> {
     }
     pub(super) fn load(&self, source: &Path, target: &Path) -> Option<Receipt> {
         let current = Receipt::new(source, target).ok()?;
-        let source_key = comparison_key(&source.to_string_lossy());
-        let target_key = comparison_key(&current.target);
+        let origin_key = source_key(&source.to_string_lossy());
+        let target_key = current.location_key();
         let mut saved = self.find(target, |saved| {
             !saved.cleanup_pending
-                && comparison_key(&saved.source) == source_key
-                && comparison_key(&saved.target) == target_key
+                && source_key(&saved.source) == origin_key
+                && saved.location_key() == target_key
                 && saved.source_id == current.source_id
                 && saved.target_id == current.target_id
         })?;
@@ -619,14 +859,14 @@ impl Lookup<'_> {
         source_id: (u32, u64),
         target_id: (u32, u64),
     ) -> Option<Receipt> {
-        let source = comparison_key(&source.to_string_lossy());
-        let target_key = comparison_key(&target.to_string_lossy());
+        let source = source_key(&source.to_string_lossy());
+        let target_key = target_key(target, target_id);
         self.find(target, |receipt| {
             receipt.complete
                 && receipt.transition.is_some()
                 && !receipt.cleanup_pending
-                && comparison_key(&receipt.source) == source
-                && comparison_key(&receipt.target) == target_key
+                && source_key(&receipt.source) == source
+                && receipt.location_key() == target_key
                 && receipt.source_id == source_id
                 && receipt.target_id == target_id
         })
@@ -641,14 +881,14 @@ impl Lookup<'_> {
     ) -> bool {
         // The current junction path is stable across equivalent requests.
         // Older receipts may have used the spelling supplied by the caller.
-        let source = comparison_key(&source.to_string_lossy());
+        let source = source_key(&source.to_string_lossy());
         targets.into_iter().any(|target| {
-            let target_key = comparison_key(&target.to_string_lossy());
+            let target_key = target_key(target, target_id);
             self.find(target, |receipt| {
                 receipt.cleanup_pending
                     && receipt.complete
-                    && comparison_key(&receipt.source) == source
-                    && comparison_key(&receipt.target) == target_key
+                    && source_key(&receipt.source) == source
+                    && receipt.location_key() == target_key
                     && receipt.source_id == source_id
                     && receipt.target_id == target_id
             })
@@ -663,14 +903,14 @@ impl Lookup<'_> {
         target_id: (u32, u64),
         misplaced_id: (u32, u64),
     ) -> bool {
-        let source = comparison_key(&source.to_string_lossy());
+        let source = source_key(&source.to_string_lossy());
         targets.into_iter().any(|target| {
-            let target_key = comparison_key(&target.to_string_lossy());
+            let target_key = target_key(target, target_id);
             self.find(target, |receipt| {
                 receipt.cleanup_pending
                     && receipt.complete
-                    && comparison_key(&receipt.source) == source
-                    && comparison_key(&receipt.target) == target_key
+                    && source_key(&receipt.source) == source
+                    && receipt.location_key() == target_key
                     && receipt.target_id == target_id
                     && receipt.source_id != misplaced_id
             })
