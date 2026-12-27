@@ -16,6 +16,8 @@ const REJECTION_TEXT: Record<string, string> = {
   same_path: "migrateRejSamePath",
   nested_paths: "migrateRejNested",
   source_protected_tree: "migrateRejProtected",
+  backup_protected_tree: "migrateRejProtected",
+  migration_library_changed: "migrateRejLibraryChanged",
   source_msix: "migrateRejMsix",
   source_squirrel_updater: "migrateRejSquirrel",
   backup_path_taken: "migrateRejBackupTaken",
@@ -46,7 +48,7 @@ const REJECTION_TEXT: Record<string, string> = {
 };
 
 const CLEANUP_PENDING_PREFIX = "migrate:cleanup_pending:";
-const ADMISSION_REFUSED_PREFIX = "admission refused: ";
+const ADMISSION_PREFIXES = ["admission refused:", "refusing to finish:", "refusing to roll back:"];
 
 type MigrationOperation = {
   source: string;
@@ -75,12 +77,14 @@ function rejectionText(L: ReturnType<typeof t>, code: string): string {
   return key ? (L[key as keyof typeof L] as string) : code;
 }
 
-function migrationErrorText(L: ReturnType<typeof t>, raw: string): string {
-  if (raw.startsWith(ADMISSION_REFUSED_PREFIX)) {
-    return raw.slice(ADMISSION_REFUSED_PREFIX.length).split(",")
-      .map(code => rejectionText(L, code.trim())).join("\n");
+function migrationErrorText(L: ReturnType<typeof t>, error: unknown, ipc = false): string {
+  const raw = error instanceof Error ? error.message : String(error);
+  const prefix = ADMISSION_PREFIXES.find(text => raw.startsWith(text));
+  if (prefix) {
+    const reasons = raw.slice(prefix.length).split(",").map(code => rejectionText(L, code.trim()));
+    return [...new Set(reasons)].join("\n");
   }
-  return REJECTION_TEXT[raw] ? rejectionText(L, raw) : backendErrorText(raw);
+  return REJECTION_TEXT[raw] ? rejectionText(L, raw) : backendErrorText(ipc ? formatError(error) : raw);
 }
 
 /**
@@ -301,7 +305,7 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
       else {
         // A transport failure can arrive before the native worker claims the ID.
         copying = false;
-        toast.error(migrationErrorText(L, formatError(e)));
+        toast.error(migrationErrorText(L, e, true));
       }
     } finally {
       if (!copying && !released && copyId !== null) {
@@ -309,7 +313,7 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
           await api.cancelMigrateCopy(copyId);
           released = true;
         } catch (error) {
-          toast.error(backendErrorText(formatError(error)));
+          toast.error(migrationErrorText(L, error, true));
         }
       }
       if (cancelledBeforeCopy && released) toast.info(L.migrateCancelled);
@@ -328,7 +332,7 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
     void request.catch((e) => {
       if (activeMigration?.copyId !== copyId || activeMigration.phase !== "copying") return;
       setActiveMigration({ ...activeMigration, cancelRequested: false, cancelRequest: undefined });
-      toast.error(backendErrorText(formatError(e)));
+      toast.error(migrationErrorText(L, e, true));
     });
   };
 
@@ -362,7 +366,7 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
       // An IPC-level rejection (worker died, command unavailable) must say so
       // and still leave the panel on a fresh state, or the user is stuck on a
       // stale step with no way forward.
-      toast.error(backendErrorText(formatError(e)));
+      toast.error(migrationErrorText(L, e, true));
     }
     await refreshState(source, target);
   };
@@ -392,7 +396,7 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
         fallback = "cleanup_pending";
         toast.error(L.migrateCleanupPending, { detail: raw.slice(CLEANUP_PENDING_PREFIX.length).trim() });
       } else {
-        toast.error(backendErrorText(formatError(e)));
+        toast.error(migrationErrorText(L, e, true));
       }
     }
     if (fallback) setState(fallback);
@@ -414,11 +418,11 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
         toast.success(recoveryPending ? L.migrateRecoverDone : L.migrateRollbackDone);
       } else {
         toast.error(recoveryPending ? L.migrateRecoverFailed : L.migrateRollbackFailed, {
-          detail: r.message ? backendErrorText(r.message) : undefined,
+          detail: r.message ? migrationErrorText(L, r.message) : undefined,
         });
       }
     } catch (e) {
-      toast.error(backendErrorText(formatError(e)));
+      toast.error(migrationErrorText(L, e, true));
     }
     await refreshState(source, target);
   };

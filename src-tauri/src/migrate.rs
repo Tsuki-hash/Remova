@@ -2618,6 +2618,66 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn rollback_rechecks_library_locations_before_removing_the_junction() {
+        let mut affected = Vec::new();
+        for mode in [
+            "source", "nested", "target", "backup", "reverted", "regular",
+        ] {
+            let tmp = crate::test_support::TempDir::new("rollback-libraries");
+            let source = seed_source(tmp.path());
+            let backup = backup_path(&source);
+            let target = tmp.join("tgt");
+            let src = source.to_str().unwrap();
+            let dst = target.to_str().unwrap();
+            crate::safety::with_test_libraries(vec![], || {
+                copy_phase(src, dst).unwrap();
+                assert!(cutover(src, dst).ok);
+                let count = std::cell::Cell::new(0);
+                let result = rollback_transaction(
+                    src,
+                    dst,
+                    false,
+                    || {
+                        if mode != "regular" {
+                            let location = match mode {
+                                "nested" => source.join("sub"),
+                                "target" => target.clone(),
+                                "backup" => backup.clone(),
+                                _ => source.clone(),
+                            };
+                            crate::safety::replace_test_libraries(vec![location]);
+                            if mode == "reverted" {
+                                crate::safety::replace_test_libraries(vec![]);
+                            }
+                        }
+                    },
+                    || count.set(count.get() + 1),
+                );
+                eprintln!("rollback {mode} unlinks={} ok={}", count.get(), result.ok);
+                assert_eq!(std::fs::read(target.join("a.txt")).unwrap(), b"hello");
+                if mode == "regular" {
+                    assert!(result.ok);
+                    assert_eq!(count.get(), 1);
+                    assert!(!backup.exists());
+                } else if count.get() != 0 || result.ok {
+                    affected.push(mode);
+                } else {
+                    assert_eq!(lower(&std::fs::read_link(&source).unwrap()), lower(&target));
+                    assert_eq!(std::fs::read(backup.join("a.txt")).unwrap(), b"hello");
+                    crate::safety::replace_test_libraries(vec![]);
+                    assert!(rollback(src, dst).ok);
+                }
+                assert_eq!(std::fs::read(source.join("a.txt")).unwrap(), b"hello");
+            });
+        }
+        assert!(
+            affected.is_empty(),
+            "unexpected rollback unlinks: {affected:?}"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn rollback_recovers_from_a_lock_acquired_after_verification() {
         use std::os::windows::fs::OpenOptionsExt;
 

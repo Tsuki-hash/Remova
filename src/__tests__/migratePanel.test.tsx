@@ -291,6 +291,30 @@ it("prefills the source handed over by the disk overview triage", () => {
   );
 });
 
+it.each(["zh","en"] as const)("explains protected locations throughout migration in %s", async lang => {
+  setLang(lang);
+  const L=t();
+  const reason="admission refused: source_protected_tree,backup_protected_tree";
+  vi.mocked(api.migrateStatus).mockResolvedValue(cutoverWire);
+  vi.mocked(api.migrateFinish).mockRejectedValueOnce(new Error(reason))
+    .mockRejectedValueOnce("refusing to finish: target_protected_tree");
+  vi.mocked(api.migrateRollback).mockResolvedValueOnce({ok:false, message:"refusing to roll back: backup_protected_tree"})
+    .mockResolvedValueOnce({ok:false, message:"admission refused: migration_library_changed"});
+  render(<MigratePanel onClose={vi.fn()}/>);
+  type();
+  for (const [i, name] of [L.migrateFinish, L.migrateFinish, L.migrateRollback, L.migrateRollback].entries()){
+    await waitFor(()=>expect(screen.getByRole("button",{name})).toHaveProperty("disabled",false));
+    fireEvent.click(screen.getByRole("button",{name}));
+    await waitFor(()=>expect(toast.error).toHaveBeenCalledTimes(i+1));
+  }
+  const messages = [L.migrateRejProtected, L.migrateRejTargetProtected, L.migrateRejProtected, L.migrateRejLibraryChanged];
+  for (const [i, call] of vi.mocked(toast.error).mock.calls.entries()) {
+    const text = JSON.stringify(call);
+    expect(text).not.toMatch(/admission refused|protected_tree|migration_library_changed/);
+    expect(text).toContain(messages[i]);
+  }
+});
+
 it("finish confirms, verifies and reports the removed backup", async () => {
   vi.mocked(api.migrateStatus).mockResolvedValue(cutoverWire);
   vi.mocked(api.migrateFinish).mockResolvedValue({ removed_bak: true, missing_in_target: [] });

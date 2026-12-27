@@ -12,6 +12,26 @@ use windows::Win32::Storage::FileSystem::{
 
 type Failure = (&'static str, String);
 
+// Verification can take time. Keep the notification that was armed
+// before it started, even if a setting was temporarily changed and reverted.
+fn check_library_scope(
+    guard: &crate::safety::libraries::Guard,
+    source: &Path,
+    backup: &Path,
+    target: &Path,
+) -> Result<(), Failure> {
+    let pending = super::pending_path(source);
+    for path in [source, backup, target, &pending] {
+        guard.check_path(path).map_err(|_| {
+            (
+                "verification_refused",
+                "admission refused: migration_library_changed".into(),
+            )
+        })?;
+    }
+    Ok(())
+}
+
 fn verification_refused(err: io::Error) -> Failure {
     (
         "verification_refused",
@@ -76,6 +96,8 @@ pub(super) fn switch(
     after_verification: impl FnOnce(),
     after_unlink: impl FnOnce(),
 ) -> Result<(), Failure> {
+    let libraries = crate::safety::libraries::Guard::new();
+    check_library_scope(&libraries, source, backup, target)?;
     let target = Target::open(target).map_err(verification_refused)?;
     let mut archive = PinnedLocalDeleteTree::with_security(backup, COPY_FILE_CAP)
         .map_err(verification_refused)?;
@@ -116,6 +138,7 @@ pub(super) fn switch(
     let _linked_now = junction
         .verify_target(&target)
         .map_err(|err| ("junction_refused", err.to_string()))?;
+    check_library_scope(&libraries, source, backup, target.path())?;
     unlink_junction(junction).map_err(|err| {
         (
             "junction_removal_failed",
@@ -123,6 +146,9 @@ pub(super) fn switch(
         )
     })?;
     after_unlink();
+    if let Err((_, reason)) = check_library_scope(&libraries, source, backup, target.path()) {
+        return Err(restore_junction(source, &linked, backup, &reason));
+    }
     if let Err(err) = rename_to_sibling(archive.root_pin(), backup, source) {
         return Err(restore_junction(
             source,
@@ -162,6 +188,8 @@ pub(super) fn recover_interrupted(
     backup: &Path,
     target: &Path,
 ) -> Result<(), Failure> {
+    let libraries = crate::safety::libraries::Guard::new();
+    check_library_scope(&libraries, source, backup, target)?;
     let target = Target::open(target).map_err(verification_refused)?;
     let mut archive = PinnedLocalDeleteTree::with_security(backup, COPY_FILE_CAP)
         .map_err(verification_refused)?;
@@ -184,6 +212,7 @@ pub(super) fn recover_interrupted(
     archive.release_children_for_rename();
     // The source can be claimed after the status check. The held backup can
     // only be renamed to an unoccupied sibling, even in that race.
+    check_library_scope(&libraries, source, backup, target.path())?;
     rename_to_sibling(archive.root_pin(), backup, source).map_err(verification_refused)?;
     match verify_renamed_archive(&archive, source, &target, &identities) {
         Ok((_published, _pins)) => transition
