@@ -505,6 +505,7 @@ export const dict: EnDict = {
     migrateHint: "Move a folder and keep its original path working",
     migrateSource: "Source",
     migrateTarget: "Target",
+    migratePendingFolder: "Old folder awaiting cleanup",
     migrateStart: "Start migration",
     migrateWorking: "Working…",
     migrateCheckingPlan: "Checking the source and destination…",

@@ -70,6 +70,47 @@ function migrationChannel(source: string, target: string) {
   return JSON.stringify(["migration", key(source), key(target)]);
 }
 
+// Only the backend can provide a verified alternate spelling. Notice keys
+// never replace either path in an operation or confirmation.
+function noticeChannel(value: unknown, fallback: string): string {
+  if (!Array.isArray(value) || value.length !== 2) return fallback;
+  const source: unknown = value[0];
+  const target: unknown = value[1];
+  return typeof source === "string" && source.trim() && typeof target === "string" && target.trim()
+    ? migrationChannel(source, target) : fallback;
+}
+
+function pendingNotice(payload: string, target: string, channel: string) {
+  const L = t();
+  const details = (pending:string, active:string, reason:string) =>
+    [L.migratePendingFolder, pending, L.migrateTarget, active, backendErrorText(reason)].filter(Boolean).join("\n");
+
+  if (payload.startsWith("{")) {
+    try {
+      const data: unknown = JSON.parse(payload);
+      if (data && typeof data === "object" && "pending" in data && "target" in data && "reason" in data &&
+          typeof data.pending === "string" && data.pending && typeof data.target === "string" && data.target &&
+          typeof data.reason === "string") {
+        return {
+          detail: details(data.pending, data.target, data.reason),
+          channel: noticeChannel("notice_paths" in data ? data.notice_paths : undefined, channel),
+        };
+      }
+    } catch {
+      // Leave unrecognized diagnostics intact for recovery.
+    }
+  }
+  // Earlier versions included the exact submitted target at the end. Match
+  // that suffix as a whole; punctuation in a path is never a field delimiter.
+  const active = target.trim();
+  const suffix = ". The live target remains at " + active + ".";
+  const split = payload.indexOf(": ");
+  if (active && split > 2 && payload.endsWith(suffix) && split + 2 <= payload.length - suffix.length) {
+    return {detail: details(payload.slice(0, split), active, payload.slice(split + 2, -suffix.length)), channel};
+  }
+  return {detail:payload, channel};
+}
+
 type MigrationOperation = {
   source: string;
   target: string;
@@ -191,10 +232,19 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
   // with every scan, so a slow answer for an older path pair can arrive after
   // a newer one and must never overwrite its state.
   const statusGen = useRef(0);
+  const invalidateStatus = useCallback(() => { ++statusGen.current; }, []);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      invalidateStatus();
+    };
+  }, [invalidateStatus]);
 
   const editPath = (setPath: (value: string) => void, value: string) => {
     if (activeMigration) return;
-    ++statusGen.current;
+    invalidateStatus();
     setState(null);
     setStatusFailed(false);
     setPlan(null);
@@ -202,7 +252,7 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
   };
 
   const refreshState = useCallback(async (src: string, dst: string, fallback: MigrationState | null = null) => {
-    if (!src.trim() || !dst.trim()) return;
+    if (!mounted.current || !src.trim() || !dst.trim()) return;
     const gen = ++statusGen.current;
     setStatusFailed(false);
     try {
@@ -222,7 +272,10 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
   // action's own read has already told the truth about them by then.
   useLayoutEffect(() => {
     if ((activeMigration && !handedOver) || reopenedDuringOperation.current) return;
-    const timer = setTimeout(() => void refreshState(source, target), 300);
+    const scheduled = statusGen.current;
+    const timer = setTimeout(() => {
+      if (scheduled === statusGen.current) void refreshState(source, target);
+    }, 300);
     return () => clearTimeout(timer);
     // `handedOver` is deliberately absent: a hand-off flag changes while the
     // paths stay, and the settle effect above already answers for that.
@@ -299,6 +352,14 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
     }
   }, [actionFocus, busy, hasPaths, state, statusFailed]);
 
+  // Only a visible panel needs a status probe. A completed operation
+  // must release the global slot even while that local read is pending.
+  const refreshAfterAction = (fallback: MigrationState | null = null) => {
+    if (!mounted.current) return;
+    setState(null);
+    void refreshState(source, target, fallback);
+  };
+
   const withBusy = async (opener: HTMLButtonElement, work: () => Promise<void>) => {
     if (activeMigration) return;
     setActiveMigration({ source, target, phase: "action", copyId: null, cancelRequested: false });
@@ -306,7 +367,7 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
       await work();
     } finally {
       setActiveMigration(null);
-      setActionFocus(opener);
+      if (mounted.current) setActionFocus(opener);
     }
   };
 
@@ -368,7 +429,7 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
       if (cancelledBeforeCopy && released) toast.info(t().migrateCancelled);
       if (activeMigration) setActiveMigration({ ...activeMigration, copyId: null, phase: "action" });
     }
-    await refreshState(source, target);
+    refreshAfterAction();
   };
 
   const cancelCopy = (opener: HTMLButtonElement) => {
@@ -415,7 +476,7 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
       // stale step with no way forward.
       toast.error(migrationErrorText(t(), e, true));
     }
-    await refreshState(source, target);
+    refreshAfterAction();
   };
 
   const runFinish = async () => {
@@ -431,7 +492,7 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
       const r = await api.migrateFinish(source, target, true);
       if (r.removed_bak) {
         fallback = "finished";
-        toast.success(t().migrateFinishDone, { channel: recoveryChannel });
+        toast.success(t().migrateFinishDone, { channel: noticeChannel(r.notice_paths, recoveryChannel) });
       } else {
         toast.error(t().migrateFinishRefused, {
           detail: r.missing_in_target.slice(0, 10).join("\n"),
@@ -442,16 +503,14 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
       if (raw.startsWith(CLEANUP_PENDING_PREFIX)) {
         fallback = "cleanup_pending";
         toast.error(t().migrateCleanupPending, {
-          channel: recoveryChannel,
           sticky: true,
-          detail: raw.slice(CLEANUP_PENDING_PREFIX.length).trim(),
+          ...pendingNotice(raw.slice(CLEANUP_PENDING_PREFIX.length).trim(), target, recoveryChannel),
         });
       } else {
         toast.error(migrationErrorText(t(), e, true));
       }
     }
-    if (fallback) setState(fallback);
-    await refreshState(source, target, fallback);
+    refreshAfterAction(fallback);
   };
 
   const runRollback = async () => {
@@ -466,18 +525,19 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
     try {
       const r = await (recoveryPending ? api.migrateRecover : api.migrateRollback)(source, target);
       const labels = t();
+      const channel = noticeChannel(r.notice_paths, recoveryChannel);
       if (r.ok) {
-        toast.success(recoveryPending ? labels.migrateRecoverDone : labels.migrateRollbackDone, {channel:recoveryChannel});
+        toast.success(recoveryPending ? labels.migrateRecoverDone : labels.migrateRollbackDone, {channel});
       } else {
         toast.error(recoveryPending ? labels.migrateRecoverFailed : labels.migrateRollbackFailed, {
           detail: rollbackDetail(labels, r),
-          ...(r.recovery || r.message?.includes("; the junction ") ? {sticky:true, channel:recoveryChannel} : {}),
+          ...(r.recovery || r.message?.includes("; the junction ") ? {sticky:true, channel} : {}),
         });
       }
     } catch (e) {
       toast.error(migrationErrorText(t(), e, true));
     }
-    await refreshState(source, target);
+    refreshAfterAction();
   };
 
 
@@ -595,7 +655,7 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
             setFollowActive(true);
             setSource(operation.source);
             setTarget(operation.target);
-            ++statusGen.current;
+            invalidateStatus();
             setState(null);
             setStatusFailed(false);
             setPlan(null);

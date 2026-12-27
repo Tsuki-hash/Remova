@@ -154,20 +154,29 @@ fn finish_with(
                     ));
                 }
             }
-            return Err(cleanup_pending_error(pending, target.path(), err));
+            return Err(cleanup_pending_error(source, pending, target.path(), err));
         }
     };
     snapshot
         .remove()
-        .map_err(|err| cleanup_pending_error(pending, target.path(), err))
+        .map_err(|err| cleanup_pending_error(source, pending, target.path(), err))
 }
 
-fn cleanup_pending_error(pending: &Path, target: &Path, err: io::Error) -> String {
-    format!(
-        "migrate:cleanup_pending: {}: {err}. The live target remains at {}.",
-        pending.display(),
-        target.display()
-    )
+pub(super) fn cleanup_pending_error(
+    source: &Path,
+    pending: &Path,
+    target: &Path,
+    err: io::Error,
+) -> String {
+    // Keep the existing error prefix. Directory names and OS diagnostics
+    // may contain punctuation also used in a translated sentence.
+    let detail = serde_json::json!({
+        "pending":pending.to_string_lossy(),
+        "target":target.to_string_lossy(),
+        "reason":err.to_string(),
+        "notice_paths":super::notice_paths(source,target),
+    });
+    format!("migrate:cleanup_pending: {detail}")
 }
 
 #[cfg(test)]

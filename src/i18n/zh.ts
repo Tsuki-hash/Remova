@@ -493,6 +493,7 @@ export const dict = {
     migrateHint: "把目录移到新位置，继续使用原路径",
     migrateSource: "源目录",
     migrateTarget: "目标目录",
+    migratePendingFolder: "待清理的旧目录",
     migrateStart: "开始迁移",
     migrateWorking: "进行中…",
     migrateCheckingPlan: "正在检查源目录和目标…",

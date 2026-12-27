@@ -260,10 +260,12 @@ export type MigrationCutoverReport = {
   error: string | null;
 };
 export type MigrationFinishReport = {
+  notice_paths?: [string, string];
   removed_bak: boolean;
   missing_in_target: string[];
 };
 export type MigrationRollbackReport = {
+  notice_paths?: [string, string];
   ok: boolean;
   message: string | null;
   recovery?: { restored: boolean; backup: string; target: string };

@@ -88,6 +88,8 @@ pub struct MigrationCutoverReport {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MigrationFinishReport {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice_paths: Option<[String; 2]>,
     pub removed_bak: bool,
     /// Files still only in the backup (verification refused the delete).
     pub missing_in_target: Vec<String>,
@@ -95,6 +97,8 @@ pub struct MigrationFinishReport {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MigrationRollbackReport {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice_paths: Option<[String; 2]>,
     pub ok: bool,
     pub message: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -179,6 +183,38 @@ fn junction_target(source: &Path, target: &Path) -> std::io::Result<(PathBuf, (u
         Err(std::io::Error::other(
             "directory migration requires Windows",
         ))
+    }
+}
+
+// Equivalence hints only for replacing an in-memory notice after a verified
+// migration. Never dispatch an operation with these spellings. The source can
+// itself be a junction, so expand only its ordinary parent directories.
+fn notice_paths(source: &Path, target: &Path) -> Option<[String; 2]> {
+    #[cfg(windows)]
+    {
+        let expand = |p: &Path| {
+            crate::fsutil::expand_short_prefix(p)
+                .filter(|name| name.uncertain_tail == 0)
+                .map(|name| name.spelling)
+        };
+        let parent = expand(source.parent()?);
+        let destination = expand(target);
+        if parent.is_none() && destination.is_none() {
+            return None;
+        }
+        let origin = match parent {
+            Some(dir) => PathBuf::from(dir).join(source.file_name()?),
+            None => source.to_owned(),
+        };
+        Some([
+            origin.to_str()?.to_owned(),
+            destination.unwrap_or(target.to_str()?.to_owned()),
+        ])
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (source, target);
+        None
     }
 }
 
@@ -1754,6 +1790,7 @@ pub fn finish(
         ledger(source, target, "finish", outcome);
     })?;
     let report = MigrationFinishReport {
+        notice_paths: notice_paths(&source_path, &target_path),
         removed_bak: true,
         missing_in_target: Vec::new(),
     };
@@ -1818,6 +1855,7 @@ fn rollback_transaction(
     // (1641) the machine must not move or delete anything.
     if crate::executor::reboot::any_pending() {
         return MigrationRollbackReport {
+            notice_paths: None,
             ok: false,
             recovery: None,
             message: Some(crate::executor::reboot::PENDING_MESSAGE.to_string()),
@@ -1833,6 +1871,7 @@ fn rollback_transaction(
     ]);
     if !locations.is_empty() {
         return MigrationRollbackReport {
+            notice_paths: None,
             ok: false,
             recovery: None,
             message: Some(format!("admission refused: {}", locations.join(","))),
@@ -1847,6 +1886,7 @@ fn rollback_transaction(
             return rollback_result(source, target, "recover", result);
         }
         return MigrationRollbackReport {
+            notice_paths: None,
             ok: false,
             recovery: None,
             message: Some("migrate:recovery_refused".into()),
@@ -1854,6 +1894,7 @@ fn rollback_transaction(
     }
     if !is_reparse(&source_path) {
         return MigrationRollbackReport {
+            notice_paths: None,
             ok: false,
             recovery: None,
             message: Some("source is not a junction; nothing to roll back".into()),
@@ -1861,6 +1902,7 @@ fn rollback_transaction(
     }
     if junction_target(&source_path, &target_path).is_err() {
         return MigrationRollbackReport {
+            notice_paths: None,
             ok: false,
             recovery: None,
             message: Some("junction does not point at the stated target; refusing".into()),
@@ -1869,12 +1911,14 @@ fn rollback_transaction(
     if !backup.exists() {
         if state_of(&source_path, &target_path) == MigrationState::CleanupPending {
             return MigrationRollbackReport {
+                notice_paths: None,
                 ok: false,
                 recovery: None,
                 message: Some("finish committed the old copy for removal; the live target remains available and finish cleanup can be retried".into()),
             };
         }
         return MigrationRollbackReport {
+            notice_paths: None,
             ok: false,
             recovery: None,
             message: Some("backup directory is missing; cannot restore".into()),
@@ -1885,6 +1929,7 @@ fn rollback_transaction(
     let refused = check_destructive(&source_path, &target_path, &backup);
     if !refused.is_empty() {
         return MigrationRollbackReport {
+            notice_paths: None,
             ok: false,
             recovery: None,
             message: Some(format!("refusing to roll back: {}", refused.join(","))),
@@ -1910,6 +1955,7 @@ fn rollback_result(
         Ok(()) => {
             ledger(source, target, action, "ok");
             MigrationRollbackReport {
+                notice_paths: notice_paths(Path::new(source.trim()), Path::new(target.trim())),
                 ok: true,
                 recovery: None,
                 message: None,
@@ -1918,6 +1964,12 @@ fn rollback_result(
         Err((outcome, message)) => {
             ledger(source, target, action, outcome);
             MigrationRollbackReport {
+                notice_paths: if matches!(outcome, "junction_restored" | "junction_restore_failed")
+                {
+                    notice_paths(Path::new(source.trim()), Path::new(target.trim()))
+                } else {
+                    None
+                },
                 ok: false,
                 recovery: matches!(outcome, "junction_restored" | "junction_restore_failed").then(
                     || MigrationRecovery {
@@ -2429,6 +2481,60 @@ mod tests {
             b"original data"
         );
         assert!(!pending_path(&source).exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn pending_cleanup_reports_distinct_locations_and_preserves_the_reason() {
+        let pending = Path::new(r"C:\Apps,  backup.bak.cleanup");
+        let target = Path::new(r"D:\Active,  data. The live target remains at (new)");
+        let reason = "locked: file. The live target remains at other";
+        let message = finishing::cleanup_pending_error(
+            Path::new(r"C:\Apps,  backup"),
+            pending,
+            target,
+            std::io::Error::other(reason),
+        );
+        let data: serde_json::Value =
+            serde_json::from_str(message.strip_prefix("migrate:cleanup_pending: ").unwrap())
+                .unwrap();
+        assert_eq!(data["pending"], pending.to_str().unwrap());
+        assert_eq!(data["target"], target.to_str().unwrap());
+        assert_eq!(data["reason"], reason);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn short_target_spelling_keeps_the_verified_migration_identity() {
+        let tmp = crate::test_support::TempDir::new("migration-notice");
+        let source = seed_source(tmp.path());
+        let target = tmp.join("Original Destination");
+        let src = source.to_str().unwrap();
+        let dst = target.to_str().unwrap();
+        copy_phase(src, dst).unwrap();
+        assert!(cutover(src, dst).ok);
+        let alias = crate::fsutil::short_path_form(&target).unwrap_or_else(|| dst.to_string());
+        let short = alias.contains('~');
+        assert_eq!(
+            crate::fsutil::local_directory_id(&target).unwrap(),
+            crate::fsutil::local_directory_id(Path::new(&alias)).unwrap()
+        );
+        let state = state_of(&source, Path::new(&alias));
+        eprintln!("short target available={short}, state={state:?}");
+        let result = rollback(src, &alias);
+        eprintln!(
+            "alternate rollback ok={} detail={:?}",
+            result.ok, result.message
+        );
+        assert!(result.ok);
+        let wire = serde_json::to_value(&result).unwrap();
+        let spelling = wire["notice_paths"][1].as_str().unwrap_or(&alias);
+        let expected = crate::fsutil::long_path_form(&target).unwrap_or_else(|| dst.to_owned());
+        assert_eq!(
+            migration_path_key(Path::new(spelling)),
+            migration_path_key(Path::new(&expected))
+        );
+        assert_eq!(std::fs::read(source.join("a.txt")).unwrap(), b"hello");
     }
 
     #[cfg(windows)]
@@ -3628,6 +3734,11 @@ mod tests {
 
         let error = finish(&src, &alias, true).unwrap_err();
         assert!(error.starts_with("migrate:cleanup_pending:"), "{error}");
+        let detail: serde_json::Value =
+            serde_json::from_str(error.strip_prefix("migrate:cleanup_pending: ").unwrap()).unwrap();
+        assert_eq!(detail["pending"], pending_path(&source).to_str().unwrap());
+        assert_eq!(detail["target"], alias);
+        assert!(!detail["reason"].as_str().unwrap().is_empty());
         assert_eq!(state_of(&source, &target), MigrationState::CleanupPending);
         assert_eq!(
             state_of(&source, Path::new(&alias)),
