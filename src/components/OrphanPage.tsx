@@ -1,6 +1,7 @@
 import { useReadFailure } from "../hooks/useReadFailure";
 import { diagnostic, publishDiagnostic } from "../hooks/useDiagnostic";
 import { AppStack } from "./AppStack";
+import { reviewSource } from "../lib/reportSource";
 import { ResultReview } from "./ResultReview";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
@@ -289,7 +290,7 @@ export function OrphanPage({
           {lastReport.aborted && <p role="alert">{cleanupAbortText(lastReport, L)}</p>}
           {lastReport.skipped > 0 && <p style={css.muted}>{L.reportNextSkipped}</p>}
           <ResultReview report={lastReport} />
-          <CleanupResultDetails owner={lastReport} items={lastReport.item_details || []} title={L.cleanupReportDetails} />
+          <CleanupResultDetails owner={reviewSource(lastReport)} items={lastReport.item_details || []} title={L.cleanupReportDetails} />
         </section>
       )}
       {items && (items.length > 0 || completeness.status === "complete") && (

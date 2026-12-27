@@ -13,7 +13,7 @@ vi.mock("../lib/api", () => ({ api: {
   beginAssociationScan: vi.fn(async () => 101),
   cancelAssociationScan: vi.fn(async () => {}),
   associationScanProgress: vi.fn(async () => null),
-  orphanScan: vi.fn(), fullCleanup: vi.fn(),
+  orphanScan: vi.fn(), fullCleanup: vi.fn(), isElevated: vi.fn(),
 } }));
 vi.mock("../lib/confirm", () => ({ requestConfirmEx: vi.fn(async () => ({ ok: true, checked: false })) }));
 
@@ -32,6 +32,31 @@ function Harness() {
 
 beforeEach(() => { vi.resetAllMocks(); vi.useFakeTimers(); });
 afterEach(() => { cleanup(); toast.clear(); vi.useRealTimers(); setLang("zh"); });
+
+it("keeps the current permission result across translations of one projected orphan report",async()=>{
+  const {visibleReport}=await import("../lib/reportVisibility");
+  const original:FullCleanupReport={
+    app_name:"Fixture",dry_run:false,backup_dir:"",uninstall_ok:false,uninstall_message:"",
+    deleted:0,failed:2,skipped:0,aborted:false,restore_point_ok:false,restore_point_msg:"",errors:[],
+    item_details:[keptPath,removedPath].map(path=>({path,kind:"dir",status:"failed",message:"os error 5"})),
+  };
+  vi.mocked(api.isElevated).mockResolvedValue(true);
+  const draw=(source:FullCleanupReport)=>{
+    const data=visibleReport(source,[],null,[],[],[removedPath],t().backendAppIgnored);
+    expect(data?.item_details.map(row=>row.path)).toEqual([keptPath]);
+    return <OrphanPage lastReport={data} onLastReport={vi.fn()}/>;
+  };
+  const view=render(draw(original));
+  await act(async()=>{});
+  expect(api.isElevated).toHaveBeenCalledOnce();
+  setLang("en");
+  view.rerender(draw(original));
+  await act(async()=>{});
+  expect.soft(api.isElevated).toHaveBeenCalledOnce();
+  view.rerender(draw({...original}));
+  await act(async()=>{});
+  expect(api.isElevated).toHaveBeenCalledTimes(2);
+});
 
 it("clears old results and retires a confirmation after scope changes", async () => {
   vi.mocked(api.orphanScan).mockResolvedValueOnce({
