@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { panelWrites, usePanelWrites } from "../hooks/usePanelWrites";
 import { PageActions } from "./PageActions";
 import { AppStack } from "./AppStack";
 import { SearchBox } from "./ui/SearchBox";
@@ -23,22 +24,25 @@ import { taskName, TaskWorkspace } from "./TaskWorkspace";
 export type ManagePageTab = ManageTabId;
 
 const ROW_H = 64;
+const manageWrites = { startup: panelWrites(), services: panelWrites(), tasks: panelWrites() };
 
 /** Offer one-click elevate when an admin-gated action fails or is attempted. */
-async function ensureElevatedForManage(): Promise<boolean> {
+async function ensureElevatedForManage(signal: AbortSignal): Promise<boolean> {
   try {
     const elevated = await api.isElevated();
-    if (elevated) return true;
+    if (elevated) return !signal.aborted;
   } catch {
  // fall through to prompt
   }
+  if (signal.aborted) return false;
   const L = t();
   const ok = await requestConfirm({
+    signal,
     title: L.elevateAskTitle,
     message: L.elevateAskBody,
     confirmLabel: L.elevateAskOk,
   });
-  if (!ok) return false;
+  if (!ok || signal.aborted) return false;
   try {
     await api.elevateRestart();
   } catch (e) {
@@ -114,7 +118,6 @@ export function ManageListPage({
   const [hideMicrosoft, setHideMicrosoft] = useState(tab === "services");
   const [helpOpen, setHelpOpen] = useState(false);
   const [uncertain, setUncertain] = useState(false);
-  const startupPending = useRef(false);
   const [detailsItem, setDetailsItem] = useState<ManageItem | null>(null);
   const helpId = useId();
   const detailsTitleId = useId();
@@ -123,108 +126,80 @@ export function ManageListPage({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   useListViewportHeight(scrollRef);
 
-  const { items, busy, reload, cancel, progress } = useManageList(tab, onError);
+  const writes = usePanelWrites(manageWrites[tab], tab);
+  const { items, busy, reload, cancel, progress } = useManageList(tab, onError, writes.revision);
+  const locked = busy || writes.busy;
 
   useEffect(() => {
     setHideMicrosoft(tab === "services");
+    setUncertain(false);
   }, [tab]);
 
-  const setEnabled = async (item: ManageItem, nextEnabled: boolean) => {
+  const change = async (item: ManageItem, action: "enable" | "disable" | "start" | "stop") => {
+    if (locked || (tab === "startup" && uncertain)) return;
+    const operation = writes.begin();
+    if (!operation) return;
+    const { signal } = operation;
     const name = tab === "tasks" ? taskName(item) : displayName(item);
-    if (!(await ensureElevatedForManage())) {
-      return;
-    }
-    if (tab === "startup" && (uncertain || startupPending.current)) return;
-    if (!nextEnabled) {
-      const labels = t();
-      const message =
-        tab === "services"
-          ? labels.confirmDisableServiceVsStop(name)
-          : tab === "tasks"
-            ? labels.confirmDisableTask(item.location)
-            : labels.confirmDisableStartup(name);
-      const ok = await requestConfirm({
-        title: labels.manageDisable,
-        message,
-        confirmLabel: labels.manageDisable,
-        danger: tab === "services",
-      });
-      if (!ok) return;
-    }
+    const running = action === "start" || action === "stop";
+    const enabling = action === "enable";
     try {
-      if (tab === "startup") {
-        if (startupPending.current) return;
-        startupPending.current = true;
-        try {
-          if (item.source_id) await api.setStartupEnabled(item.location, nextEnabled, item.source_id);
-          else await api.setStartupEnabled(item.location, nextEnabled);
-        } catch (error) {
-          // Restoring a legacy name and updating StartupApproved are separate writes.
-          if (item.location.toLowerCase().endsWith(".remova-disabled")) {
-            setUncertain(true);
-            const message = /^manage:startup_(conflict|changed)::/.test(String(error instanceof Error ? error.message : error))
-              ? formatError(error) : t().wsUnconfirmed;
-            onError?.(message);
-            toast.error(message);
-            return;
-          }
-          throw error;
-        } finally { startupPending.current = false; }
-      } else if (tab === "services") {
-        await api.setServiceStartDisabled(item.name, !nextEnabled);
-      } else {
-        await api.setTaskEnabled(item.name, nextEnabled);
+      if (!await ensureElevatedForManage(signal) || signal.aborted) return;
+      if (!enabling) {
+        const labels = t();
+        const title = action === "start" ? labels.manageStartBtn
+          : action === "stop" ? labels.manageStop : labels.manageDisable;
+        const message = action === "start" ? labels.confirmStartService(name)
+          : action === "stop" ? labels.confirmStopService(name)
+            : tab === "services" ? labels.confirmDisableServiceVsStop(name)
+              : tab === "tasks" ? labels.confirmDisableTask(item.location) : labels.confirmDisableStartup(name);
+        const ok = await requestConfirm({ signal, title, message, confirmLabel: title,
+          danger: tab === "services" && action !== "start" });
+        if (!ok) return;
       }
-      toast.success(nextEnabled ? t().manageEnabledDone(name) : t().manageDisabledDone(name));
-      if (tab === "tasks" && document.activeElement?.closest(".remova-task-detail")) {
+      if (!operation.dispatch()) return;
+      if (running) {
+        await api.setServiceRunning(item.name, action === "start");
+      } else if (tab === "startup") {
+        try {
+          if (item.source_id) await api.setStartupEnabled(item.location, enabling, item.source_id);
+          else await api.setStartupEnabled(item.location, enabling);
+        } catch (error) {
+          // Restoring the file name and updating StartupApproved are distinct writes.
+          if (!item.location.toLowerCase().endsWith(".remova-disabled")) throw error;
+          const message = /^manage:startup_(conflict|changed)::/.test(String(error instanceof Error ? error.message : error))
+            ? formatError(error) : t().wsUnconfirmed;
+          if (!signal.aborted) {
+            setUncertain(true);
+            onError?.(message);
+          }
+          toast.error(message);
+          return;
+        }
+      } else if (tab === "services") {
+        await api.setServiceStartDisabled(item.name, !enabling);
+      } else {
+        await api.setTaskEnabled(item.name, enabling);
+      }
+      const labels = t();
+      toast.success(action === "start" ? labels.manageStartDone(name)
+        : action === "stop" ? labels.manageStopDone(name)
+          : enabling ? labels.manageEnabledDone(name) : labels.manageDisabledDone(name));
+      if (!signal.aborted && tab === "tasks" && document.activeElement?.closest(".remova-task-detail")) {
         searchRef.current?.focus({ preventScroll: true });
       }
-      await reload();
-    } catch (e) {
-      const msg = formatError(e);
-      onError?.(msg);
-      toast.error(msg);
-      if (isAccessDeniedError(e)) {
-        await ensureElevatedForManage();
-      }
+    } catch (error) {
+      const message = formatError(error);
+      if (!signal.aborted) onError?.(message);
+      toast.error(message);
+      if (!signal.aborted && isAccessDeniedError(error)) await ensureElevatedForManage(signal);
+    } finally {
+      operation.finish();
     }
   };
 
-  /** Service process run-state control — stop ≠ disable start type. */
-  const setRunning = async (item: ManageItem, run: boolean) => {
-    if (!(await ensureElevatedForManage())) {
-      return;
-    }
-    const labels = t();
-    if (run) {
-      const ok = await requestConfirm({
-        title: labels.manageStartBtn,
-        message: labels.confirmStartService(displayName(item)),
-        confirmLabel: labels.manageStartBtn,
-      });
-      if (!ok) return;
-    } else {
-      const ok = await requestConfirm({
-        title: labels.manageStop,
-        message: labels.confirmStopService(displayName(item)),
-        confirmLabel: labels.manageStop,
-        danger: true,
-      });
-      if (!ok) return;
-    }
-    try {
-      await api.setServiceRunning(item.name, run);
-      toast.success(run ? t().manageStartDone(displayName(item)) : t().manageStopDone(displayName(item)));
-      await reload();
-    } catch (e) {
-      const msg = formatError(e);
-      onError?.(msg);
-      toast.error(msg);
-      if (isAccessDeniedError(e)) {
-        await ensureElevatedForManage();
-      }
-    }
-  };
+  const setEnabled = (item: ManageItem, enabled: boolean) => change(item, enabled ? "enable" : "disable");
+  const setRunning = (item: ManageItem, run: boolean) => change(item, run ? "start" : "stop");
 
   const rows = useMemo(() => {
     const needle = q.trim().toLowerCase();
@@ -298,7 +273,7 @@ export function ManageListPage({
             aria-controls={helpId}
             onClick={() => setHelpOpen((open) => !open)}
           >{L.manageHelp}</button>}
-          <button type="button" style={css.btnGhost} disabled={busy} onClick={() => { setUncertain(false); void reload(); }}>
+          <button type="button" style={css.btnGhost} disabled={locked} onClick={() => { setUncertain(false); void reload(); }}>
             <ToolGlyph name="refresh" size={15} />{L.manageReload}
           </button>
         </div>
@@ -311,7 +286,7 @@ export function ManageListPage({
           stages={tab === "startup" ? ["preparing", "registry", "files", "tasks", "services"] : undefined} />
       </div>
       {tab === "tasks" ? (
-        <TaskWorkspace rows={rows} scrollRef={scrollRef} busy={busy} emptyLabel={emptyLabel} onSetEnabled={setEnabled} />
+        <TaskWorkspace rows={rows} scrollRef={scrollRef} busy={locked} emptyLabel={emptyLabel} onSetEnabled={setEnabled} />
       ) : <div
         ref={scrollRef}
         style={{ ...css.scroll, padding: "0 8px", position: "relative" }}
@@ -409,7 +384,7 @@ export function ManageListPage({
                           borderColor: it.running ? "var(--danger)" : "var(--border)",
                           color: it.running ? "var(--danger-text)" : "var(--accent)",
                         }}
-                        disabled={busy}
+                        disabled={locked}
                         title={it.running ? L.confirmStopService(name) : L.confirmStartService(name)}
                         aria-label={`${it.running ? L.manageStop : L.manageStartBtn}: ${name}`}
                         onClick={() => void setRunning(it, !it.running)}
@@ -424,7 +399,7 @@ export function ManageListPage({
                         borderColor: it.enabled ? "var(--border)" : "var(--accent)",
                         color: it.enabled ? "var(--muted)" : "var(--accent)",
                       }}
-                      disabled={busy || (tab === "startup" && uncertain)}
+                      disabled={locked || (tab === "startup" && uncertain)}
                       aria-label={`${it.enabled ? L.manageDisable : L.manageEnable}: ${name}`}
                       title={tab === "services" && it.enabled ? L.confirmDisableServiceVsStop(name) : undefined}
                       onClick={() => void setEnabled(it, !it.enabled)}

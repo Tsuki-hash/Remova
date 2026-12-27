@@ -82,3 +82,20 @@ describe("confirm store", () => {
     await expect(p).resolves.toEqual({ ok: false, checked: false });
   });
 });
+
+it("retires only the matching panel prompt and refuses a stale requester", async () => {
+  const owner = new AbortController();
+  const stale = requestConfirm({title:"First", signal:owner.signal});
+  owner.abort();
+  expect(getConfirm()).toBeNull();
+  await expect(stale).resolves.toBe(false);
+  const current=requestConfirm({title:"Current"});
+  try {
+    await expect(requestConfirm({title:"Old",signal:owner.signal})).resolves.toBe(false);
+    const other=new AbortController();
+    await expect(requestConfirm({title:"Late",signal:other.signal})).resolves.toBe(false);
+    other.abort();
+    expect(getConfirm()?.title).toBe("Current");
+  } finally { settleConfirm(true); }
+  await expect(current).resolves.toBe(true);
+});

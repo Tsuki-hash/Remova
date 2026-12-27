@@ -14,7 +14,7 @@ const LIST_FN: Record<ManageTabId, (scanId?: number) => Promise<ManageItem[]>> =
   tasks: api.listScheduledTasks,
 };
 
-export function useManageList(tab: ManageTabId, onError?: (msg: string) => void) {
+export function useManageList(tab: ManageTabId, onError?: (msg: string) => void, revision = 0) {
   const reportRead = useReadFailure(onError);
   const [items, setItems] = useState<ManageItem[]>([]);
   const [busy, setBusy] = useState(false);
@@ -45,7 +45,7 @@ export function useManageList(tab: ManageTabId, onError?: (msg: string) => void)
     void reload();
     // Unmounting retires every in-flight request so a late list cannot publish.
     return () => { invalidateRequest(); busyRef.current = false; void cancel().catch(() => {}); };
-  }, [reload, cancel, invalidateRequest]);
+  }, [reload, cancel, invalidateRequest, revision]);
 
   return { items, busy, reload, cancel, progress };
 }

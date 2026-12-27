@@ -639,3 +639,51 @@ it("updates the cache confirmation language after preflight", async () => {
   expect(requestConfirmEx).toHaveBeenCalledWith(expect.objectContaining({title:t().regenTitle,
     confirmLabel:t().regenClean, message:t().regenCleanConfirm(1,formatSize(1200)), targets:["C:\\Windows\\Temp"]}));
 });
+
+it.each(["overview","standalone","radar"] as const)("does not refresh a detached %s panel after cleanup", async mode => {
+  mockLoads();
+  const path = "C:\\Windows\\Temp";
+  let finish!: () => void;
+  vi.mocked(api.deleteRegenerableLayouts).mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve({cleaned:[path], skipped:[], reclaimed_kb:1200});
+  }));
+  const view=render(<DiskOverviewPanel onClose={vi.fn()} initialCleanup={mode==="standalone"}
+    focusCachePath={mode==="radar"?path:undefined} />);
+  if(mode==="overview") fireEvent.click(screen.getByRole("tab",{name:t().diskOverviewTabCleanup}));
+  fireEvent.click(await screen.findByRole("checkbox",{name:/C:\\Windows\\Temp/}));
+  fireEvent.click(screen.getByRole("button",{name:t().regenClean}));
+  await waitFor(()=>expect(api.deleteRegenerableLayouts).toHaveBeenCalledOnce());
+  const reads=()=>[api.listLocalDrives,api.junctionLedger,api.spaceTriage,api.regenerableLayouts]
+    .map(read=>vi.mocked(read).mock.calls.length);
+  const before=reads();
+  view.unmount();
+  await act(async()=>{finish();});
+  expect(toast.success).toHaveBeenCalledOnce();
+  expect(reads()).toEqual(before);
+});
+
+it("refreshes the reopened cache view without accepting a pre-write scan",async()=>{
+  mockLoads();
+  const path="C:\\Windows\\Temp";
+  let finish!: () => void;
+  vi.mocked(api.deleteRegenerableLayouts).mockImplementationOnce(()=>new Promise(resolve=>{
+    finish=()=>resolve({cleaned:[path],skipped:[],reclaimed_kb:1200});
+  }));
+  const panel=<DiskOverviewPanel initialCleanup onClose={vi.fn()}/>;
+  const first=render(panel);
+  fireEvent.click(await screen.findByRole("checkbox",{name:/C:\\Windows\\Temp/}));
+  fireEvent.click(screen.getByRole("button",{name:t().regenClean}));
+  await waitFor(()=>expect(api.deleteRegenerableLayouts).toHaveBeenCalledOnce());
+  first.unmount();
+  let stale!: () => void;
+  vi.mocked(api.regenerableLayouts).mockImplementationOnce(()=>new Promise(resolve=>{
+    stale=()=>resolve({rules_stamp:"stale",items:[{path,size_kb:20,reason:"win_temp",size_capped:false,deletable:true,block_reason:null}],omitted:0});
+  })).mockResolvedValueOnce({rules_stamp:"current",items:[],omitted:0});
+  render(panel);
+  await waitFor(()=>expect(api.regenerableLayouts).toHaveBeenCalledTimes(2));
+  await act(async()=>{finish();});
+  await act(async()=>{stale();});
+  expect(api.regenerableLayouts).toHaveBeenCalledTimes(3);
+  expect(screen.queryByRole("checkbox",{name:/C:\\Windows\\Temp/})).toBeNull();
+  expect(api.deleteRegenerableLayouts).toHaveBeenCalledTimes(1);
+});

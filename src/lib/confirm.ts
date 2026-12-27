@@ -10,6 +10,8 @@ export type ConfirmCheckbox = {
 };
 
 export type ConfirmOptions = {
+  /** An asynchronous check must not replace a newer dialog or outlive its view. */
+  signal?: AbortSignal;
   title: string;
   message?: string;
   confirmLabel?: string;
@@ -47,6 +49,8 @@ function emit() {
 }
 
 function publish(opts: ConfirmOptions): Promise<ConfirmResult> {
+  const owner = opts.signal;
+  if (owner && (owner.aborted || current)) return Promise.resolve({ ok: false, checked: false });
   if (resolver) {
     const prev = resolver;
     resolver = null;
@@ -54,8 +58,14 @@ function publish(opts: ConfirmOptions): Promise<ConfirmResult> {
   }
   currentChecked = opts.checkbox?.defaultChecked ?? false;
   return new Promise((resolve) => {
-    current = { ...opts, id: ++nextId };
-    resolver = resolve;
+    const id = ++nextId;
+    current = { ...opts, id };
+    const cancel = () => settleConfirm(false, id);
+    owner?.addEventListener("abort", cancel, { once: true });
+    resolver = result => {
+      owner?.removeEventListener("abort", cancel);
+      resolve(result);
+    };
     emit();
   });
 }

@@ -1,6 +1,7 @@
 import { ToolPageHeader } from "./ToolPage";
 import { BackButton } from "./ui/BackButton";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { panelWrites, usePanelWrites } from "../hooks/usePanelWrites";
 import { api } from "../lib/api";
 import { t, formatSize } from "../i18n";
 import { cssStyles as css } from "../styles";
@@ -82,13 +83,22 @@ function parentPath(path: string): string {
 
 type OverviewTab = "overview" | "cleanup" | "components";
 
+const cacheWrites = panelWrites();
+
 // A panel can close while its Windows reads are still running. Reopening
 // subscribes to the same reads, and later refreshes start fresh ones.
 function sharePendingScan<T>(scan: () => Promise<T>) {
   let pending: Promise<T> | undefined;
+  let revision = -1;
   const run = () => {
-    pending ??= Promise.resolve(scan()).finally(() => { pending = undefined; });
-    return pending;
+    const current = cacheWrites.revision();
+    if (pending && revision === current) return pending;
+    revision = current;
+    const request = Promise.resolve(scan()).finally(() => {
+      if (pending === request) pending = undefined;
+    });
+    pending = request;
+    return request;
   };
   return Object.assign(run, { pending: () => pending });
 }
@@ -104,17 +114,18 @@ function useDiskScan<T>(scan: (() => Promise<T>) | null) {
     data: null, pending: scan !== null, error: null,
   });
   const { next, isCurrent, invalidate } = useRequestSeq();
+  const revision = useSyncExternalStore(cacheWrites.subscribe, cacheWrites.revision);
   const reload = useCallback(async () => {
     if (!scan) return;
     const id = next();
     setState({ data: null, pending: true, error: null });
     try {
       const data = await scan();
-      if (isCurrent(id)) setState({ data, pending: false, error: null });
+      if (revision === cacheWrites.revision() && isCurrent(id)) setState({ data, pending: false, error: null });
     } catch (error) {
-      if (isCurrent(id)) setState({ data: null, pending: false, error: formatError(error) });
+      if (revision === cacheWrites.revision() && isCurrent(id)) setState({ data: null, pending: false, error: formatError(error) });
     }
-  }, [isCurrent, next, scan]);
+  }, [isCurrent, next, scan, revision]);
   useEffect(() => {
     void reload();
     return invalidate;
@@ -125,7 +136,7 @@ function useDiskScan<T>(scan: (() => Promise<T>) | null) {
 const targetedScans = new Map<string, Promise<RegenerableScanResult>>();
 
 function scanCachePath(path: string, probe: boolean) {
-  const key = JSON.stringify([path, probe]);
+  const key = JSON.stringify([path, probe, cacheWrites.revision()]);
   const pending = targetedScans.get(key);
   if (pending) return pending;
   const request = (probe ? api.regenerableLayouts(path, true) : api.regenerableLayouts(path))
@@ -219,7 +230,8 @@ export function DiskOverviewPanel({
   const setRegenSel = (paths: Set<string>) => setPicked({ scan: regenScan.data, paths });
   const { next: beginReview, isCurrent: stillReviewing, invalidate: endReview } = useRequestSeq();
   useEffect(() => endReview, [endReview, focusCachePath, regenScan.data]);
-  const [regenBusy, setRegenBusy] = useState(false);
+  const writes = usePanelWrites(cacheWrites, JSON.stringify([focusCachePath, cacheOnly]));
+  const regenBusy = writes.busy;
   const [dismChecking, setDismChecking] = useState(false);
   const [dismBusy, setDismBusy] = useState(() => Boolean(scanComponentStore.pending()));
   const [dism, setDism] = useState<ComponentStoreAnalysis | null>(null);
@@ -356,39 +368,37 @@ export function DiskOverviewPanel({
     const stamp = regenScan.data?.rules_stamp;
     if (!stamp) { toast.error(L.inventoryRules); return; }
     const totalKb = selected.reduce((sum, item) => sum + item.size_kb, 0);
+    const operation = writes.begin(onCacheBusy);
+    if (!operation) return;
     const review = beginReview();
-    setRegenBusy(true);
-    onCacheBusy?.(true);
     try {
       // Fail early for an unreadable store. The native writer still checks
       // the scan stamp and current rules independently at disposition time.
       try {
         await api.loadIgnore();
       } catch {
-        if (stillReviewing(review)) toast.error(t().inventoryRules);
+        if (!operation.signal.aborted && stillReviewing(review)) toast.error(t().inventoryRules);
         return;
       }
-      if (!stillReviewing(review)) return;
+      if (operation.signal.aborted || !stillReviewing(review)) return;
       const prompt = t();
       const size = totalKb === 0 ? "0 KB" : formatSize(totalKb);
       const message = selected.some(item => item.size_capped)
         ? prompt.regenCleanConfirmFloor(chosen.length, totalKb ? size : null)
         : prompt.regenCleanConfirm(chosen.length, size);
       const { ok } = await requestConfirmEx({
+        signal: operation.signal,
         title: prompt.regenTitle,
         message: focused ? `${message}\n\n${chosen[0]}` : message,
         targets: chosen,
         confirmLabel: prompt.regenClean,
         danger: true,
       });
-      if (!ok || !stillReviewing(review)) return;
+      if (!ok || !stillReviewing(review) || !operation.dispatch()) return;
       // The writer consumes the scan even if the operation fails. Never
       // retry or transfer the old selection to a fresh scan.
       setRegenSel(new Set());
-      const report = await api.deleteRegenerableLayouts(chosen, stamp).catch(async (error: unknown) => {
-        if (stillReviewing(review)) await regenScan.reload();
-        throw error;
-      });
+      const report = await api.deleteRegenerableLayouts(chosen, stamp);
       const outcome = t();
       if (report.skipped.length) {
         toast.error(outcome.regenSkipped(report.skipped.length), {
@@ -400,12 +410,12 @@ export function DiskOverviewPanel({
       } else if (report.cleaned.length) {
         toast.success(outcome.regenDone(report.cleaned.length, formatSize(report.reclaimed_kb)));
       }
-      await Promise.all(scans.filter(scan => !scan.pending).map(scan => scan.reload()));
     } catch (e) {
       toast.error(backendErrorText(formatError(e)));
     } finally {
-      setRegenBusy(false);
-      onCacheBusy?.(false);
+      // The native scan is consumed even on failure. Only mounted readers
+      // refresh, and they cannot join an earlier pending scan.
+      operation.finish();
     }
   };
 

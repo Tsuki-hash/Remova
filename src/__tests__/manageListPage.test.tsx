@@ -331,3 +331,101 @@ it.each(["stop","disable"])("updates the %s service confirmation language after 
   const title = mode === "stop" ? t().manageStop : t().manageDisable;
   expect(requestConfirm).toHaveBeenCalledWith(expect.objectContaining({ title, confirmLabel:title }));
 });
+
+it.each(["stop", "disable", "enable", "elevate"] as const)("drops a %s request if the panel closes during permission checks", async mode => {
+  let release!: () => void;
+  native.isElevated.mockImplementationOnce(() => new Promise(done => { release = () => done(mode !== "elevate"); }));
+  const view = renderServices([service(mode==="enable" ? { enabled:false, start_type:"disabled" } : {})]);
+  const label = mode==="stop" ? t().manageStop : mode==="enable" ? t().manageEnable : t().manageDisable;
+  fireEvent.click(await screen.findByRole("button",{name:label+": Acme Cache Service"}));
+  await waitFor(()=>expect(native.isElevated).toHaveBeenCalledOnce());
+  view.unmount();
+  await act(async()=>{ release(); });
+  expect(requestConfirm).not.toHaveBeenCalled();
+  expect(native.setServiceRunning).not.toHaveBeenCalled();
+  expect(native.setServiceStartDisabled).not.toHaveBeenCalled();
+  expect(native.elevateRestart).not.toHaveBeenCalled();
+});
+
+it("coalesces repeated enable during permission checks", async () => {
+  let release!: () => void;
+  const token = new Promise<boolean>(done => { release = () => done(true); });
+  native.isElevated.mockReturnValue(token);
+  renderServices([service({ enabled:false,start_type:"disabled" })]);
+  const button = await screen.findByRole("button",{name:t().manageEnable+": Acme Cache Service"});
+  fireEvent.click(button); fireEvent.click(button);
+  await act(async()=>{ release(); });
+  await waitFor(()=>expect(native.setServiceStartDisabled).toHaveBeenCalled());
+  expect(native.setServiceStartDisabled).toHaveBeenCalledTimes(1);
+  expect(native.isElevated).toHaveBeenCalledTimes(1);
+  expect(native.setServiceStartDisabled).toHaveBeenCalledWith("Acme Cache Service",false);
+});
+
+it.each(["startup", "tasks"] as const)("retires a pending %s permission check when switching pages", async tab => {
+  let finish!: () => void;
+  native.isElevated.mockImplementationOnce(() => new Promise(done => { finish=()=>done(true); }));
+  const name = "Example";
+  const location = tab==="tasks" ? "\\Vendor\\Example" : "FOLDER::Startup::Example.lnk";
+  native.listScheduledTasks.mockResolvedValue([{name:location, location, display_name:name, enabled:true, detail:"job"}]);
+  native.listStartupItems.mockResolvedValue([{name, location, enabled:true, detail:"entry", source_id:"original"}]);
+  native.listServices.mockResolvedValue([service()]);
+  const view = render(<ManageListPage tab={tab}/>);
+  const label = tab==="tasks" ? t().manageTaskDisable : t().manageDisable;
+  fireEvent.click(await screen.findByRole("button",{name:label+": "+name}));
+  await waitFor(()=>expect(native.isElevated).toHaveBeenCalledOnce());
+  view.rerender(<ManageListPage tab="services"/>);
+  await act(async()=>{finish();});
+  expect(requestConfirm).not.toHaveBeenCalled();
+  expect(native.setTaskEnabled).not.toHaveBeenCalled();
+  expect(native.setStartupEnabled).not.toHaveBeenCalled();
+});
+
+it("discards a late service confirmation and never dispatches the stopped view", async () => {
+  let approve!: () => void;
+  vi.mocked(requestConfirm).mockImplementationOnce(()=>new Promise(done=>{approve=()=>done(true);}));
+  const view=renderServices([service()]);
+  fireEvent.click(await screen.findByRole("button",{name:t().manageStop+": Acme Cache Service"}));
+  await waitFor(()=>expect(requestConfirm).toHaveBeenCalledOnce());
+  view.unmount();
+  await act(async()=>{approve();});
+  expect(native.setServiceRunning).not.toHaveBeenCalled();
+});
+
+it.each([false,true])("refreshes only the live service list after a write, reopened=%s",async reopened=>{
+  let done!: () => void;
+  native.setServiceRunning.mockImplementationOnce(()=>new Promise(resolve=>{done=()=>resolve(undefined);}));
+  const view=renderServices([service()]);
+  fireEvent.click(await screen.findByRole("button",{name:t().manageStop+": Acme Cache Service"}));
+  await waitFor(()=>expect(native.setServiceRunning).toHaveBeenCalledOnce());
+  view.unmount();
+  if(reopened) {
+    renderServices([service()]);
+    await waitFor(()=>expect(native.listServices).toHaveBeenCalledTimes(2));
+    native.listServices.mockResolvedValue([service({running:false})]);
+  }
+  await act(async()=>{done();});
+  expect(native.setServiceRunning).toHaveBeenCalledOnce();
+  expect(toast.success).toHaveBeenCalledOnce();
+  if (reopened) expect(await screen.findByRole("button",{name:t().manageStartBtn+": Acme Cache Service"})).toBeTruthy();
+  expect(native.listServices).toHaveBeenCalledTimes(reopened?3:1);
+});
+
+it("keeps an uncertain startup entry locked across overlapping clicks", async () => {
+  const location = "FOLDER::Startup::Tool.lnk.remova-disabled";
+  native.listStartupItems.mockResolvedValue([{name:"Tool",location,detail:"Tool",enabled:false,source_id:"listed"}]);
+  const releases: (()=>void)[]=[];
+  native.isElevated.mockImplementation(()=>new Promise(done=>releases.push(()=>done(true))));
+  native.setStartupEnabled.mockRejectedValueOnce("manage:startup_changed::Tool");
+  render(<ManageListPage tab="startup"/>);
+  fireEvent.click(screen.getByRole("checkbox"));
+  const label = t().manageEnable+": Tool";
+  const button=await screen.findByRole("button",{name:label});
+  fireEvent.click(button);
+  fireEvent.click(button);
+  await act(async()=>{releases[0]!();});
+  await waitFor(()=>expect(toast.error).toHaveBeenCalled());
+  await act(async()=>{releases[1]?.();});
+  expect(native.setStartupEnabled).toHaveBeenCalledTimes(1);
+  expect(native.setStartupEnabled).toHaveBeenCalledWith(location,true,"listed");
+  expect(await screen.findByRole("button",{name:label})).toHaveProperty("disabled",true);
+});
