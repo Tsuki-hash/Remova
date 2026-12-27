@@ -38,6 +38,12 @@ test("the current unsigned release opens with the required verification steps", 
     assert.match(body,/combined uninstall.*times out.*cleanup stops.*scan again.*confirm/i);
     assert.match(body,/MSI.*maintenance.*conflict/i);
     assert.match(body,/firewall.*stale|stale.*firewall/i);
+    const navigation = readFileSync(join(root, "src", "i18n", "en.ts"), "utf8");
+    const label = navigation.match(/\bnavRecords:\s*"([^"]+)"/)?.[1];
+    assert.ok(label && body.includes(label));
+    for (const [, page] of body.matchAll(/\b(?:in|under|open|from|to) (Activity|Records)\b/g)) {
+      assert.equal(page, label, "English notes should use the visible activity page name");
+    }
   }
   const heading = source.split(/\r?\n/).find(line =>
     line.startsWith("## [" + version + "]") || line.startsWith("## [v" + version + "]"));

@@ -232,7 +232,7 @@ Updates require a manual download. Before upgrading, let any uninstaller finish,
 - Leftover scans and app analysis recheck ignore rules. If the rules change or cannot be read, Remova withholds the results and withdraws the previous cleanup scope. Cancelled analyses skip redundant reads.
 - Cleanup, restore and removal of global npm or Yarn Classic packages protect personal and public folders and their parents, including after a move.
 - Overlapping scans count each item once. Leaving a read-only check cancels its query. Developer tools distinguish a failed check from a missing component. System traces report known omissions even when the scan is incomplete.
-- Successful retries and changes of view in Records clear stale read errors.
+- Successful retries and changes of view in Activity clear stale read errors.
 - Checkup and Leftovers now flag unreadable folders and limits on candidates. Comparisons require two complete scans. Firewall and global CLI results also distinguish incomplete scans from empty lists.
 - Reports distinguish a cancelled uninstall, cancelled cleanup and a restart even when app names are hidden. A missing short folder name no longer affects verified parent folders.
 - The installation list and MSI diagnostics prompt you to retry unreadable rules. Folder lookups handle local path prefixes and literal tildes in long names.
