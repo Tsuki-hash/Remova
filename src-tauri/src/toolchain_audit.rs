@@ -94,6 +94,9 @@ fn vswhere_path() -> Option<std::path::PathBuf> {
 /// the IDE probe is an existence check — `is_dir` would always answer "no"
 /// for every full IDE.
 fn probe_path(instance: &str, rel: &str, want_file: bool) -> bool {
+    if crate::scan_task::cancelled() {
+        return false;
+    }
     let joined = std::path::Path::new(instance).join(rel);
     if want_file {
         joined.is_file()
@@ -328,6 +331,13 @@ pub fn audit_toolchains() -> ToolchainAuditResult {
         crate::bounded_cmd::PROBE_TIMEOUT,
         crate::bounded_cmd::PROBE_OUTPUT_CAP,
     );
+    let stopped = || ToolchainAuditResult {
+        completeness: crate::scan_contract::ScanCompleteness::cancelled(0),
+        ..Default::default()
+    };
+    if crate::scan_task::cancelled() {
+        return stopped();
+    }
     let (vs_stdout, vs_success, vs_code) = match output {
         crate::bounded_cmd::BoundedOutput::Finished {
             status_code,
@@ -383,12 +393,18 @@ pub fn audit_toolchains() -> ToolchainAuditResult {
     // found" alongside the failure notice.
     result.vswhere_available = true;
     for instance in parsed {
+        if crate::scan_task::cancelled() {
+            return stopped();
+        }
         let path = instance.installation_path.unwrap_or_default();
         if path.is_empty() {
             continue;
         }
         let (size_kb, size_capped) =
             crate::dirsize::walk_size_kb_capped(std::path::Path::new(&path));
+        if crate::scan_task::cancelled() {
+            return stopped();
+        }
         result.instances.push(VsInstance {
             display_name: instance
                 .display_name
@@ -403,12 +419,18 @@ pub fn audit_toolchains() -> ToolchainAuditResult {
             size_capped,
         });
     }
+    if crate::scan_task::cancelled() {
+        return stopped();
+    }
     // M4E.6 acceptance: the shared Package Cache backs repair/modify/uninstall
     // of EVERY remaining instance — report its footprint (a capped walk is a
     // lower bound, marked as such) so "drop the IDE" can be weighed against a
     // tight drive. Only reclaimable when no instance is left.
     let (cache_kb, cache_capped) =
         crate::dirsize::walk_size_kb_capped(std::path::Path::new(r"C:\ProgramData\Package Cache"));
+    if crate::scan_task::cancelled() {
+        return stopped();
+    }
     result.package_cache_kb = cache_kb;
     result.package_cache_capped = cache_capped;
     result.completeness.status = if result.completeness.failed_roots.is_empty() {
@@ -422,6 +444,29 @@ pub fn audit_toolchains() -> ToolchainAuditResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancelled_toolchain_check_skips_workload_probes() {
+        let tmp = crate::test_support::TempDir::new("tool-probe-stop");
+        let path = tmp.path().to_str().unwrap();
+        std::fs::write(tmp.join("fixture.exe"), b"metadata").unwrap();
+        tmp.subdir("fixture");
+        let probes = || {
+            [
+                probe_path(path, "fixture.exe", true),
+                probe_path(path, "fixture", false),
+            ]
+        };
+        assert_eq!(probes(), [true, true]);
+        let id = crate::scan_task::begin().unwrap();
+        let mut visited = None;
+        let result = crate::scan_task::run(id, || {
+            crate::scan_task::cancel(id).unwrap();
+            visited = Some(probes());
+        });
+        assert_eq!(result.unwrap_err(), "scan:cancelled");
+        assert_eq!(visited, Some([false, false]));
+    }
 
     #[cfg(windows)]
     #[test]

@@ -174,7 +174,7 @@ function diskChanged() {
 async function panelRead<T>(signal: AbortSignal | undefined, read: (scanId?: number) => Promise<T>): Promise<T> {
   if (!signal) return read();
   if (signal.aborted) throw new Error("scan:cancelled");
-  const scanId = await invoke<number>("begin_association_scan");
+  const scanId = await invoke<number>("begin_association_scan", undefined, true);
   let cancellation: Promise<unknown> | undefined;
   const cancel = () => {
     cancellation ??= invoke<boolean>("cancel_association_scan", { scanId }).catch(() => false);

@@ -290,10 +290,17 @@ fn installer_key_codes(
 ) -> Collected<String> {
     let mut view = Collected::complete(Vec::new());
     for alias in ["HKLM64", "HKLM32"] {
+        if crate::scan_task::cancelled() {
+            view.failures.push("scan:cancelled".into());
+            break;
+        }
         let root = format!(r"{alias}\SOFTWARE\Classes\Installer\Products");
         match snapshot(&root) {
             Ok((keys, _values)) => {
                 for packed in keys {
+                    if crate::scan_task::cancelled() {
+                        break;
+                    }
                     match unpack_product_code(&packed) {
                         Some(guid) => view.rows.push(guid),
                         None => view.failures.push(format!("{root}:invalid_packed_code")),
@@ -344,6 +351,7 @@ fn uninstall_records(
     let rows = apps
         .rows
         .into_iter()
+        .take_while(|_| !crate::scan_task::cancelled())
         .filter_map(|app| {
             // A maintenance command supplies identity, never permission to
             // remove. Vendor commands are not MSI evidence. A commandless
@@ -372,7 +380,10 @@ fn uninstall_records(
                 observe(&code, &app);
                 let location = crate::regops::expand_env_string(&app.install_location);
                 let location = location.trim().trim_matches('"').trim();
-                let location_exists = if location.is_empty() || location.contains('%') {
+                let location_exists = if crate::scan_task::cancelled()
+                    || location.is_empty()
+                    || location.contains('%')
+                {
                     None
                 } else {
                     exists(location)
@@ -413,9 +424,29 @@ fn collect_scoped(
         rules_unavailable: rules.is_none(),
         ..Default::default()
     };
+    let cancelled = || MsiConsistencyReport {
+        rules_unavailable: rules.is_none(),
+        completeness: crate::scan_contract::ScanCompleteness::cancelled(0),
+        ..Default::default()
+    };
+    let stopped = |failures: &[String]| {
+        crate::scan_task::cancelled() || failures.iter().any(|e| e.contains("scan:cancelled"))
+    };
+    if crate::scan_task::cancelled() {
+        return cancelled();
+    }
     let apps = inventory();
+    if stopped(&apps.failures) {
+        return cancelled();
+    }
     let installer = installer_key_codes(snapshot);
+    if stopped(&installer.failures) {
+        return cancelled();
+    }
     let db = validate_codes(Collected::from_result(database()));
+    if stopped(&db.failures) {
+        return cancelled();
+    }
     let known: HashSet<_> = installer
         .rows
         .iter()
@@ -435,6 +466,9 @@ fn collect_scoped(
             }
         },
     );
+    if crate::scan_task::cancelled() {
+        return cancelled();
+    }
     let uninstall = group_records(records, crate::ignore::location_key);
     for (label, failures) in [
         ("uninstall", &uninstall.failures),

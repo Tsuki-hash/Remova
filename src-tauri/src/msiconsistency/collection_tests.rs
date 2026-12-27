@@ -690,6 +690,38 @@ fn complete_views_can_prove_each_negative_class() {
 }
 
 #[test]
+fn installer_diagnostics_stop_before_probing_cancelled_locations() {
+    for stopped in [false, true] {
+        let id = crate::scan_task::begin().unwrap();
+        let mut calls = 0;
+        let result = crate::scan_task::run(id, || {
+            collect_report(
+                || inventory(true, true),
+                snapshot,
+                || {
+                    if stopped {
+                        crate::scan_task::cancel(id).unwrap();
+                        return Err("scan:cancelled".into());
+                    }
+                    Ok(vec![GUID.to_owned()])
+                },
+                |_| {
+                    calls += 1;
+                    Some(true)
+                },
+            )
+        });
+        if stopped {
+            assert_eq!(result.unwrap_err(), "scan:cancelled");
+            assert_eq!(calls, 0);
+        } else {
+            assert!(result.is_ok());
+            assert!(calls > 0);
+        }
+    }
+}
+
+#[test]
 fn complete_empty_views_are_not_unknown_and_cancelled_collection_has_no_diagnosis() {
     let complete = collect_report(
         || inventory(true, true),

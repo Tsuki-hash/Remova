@@ -22,6 +22,31 @@ it.each(["scan_install_vectors", "scan_msi_consistency", "scan_shell_assoc_orpha
   expect(observed).toEqual([false, false, true]);
 });
 
+it("keeps navigation available throughout a pending read reservation", async () => {
+  const native = vi.mocked(invoke);
+  let issue!: () => void;
+  native.mockImplementationOnce(() => new Promise(resolve => { issue = () => resolve(45); }));
+  const pending = new AbortController();
+  const request = api.findProjectConsumers(["D:/fixture"],pending.signal);
+  const before = [blocksReadNavigation(),hasPendingNativeWrites(), acquireUpdateSlot() === null];
+  pending.abort();
+  const after = [blocksReadNavigation(),hasPendingNativeWrites(), acquireUpdateSlot() === null];
+  issue();
+  await expect(request).rejects.toThrow("scan:cancelled");
+  expect(before).toEqual([false, false, true]);
+  expect(after).toEqual([false, false, true]);
+  const release = acquireUpdateSlot();
+  expect(release).not.toBeNull();
+  try {
+    await expect(api.findProjectConsumers(["D:/fixture"], new AbortController().signal)).rejects.toThrow(UPDATE_BUSY);
+  } finally {
+    release?.();
+  }
+  await withNativeExit(async () => {
+    await expect(api.auditToolchains(new AbortController().signal)).rejects.toThrow(UPDATE_BUSY);
+  });
+});
+
 it("cancels the exact native read on abandonment, even during reservation", async () => {
   const native = vi.mocked(invoke);
   native.mockClear();

@@ -32,6 +32,7 @@ pub struct PortableScanResult {
 fn owner_roots(roots: &[String]) -> std::collections::HashSet<String> {
     roots
         .iter()
+        .take_while(|_| !crate::scan_task::cancelled())
         .filter_map(|root| crate::fsutil::path_key(Path::new(root)))
         .collect()
 }
@@ -45,7 +46,17 @@ fn claimed_by_install(lowercase_exe: &str, roots: &std::collections::HashSet<Str
 
 /// Scan firewall rules for live executables no install record claims.
 pub fn scan_portable_candidates() -> PortableScanResult {
+    let stopped = || PortableScanResult {
+        incomplete: true,
+        ..Default::default()
+    };
+    if crate::scan_task::cancelled() {
+        return stopped();
+    }
     let inventory = crate::apps::scan_install_owners();
+    if crate::scan_task::cancelled() {
+        return stopped();
+    }
     let (rules, incomplete) =
         crate::regscan::list_values_with_status(crate::firewall::FIREWALL_RULES_KEY, RULE_CAP);
     candidates_from_rules(rules, &inventory, incomplete)
@@ -102,6 +113,20 @@ fn candidates_from_rules(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancelled_portable_check_does_not_build_an_owner_index() {
+        let roots = vec![r"C:\Example\Editor".to_owned(), r"D:\Apps\Games".to_owned()];
+        assert_eq!(owner_roots(&roots).len(), 2);
+        let id = crate::scan_task::begin().unwrap();
+        let mut built = usize::MAX;
+        let result = crate::scan_task::run(id, || {
+            crate::scan_task::cancel(id).unwrap();
+            built = owner_roots(&roots).len();
+        });
+        assert_eq!(result.unwrap_err(), "scan:cancelled");
+        assert_eq!(built, 0);
+    }
 
     #[cfg(windows)]
     #[test]

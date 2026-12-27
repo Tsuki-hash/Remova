@@ -91,7 +91,9 @@ export async function trackNativeCall<T>(
   readOnly = false,
 ): Promise<T> {
   const writing = !readOnly && (!command || !READ_ONLY_COMMANDS.has(command));
-  if ((updating || exiting) && writing) throw new Error(UPDATE_BUSY);
+  // A read-only panel may reserve a worker without marking the disk dirty.
+  // Do not start any new reservations during update or exit handoff.
+  if ((updating || exiting) && (writing || command === "begin_association_scan")) throw new Error(UPDATE_BUSY);
   active++;
   if (writing) {
     writes++;
