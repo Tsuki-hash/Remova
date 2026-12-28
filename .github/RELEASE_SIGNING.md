@@ -29,6 +29,34 @@ directory restricted to the current user and SYSTEM. Back up the key and passwor
 securely. Do not replace the key for each release: installed clients trust the public
 key embedded in their version. Do not paste private keys into issues or chat.
 
+For an existing release channel, check the original public key and recovery
+copies first. A list of secret names alone cannot verify a key pair. Keep the
+private key and password in separate protected backups. The generation helper
+passes a password as a process argument and creates a plaintext `password.txt`.
+Do not run it in an environment that records those arguments. Use a private,
+non-synced `-KeyDirectory` outside the checkout and the application directory.
+Move the password to a password manager, check recovery and remove its temporary
+plaintext copy. Never include signing material in logs or build artifacts.
+
+### Transition from manual downloads
+
+The 1.6.0 installers remain manual downloads. For the first release with an
+embedded updater key, copy the [bilingual transition notice](UPDATER_NOTICE.md)
+into that version's CHANGELOG section after the download verification steps.
+Keep the Windows installer warning that does not promise manual updates for
+every channel. The update switch controls future tag builds. Keep it unchanged
+from the tag build through approval and publication. CI checks the announcement
+against the configured mode without reading signing credentials.
+
+Verify the initial manual upgrade from 1.6.0 in a disposable standard Windows
+account. Check both the original directory and the NSIS marker. MSI, portable
+and elevated sessions must retain the manual path. Check the real in-app
+transition once a higher version signed with the same key is available.
+The test fixture exercises this sequence with a temporary key.
+
+For the separate WinGet submission, follow the [WinGet verification guide](WINGET.md)
+after the release is public.
+
 Updater signatures bind the installer to its application version. After the
 Windows installer bytes are final, the workflow signs with `--app-version` and
 checks both the public key and the signed version before writing the update manifest.

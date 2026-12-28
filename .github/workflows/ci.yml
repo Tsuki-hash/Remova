@@ -21,6 +21,8 @@ jobs:
   test:
     runs-on: windows-latest
     timeout-minutes: 30
+    env:
+      REMOVA_CI_UPDATER: ${{ vars.UPDATER_ENABLED || 'false' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -163,11 +165,12 @@ jobs:
       - name: check versions
         run: npm run check-versions
 
-      - name: check current unsigned release notes
+      - name: check release notes for the configured update mode
         shell: pwsh
         run: |
+          if ($env:REMOVA_CI_UPDATER -cnotin @('true', 'false')) { throw 'Invalid updater setting.' }
           $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
-          ./scripts/extract-release-notes.ps1 -Tag "v$version" -Commit "$env:GITHUB_SHA" -Unsigned -CheckDownloadNotes
+          ./scripts/extract-release-notes.ps1 -Tag "v$version" -Commit "$env:GITHUB_SHA" -Unsigned -CheckDownloadNotes -UpdaterAssets:($env:REMOVA_CI_UPDATER -ceq 'true')
 
       - name: check commands
         run: npm run check-commands

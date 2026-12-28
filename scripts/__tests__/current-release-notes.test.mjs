@@ -19,11 +19,11 @@ test("the current unsigned release opens with the required verification steps", 
     copyFileSync(join(root, "scripts", name), join(work, "scripts", name));
   }
   const source = readFileSync(join(root, "CHANGELOG.md"), "utf8");
-  const run = text => {
+  const run = (text, updater = process.env.REMOVA_CI_UPDATER === "true") => {
     writeFileSync(join(work, "CHANGELOG.md"), text);
     const result = spawnSync("pwsh", ["-NoProfile", "-NonInteractive", "-File",
       join(work, "scripts", "extract-release-notes.ps1"), "-Tag", "v" + version,
-      "-CheckDownloadNotes", "-Unsigned"], { cwd: work, encoding: "utf8" });
+      "-CheckDownloadNotes", "-Unsigned", ...(updater ? ["-UpdaterAssets"] : [])], { cwd: work, encoding: "utf8" });
     assert.ifError(result.error);
     return result;
   };
@@ -51,4 +51,26 @@ test("the current unsigned release opens with the required verification steps", 
   const blocked = run(source.replace(heading, heading + "\n\n- Feature list before verification"));
   assert.notEqual(blocked.status, 0);
   assert.match(blocked.stderr, /Release notes must start/);
+
+  // Use the real notice against both modes, independently of the currently
+  // configured release channel and the version checked out by CI.
+  const notice = readFileSync(join(root, ".github/UPDATER_NOTICE.md"), "utf8");
+  const prefix = body.split("### 下载与校验")[1].split("### ")[0];
+  const next = heading + "\n\n本版提供未签名 Windows 安装包。Windows 可能显示发布者或 SmartScreen 提示。\n\n### 下载与校验" +
+    prefix + "\n\n" + notice;
+  assert.equal(run(next, true).status, 0);
+  assert.match(run(next, false).stderr, /ships no updater assets/);
+  assert.match(run(next.replace("该构建已嵌入更新公钥", ""), true).stderr, /embedded update public key/);
+});
+
+test("the CI release check uses the repository update switch without signing credentials", () => {
+  const workflow = readFileSync(join(root, ".github/workflows/ci.yml"), "utf8");
+  const check = workflow.split("      - name: ").find(step => step.includes("extract-release-notes.ps1"));
+  assert.ok(workflow.includes("REMOVA_CI_UPDATER: ${{ vars.UPDATER_ENABLED || 'false' }}"));
+  assert.ok(check.includes("-UpdaterAssets:($env:REMOVA_CI_UPDATER -ceq 'true')"));
+  assert.doesNotMatch(check, /secrets\./);
+  const { plugins } = JSON.parse(readFileSync(join(root, "src-tauri/tauri.conf.json"), "utf8"));
+  assert.equal(plugins.updater.requireSignedVersion, true);
+  assert.equal(plugins.updater.pubkey, "");
+  assert.deepEqual(plugins.updater.endpoints, ["https://github.com/Tsuki-hash/Remova/releases/latest/download/latest.json"]);
 });
