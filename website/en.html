@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en" data-type="software">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="page-type" content="software">
+  <meta name="site-kind" content="software">
+  <meta name="theme-color" content="#f5f9ff">
+  <title>Remova · Know what goes. Keep what matters.</title>
+  <meta name="description" content="An open-source Windows uninstaller. See why leftovers were flagged, check what other apps still use and verify the results. Download Remova 1.6.0.">
+  <meta property="og:title" content="Remova · Know what goes. Keep what matters.">
+  <meta property="og:description" content="An open-source Windows uninstaller. See why leftovers were flagged, check what other apps still use and verify the results. Download Remova 1.6.0.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://tsuki-hash.github.io/Remova/en.html">
+  <meta property="og:image" content="https://tsuki-hash.github.io/Remova/assets/home-en.png">
+  <meta property="og:image:alt" content="Remova Home with sample data">
+  <link rel="canonical" href="https://tsuki-hash.github.io/Remova/en.html">
+  <link rel="alternate" hreflang="zh-CN" href="https://tsuki-hash.github.io/Remova/">
+  <link rel="alternate" hreflang="en" href="https://tsuki-hash.github.io/Remova/en.html">
+  <link rel="alternate" hreflang="x-default" href="https://tsuki-hash.github.io/Remova/">
+  <link rel="icon" href="assets/logo.png">
+  <link rel="stylesheet" href="styles.css?v=1.6.0">
+  <script defer src="site.js?v=1.6.0"></script>
+</head>
+<body id="top">
+  <a class="skip" href="#main">Skip to content</a>
+  <header>
+    <div class="wrap navbar">
+      <a class="brand" href="#top"><img src="assets/logo.png" width="36" height="36" alt="">Remova</a>
+      <nav id="navigation" aria-label="Main navigation">
+        <a href="#cases">Use cases</a>
+        <a href="#report">Verification</a>
+        <a href="#download">Downloads</a>
+        <a href="https://github.com/Tsuki-hash/Remova/blob/main/USAGE.en.md">User guide<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#out"></use></svg></a>
+      </nav>
+      <div class="utilities">
+        <a href="index.html" lang="zh-CN" hreflang="zh-CN"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#globe"></use></svg>简体中文</a>
+        <a href="https://github.com/Tsuki-hash/Remova" aria-label="Remova · GitHub"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#github"></use></svg><span>GitHub</span></a>
+        <button class="menu" hidden aria-expanded="false" aria-controls="navigation" aria-label="Navigation menu"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#menu"></use></svg></button>
+      </div>
+    </div>
+  </header>
+  <main id="main">
+    <section class="hero" aria-labelledby="headline">
+      <div class="wrap hero-body">
+        <div class="pitch">
+          <div class="release">
+            <a href="https://github.com/Tsuki-hash/Remova/releases/tag/v1.6.0"><span></span>Stable release 1.6.0<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#out"></use></svg></a>
+            <a href="https://github.com/Tsuki-hash/Remova/blob/main/LICENSE">Open source · MIT</a>
+          </div>
+          <h1 id="headline">Know what goes. <br><em>Keep what matters.</em></h1>
+          <p>Remova is an open-source Windows uninstaller. See why a file was flagged, check what other apps still use and verify what’s gone.</p>
+          <div class="actions">
+            <a class="primary" href="https://github.com/Tsuki-hash/Remova/releases/download/v1.6.0/Remova_1.6.0_x64-setup.exe"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#win"></use></svg><span class="long">Download for Windows</span><span class="short">Download EXE</span></a>
+            <a class="more" href="#download">MSI / ZIP<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#down"></use></svg></a>
+          </div>
+          <p class="requirement">Windows 10 / 11 · x64　<span>Unsigned installer</span>　<a href="#verify">Verify file</a></p>
+        </div>
+        <div class="folder" id="demo" role="group" aria-label="Cleanup demo using sample data">
+          <div class="tab"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#folder"></use></svg>Cleanup demo</div>
+          <div class="paper">
+            <div class="app-head">
+              <div class="app-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#film"></use></svg></div>
+              <div><h2>Daylight Studio</h2><span>4.2.0 · Current user</span></div>
+              <span class="sample"><span>Sample only</span><span>No PC access</span></span>
+            </div>
+            <ul class="files" aria-live="polite" aria-atomic="true">
+            <li>
+              <span class="file-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#folder"></use></svg></span>
+              <div><strong>Render cache</strong>
+                <span class="reason" data-phase="0">Created by this installation</span>
+                <span class="reason" data-phase="1" hidden>Verified and removed</span>
+                <span class="reason" data-phase="2" hidden>Folder absent on recheck</span>
+              </div>
+              <span class="state picked" data-phase="0"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg>Selected</span>
+              <span class="state removed" data-phase="1" hidden><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg>Removed</span>
+              <span class="state verified" data-phase="2" hidden><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg>Absent</span>
+            </li>
+            <li>
+              <span class="file-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#image"></use></svg></span>
+              <div><strong>Thumbnails</strong>
+                <span class="reason" data-phase="0">Used only by this version</span>
+                <span class="reason" data-phase="1" hidden>Now shared with another app</span>
+                <span class="reason" data-phase="2" hidden>Shared folder left intact</span>
+              </div>
+              <span class="state picked" data-phase="0"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg>Selected</span>
+              <span class="state changed" data-phase="1" hidden><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#shield"></use></svg>Kept</span>
+              <span class="state kept" data-phase="2" hidden><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#shield"></use></svg>Kept</span>
+            </li>
+            <li>
+              <span class="file-icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#file"></use></svg></span>
+              <div><strong>My video projects</strong>
+                <span class="reason" data-phase="0">Personal files stay in place</span>
+                <span class="reason" data-phase="1" hidden>Outside the selection</span>
+                <span class="reason" data-phase="2" hidden>Left in its original folder</span>
+              </div>
+              <span class="state kept" data-phase="0"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#shield"></use></svg>Kept</span>
+              <span class="state kept" data-phase="1" hidden><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#shield"></use></svg>Kept</span>
+              <span class="state kept" data-phase="2" hidden><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#shield"></use></svg>Kept</span>
+            </li>
+            </ul>
+            <div class="phase-controls" hidden>
+              <div class="phases" role="group" aria-label="Demo stages">
+                <button data-view="0" aria-pressed="true">Review</button>
+                <button data-view="1" aria-pressed="false">Recheck</button>
+                <button data-view="2" aria-pressed="false">Results</button>
+              </div>
+              <button class="next" aria-controls="demo">
+                <span data-phase="0">Simulate cleanup<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#arrow"></use></svg></span>
+                <span data-phase="1" hidden>Check results<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#arrow"></use></svg></span>
+                <span data-phase="2" hidden>Start over<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#replay"></use></svg></span>
+              </button>
+            </div>
+            <noscript>If a folder becomes shared, Remova keeps it when rechecking before removal.</noscript>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section class="wrap examples" id="cases" aria-labelledby="cases-title">
+      <h2 id="cases-title">Start with what you see</h2>
+      <div class="gallery">
+        <div class="choices">
+          <section class="case" id="leftovers">
+            <h3><a href="#leftovers" aria-controls="story-0 frame-0"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#folder"></use></svg>Already removed the app?<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#arrow"></use></svg></a></h3>
+            <p id="story-0">Open Free up space → Leftovers to review the evidence for each folder, including registration details, location and file types.</p>
+            <figure id="frame-0">
+              <a href="assets/home-en.png" aria-label="Enlarge · Remova Home with the Check leftovers shortcut">
+                <img src="assets/home-en.png" alt="Remova Home with the Check leftovers shortcut" width="1200" height="760" loading="lazy">
+                <span class="magnify"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#zoom"></use></svg></span>
+              </a>
+              <figcaption>Remova interface · Sample data</figcaption>
+            </figure>
+          </section>
+          <section class="case" id="preview">
+            <h3><a href="#preview" aria-controls="story-1 frame-1"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#target"></use></svg>Which app opens at sign-in?<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#play"></use></svg></a></h3>
+            <p id="story-1">Drag the crosshair to hide Remova and identify the pop-up. Check the version and account, then disable just that startup entry. The app can stay open.</p>
+            <figure id="frame-1">
+              <video controls playsinline preload="none" aria-label="28-second silent demo in Chinese showing how to find the startup entry behind a pop-up" aria-describedby="story-1" poster="assets/window-match.png" width="1200" height="760">
+                <source src="assets/sign-in-example.mp4" type="video/mp4">
+                <a href="assets/sign-in-example.mp4">28-second silent demo in Chinese showing how to find the startup entry behind a pop-up</a>
+              </video>
+              <figcaption>28-second silent demo in Chinese showing how to find the startup entry behind a pop-up</figcaption>
+            </figure>
+          </section>
+          <section class="case" id="shared">
+            <h3><a href="#shared" aria-controls="story-2 frame-2"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#share"></use></svg>Two apps share one updater?<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#arrow"></use></svg></a></h3>
+            <p id="story-2">If a program path points to a shared updater, review the possible owners. When ownership is unclear, both installations and their startup entries stay in place.</p>
+            <figure id="frame-2">
+              <a href="assets/shared-program-en.png" aria-label="Enlarge · Two installations may share the same updater">
+                <img src="assets/shared-program-en.png" alt="Two installations may share the same updater" width="960" height="560" loading="lazy">
+                <span class="magnify"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#zoom"></use></svg></span>
+              </a>
+              <figcaption>Remova interface · Sample data</figcaption>
+            </figure>
+          </section>
+          <section class="case" id="changes">
+            <h3><a href="#changes" aria-controls="story-3 frame-3"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#changes"></use></svg>What changed on your PC?<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#arrow"></use></svg></a></h3>
+            <p id="story-3">Save a local list of apps, then compare it later to spot new or missing entries and version changes. The comparison cannot tell you who installed them.</p>
+            <figure id="frame-3">
+              <a href="assets/install-changes-en.png" aria-label="Enlarge · Software changes comparing added, updated and missing registrations">
+                <img src="assets/install-changes-en.png" alt="Software changes comparing added, updated and missing registrations" width="1200" height="760" loading="lazy">
+                <span class="magnify"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#zoom"></use></svg></span>
+              </a>
+              <figcaption>Remova interface · Sample data</figcaption>
+            </figure>
+          </section>
+        </div>
+      </div>
+    </section>
+
+    <section id="report" aria-labelledby="report-title">
+      <div class="wrap report-body">
+        <div>
+          <h2 id="report-title">What’s left after<br>the cleanup?</h2>
+          <p>The report records each completed action. A read-only recheck tells you the current state of files, registry entries and PATH entries.</p>
+          <a class="inline" href="https://github.com/Tsuki-hash/Remova/blob/main/USAGE.en.md#backup-and-restore">Learn about backups<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#arrow"></use></svg></a>
+        </div>
+        <div class="outcomes">
+          <p>Example · 8 completed deletions</p>
+          <div class="results-strip" aria-hidden="true">
+            <span><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg></span><span><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg></span><span><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg></span><span><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg></span><span><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg></span><span><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#check"></use></svg></span><span><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#file"></use></svg></span><span><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#question"></use></svg></span>
+          </div>
+          <ul>
+            <li><strong>6</strong> Absent</li>
+            <li><strong>1</strong> Still present</li>
+            <li><strong>1</strong> Unverified</li>
+          </ul>
+          <p class="explain">For example, reopening an app can recreate its cache. Locations that cannot be read are marked for later review.</p>
+        </div>
+      </div>
+    </section>
+    <section class="wrap faq" id="questions" aria-labelledby="faq-title">
+      <div>
+        <h2 id="faq-title">Before you clean</h2>
+        <a class="inline" href="https://github.com/Tsuki-hash/Remova/blob/main/USAGE.en.md">Read the user guide<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#out"></use></svg></a>
+      </div>
+      <div>
+        <details>
+          <summary>What does Remova add to Windows uninstall?<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#plus"></use></svg></summary>
+          <p>A step-by-step uninstall runs the app’s own uninstaller first. Once Remova verifies that Windows no longer lists that installation, it scans for leftovers, explains the matches and lets you review the selection.</p>
+        </details>
+        <details>
+          <summary>What happens to chats and projects?<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#plus"></use></svg></summary>
+          <p>If Remova finds possible personal data or a folder it cannot fully check, that app pauses for individual review. Remova keeps protected items, but the app’s own uninstaller may still delete personal data. Save important files separately.</p>
+        </details>
+        <details>
+          <summary>Can I restore files after cleanup?<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#plus"></use></svg></summary>
+          <p>Standard cleanup backups are off by default. A requested backup must succeed for cleanup to continue. Backed-up items are usually kept for seven days. Restore them under Activity → Restore backup. Backups cannot undo the vendor’s actions. Regenerable cache cleanup creates no backup.</p>
+        </details>
+        <details>
+          <summary>Do I need an AI service?<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#plus"></use></svg></summary>
+          <p>Uninstall and cleanup work without AI. Choose Use local filters to filter offline. Online filtering shows the endpoint first and sends your query and up to 40 visible app names only when you submit it. Installing a missing WebView2 runtime may require internet access.</p>
+        </details>
+        <details>
+          <summary>What about developer tools?<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#plus"></use></svg></summary>
+          <p>Open All tools to inspect global npm, pnpm and Yarn Classic packages and their commands. Review folders and PATH entries separately during cleanup, or compare Disk Radar scans to see which folders grew.</p>
+        </details>
+      </div>
+    </section>
+    <section id="download" aria-labelledby="download-title">
+      <div class="wrap download-inner">
+        <div>
+          <h2 id="download-title">Download Remova</h2>
+          <p class="edition">Stable release 1.6.0 · Windows 10 / 11 · x64</p>
+          <p>Installers are unsigned. Windows may show an unknown publisher warning. Verify your download and keep the same package type for upgrades.</p>
+          <p>Requires <a href="https://developer.microsoft.com/en-us/microsoft-edge/webview2/">Microsoft Edge WebView2</a>. The installers can download it if needed. Install it first for the portable edition.</p>
+          <a class="inline" href="https://github.com/Tsuki-hash/Remova/releases/tag/v1.6.0">Read the 1.6.0 release notes<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#out"></use></svg></a>
+        </div>
+        <div class="downloads">
+          <a href="https://github.com/Tsuki-hash/Remova/releases/download/v1.6.0/Remova_1.6.0_x64-setup.exe">
+            <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#win"></use></svg>
+            <span><strong>For your account</strong><small>Recommended · Run the installer</small></span>
+            <b>EXE</b><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#download"></use></svg>
+          </a>
+          <a href="https://github.com/Tsuki-hash/Remova/releases/download/v1.6.0/Remova_1.6.0_x64_zh-CN.msi">
+            <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#devices"></use></svg>
+            <span><strong>For all users</strong><small>Administrator required · Chinese wizard</small></span>
+            <b>MSI</b><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#download"></use></svg>
+          </a>
+          <a href="https://github.com/Tsuki-hash/Remova/releases/download/v1.6.0/Remova_1.6.0_x64-portable.zip">
+            <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#zip"></use></svg>
+            <span><strong>Portable</strong><small>Extract the ZIP and run Remova.exe</small></span>
+            <b>ZIP</b><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#download"></use></svg>
+          </a>
+        </div>
+        <details id="verify">
+          <summary><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#shield"></use></svg>How do I verify the download?<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#plus"></use></svg></summary>
+          <div class="verify-body">
+            <ol>
+              <li>Download <a href="https://github.com/Tsuki-hash/Remova/releases/download/v1.6.0/SHA256SUMS.txt">SHA256SUMS.txt</a> for this release.</li>
+              <li>Run this command in PowerShell. Enter the full path to the downloaded file without quotes.
+                <pre><code>Get-FileHash -Algorithm SHA256 -LiteralPath (Read-Host 'File path')</code></pre>
+              </li>
+              <li>Match the hash to the same filename in the list before running or extracting it. If it differs, stop and download it again from the release page.</li>
+            </ol>
+            <a class="inline" href="https://github.com/Tsuki-hash/Remova/releases/download/v1.6.0/SBOM.cdx.json">Download the software bill of materials (SBOM)<svg class="icon" aria-hidden="true"><use href="assets/icons.svg#download"></use></svg></a>
+          </div>
+        </details>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <div class="wrap footer-inner">
+      <a class="brand" href="#top"><img src="assets/logo.png" width="36" height="36" alt="">Remova</a>
+      <a href="https://github.com/Tsuki-hash/Remova">Source</a>
+      <a href="https://github.com/Tsuki-hash/Remova/blob/main/LICENSE">MIT license</a>
+      <a href="https://github.com/Tsuki-hash/Remova/blob/main/CONFIGURATION.md">Privacy (Chinese)</a>
+      <a href="https://github.com/Tsuki-hash/Remova/issues/new/choose">Report an issue</a>
+      <a href="https://github.com/Tsuki-hash/Remova/discussions">Discussions</a>
+    </div>
+  </footer>
+</body>
+</html>

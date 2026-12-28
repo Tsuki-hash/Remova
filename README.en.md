@@ -4,9 +4,9 @@
 
 # Remova
 
-**An app uninstaller and leftover cleaner for Windows**
+**Know what goes. Keep what matters.**
 
-English · [简体中文](./README.md)　|　[User guide](./USAGE.en.md) · [Changelog](./CHANGELOG.md)
+English · [简体中文](./README.md)　|　[Website](https://tsuki-hash.github.io/Remova/en.html) · [User guide](./USAGE.en.md) · [Changelog](./CHANGELOG.md)
 
 [![Release](https://img.shields.io/github/v/release/Tsuki-hash/Remova?style=flat-square&label=release)](https://github.com/Tsuki-hash/Remova/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/Tsuki-hash/Remova/total?style=flat-square)](https://github.com/Tsuki-hash/Remova/releases)
@@ -15,11 +15,15 @@ English · [简体中文](./README.md)　|　[User guide](./USAGE.en.md) · [Cha
 
 </div>
 
-Remova helps you uninstall apps and find files, registry entries and startup items they leave behind. See why each item was flagged and choose what to keep or remove. You can also find large folders and manage programs that run at sign-in.
+Remova is an open-source uninstaller for Windows. It shows why each leftover was flagged, checks whether another app uses it before removal, and lets you verify the results afterwards.
+
+Suppose you select two cache folders after uninstalling a video editor. Just before cleanup, Remova finds that another app now uses the thumbnail folder. It keeps that folder and removes only the cache that still qualifies.
+
+**[Try the cleanup example →](https://tsuki-hash.github.io/Remova/en.html#demo)**　The demo uses sample data and never scans your PC.
 
 ## Download
 
-**[Download the latest release](https://github.com/Tsuki-hash/Remova/releases/latest)** for Windows 10 or 11 (x64).
+**[Download the latest release](https://github.com/Tsuki-hash/Remova/releases/latest)** for Windows 10 or 11 (x64) · [1.6.0 release notes](https://github.com/Tsuki-hash/Remova/releases/tag/v1.6.0)
 
 | Choose | File | Best for |
 |---|---|---|
@@ -33,30 +37,33 @@ Remova requires [Microsoft Edge WebView2](https://developer.microsoft.com/en-us/
 
 ## Why Remova
 
-- **Identify the right app.** Check the version, installation folder and account when multiple copies share a name. If all you see is a pop-up, identify the app from its window.
-- **Review the evidence.** See why each leftover is associated with the app. You can keep shared folders and potential personal files for separate review.
-- **Check the result.** The report distinguishes completed actions from later checks. You can see which items are still present after cleanup.
+| What you run into | What Remova does |
+|---|---|
+| **Two copies of the same app** | Check the version, folder and account before uninstalling. If a pop-up comes from a shared updater, Remova lists possible owners so you can investigate. |
+| **You want to keep your chat history** | Remova checks for personal data before starting the vendor uninstaller. If a folder might contain conversations or keys, or the scan is incomplete, the batch pauses that app for individual review. |
+| **A folder changes after you confirm** | Remova rechecks the scope before backup and deletion. It keeps files added or changed after backup and stops work on affected items if a protected reference appears or ownership becomes uncertain. |
+| **Did those files actually disappear?** | Run a read-only check on completed deletions. For example, after eight deletions, six items might be confirmed absent, one still present and one inaccessible. The report distinguishes all three outcomes. |
 
-![Remova Home with shortcuts for uninstalling apps, cleaning the system drive, finding large folders and checking leftovers. The screenshot uses sample data.](.github/images/home-en.png)
+[![Remova Home showing uninstall, drive cleanup, large folders and leftover checks, with recent activity and pending tasks below. Sample data.](website/assets/home-en.png)](https://tsuki-hash.github.io/Remova/en.html#cases)
 
 ## Features
 
 | Task | Where to start |
 |---|---|
-| Remove one or more apps | In **Uninstall apps**, search by name or publisher and sort by date or size. Uninstall individually or in batches. |
-| Compare installed apps | In **Uninstall apps → ••• → Software changes**, save a local list. Compare it later to see new or missing entries and changes to versions or installation folders. |
-| Find leftovers from earlier uninstalls | Open **Free up space → Leftovers** and review items by source and location. |
-| Investigate disk usage | Use **Disk Radar** to find large folders and track changes, or check caches and folder migration options. |
-| Manage what runs at sign-in | Review startup entries, services and scheduled tasks in **Startup & services**. |
-| Review earlier work | Open **Activity** to check reports and pending tasks or restore backed-up items. |
-| Find other tools | Press **Ctrl + K** to find file lock diagnostics, broken install records, global CLI packages and more. |
+| Uninstall one or many apps | Search by name or publisher in **Uninstall apps**. Resume only unstarted items in the same session and check unknown outcomes first. |
+| See what changed | In **Uninstall apps → ••• → Software changes**, save a local list to compare new or missing entries, versions and locations later. |
+| Check apps you already removed in Windows | Open **Free up space → Leftovers**. Use a previous installation folder from a saved list to filter a fresh scan. |
+| Find what’s taking up space | Compare the same scope in **Disk Radar**. Check which apps, shortcuts or services reference a folder before cleaning or moving it. |
+| Stop a sign-in pop-up | Identify the window, check the matching startup entry for your account and disable that entry after confirmation. The program can keep running. |
+| Manage developer tools | Review global npm, pnpm and Yarn Classic packages and command entries in **All tools**. Choose folders and PATH entries separately during cleanup. |
+| Review results or restore a backup | Open **Activity** for reports, pending tasks and backed-up items. Press **Ctrl + K** to search all tools. |
 
 [Step-by-step instructions](./USAGE.en.md) · [Upgrade and recovery guide (Chinese)](./RECOVERY.md)
 
 ## Safety and privacy
 
-- **Review before cleaning.** **Check cleanup plan** previews the operation. Services and scheduled tasks start unchecked. Removing them requires ownership, identity and permission checks.
-- **Save important data separately.** Standard cleanup backups are off by default and usually kept for seven days. Remova can restore only what it backed up successfully. A backup cannot undo changes made by the app’s own uninstaller.
+- **Review the scope.** Use **Check cleanup plan** for a preview. Services and scheduled tasks start unchecked. Removal also requires ownership, identity and permission checks.
+- **Save important data separately.** Standard cleanup backups are off by default and usually kept for seven days. Remova verifies backups before restoring them. You can recover only what was backed up successfully. A backup cannot undo the app’s own uninstall actions.
 - **AI is optional.** Uninstall and cleanup work without a model. Choose **Use local filters** to filter offline. Online filtering sends your query and up to 40 visible app names only when you submit it.
 
 [Configuration and privacy (Chinese)](./CONFIGURATION.md) · [Report a security issue](./SECURITY.md)
@@ -65,7 +72,7 @@ Remova requires [Microsoft Edge WebView2](https://developer.microsoft.com/en-us/
 
 Remova uses Tauri 2, Rust, React and TypeScript. See the [contributing guide](./CONTRIBUTING.md) for setup instructions, commands and contribution guidelines.
 
-[Report a problem](https://github.com/Tsuki-hash/Remova/issues/new/choose) · [Join a discussion](https://github.com/Tsuki-hash/Remova/discussions) · [Project website (Chinese)](https://tsuki-hash.github.io/Remova/)
+[Report a problem](https://github.com/Tsuki-hash/Remova/issues/new/choose) · [Join a discussion](https://github.com/Tsuki-hash/Remova/discussions)
 
 ## License
 
