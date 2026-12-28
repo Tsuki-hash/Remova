@@ -1,17 +1,19 @@
-# Generate a WinGet manifest from the final staged installer and its checksum.
+# Export a single version using the reviewed WinGet metadata as the template.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$ReleaseDirectory,
-    [Parameter(Mandatory)][string]$OutputDirectory
+    [Parameter(Mandatory)][string]$OutputDirectory,
+    [string]$Version = (Get-Content -Raw -LiteralPath "$PSScriptRoot/../package.json" | ConvertFrom-Json).version,
+    [string]$ReleaseDate
 )
 
 $ErrorActionPreference = 'Stop'
-$repo = 'https://github.com/Tsuki-hash/Remova'
+if ($Version -cnotmatch '\A[0-9]+\.[0-9]+\.[0-9]+\z') { throw 'Expected a stable release version.' }
+if ($ReleaseDate) {
+    $null = [datetime]::ParseExact($ReleaseDate, 'yyyy-MM-dd', [cultureinfo]::InvariantCulture)
+}
 $id = 'Tsuki-hash.Remova'
-$packageJson = Join-Path $PSScriptRoot '../package.json'
-$version = (Get-Content -Raw -LiteralPath $packageJson | ConvertFrom-Json).version
-if ($version -cnotmatch '^\d+\.\d+\.\d+$') { throw 'Expected a stable release version.' }
-$installer = "Remova_${version}_x64-setup.exe"
+$installer = "Remova_${Version}_x64-setup.exe"
 $setup = Join-Path $ReleaseDirectory $installer
 $checksums = Join-Path $ReleaseDirectory 'SHA256SUMS.txt'
 $pattern = '^([a-fA-F0-9]{64})\s+\*?' + [regex]::Escape($installer) + '$'
@@ -20,51 +22,29 @@ if ($entry.Count -ne 1) { throw "Expected exactly one checksum for $installer." 
 $sha = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash
 if ($entry[0].Matches[0].Groups[1].Value -ine $sha) { throw "Checksum mismatch: $installer." }
 
+# Keep static fields and translations in the actual manifest set. Only the
+# versioned URLs, ARP version, date and installer hash vary between releases.
+$baseVersion = '1.6.0'
+$source = Join-Path $PSScriptRoot "../manifests/t/Tsuki-hash/Remova/$baseVersion"
 $out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 if (Test-Path -LiteralPath $out) { throw 'Choose a new directory for the manifest files.' }
+$files = @{}
+foreach ($suffix in '', '.installer', '.locale.en-US', '.locale.zh-CN') {
+    $name = "$id$suffix.yaml"
+    $lines = foreach ($line in Get-Content -LiteralPath (Join-Path $source $name) -Encoding utf8) {
+        switch -CaseSensitive -Regex ($line) {
+            '^PackageVersion: '     { "PackageVersion: $Version" }
+            '^    DisplayVersion: ' { "    DisplayVersion: $Version" }
+            '^  InstallerSha256: '  { "  InstallerSha256: $sha" }
+            '^ReleaseDate: '        { if ($ReleaseDate) { "ReleaseDate: '$ReleaseDate'" } }
+            '^(  InstallerUrl|LicenseUrl|ReleaseNotesUrl): ' { $line.Replace($baseVersion, $Version) }
+            default { $line }
+        }
+    }
+    $files[$name] = ($lines -join "`r`n") + "`r`n"
+}
 New-Item -ItemType Directory -Path $out | Out-Null
-$common = @"
-PackageIdentifier: $id
-PackageVersion: $version
-"@
-$schemaVersion = '1.6.0'
-@"
-# yaml-language-server: `$schema=https://aka.ms/winget-manifest.version.$schemaVersion.schema.json
-$common
-DefaultLocale: en-US
-ManifestType: version
-ManifestVersion: $schemaVersion
-"@ | Set-Content -LiteralPath (Join-Path $out "$id.yaml") -Encoding utf8NoBOM
-
-@"
-# yaml-language-server: `$schema=https://aka.ms/winget-manifest.installer.$schemaVersion.schema.json
-$common
-InstallerType: nullsoft
-Scope: user
-InstallModes:
-- interactive
-- silent
-Installers:
-- Architecture: x64
-  InstallerUrl: $repo/releases/download/v$version/$installer
-  InstallerSha256: $sha
-ManifestType: installer
-ManifestVersion: $schemaVersion
-"@ | Set-Content -LiteralPath (Join-Path $out "$id.installer.yaml") -Encoding utf8NoBOM
-
-@"
-# yaml-language-server: `$schema=https://aka.ms/winget-manifest.defaultLocale.$schemaVersion.schema.json
-$common
-PackageLocale: en-US
-Publisher: Tsuki-hash
-PackageName: Remova
-PackageUrl: $repo
-PublisherSupportUrl: $repo/issues
-License: MIT
-LicenseUrl: $repo/blob/v$version/LICENSE
-ShortDescription: Windows app uninstaller and disk space analysis tool.
-ManifestType: defaultLocale
-ManifestVersion: $schemaVersion
-"@ | Set-Content -LiteralPath (Join-Path $out "$id.locale.en-US.yaml") -Encoding utf8NoBOM
-
-Write-Host "Created WinGet manifests for $version in $out."
+foreach ($file in $files.GetEnumerator()) {
+    [IO.File]::WriteAllText((Join-Path $out $file.Key), $file.Value, [Text.UTF8Encoding]::new($false))
+}
+Write-Host "Created WinGet manifests for $Version in $out."
