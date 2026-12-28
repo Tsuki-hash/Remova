@@ -30,15 +30,22 @@ if ($LASTEXITCODE) { throw 'Cannot register WinGet in the VM.' }
 & $client --version
 & $client validate --manifest "$stage\manifest" --disable-interactivity
 if ($LASTEXITCODE) { throw 'WinGet validation failed.' }
-& $client settings --enable LocalManifestFiles
-if ($LASTEXITCODE) { throw 'Cannot enable local manifest testing in the VM.' }
-
 # Use a new account and its real profile. Neither the runner account nor the
 # checkout is an installation target. The whole VM is discarded after the job.
 $user = "Wg$nonce"
 $password = ConvertTo-SecureString ([guid]::NewGuid().ToString('N') + '!aB7') -AsPlainText -Force
+$policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AppInstaller'
+$policyAdded = $false
 $account = New-LocalUser -Name $user -Password $password
 try {
+    # The CLI admin setting is stored per SID. Use the documented device
+    # policy in the disposable VM so the test user never needs elevation.
+    if (!(Test-Path -LiteralPath $policy)) { $null = New-Item -Path $policy -Force }
+    $existing = (Get-Item -LiteralPath $policy).GetValue('EnableLocalManifestFiles')
+    if ($null -eq $existing) {
+        $null = New-ItemProperty -LiteralPath $policy -Name EnableLocalManifestFiles -PropertyType DWord -Value 1
+        $policyAdded = $true
+    } elseif ($existing -ne 1) { throw 'Local manifests are prohibited on this runner.' }
     Add-LocalGroupMember -SID ([Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')) -Member $account
     & icacls.exe $stage /grant "*$($account.SID.Value):(OI)(CI)(RX)" | Out-Null
     if ($LASTEXITCODE) { throw 'Cannot grant read access to the account.' }
@@ -56,5 +63,6 @@ try {
         if (Test-Path "$log\status.txt") { Get-Content "$log\status.txt" }
     }
 } finally {
+    if ($policyAdded) { Remove-ItemProperty -LiteralPath $policy -Name EnableLocalManifestFiles }
     Remove-LocalUser -SID $account.SID
 }

@@ -59,7 +59,8 @@ try {
             if (!$p.WaitForExit($Seconds * 1000)) { $p.Kill($true); throw 'Timed out waiting for the process.' }
             if ($p.ExitCode -ne 0) {
                 foreach ($path in $params.Values) {
-                    Get-Content -LiteralPath $path -Tail 6 | ForEach-Object { Record-Step "WinGet output: $_" }
+                    Get-Content -LiteralPath $path | Where-Object { $_.Trim() } |
+                        Select-Object -First 8 | ForEach-Object { Record-Step "WinGet output: $_" }
                 }
                 throw "Exit code $($p.ExitCode)"
             }
@@ -76,7 +77,7 @@ try {
     $client = & powershell.exe -NoProfile -NonInteractive -File "$PSScriptRoot\register-client.ps1" 2>> $log
     if ($LASTEXITCODE) { throw 'WinGet registration failed.' }
     Invoke-Probe $client @('--version')
-    $common = @('--manifest', "`"$manifest`"", '--scope', 'user', '--accept-source-agreements', '--disable-interactivity')
+    $common = @('--manifest', "`"$manifest`"", '--disable-interactivity')
     foreach ($mode in 'default', 'silent') {
         $options = @('install') + $common
         if ($mode -ceq 'silent') { $options += '--silent' }
@@ -92,7 +93,7 @@ try {
     # separately from unattended install and the direct /S probe.
     Record-Step 'WinGet uninstall --silent'
     try {
-        Invoke-Probe $client (@('uninstall') + $common + '--silent') 45
+        Invoke-Probe $client (@('uninstall') + $common + @('--silent', '--accept-source-agreements')) 45
         Test-Removed
         Record-Step 'WinGet silent uninstall passed.'
     } catch {
