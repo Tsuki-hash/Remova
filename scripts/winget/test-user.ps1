@@ -48,7 +48,7 @@ try {
         }
         throw 'Removal did not finish.'
     }
-    function Invoke-Probe([string]$File, [string[]]$Options, [int]$Seconds = 90) {
+    function Invoke-Probe([string]$File, [string[]]$Options, [int]$Seconds = 120) {
         $params = @{}
         if ($File -ieq $client) {
             $params.RedirectStandardOutput = "$PSScriptRoot\result\winget.out"
@@ -56,12 +56,21 @@ try {
         }
         $p = Start-Process -FilePath $File -ArgumentList $Options -WindowStyle Hidden -PassThru @params
         try {
-            if (!$p.WaitForExit($Seconds * 1000)) { $p.Kill($true); throw 'Timed out waiting for the process.' }
-            if ($p.ExitCode -ne 0) {
+            $timedOut = !$p.WaitForExit($Seconds * 1000)
+            if ($timedOut) {
+                $children = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id)" -ErrorAction SilentlyContinue
+                Record-Step "Timeout. Child names: $($children.Name -join ', '). Registered: $(Test-Path "HKCU:\$key")"
+                $p.Kill($true)
+                $p.WaitForExit()
+            }
+            if ($timedOut -or $p.ExitCode -ne 0) {
                 foreach ($path in $params.Values) {
-                    Get-Content -LiteralPath $path | Where-Object { $_.Trim() } |
-                        Select-Object -First 8 | ForEach-Object { Record-Step "WinGet output: $_" }
+                    Get-Content -LiteralPath $path | Where-Object { $_ -match '[A-Za-z]{3}' } |
+                        Select-Object -First 5 -Last 7 | ForEach-Object {
+                            Record-Step ("WinGet output: " + ($_ -replace '\?\S+', '?...'))
+                        }
                 }
+                if ($timedOut) { throw 'Timed out waiting for the process.' }
                 throw "Exit code $($p.ExitCode)"
             }
         } finally { $p.Dispose() }
@@ -77,6 +86,11 @@ try {
     $client = & powershell.exe -NoProfile -NonInteractive -File "$PSScriptRoot\register-client.ps1" 2>> $log
     if ($LASTEXITCODE) { throw 'WinGet registration failed.' }
     Invoke-Probe $client @('--version')
+    # Use the documented WinINet transport in this one disposable profile.
+    # It does not depend on Delivery Optimization running on a server image.
+    $state = Join-Path $env:LOCALAPPDATA 'Packages\Microsoft.DesktopAppInstaller_8wekyb3d8bbwe\LocalState'
+    $null = New-Item -Path $state -ItemType Directory -Force
+    '{"network":{"downloader":"wininet"}}' | Set-Content -LiteralPath "$state\settings.json" -Encoding utf8NoBOM
     $common = @('--manifest', "`"$manifest`"", '--disable-interactivity')
     foreach ($mode in 'default', 'silent') {
         $options = @('install') + $common
