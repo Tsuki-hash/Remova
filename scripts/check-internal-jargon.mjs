@@ -14,6 +14,8 @@ const rootFiles = [
   "CHANGELOG.md",
   "README.md",
   "README.en.md",
+  "USAGE.md",
+  "USAGE.en.md",
   "RECOVERY.md",
   "CONFIGURATION.md",
   "CONTRIBUTING.md",

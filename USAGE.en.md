@@ -1,0 +1,98 @@
+# Remova user guide
+
+[Product overview](./README.en.md) · [简体中文](./USAGE.md) · [Configuration and privacy (Chinese)](./CONFIGURATION.md) · [Recovery (Chinese)](./RECOVERY.md)
+
+[Installation](#download-and-verification) · [Find apps](#find-apps) · [Uninstall and cleanup](#uninstall-and-cleanup) · [Backups](#backup-and-restore) · [Tools](#storage-and-system-tools)
+
+## Download and verification
+
+1. [Choose a package](./README.en.md#download) and download it with `SHA256SUMS.txt` from the [same release](https://github.com/Tsuki-hash/Remova/releases/latest). The installers are unsigned. Windows may show an unknown publisher warning.
+2. Run the following command in PowerShell. Enter the path to the downloaded EXE, MSI or ZIP. Compare the SHA-256 output with the entry for that filename.
+3. Only run the installer or extract the ZIP after the values match. If they differ, stop and download the file again from the official release page. The accompanying `SBOM.cdx.json` lists the Windows x64 Rust runtime and npm production dependencies.
+
+```powershell
+Get-FileHash -Algorithm SHA256 -LiteralPath (Read-Host 'Enter the full path to the downloaded file (without quotes)')
+```
+
+### Installation and upgrades
+
+- **Current user (EXE).** Run the NSIS installer or uninstaller normally. You do not need to select **Run as administrator**. Upgrades use the registered installation folder.
+- **All users (MSI).** The wizard is in Chinese and requires administrator privileges. MSI defaults to Program Files and reuses the registered machine-wide directory on upgrades. Install the MSI and current-user editions in separate directories if you use both.
+- **Portable.** Extract the whole ZIP and launch `Remova.exe`. See the [recovery guide](./RECOVERY.md) for removing the portable edition and handling saved data.
+- **Runtime.** Remova requires Windows 10 or 11 (x64) and Microsoft Edge WebView2. The installers can download a missing runtime. MSI uses the machine-wide runtime. Install WebView2 before launching the portable edition. For offline use, transfer the [x64 Evergreen Standalone Installer](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) from a connected machine and install the runtime first.
+- **Manual upgrades.** Download the same package type and verify its checksum. Read the [recovery guide](./RECOVERY.md) before switching channels or downgrading.
+
+## Find apps
+
+New profiles start on **Uninstall apps**. Existing startup choices are preserved. Change the startup page under **Settings & help → General**. Home shows common tasks, recent cleanup and pending tasks. Press **Ctrl + K** to search all tools.
+
+### Search by name, window or file
+
+- Search for an app or publisher, or drop an EXE or installation folder for analysis. Remova checks current-user and machine-wide Windows registrations, including 32-bit and 64-bit entries, and Microsoft Store apps. Check the version, account and location when names match. Select **Inspect** if the app has no uninstaller.
+- To identify a pop-up, select **Find by window** on Home or use **Identify window**. Remova hides while you drag the crosshair. Release it over the target, or press Esc to cancel. You can also select a window with the arrow keys and Enter.
+- To stop a sign-in pop-up, verify the installation first, then check startup items. This shortcut only changes verified direct startup entries for the current account. Running programs stay open. Confirm each change, including restoring an entry.
+
+### Filter and compare
+
+- Filter by all apps, installed in the last 30 local calendar days including today, or larger than 500 MB. Sort by name, installation date or registered size. Updates and repairs may change the date recorded by Windows. Missing dates sort last and appear as a dash. Narrow windows show valid dates below the app name.
+- **Smart filter** checks your model settings first. Choose **Use local filters** to filter by name, publisher, size or recent installation. For online filtering, check the endpoint and sample limit before submitting. Only an explicit submission sends your query and up to 40 visible app names. Ignored names, publishers and locations are excluded from local matches and online samples.
+- Open **Uninstall apps → ••• → Software changes** to preview and save a local list of desktop apps. Compare it later to check new or missing entries and changes in versions or locations. The comparison cannot establish who installed an app.
+- For apps already uninstalled in Windows, use their old folder to filter a new read-only scan. Without a saved list, open **Free up space → Leftovers**. The scan may miss small, nested or custom directories. Review each location and its source before cleaning.
+
+## Uninstall and cleanup
+
+**Export important data from the app first.** Its uninstaller may remove personal files. A Remova cleanup backup cannot undo what the vendor removes.
+
+| Action | What happens after confirmation |
+|---|---|
+| Vendor uninstall only | Runs the app’s own uninstaller. |
+| Step-by-step uninstall | Runs the uninstaller, verifies removal of the Windows registration, then scans for leftovers. Review the selection and backup choice before cleaning. |
+| Combined uninstall and cleanup | If requested, backs up eligible selected leftovers first. A failed backup stops the operation before launch. After verified removal, cleanup proceeds on the remaining eligible selection without another prompt. |
+| Force clean leftovers | Skips the vendor uninstaller and starts with nothing selected. Review each item carefully. Removal may leave the app unusable. |
+
+### Review targets and permissions
+
+- **Check cleanup plan** previews the selection without making changes. Regular analysis and the first automatic scan after uninstall may preselect eligible low-risk items. Force cleanup from the menu, report rescans and dedicated cache cleanup start with nothing selected. Folders and PATH entries can be selected separately even if their paths match. Preview again if the selection or method changes.
+- Review the evidence for items grouped by risk, including installation folders, shortcuts, temporary files, registry entries, startup entries, services, scheduled tasks, PATH and caches. If the app is still registered, its registration is unreadable or it has been registered again, Remova keeps associated files.
+- For MSI apps, Remova checks the product code, installation scope and action. Removing a patch or feature and repairing an app cannot trigger a full uninstall. If normal and silent commands use different programs, both must belong to the same installation.
+- Documents, Downloads, sync conflicts, shared runtimes, services and scheduled tasks start unchecked. If a junction points to a protected location or ownership cannot be verified, Remova keeps the remaining files. If holding a button is difficult, choose **Confirm in two steps**.
+- **Current-user installations (HKCU).** Use the original account without elevation. An elevated instance refuses analysis, uninstall and cleanup for HKCU installations. Never substitute a machine-wide installation with the same name. Closing or elevating Remova ends that review.
+- **System-wide operations.** Use administrator privileges when required for machine-wide apps, system PATH, services, firewall rules or protected locations. Request a restart from the sidebar or **Settings & help**. Remova checks the entire firewall selection before removal. Scan again and confirm the selection after restarting.
+
+### Batches and interruptions
+
+- Choose **Select apps** to enable checkboxes. Selections outside the filter are retained, but only matching selections are included unless you explicitly include all selected apps. Ignoring a name or publisher removes matching apps from the selection.
+- Each app follows the combined sequence. With no eligible leftovers, Remova skips creating an empty backup and may still run the uninstaller. Apps with potential conversations, keys or incomplete folder checks require individual review.
+- In the same session, open **Activity → Current batch** to resume items that never started. Retry confirmed failures separately. If a single uninstall times out, leave Remova open for the result. For an unknown batch result, refresh the summary first. Combined cleanup stops after a timeout. Check removal and rescan before cleaning. If you closed Remova, check Windows registration before trying again.
+- Under **All tools → System → Broken install records**, retry an uninstall or back up and remove an obsolete registration separately. List positions can change. Check the folder, product code and registry keys. Wait for a running vendor uninstaller to exit.
+
+## Backup and restore
+
+Standard cleanup backups are off by default. A requested backup must succeed before cleanup proceeds. Without one, Remova has no copy of that cleanup to restore. System restore points are independent and enabled by default under **Settings & help → Uninstall & cleanup**.
+
+- **Retention.** Remova normally keeps backups for seven days in `%PROGRAMDATA%\Remova\Backup\` with restricted permissions. Consult the [recovery guide](./RECOVERY.md) before the retention period expires.
+- **Current-user apps.** If you need a verified cleanup backup, open **Free up space → Leftovers** as administrator in the same account. Run a fresh scan and review ownership. Only eligible folders found by this scan can be selected. It cannot recover individual registry values or PATH entries from an earlier selection.
+- **Results.** Cleanup with backup keeps files added or changed after backup, files whose copies are missing or unverifiable, and originals with named NTFS streams the backup format cannot save. The report lists deleted, failed, skipped and deferred items. Sizes are estimates. A read-only recheck shows the current state separately. After partial removal, check the backup and original location before retrying.
+- **Restore requirements.** Under **Activity → Restore backup**, review files, registry entries and PATH scopes. Automatic restore verifies the whole session and requires elevation under the original account on the same Windows installation. For automatic file restore, use Windows 10 version 1709 or later. On older systems, locate files from the preview and copy them manually.
+- **Conflicts.** **Can resume** fills in missing files only in directories Remova can verify it created. Existing files stay in place. For **Already exists**, review the contents and move conflicting items to a safe location before previewing again. Keep the backup snapshot if a registry destination is occupied. A registry backup alone may be insufficient to recreate services or scheduled tasks.
+- **Pending restart.** A Windows Installer restart (1641) blocks cleanup and restore until restart. Remova treats an unreadable restart record as pending.
+
+## Storage and system tools
+
+| Tool | Use and limits |
+|---|---|
+| Install tracking | Start recording before installing an app. Review the file changes afterwards. Other programs may also have written files during that time. |
+| Disk Radar | Open from the app list’s ••• menu to find large folders. An unfinished measurement shows a lower bound with `≥`. Save a baseline and compare the same volume and scope later. Growth alone does not tell you how much space you can reclaim. |
+| Folder references | Inspect an unfamiliar folder from Disk Radar or by dropping it into Remova. Check local registrations, Desktop and Start menu shortcuts, service paths and any sources that could not be read. |
+| System drive space overview | Check drive usage, directory junctions, broken links, cleanup and migration options, and a read-only component store analysis. |
+| Tool caches and installers | Unverified directories are kept. Close the relevant app and rescan. Retries use the original failures and backup choice. Wait for completion before resubmitting. Scan limits and unverified folders are reported separately. |
+| Regenerable caches | Clears only verified fixed folders, preserving the folders and locked files. **No backup is created.** Scan again when folders or ignore rules change. |
+| File locks | Check the path, name and PID before stopping a process. Remova checks the installation folder, or the failed directory or parent of the failed file for a cleanup without one. |
+| Startup & services | Inspect startup entries, services and scheduled tasks. Check service state and start type separately. Select a task to see the program, path and run times. |
+| System traces & portable apps | Review broken file associations and keep a local catalog of portable apps. Use Windows privacy settings to manage app permissions. |
+
+**Folder migration.** Start with an empty target. Remova verifies each file before switching paths. Rollback requires matching target and backup contents. After an interruption, recovery requires a valid receipt, a vacant original path and two matching copies. Finishing removes the verified backup and ends rollback. Automatic copying requires Windows 10 version 1709 or later and local NTFS volumes. For links, EFS encryption, named directory streams or inherited encryption, [keep the originals and migrate manually](./RECOVERY.md#57-目录迁移的手工处理).
+
+**Reports and privacy.** Use **Activity** for history, CSV exports and the current cleanup report. Request scan explanations, risk briefs and report summaries individually. Ignore rules affect scans, batches, diagnostics and restart reminders. Reports and optional AI summaries hide unverified locations. Review redacted previews and logs before sharing.
+
+**Global CLI packages.** Review the inventory while size estimates run. Stop estimation and measure individual packages later. Remova backs up npm packages before removal. Check command entries and backups after an interruption. With standard privileges you can back up and remove standalone Yarn Classic packages in default locations and restore the original folder. For pnpm, inspect command shims and uninstall instructions.

@@ -14,14 +14,29 @@ test("preservation steps are executable before and after the navigation change",
   assert.match(text,/操作记录 → 还原备份/);
 });
 
-test("software comparison points to the submenu in both guides", () => {
-  const cn=read("README.md"),en=read("README.en.md");
-  assert.doesNotMatch(cn,/软件 → 软件变化/);
-  assert.ok(cn.match(/卸载软件 → ••• → 软件变化/g)?.length >= 2);
-  assert.ok(en.match(/Uninstall apps → ••• → Software changes/g)?.length >= 2);
-  assert.match(cn,/仅用本地筛选/);
-  assert.match(en,/Use local filters/);
-});
+for (const [suffix, download, features, menu, local] of [
+  [".md", "下载安装", "功能一览", "卸载软件 → ••• → 软件变化", "仅用本地筛选"],
+  [".en.md", "Download", "Features", "Uninstall apps → ••• → Software changes", "Use local filters"],
+]) {
+  const name = "README" + suffix;
+  test(name + " introduces the product and keeps software comparison in Features", () => {
+    const text = read(name).replaceAll("\r\n", "\n");
+    const sections = text.split(/^## /m);
+    assert.match(sections[0], /Windows/);
+    assert.equal(sections[1]?.split("\n")[0], download);
+    assert.ok(sections[1].includes("https://github.com/Tsuki-hash/Remova/releases/latest"));
+    assert.doesNotMatch(text, /开发中的界面|features in development|^## (?:软件变化|Software changes)/im);
+    const overview = sections.find(section => section.startsWith(features + "\n"));
+    assert.ok(overview?.includes(menu));
+    assert.equal(text.split(menu).length - 1, 1);
+    assert.ok(text.includes(local));
+    const guide = "USAGE" + suffix;
+    assert.ok(text.includes("](./" + guide + ")"));
+    const instructions = read(guide);
+    assert.ok(instructions.includes(menu));
+    assert.doesNotMatch(text + instructions, /软件 → 软件变化/);
+  });
+}
 
 test("the current changelog names the actual navigation in both languages", () => {
   const version = JSON.parse(read("package.json")).version;
