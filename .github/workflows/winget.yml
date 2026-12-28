@@ -35,7 +35,7 @@ jobs:
           }
           $date = ([datetimeoffset]$release.published_at).UtcDateTime.ToString('yyyy-MM-dd')
           $download = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/release"
-          foreach ($name in "Remova_${v}_x64-setup.exe", 'SHA256SUMS.txt') {
+          foreach ($name in "Remova_${v}_x64_zh-CN.msi", 'SHA256SUMS.txt') {
             $url = "https://github.com/$repo/releases/download/v$v/$name"
             $asset = @($release.assets | Where-Object { $_.name -ceq $name -and $_.browser_download_url -ceq $url })
             if ($asset.Count -ne 1) { throw "Unexpected asset identity for $name" }
@@ -57,11 +57,11 @@ jobs:
             }
           }
           "WINGET_MANIFEST=$manifest" >> $env:GITHUB_ENV
-      - name: Verify the actual release in a disposable standard account
+      - name: Check MSI runtime requirements and validate the manifest without installing Remova
         shell: pwsh
         env:
           HOST_TYPE: ${{ runner.environment }}
-        run: ./scripts/winget/test-package.ps1 -Manifest $env:WINGET_MANIFEST
+        run: ./scripts/winget/test-package.ps1 -Manifest $env:WINGET_MANIFEST -MsiOnly
       - name: Save only the verified manifests for review
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

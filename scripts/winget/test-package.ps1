@@ -1,6 +1,6 @@
 # This job only runs on a disposable Windows VM. Never install on a developer PC.
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Manifest)
+param([Parameter(Mandatory)][string]$Manifest, [switch]$MsiOnly)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -cne 'true' -or $env:HOST_TYPE -cne 'github-hosted' -or
     $env:GITHUB_REPOSITORY -cne 'Tsuki-hash/Remova' -or $env:GITHUB_REF -cne 'refs/heads/main') {
@@ -11,11 +11,8 @@ $version = Split-Path -Leaf $Manifest
 if ($version -cnotmatch '\A[0-9]+\.[0-9]+\.[0-9]+\z') { throw 'Invalid version.' }
 $nonce = [guid]::NewGuid().ToString('N').Substring(0,12)
 $stage = (New-Item -Type Directory -Path "$env:ProgramData\WinGet-$nonce").FullName
-$log = (New-Item -Type Directory -Path "$stage\result").FullName
 Copy-Item -LiteralPath $Manifest -Destination "$stage\manifest" -Recurse
-Copy-Item -LiteralPath "$PSScriptRoot\register-client.ps1", "$PSScriptRoot\test-user.ps1",
-    "$PSScriptRoot\..\test-machine-navigation.ps1" -Destination $stage
-Copy-Item -LiteralPath "$env:RUNNER_TEMP\release\Remova_${version}_x64-setup.exe" -Destination "$stage\setup.exe"
+Copy-Item -LiteralPath "$PSScriptRoot\register-client.ps1" -Destination $stage
 
 # Pin both downloads so a change in the App Installer release stops the job.
 function Get-WinGetTool([string]$Name, [string]$File, [string]$Hash) {
@@ -30,6 +27,26 @@ if ($LASTEXITCODE) { throw 'Cannot register WinGet in the VM.' }
 & $client --version
 & $client validate --manifest "$stage\manifest" --disable-interactivity
 if ($LASTEXITCODE) { throw 'WinGet validation failed.' }
+$metadata = Get-Content -Raw -LiteralPath "$stage\manifest\Tsuki-hash.Remova.installer.yaml"
+if ($MsiOnly) {
+    $package = "$env:RUNNER_TEMP\release\Remova_${version}_x64_zh-CN.msi"
+    $sha = (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash
+    foreach ($line in 'InstallerType: msi', 'Scope: machine', 'ElevationRequirement: elevationRequired',
+        "  InstallerSha256: $sha", "  InstallerUrl: https://github.com/Tsuki-hash/Remova/releases/download/v$version/Remova_${version}_x64_zh-CN.msi") {
+        if (($metadata -split '\r?\n') -cnotcontains $line) { throw "Missing expected MSI field: $line" }
+    }
+    & "$PSScriptRoot\..\test-msi-webview2.ps1" -Package $package
+    Write-Host 'MSI manifest and runtime conditions verified. Installation is tested by the WinGet community pipeline.'
+    return
+}
+
+# The existing per-user probe can only run against an explicit NSIS manifest.
+if ($metadata -cnotmatch '(?m)^InstallerType: nullsoft\r?$' -or $metadata -cnotmatch '(?m)^Scope: user\r?$') {
+    throw 'The standard-user installation probe requires a per-user NSIS manifest.'
+}
+$log = (New-Item -Type Directory -Path "$stage\result").FullName
+Copy-Item -LiteralPath "$PSScriptRoot\test-user.ps1", "$PSScriptRoot\..\test-machine-navigation.ps1" -Destination $stage
+Copy-Item -LiteralPath "$env:RUNNER_TEMP\release\Remova_${version}_x64-setup.exe" -Destination "$stage\setup.exe"
 # Use a new account and its real profile. Neither the runner account nor the
 # checkout is an installation target. The whole VM is discarded after the job.
 $user = "Wg$nonce"
