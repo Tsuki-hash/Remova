@@ -1,4 +1,5 @@
 # Export a single version using the reviewed WinGet metadata as the template.
+# WinGet submission is paused after two validation failures (NSIS elevation guard conflict, MSI root cause undetermined).
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$ReleaseDirectory,
