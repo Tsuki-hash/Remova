@@ -49,10 +49,20 @@ try {
         throw 'Removal did not finish.'
     }
     function Invoke-Probe([string]$File, [string[]]$Options, [int]$Seconds = 90) {
-        $p = Start-Process -FilePath $File -ArgumentList $Options -WindowStyle Hidden -PassThru
+        $params = @{}
+        if ($File -ieq $client) {
+            $params.RedirectStandardOutput = "$PSScriptRoot\result\winget.out"
+            $params.RedirectStandardError = "$PSScriptRoot\result\winget.err"
+        }
+        $p = Start-Process -FilePath $File -ArgumentList $Options -WindowStyle Hidden -PassThru @params
         try {
             if (!$p.WaitForExit($Seconds * 1000)) { $p.Kill($true); throw 'Timed out waiting for the process.' }
-            if ($p.ExitCode -ne 0) { throw "Exit code $($p.ExitCode)" }
+            if ($p.ExitCode -ne 0) {
+                foreach ($path in $params.Values) {
+                    Get-Content -LiteralPath $path -Tail 6 | ForEach-Object { Record-Step "WinGet output: $_" }
+                }
+                throw "Exit code $($p.ExitCode)"
+            }
         } finally { $p.Dispose() }
     }
     Record-Step 'Standard account, direct setup.exe /S'
@@ -65,6 +75,7 @@ try {
     Record-Step 'Register WinGet in the standard profile'
     $client = & powershell.exe -NoProfile -NonInteractive -File "$PSScriptRoot\register-client.ps1" 2>> $log
     if ($LASTEXITCODE) { throw 'WinGet registration failed.' }
+    Invoke-Probe $client @('--version')
     $common = @('--manifest', "`"$manifest`"", '--scope', 'user', '--accept-source-agreements', '--disable-interactivity')
     foreach ($mode in 'default', 'silent') {
         $options = @('install') + $common

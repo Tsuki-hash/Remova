@@ -14,4 +14,8 @@ if (!$package -or [version]$package.Version -lt [version]'1.30.320.0') {
 if ($package.PackageFamilyName -cne 'Microsoft.DesktopAppInstaller_8wekyb3d8bbwe') {
     throw 'Unexpected WinGet package identity.'
 }
-(Join-Path $package.InstallLocation 'winget.exe')
+# Use the registered app execution alias. Only the elevated host can
+# directly start binaries under the protected Program Files package root.
+$aliasPath = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\winget.exe'
+if (!(Test-Path -LiteralPath $aliasPath -PathType Leaf)) { throw 'WinGet execution alias missing.' }
+$aliasPath
