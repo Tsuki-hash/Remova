@@ -1,0 +1,70 @@
+name: Verify WinGet distribution
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Published stable version without the v prefix
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: github.repository == 'Tsuki-hash/Remova' && github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Check the published installer and export its manifest
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = $env:RELEASE_VERSION
+          if ($v -cnotmatch '\A[0-9]+\.[0-9]+\.[0-9]+\z') { throw 'Invalid version.' }
+          $repo = $env:GITHUB_REPOSITORY
+          $release = gh api "repos/$repo/releases/tags/v$v" | ConvertFrom-Json
+          if ($LASTEXITCODE -or $release.tag_name -cne "v$v" -or $release.draft -or $release.prerelease) {
+            throw 'Expected a published stable release.'
+          }
+          $date = ([datetimeoffset]$release.published_at).UtcDateTime.ToString('yyyy-MM-dd')
+          $download = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/release"
+          foreach ($name in "Remova_${v}_x64-setup.exe", 'SHA256SUMS.txt') {
+            $url = "https://github.com/$repo/releases/download/v$v/$name"
+            $asset = @($release.assets | Where-Object { $_.name -ceq $name -and $_.browser_download_url -ceq $url })
+            if ($asset.Count -ne 1) { throw "Unexpected asset identity for $name" }
+            $path = Join-Path $download.FullName $name
+            Invoke-WebRequest -Uri $url -OutFile $path
+            $sha = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+            if ($asset[0].digest -ine "sha256:$sha") { throw "Digest mismatch for $name" }
+            Write-Host "$name SHA256 $sha"
+          }
+          $relative = "manifests/t/Tsuki-hash/Remova/$v"
+          $manifest = Join-Path "$env:RUNNER_TEMP/export" $relative
+          ./scripts/export-winget-manifest.ps1 -ReleaseDirectory $download.FullName -OutputDirectory $manifest -Version $v -ReleaseDate $date
+          if (Test-Path -LiteralPath $relative) {
+            foreach ($file in Get-ChildItem -LiteralPath $manifest -File) {
+              $checkedIn = Get-Content -Raw -LiteralPath (Join-Path $relative $file.Name)
+              if ($checkedIn.ReplaceLineEndings() -cne (Get-Content -Raw $file.FullName).ReplaceLineEndings()) {
+                throw "The published release differs from $($file.Name)."
+              }
+            }
+          }
+          "WINGET_MANIFEST=$manifest" >> $env:GITHUB_ENV
+      - name: Verify the actual release in a disposable standard account
+        shell: pwsh
+        env:
+          HOST_TYPE: ${{ runner.environment }}
+        run: ./scripts/winget/test-package.ps1 -Manifest $env:WINGET_MANIFEST
+      - name: Save only the verified manifests for review
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: WinGet-manifests
+          path: ${{ runner.temp }}/export/
+          if-no-files-found: error
