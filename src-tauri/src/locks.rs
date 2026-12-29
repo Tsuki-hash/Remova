@@ -5,17 +5,117 @@
 //! must be within the recorded root: the app directory, or for app-less
 //! cleanup the failed directory or the parent of a failed file.
 
+use crate::protection::tree::Mark;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 /// Failed cleanup paths and the root that owns them. Filled by the executor,
 /// never by the webview; this is the only authorization for ending a process
 /// from the cleanup report. App cleanups use the install root; app-less
 /// cleanups authorize the reported directory, or the parent of a failed file.
-fn failed_lock_roots() -> &'static Mutex<HashMap<String, String>> {
-    static ROOTS: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
-    ROOTS.get_or_init(|| Mutex::new(HashMap::new()))
+#[derive(Default)]
+struct Failures {
+    roots: HashMap<String, String>,
+    files: HashMap<String, FailedFile>,
+}
+fn failed_lock_roots() -> &'static Mutex<Failures> {
+    static ROOTS: OnceLock<Mutex<Failures>> = OnceLock::new();
+    ROOTS.get_or_init(|| Mutex::new(Failures::default()))
+}
+
+#[derive(Clone)]
+pub(crate) struct FailedFile {
+    path: PathBuf,
+    chain: Vec<Mark>,
+    request: String,
+}
+
+thread_local! {
+    static CONFLICTS:std::cell::RefCell<Option<HashMap<PathBuf,PathBuf>>>=const {std::cell::RefCell::new(None)};
+}
+
+/// The original kernel error stays intact. Capture only the failing leaf
+/// during the current synchronous cleanup, never a follow-up directory walk.
+pub(crate) fn note_conflict(root: &Path, path: &Path, error: &std::io::Error) {
+    if matches!(error.raw_os_error(), Some(32 | 33)) {
+        CONFLICTS.with_borrow_mut(|entries| {
+            if let Some(entries) = entries {
+                entries.insert(root.to_owned(), path.to_owned());
+            }
+        });
+    }
+}
+
+pub(crate) fn capture_conflicts<T>(
+    trees: &crate::protection::Trees,
+    run: impl FnOnce() -> T,
+) -> (T, HashMap<String, FailedFile>) {
+    struct Reset(Option<HashMap<PathBuf, PathBuf>>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            CONFLICTS.set(self.0.take());
+        }
+    }
+    let _reset = Reset(CONFLICTS.replace(Some(HashMap::new())));
+    let result = run();
+    let files = CONFLICTS
+        .take()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(root, path)| {
+            let tree = trees.get(root.to_str()?)?;
+            if !path.starts_with(&root)
+                || tree.blocked().is_some()
+                || tree.members.get(&path)?.logical_file().is_none()
+            {
+                return None;
+            }
+            let chain = path
+                .ancestors()
+                .take_while(|p| p.starts_with(&root))
+                .map(|p| tree.members.get(p).copied())
+                .collect::<Option<Vec<_>>>()?;
+            let request = crate::inventory::token().ok()?;
+            Some((
+                crate::fsutil::path_key(&root)?,
+                FailedFile {
+                    path,
+                    chain,
+                    request,
+                },
+            ))
+        })
+        .collect();
+    (result, files)
+}
+
+const CHANGED: &str = "lock:unverified";
+#[cfg(windows)]
+impl FailedFile {
+    fn pin(&self) -> Result<(Vec<crate::fsutil::DirPin>, crate::fsutil::DirPin), String> {
+        // Attribute-only access still works under a conflicting data handle.
+        // Omit FILE_SHARE_DELETE to keep this exact file through the final check.
+        let (parents, leaf) =
+            crate::fsutil::open_local_scan_leaf(&self.path, 0x80, 3).map_err(|_| CHANGED)?;
+        if self.chain.is_empty()
+            || self.chain.len() > parents.len() + 1
+            || leaf.file_link_count().ok() != Some(1)
+        {
+            return Err(CHANGED.into());
+        }
+        for (expected, actual) in self
+            .chain
+            .iter()
+            .zip(std::iter::once(&leaf).chain(parents.iter().rev()))
+        {
+            if Mark::read(actual).ok().as_ref() != Some(expected) {
+                return Err(CHANGED.into());
+            }
+        }
+        Ok((parents, leaf))
+    }
 }
 
 fn fill_failed_lock_roots(map: &mut HashMap<String, String>, root: &str, paths: &[(String, bool)]) {
@@ -39,11 +139,17 @@ fn fill_failed_lock_roots(map: &mut HashMap<String, String>, root: &str, paths: 
     }
 }
 
-pub(crate) fn remember_failed_lock_roots(root: &str, paths: &[(String, bool)]) {
+pub(crate) fn remember_failed_lock_roots(
+    root: &str,
+    paths: &[(String, bool)],
+    mut files: HashMap<String, FailedFile>,
+) {
     let Ok(mut map) = failed_lock_roots().lock() else {
         return;
     };
-    fill_failed_lock_roots(&mut map, root, paths);
+    fill_failed_lock_roots(&mut map.roots, root, paths);
+    files.retain(|key, _| map.roots.contains_key(key));
+    map.files = files;
 }
 
 fn authorized_lock_root_in(map: &HashMap<String, String>, target_path: &str) -> Option<String> {
@@ -51,9 +157,13 @@ fn authorized_lock_root_in(map: &HashMap<String, String>, target_path: &str) -> 
     map.get(&target_key).cloned()
 }
 
-fn authorized_lock_root(target_path: &str) -> Option<String> {
+fn authorized_target(target_path: &str) -> Option<(String, FailedFile)> {
     let map = failed_lock_roots().lock().ok()?;
-    authorized_lock_root_in(&map, target_path)
+    let root = authorized_lock_root_in(&map.roots, target_path)?;
+    let file = map
+        .files
+        .get(&crate::fsutil::path_key(Path::new(target_path))?)?;
+    Some((root, file.clone()))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -63,6 +173,8 @@ pub struct LockingProcess {
     /// Full image path, empty when the process already exited or access is denied.
     #[serde(default)]
     pub path: String,
+    #[serde(default)]
+    pub confirmation: Option<String>,
 }
 
 #[cfg(windows)]
@@ -85,20 +197,75 @@ pub(crate) fn image_path_for(handle: windows::Win32::Foundation::HANDLE) -> Opti
 }
 
 #[cfg(windows)]
-fn query_image_path(pid: u32) -> Option<String> {
+pub(crate) fn process_created(handle: windows::Win32::Foundation::HANDLE) -> Option<u64> {
+    use windows::Win32::{Foundation::FILETIME, System::Threading::GetProcessTimes};
+    let mut start = FILETIME::default();
+    let mut exit = FILETIME::default();
+    let mut kernel = FILETIME::default();
+    let mut user = FILETIME::default();
+    unsafe {
+        GetProcessTimes(handle, &mut start, &mut exit, &mut kernel, &mut user).ok()?;
+    }
+    Some(filetime(start))
+}
+#[cfg(windows)]
+fn filetime(time: windows::Win32::Foundation::FILETIME) -> u64 {
+    (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime)
+}
+
+#[cfg(windows)]
+fn query_image_path(pid: u32, started: u64) -> Option<String> {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
-
     let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()? };
-    let path = image_path_for(handle);
+    let path = if started != 0 && process_created(handle) == Some(started) {
+        image_path_for(handle)
+    } else {
+        None
+    };
     unsafe {
         let _ = CloseHandle(handle);
     }
     path
 }
 
+fn confirmation(request: &str, pid: u32, started: u64) -> Option<String> {
+    if started == 0 || pid == 0 || request.is_empty() {
+        return None;
+    }
+    let stamp = crate::path_seal::map_digest(format!("{request}/{pid}/{started}").as_bytes());
+    (!stamp.is_empty()).then_some(stamp)
+}
+
 #[cfg(windows)]
 pub fn diagnose_locked_path(path: &str) -> Result<Vec<LockingProcess>, String> {
+    crate::fsutil::validate_native_name(path)?;
+    if !crate::fsutil::is_local_drive_path(path) {
+        return Err(CHANGED.into());
+    }
+    if let Some((_, file)) = authorized_target(path) {
+        let _pins = file.pin()?;
+        return holders(file.path.to_str().ok_or(CHANGED)?, Some(&file.request));
+    }
+    // A historical file can still be queried read-only. Never hand a
+    // directory to Restart Manager or infer a new target from its contents.
+    let (_parents, leaf) = match crate::fsutil::open_local_scan_leaf(Path::new(path), 0x80, 3) {
+        Ok(held) => held,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(_) => return Err(CHANGED.into()),
+    };
+    if Mark::read(&leaf)
+        .ok()
+        .and_then(|m| m.logical_file())
+        .is_none()
+    {
+        return Err(CHANGED.into());
+    }
+    holders(path, None)
+}
+
+#[cfg(windows)]
+fn holders(path: &str, request: Option<&str>) -> Result<Vec<LockingProcess>, String> {
     use windows::core::PWSTR;
     use windows::Win32::Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS};
     use windows::Win32::System::RestartManager::{
@@ -168,7 +335,7 @@ pub fn diagnose_locked_path(path: &str) -> Result<Vec<LockingProcess>, String> {
     if status != ERROR_SUCCESS {
         return Err(format!("RmGetList failed: {}", status.0));
     }
-    apps.truncate(count.min(needed) as usize);
+    apps.truncate(count as usize);
     Ok(apps
         .into_iter()
         .map(|app| {
@@ -177,10 +344,16 @@ pub fn diagnose_locked_path(path: &str) -> Result<Vec<LockingProcess>, String> {
                 .iter()
                 .position(|c| *c == 0)
                 .unwrap_or(app.strAppName.len());
+            let pid = app.Process.dwProcessId;
+            let start = filetime(app.Process.ProcessStartTime);
+            let image = query_image_path(pid, start);
             LockingProcess {
-                pid: app.Process.dwProcessId,
+                pid,
+                confirmation: image
+                    .as_ref()
+                    .and_then(|_| confirmation(request?, pid, start)),
                 name: String::from_utf16_lossy(&app.strAppName[..end]),
-                path: query_image_path(app.Process.dwProcessId).unwrap_or_default(),
+                path: image.unwrap_or_default(),
             }
         })
         .collect())
@@ -221,15 +394,55 @@ fn same_path(a: &str, b: &str) -> bool {
     }
 }
 
-fn process_still_holds(pid: u32, holders: &[LockingProcess]) -> bool {
-    holders.iter().any(|p| p.pid == pid)
+fn process_still_holds(pid: u32, approved: &str, holders: &[LockingProcess]) -> bool {
+    !approved.is_empty()
+        && holders
+            .iter()
+            .any(|p| p.pid == pid && p.confirmation.as_deref() == Some(approved))
+}
+
+struct Approval<'a> {
+    pid: u32,
+    approved: &'a str,
+    request: &'a str,
+    image: &'a str,
+    root: &'a str,
+}
+
+impl Approval<'_> {
+    fn apply(
+        &self,
+        created: Option<u64>,
+        current: Option<&str>,
+        holders: impl FnOnce() -> Result<Vec<LockingProcess>, String>,
+        end: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        if confirmation(self.request, self.pid, created.ok_or(CHANGED)?).as_deref()
+            != Some(self.approved)
+        {
+            return Err(CHANGED.into());
+        }
+        let current = current.ok_or(CHANGED)?;
+        if !same_path(current, self.image) || !can_end_process(current, self.root) {
+            return Err(CHANGED.into());
+        }
+        if !process_still_holds(self.pid, self.approved, &holders()?) {
+            return Err(CHANGED.into());
+        }
+        end()
+    }
 }
 
 /// End one process after verifying the live image path and re-checking that it
 /// still holds the failed target. The caller must have obtained user
 /// confirmation; this is never called automatically.
 #[cfg(windows)]
-pub fn end_locking_process(pid: u32, expected_path: &str, target_path: &str) -> Result<(), String> {
+pub fn end_locking_process(
+    pid: u32,
+    expected_path: &str,
+    target_path: &str,
+    approved: &str,
+) -> Result<(), String> {
     use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
     use windows::Win32::System::Threading::{
         OpenProcess, TerminateProcess, WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -255,15 +468,12 @@ pub fn end_locking_process(pid: u32, expected_path: &str, target_path: &str) -> 
     if target_path.trim().is_empty() || !std::path::Path::new(target_path).is_absolute() {
         return Err("invalid lock target".into());
     }
-    let install_root = authorized_lock_root(target_path)
+    let (install_root, file) = authorized_target(target_path)
         .ok_or("path is not from the latest cleanup; re-run cleanup and retry")?;
     if !can_end_process(expected_path, &install_root) {
         return Err("process image is not a program under the install directory".into());
     }
-    let holders = diagnose_locked_path(target_path)?;
-    if !process_still_holds(pid, &holders) {
-        return Err("process no longer holds this path; refresh the lock list".into());
-    }
+    let _pins = file.pin()?;
     let handle = unsafe {
         OpenProcess(
             PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | PROCESS_SYNCHRONIZE,
@@ -272,21 +482,28 @@ pub fn end_locking_process(pid: u32, expected_path: &str, target_path: &str) -> 
         )
     }
     .map_err(|e| format!("OpenProcess failed: {e}"))?;
-    let result = (|| {
-        let current = image_path_for(handle).ok_or("cannot read process image path")?;
-        if !same_path(&current, expected_path) {
-            return Err("process image changed; refresh the lock list".to_string());
-        }
-        if !can_end_process(&current, &install_root) {
-            return Err("process image is outside the install directory".to_string());
-        }
-        unsafe { TerminateProcess(handle, 1) }
-            .map_err(|e| format!("TerminateProcess failed: {e}"))?;
-        if unsafe { WaitForSingleObject(handle, 5_000) } != WAIT_OBJECT_0 {
-            return Err("process did not exit in time".to_string());
-        }
-        Ok(())
-    })();
+    // Both the final identity check and the confirmed action operate on
+    // this very handle. Keep it open across the last Restart Manager query.
+    let result = Approval {
+        pid,
+        approved,
+        request: &file.request,
+        image: expected_path,
+        root: &install_root,
+    }
+    .apply(
+        process_created(handle),
+        image_path_for(handle).as_deref(),
+        || holders(file.path.to_str().ok_or(CHANGED)?, Some(&file.request)),
+        || {
+            unsafe { TerminateProcess(handle, 1) }
+                .map_err(|e| format!("TerminateProcess failed: {e}"))?;
+            if unsafe { WaitForSingleObject(handle, 5_000) } != WAIT_OBJECT_0 {
+                return Err("process did not exit in time".to_string());
+            }
+            Ok(())
+        },
+    );
     unsafe {
         let _ = CloseHandle(handle);
     }
@@ -303,6 +520,7 @@ pub fn end_locking_process(
     _pid: u32,
     _expected_path: &str,
     _target_path: &str,
+    _approved: &str,
 ) -> Result<(), String> {
     Err("not windows".into())
 }
@@ -362,11 +580,171 @@ mod tests {
         ));
         let holders = vec![super::LockingProcess {
             pid: 42,
+            confirmation: Some("approved".into()),
             name: "demo".into(),
             path: r"C:\Apps\Demo\demo.exe".into(),
         }];
-        assert!(super::process_still_holds(42, &holders));
-        assert!(!super::process_still_holds(43, &holders));
+        assert!(super::process_still_holds(42, "approved", &holders));
+        assert!(!super::process_still_holds(43, "approved", &holders));
+    }
+
+    #[test]
+    fn lock_approval_is_for_one_process_lifetime_even_if_name_and_pid_match() {
+        let check = |pid, started: u64, live: u64| {
+            let holder = super::LockingProcess {
+                pid: 42,
+                name: "same".into(),
+                path: r"C:\Apps\Demo\same.exe".into(),
+                confirmation: super::confirmation("request", 42, live),
+            };
+            let prior = super::confirmation("request", 42, started).unwrap_or_default();
+            super::process_still_holds(pid, &prior, std::slice::from_ref(&holder))
+        };
+        assert_ne!(
+            super::confirmation("request", 42, 1234),
+            super::confirmation("new", 42, 1234)
+        );
+        assert!(check(42, 1234, 1234));
+        assert!(!check(43, 1234, 1234));
+        assert!(!check(42, 1234, 1235));
+        assert!(!check(42, 0, 0));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_failed_tree_retains_only_the_reviewed_file_and_its_original_ancestors() {
+        use crate::{
+            fsutil,
+            protection::tree::{Budget, Tree},
+            test_support::TempDir,
+        };
+        use std::{fs, os::windows::fs::OpenOptionsExt};
+        for kind in ["file", "directory", "nested"] {
+            let fixture = TempDir::new("locked-leaf");
+            let dir = fixture.subdir("app/cache");
+            let base = if kind == "nested" {
+                fixture.subdir("app/cache/sub")
+            } else {
+                dir.clone()
+            };
+            let name = base.join("index");
+            fs::write(&name, b"cache").unwrap();
+            let target = if kind == "file" { &name } else { &dir };
+            let expected = Tree::inspect(target, &mut Budget::new());
+            assert!(expected.blocked().is_none());
+            let limit = expected.members.len();
+            let trees = std::collections::HashMap::from([(target.display().to_string(), expected)]);
+            let lock = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(1)
+                .open(&name)
+                .unwrap();
+            let (failed, files) = super::capture_conflicts(&trees, || {
+                fsutil::PinnedLocalDeleteTree::with_entry_limit(target, limit)
+            });
+            assert!(matches!(failed,Err(ref e) if e.raw_os_error()==Some(32)));
+            assert_eq!(files.len(), 1);
+            let file = files.get(&fsutil::path_key(target).unwrap()).unwrap();
+            assert_eq!(file.path, name);
+            let _pins = file.pin().unwrap();
+            let live = super::holders(file.path.to_str().unwrap(), Some(&file.request)).unwrap();
+            let me = live
+                .iter()
+                .find(|p| p.pid == std::process::id())
+                .expect("only the test process holds the file");
+            let approved = me.confirmation.as_deref().unwrap();
+            assert!(super::process_still_holds(me.pid, approved, &live));
+            assert!(!super::process_still_holds(me.pid, "stale", &live));
+            assert!(!super::process_still_holds(me.pid, approved, &[]));
+            println!("reviewed {kind} resource=index original holder verified, stale and unrelated rejected");
+            drop(_pins);
+            drop(lock);
+            let old = fixture.join("old");
+            fs::rename(&name, &old).unwrap();
+            fs::write(&name, b"cache").unwrap();
+            assert!(file.pin().is_err());
+            assert_eq!(fs::read(&name).unwrap(), b"cache");
+            assert_eq!(fs::read(&old).unwrap(), b"cache");
+            let (_, unrelated) = super::capture_conflicts(&trees, || {
+                super::note_conflict(
+                    target,
+                    &base.join("unknown"),
+                    &std::io::Error::from_raw_os_error(32),
+                );
+            });
+            assert!(unrelated.is_empty());
+        }
+    }
+
+    #[test]
+    fn only_the_original_live_holder_can_trigger_a_confirmed_action() {
+        let image = r"C:\Apps\Demo\demo.exe";
+        let original = super::confirmation("request", 42, 455).unwrap();
+        for change in [
+            "same",
+            "new-handle",
+            "new-holder",
+            "lost",
+            "unreadable",
+            "foreign",
+            "other-root",
+            "old-report",
+            "rm-error",
+        ] {
+            let grant = super::Approval {
+                pid: 42,
+                approved: &original,
+                request: if change == "old-report" {
+                    "later"
+                } else {
+                    "request"
+                },
+                image,
+                root: if change == "other-root" {
+                    r"C:\Apps\Other"
+                } else {
+                    r"C:\Apps\Demo"
+                },
+            };
+            let mut calls = 0;
+            let result = grant.apply(
+                match change {
+                    "new-handle" => Some(456),
+                    "unreadable" => None,
+                    _ => Some(455),
+                },
+                Some(if change == "foreign" {
+                    r"C:\Apps\Demo\second.exe"
+                } else {
+                    image
+                }),
+                || {
+                    if change == "lost" {
+                        return Ok(vec![]);
+                    }
+                    if change == "rm-error" {
+                        return Err("access denied".into());
+                    }
+                    Ok(vec![super::LockingProcess {
+                        pid: 42,
+                        name: "same".into(),
+                        path: image.into(),
+                        confirmation: super::confirmation(
+                            "request",
+                            42,
+                            if change == "new-holder" { 456 } else { 455 },
+                        ),
+                    }])
+                },
+                || {
+                    calls += 1;
+                    Ok(())
+                },
+            );
+            assert_eq!(calls, usize::from(change == "same"), "{change}");
+            assert_eq!(result.is_ok(), change == "same", "{change}");
+            println!("mock action {change} calls={calls}");
+        }
     }
 
     #[test]
@@ -410,17 +788,27 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn end_process_refuses_self_and_unrelated_images() {
-        assert!(
-            super::end_locking_process(0, r"C:\Apps\Demo\demo.exe", r"C:\Apps\Demo\cache").is_err()
-        );
+        assert!(super::end_locking_process(
+            0,
+            r"C:\Apps\Demo\demo.exe",
+            r"C:\Apps\Demo\cache",
+            "old"
+        )
+        .is_err());
         let this = std::process::id();
-        assert!(
-            super::end_locking_process(this, r"C:\Apps\Demo\demo.exe", r"C:\Apps\Demo\cache")
-                .is_err()
-        );
-        assert!(
-            super::end_locking_process(999_999, r"C:\Other\demo.exe", r"C:\Apps\Demo\cache")
-                .is_err()
-        );
+        assert!(super::end_locking_process(
+            this,
+            r"C:\Apps\Demo\demo.exe",
+            r"C:\Apps\Demo\cache",
+            "old"
+        )
+        .is_err());
+        assert!(super::end_locking_process(
+            999_999,
+            r"C:\Other\demo.exe",
+            r"C:\Apps\Demo\cache",
+            "old"
+        )
+        .is_err());
     }
 }

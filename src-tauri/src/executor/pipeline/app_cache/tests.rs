@@ -502,6 +502,12 @@ fn lock_keeps_original_and_only_a_new_scan_can_retry() {
             let report = execute(request, &Task::default(), || Ok(s.context.clone())).unwrap();
             assert_eq!(report.rows[0].removed, 0);
             assert_eq!(report.rows[0].status, "locked", "{:?}", report.rows);
+            let target = name.parent().unwrap().to_str().unwrap();
+            let readers = crate::locks::diagnose_locked_path(target).unwrap();
+            assert!(
+                readers.iter().any(|p| p.pid == std::process::id()),
+                "{readers:?}"
+            );
             drop(holder);
             assert_eq!(fs::read(&name).unwrap(), b"index");
             let retry = execute(decide(s, backup, 1), &Task::default(), || {

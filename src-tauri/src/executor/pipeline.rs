@@ -1336,7 +1336,7 @@ fn run_full_cleanup_with_preflight(
 
     // A new cleanup replaces the lock-end authorization; stale failed paths
     // must never remain valid across reports.
-    crate::locks::remember_failed_lock_roots(&app.install_location, &[]);
+    crate::locks::remember_failed_lock_roots(&app.install_location, &[], Default::default());
     let owned_selected: Vec<CleanupItem> = selected.iter().map(|it| (*it).clone()).collect();
     // The single gate decision, shared by the backup phase and the delete phase.
     let mut plan = plan_cleanup_items(
@@ -1628,20 +1628,22 @@ fn run_full_cleanup_with_preflight(
         report.uninstall_review = uninstall_review;
         return with_review_status(report);
     }
-    let mut del = delete_planned_items_with_native(
-        &plan.allowed,
-        &mut native_delete_checked,
-        receipt.as_deref(),
-        source
-            .specialty_scope()
-            .map(|scope| (scope, opts.scope_revision)),
-        scan,
-        owner_for(app, source, vendor && uninstall_ok),
-        WriteReview {
-            trees: &plan.trees,
-            rules,
-        },
-    );
+    let (mut del, files) = crate::locks::capture_conflicts(&plan.trees, || {
+        delete_planned_items_with_native(
+            &plan.allowed,
+            &mut native_delete_checked,
+            receipt.as_deref(),
+            source
+                .specialty_scope()
+                .map(|scope| (scope, opts.scope_revision)),
+            scan,
+            owner_for(app, source, vendor && uninstall_ok),
+            WriteReview {
+                trees: &plan.trees,
+                rules,
+            },
+        )
+    });
     // An empty parent is deletable only as a separately authorized directory.
     // It goes through the identical pinned-tree path and gets its own report row.
     plan.protected.append(&mut del.protected);
@@ -1660,7 +1662,7 @@ fn run_full_cleanup_with_preflight(
         })
         .map(|d| (d.path.clone(), d.kind == "dir"))
         .collect();
-    crate::locks::remember_failed_lock_roots(&app.install_location, &failed_lock_paths);
+    crate::locks::remember_failed_lock_roots(&app.install_location, &failed_lock_paths, files);
     // Only invalidate what this cleanup actually touched. Clearing every
     // registry enumeration after each app made a 30-app batch re-walk ~33k
     // subkeys per app (+72% analyze time) even when it deleted no registry row.

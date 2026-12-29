@@ -1060,6 +1060,7 @@ export const dict: EnDict = {
     firewallNeedAdmin:
       "Deleting firewall rules requires administrator rights. To continue, reopen Remova as administrator and select the rules again.",
     lockDiagnose: "Show locking processes",
+    lockUnverified: "The original file or process could not be verified. Close the app manually and scan again.",
     lockDiagnoseEmpty: "No process is holding this path",
     lockDiagnoseFailed: (msg: string) => `Could not query locking processes: ${msg}`,
     lockEndRetry: "End process and retry",

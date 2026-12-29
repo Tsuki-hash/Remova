@@ -13,6 +13,7 @@ import type { ItemDetail, LockingProcess } from "../types";
 type LockState = { procs: LockingProcess[]; error?: Diagnostic; pending?: boolean };
 
 function lockFailure(error: unknown, key: "lockDiagnoseFailed" | "lockEndFailed" | "lockRetryFailed" | "lockRescanFailed") {
+  if ((error instanceof Error ? error.message : error) === "lock:unverified") return () => t().lockUnverified;
   const reason = diagnostic(error);
   return () => t()[key](backendErrorText(reason()));
 }
@@ -119,7 +120,7 @@ function ResultGroup({
   } : null;
 
   const endAndContinue = async (itemPath: string, proc: LockingProcess, root: string | undefined) => {
-    if (!root || !proc.path || !followUp || retryBusy || stopping.current ||
+    if (!root || !proc.path || !proc.confirmation || !followUp || retryBusy || stopping.current ||
         diagnosing.current.has(itemPath) || !lockInfo[itemPath]?.procs.includes(proc)) return;
     const attempt = beginRetry?.();
     if (attempt === null) return;
@@ -140,7 +141,7 @@ function ResultGroup({
         signal,
       });
       if (!ok.ok || signal.aborted || (attempt && !attempt.dispatch())) return;
-      await api.endLockingProcess(proc.pid, proc.path, itemPath);
+      await api.endLockingProcess(proc.pid, proc.path, itemPath, proc.confirmation);
       // A new report or closing the view retires the old continuation.
       if (signal.aborted) return;
       ended = true;
@@ -209,7 +210,7 @@ function ResultGroup({
         const effectiveLockRoot = lockRoot || fallbackRoot;
         const multiple = items.length > 1;
         const target = locationLabel(item.path, index);
-        const multipleProcesses = lock && lock.procs.filter(proc => imageUnderRoot(proc.path, effectiveLockRoot)).length > 1;
+        const multipleProcesses = lock && lock.procs.filter(proc => proc.confirmation && imageUnderRoot(proc.path, effectiveLockRoot)).length > 1;
         return <div key={`${item.path}-${index}`} style={{ padding: "6px 0", borderBottom: "1px solid var(--border)" }}>
           {item.scope && <span>{item.scope === "User" ? L.rvScopeUser : L.rvScopeMachine}</span>}
           <code style={{ display: "block", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{item.path}</code>
@@ -235,11 +236,13 @@ function ResultGroup({
                 ? lock.error()
                 : lock.procs.length === 0
                   ? L.lockDiagnoseEmpty
-                  : lock.procs.map((proc) => (
+                  : <>
+                    {lock.procs.some(proc => !proc.confirmation) && <div>{L.lockUnverified}</div>}
+                    {lock.procs.map((proc) => (
                       <div key={proc.pid}>
                         {proc.name} ({proc.pid})
                         {proc.path ? <code style={{ marginLeft: 6 }}>{proc.path}</code> : null}
-                        {reason === L.reportFileBusy && followUp && imageUnderRoot(proc.path, effectiveLockRoot) && (
+                        {reason === L.reportFileBusy && followUp && proc.confirmation && imageUnderRoot(proc.path, effectiveLockRoot) && (
                           <button
                             style={{ ...css.btnGhost, height: 24, marginLeft: 6 }}
                             aria-label={multiple || multipleProcesses
@@ -252,6 +255,7 @@ function ResultGroup({
                         )}
                       </div>
                     ))}
+                  </>}
             </div>
           )}
           {item.status === "failed" && !canLocate && <span style={css.muted}>{L.reportLocateUnavailable}</span>}

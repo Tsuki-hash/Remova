@@ -30,7 +30,7 @@ const item = {
   message: "os error 32",
 };
 const procs: LockingProcess[] = [
-  { pid: 123, name: "Demo", path: "C:\\Apps\\Demo\\demo.exe" },
+  { pid: 123, name: "Demo", confirmation: "original", path: "C:\\Apps\\Demo\\demo.exe" },
   { pid: 456, name: "Other", path: "C:\\Other\\other.exe" },
 ];
 
@@ -168,7 +168,7 @@ it("serializes diagnostics for a file through a confirmed stop and discards an o
   view.rerender(<CleanupResultDetails items={[updated]} lockRoot={root} onRetry={onRetry}/>);
   await act(async()=>finish());
   expect(onRetry).not.toHaveBeenCalled();
-  expect(endLockingProcess).toHaveBeenCalledExactlyOnceWith(123,procs[0]!.path,item.path);
+  expect(endLockingProcess).toHaveBeenCalledExactlyOnceWith(123,procs[0]!.path,item.path,"original");
 });
 
 it("expires a pending process confirmation with the report that created it",async()=>{
@@ -203,7 +203,7 @@ it("offers end-and-retry only for images under the install root", async () => {
     expect(endLockingProcess).toHaveBeenCalledWith(
       123,
       "C:\\Apps\\Demo\\demo.exe",
-      item.path,
+      item.path, "original",
     ),
   );
   await waitFor(() => expect(onRetry).toHaveBeenCalledWith([item.path]));
@@ -240,7 +240,7 @@ it("falls back to a rescan when no direct retry handler is available", async () 
   await screen.findByText("C:\\Apps\\Demo\\demo.exe");
   fireEvent.click(screen.getByRole("button", { name: t().lockEndRescan }));
   await waitFor(() =>
-    expect(endLockingProcess).toHaveBeenCalledWith(123, "C:\\Apps\\Demo\\demo.exe", item.path),
+    expect(endLockingProcess).toHaveBeenCalledWith(123, "C:\\Apps\\Demo\\demo.exe", item.path, "original"),
   );
   await waitFor(() => expect(onRescan).toHaveBeenCalledTimes(1));
 });
@@ -257,7 +257,7 @@ it("authorizes the reported directory when no install root is passed", async () 
   expect(buttons).toHaveLength(1);
   fireEvent.click(buttons[0]!);
   await waitFor(() =>
-    expect(endLockingProcess).toHaveBeenCalledWith(123, "C:\\Apps\\Demo\\demo.exe", dirItem.path),
+    expect(endLockingProcess).toHaveBeenCalledWith(123, "C:\\Apps\\Demo\\demo.exe", dirItem.path, "original"),
   );
   await waitFor(() => expect(onRetry).toHaveBeenCalledWith([dirItem.path]));
 });
@@ -270,7 +270,7 @@ it("uses the failed file's parent directory for app-less cleanups", async () => 
     message: "os error 32",
   };
   diagnoseLockedPath.mockResolvedValueOnce([
-    { pid: 789, name: "Demo", path: "C:\\Orphans\\Demo\\demo.exe" },
+    { pid: 789, name: "Demo", confirmation: "orphan", path: "C:\\Orphans\\Demo\\demo.exe" },
   ]);
   const onRetry = vi.fn();
   render(<CleanupResultDetails items={[fileItem]} onRetry={onRetry} />);
@@ -281,7 +281,7 @@ it("uses the failed file's parent directory for app-less cleanups", async () => 
     expect(endLockingProcess).toHaveBeenCalledWith(
       789,
       "C:\\Orphans\\Demo\\demo.exe",
-      fileItem.path,
+      fileItem.path, "orphan",
     ),
   );
   await waitFor(() => expect(onRetry).toHaveBeenCalledWith([fileItem.path]));
@@ -331,4 +331,14 @@ it("never stops a repeated helper, browser or shared service without a confirmed
   await waitFor(()=>expect(requestConfirmEx).toHaveBeenCalledTimes(1));
   expect(endLockingProcess).not.toHaveBeenCalled();
   expect(retry).not.toHaveBeenCalled();
+});
+
+it("keeps an unverified holder visible without offering to end it",async()=>{
+  const onRetry=vi.fn();
+  diagnoseLockedPath.mockResolvedValueOnce([{pid:123,name:"Demo",path:procs[0]!.path}]);
+  render(<CleanupResultDetails items={[item]} lockRoot={root} onRetry={onRetry}/>);
+  fireEvent.click(screen.getByRole("button",{name:t().lockDiagnose}));
+  await screen.findByText(procs[0]!.path!);
+  expect(screen.queryByRole("button",{name:t().lockEndRetry})).toBeNull();
+  expect(endLockingProcess).not.toHaveBeenCalled();
 });

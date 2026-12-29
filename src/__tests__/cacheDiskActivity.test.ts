@@ -36,7 +36,7 @@ it.each([
   ["visibility",()=>api.unignorePath("C:\\Example")],
   ["installation baseline",()=>api.updateBaseline("new",false)],
   ["startup",()=>api.setStartupEnabled("example",false)],
-  ["process release",()=>api.endLockingProcess(11,"example","target")],
+  ["process release",()=>api.endLockingProcess(11,"example","target","verified")],
   ["history",()=>api.deleteHistory(["old"])],
   ["service",()=>api.setServiceRunning("fixture",false)],
   ["monitor",()=>api.endInstallMonitor()],

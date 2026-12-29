@@ -2432,7 +2432,8 @@ impl PinnedLocalDeleteTree {
                 .ok_or_else(|| std::io::Error::other("invalid target"))?,
             root_access,
             false,
-        )?;
+        )
+        .inspect_err(|error| crate::locks::note_conflict(path, path, error))?;
         Self::collect_pinned_root(
             path,
             root,
@@ -2454,7 +2455,8 @@ impl PinnedLocalDeleteTree {
         allow_child_links: bool,
     ) -> std::io::Result<Self> {
         let mut objects = Vec::new();
-        struct TreeBudget {
+        struct TreeBudget<'a> {
+            root: &'a Path,
             remaining: usize,
             allow_child_links: bool,
         }
@@ -2463,7 +2465,7 @@ impl PinnedLocalDeleteTree {
             pin: DirPin,
             access: u32,
             depth: usize,
-            budget: &mut TreeBudget,
+            budget: &mut TreeBudget<'_>,
             objects: &mut Vec<(PathBuf, bool, DirPin)>,
             after_open: &mut impl FnMut(&Path) -> std::io::Result<()>,
         ) -> std::io::Result<bool> {
@@ -2484,9 +2486,13 @@ impl PinnedLocalDeleteTree {
             // Enumeration and every child open still use that object handle.
             if is_dir && !is_link {
                 for name in relative_names_with_limit(&pin, budget.remaining)? {
-                    let child = open_relative(&pin, &name, access, budget.allow_child_links)?;
+                    let entry = path.join(&name);
+                    let child = open_relative(&pin, &name, access, budget.allow_child_links)
+                        .inspect_err(|error| {
+                            crate::locks::note_conflict(budget.root, &entry, error)
+                        })?;
                     collect(
-                        &path.join(name),
+                        &entry,
                         child,
                         access,
                         depth + 1,
@@ -2501,6 +2507,7 @@ impl PinnedLocalDeleteTree {
             Ok(is_dir)
         }
         let mut budget = TreeBudget {
+            root: path,
             remaining: limit,
             allow_child_links,
         };

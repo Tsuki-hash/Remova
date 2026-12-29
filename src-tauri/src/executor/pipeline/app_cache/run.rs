@@ -295,6 +295,12 @@ pub(super) fn execute(
     if request.plan.created.elapsed() >= TTL {
         return Err(STALE.into());
     }
+    let mut files = std::collections::HashMap::new();
+    crate::locks::remember_failed_lock_roots(
+        &request.plan.app.install_location,
+        &[],
+        Default::default(),
+    );
     let mut approved = std::mem::take(&mut request.plan.trees);
     let selected = std::mem::take(&mut request.rows);
     let rows = selected
@@ -306,14 +312,20 @@ pub(super) fn execute(
             {
                 request.plan.trees.insert(name, tree);
             }
-            Work {
-                request: &request,
-                task,
-                context: &context,
-                row,
-                last: i + 1 == selected.len(),
+            let (outcome, conflicts) = crate::locks::capture_conflicts(&request.plan.trees, || {
+                Work {
+                    request: &request,
+                    task,
+                    context: &context,
+                    row,
+                    last: i + 1 == selected.len(),
+                }
+                .run()
+            });
+            if outcome.status == "locked" {
+                files.extend(conflicts);
             }
-            .run()
+            outcome
         })
         .collect::<Vec<_>>();
     let locks = rows
@@ -321,6 +333,6 @@ pub(super) fn execute(
         .filter(|row| row.status == "locked")
         .filter_map(|row| Some((row.path.to_str()?.to_owned(), true)))
         .collect::<Vec<_>>();
-    crate::locks::remember_failed_lock_roots(&request.plan.app.install_location, &locks);
+    crate::locks::remember_failed_lock_roots(&request.plan.app.install_location, &locks, files);
     Ok(Report { rows })
 }

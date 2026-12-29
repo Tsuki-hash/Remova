@@ -438,7 +438,7 @@ it.each(["installer","toolcache"] as const)(
     const retry=failed(a,"retry");
     const next=failed(b,"both");
     let finish!:()=>void;
-    vi.mocked(api.diagnoseLockedPath).mockResolvedValueOnce([{name:"Fixture",pid:900,path:a+"\\helper.exe"}]);
+    vi.mocked(api.diagnoseLockedPath).mockResolvedValueOnce([{name:"Fixture",pid:900,confirmation:"active",path:a+"\\helper.exe"}]);
     vi.mocked(api.endLockingProcess).mockImplementationOnce(()=>new Promise(resolve=>{finish=()=>resolve();}));
     vi.mocked(requestConfirmEx).mockResolvedValueOnce({ok:true,checked:true});
     let release!:()=>void;
@@ -463,7 +463,7 @@ it.each(["installer","toolcache"] as const)(
     const calls=()=>write.mock.calls.map(([,picked,options])=>[picked.map(it=>it.path),options.backup_enabled,options.scope_revision]);
     expect(calls()).toEqual([[[a],true,81],[[a],true,81]]);
     expect(completed.mock.calls).toEqual([[first],[retry]]);
-    expect(api.endLockingProcess).toHaveBeenCalledExactlyOnceWith(900,a+"\\helper.exe",a);
+    expect(api.endLockingProcess).toHaveBeenCalledExactlyOnceWith(900,a+"\\helper.exe",a,"active");
     expect(clean).toHaveProperty("disabled",false);
     fireEvent.click(clean);
     await waitFor(()=>expect(completed).toHaveBeenLastCalledWith(next));

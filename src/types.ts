@@ -406,7 +406,7 @@ export type PortableScanResult = {
 };
 
 /** processes the Restart Manager reports as holding a path. */
-export type LockingProcess = { pid: number; name: string; path?: string };
+export type LockingProcess = { pid: number; name: string; path?: string; confirmation?: string | null };
 
 /** bounded, read-only registry key matches. */
 export type RegistryCheckHit = { key: string; name: string; detail: string };

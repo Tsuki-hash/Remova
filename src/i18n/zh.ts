@@ -1062,6 +1062,7 @@ export const dict = {
     firewallNeedAdmin:
       "删除防火墙规则需要管理员权限。如需继续，请以管理员身份重新打开 Remova，再次勾选规则。",
     lockDiagnose: "查看占用进程",
+    lockUnverified: "无法核实原文件或占用进程。请手动关闭相关程序后重新扫描。",
     lockDiagnoseEmpty: "没有找到占用该路径的进程",
     lockDiagnoseFailed: (msg: string) => `无法查询占用进程：${msg}`,
     lockEndRetry: "结束进程并重试",

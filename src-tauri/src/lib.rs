@@ -2017,9 +2017,10 @@ async fn end_locking_process(
     pid: u32,
     expected_path: String,
     target_path: String,
+    confirmation: String,
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        locks::end_locking_process(pid, &expected_path, &target_path)
+        locks::end_locking_process(pid, &expected_path, &target_path, &confirmation)
     })
     .await
     .map_err(|e| e.to_string())?

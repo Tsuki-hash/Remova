@@ -106,7 +106,7 @@ Choose a folder outside original locations, installation folders, backups, start
 | System drive space overview | Check drive usage, directory junctions, broken links, cleanup and migration options, and a read-only component store analysis. |
 | Tool caches and installers | Unverified directories are kept. Close the relevant app and rescan. Retries use the original failures and backup choice. Wait for completion before resubmitting. Scan limits and unverified folders are reported separately. |
 | Regenerable caches | Clears only verified fixed folders, preserving the folders and locked files. **No backup is created.** Scan again when folders or ignore rules change. |
-| File locks | Check the path, name and PID before stopping a process. Remova checks the installation folder, or the failed directory or parent of the failed file for a cleanup without one. |
+| File locks | Check the path, name and PID before stopping a process. Remova checks the original file, process creation time and installation folder. Without an install folder, it checks the failed directory or the failed file’s parent. If verification fails, close the app manually and scan again. |
 | Startup & services | Inspect startup entries, services and scheduled tasks. Check service state and start type separately. Select a task to see the program, path and run times. |
 | System traces & portable apps | Review broken file associations and keep a local catalog of portable apps. Use Windows privacy settings to manage app permissions. |
 

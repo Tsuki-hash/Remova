@@ -406,8 +406,8 @@ export const api = {
   diagnoseLockedPath: (path: string) =>
     invoke<LockingProcess[]>("diagnose_locked_path", { path }),
   /** end one confirmed process after server-side image verification. */
-  endLockingProcess: (pid: number, expectedPath: string, targetPath: string) =>
-    invoke<void>("end_locking_process", { pid, expectedPath, targetPath }),
+  endLockingProcess: (pid: number, expectedPath: string, targetPath: string, confirmation: string) =>
+    invoke<void>("end_locking_process", { pid, expectedPath, targetPath, confirmation }),
   /** bounded read-only registry key search. */
   deepRegistryCheck: (appName: string) =>
     invoke<RegistryCheckResult>("deep_registry_check", { appName }),

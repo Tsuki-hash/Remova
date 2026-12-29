@@ -4,16 +4,16 @@ pub(super) mod picker;
 use crate::{fsutil, inventory, scan_task};
 use std::{collections::HashMap, path::Path};
 use windows::Win32::{
-    Foundation::{CloseHandle, BOOL, FILETIME, HWND, LPARAM, RECT},
+    Foundation::{CloseHandle, BOOL, HWND, LPARAM, RECT},
     Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED},
-    System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
+    System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
     UI::WindowsAndMessaging::*,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Image {
     pub path: String,
-    created: (u32, u32),
+    created: u64,
     pub file: (u64, [u8; 16]),
 }
 
@@ -29,21 +29,17 @@ pub(super) struct Candidate {
 fn process_image(pid: u32) -> Option<Image> {
     unsafe {
         let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
-        let mut start = FILETIME::default();
-        let mut exit = FILETIME::default();
-        let mut kernel = FILETIME::default();
-        let mut user = FILETIME::default();
-        let times = GetProcessTimes(handle, &mut start, &mut exit, &mut kernel, &mut user);
+        let created = crate::locks::process_created(handle);
         let path = crate::locks::image_path_for(handle);
         let _ = CloseHandle(handle);
-        times.ok()?;
+        let created = created?;
         let path = path?;
         let pins = fsutil::pin_local_scan_path(Path::new(&path)).ok()?;
         let file = fsutil::object_identity(pins.last()?).ok()?;
         Some(Image {
             path,
             file,
-            created: (start.dwHighDateTime, start.dwLowDateTime),
+            created,
         })
     }
 }
@@ -243,7 +239,7 @@ mod tests {
         known.image = None;
         assert_eq!(known.check_with(true).unwrap_err(), "window:denied");
         known = original.clone();
-        known.image.as_mut().unwrap().created = (0, 0);
+        known.image.as_mut().unwrap().created = 0;
         assert_eq!(known.check_with(true).unwrap_err(), "window:changed");
         drop(fixtures);
         assert_eq!(original.check_with(true).unwrap_err(), "window:gone");
