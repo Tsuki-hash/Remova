@@ -29,10 +29,16 @@ struct RestoreInputs {
 }
 
 #[cfg(test)]
-thread_local! {static SESSION_CHECKS:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
+thread_local! {static SESSION_CHECKS:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};
+    static ON_SESSION_CHECK:std::cell::RefCell<Option<Box<dyn FnOnce()>>>=const{std::cell::RefCell::new(None)};
+}
 fn validate_session(session: &Path, cancelled: impl Fn() -> bool) -> Result<RestoreInputs, String> {
     #[cfg(test)]
     SESSION_CHECKS.set(SESSION_CHECKS.get() + 1);
+    #[cfg(test)]
+    if let Some(hook) = ON_SESSION_CHECK.take() {
+        hook();
+    }
     if cancelled() {
         return Err("restore cancelled before any changes".into());
     }

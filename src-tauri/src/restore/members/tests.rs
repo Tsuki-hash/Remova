@@ -294,3 +294,85 @@ fn a_completed_export_blocks_reusing_its_directory_for_a_member() {
         super::super::validate_session(dir, || false).unwrap();
     });
 }
+
+#[test]
+fn a_single_member_and_session_changes_serialize_in_both_orders() {
+    use crate::restore;
+    use std::sync::mpsc::channel;
+    for action in ["prune", "delete", "restore"] {
+        for member_first in [true, false] {
+            fixture(false, false, 1, |root, dir, id, name| {
+                assert_eq!(crate::backup::backup_root(), root.join("vault"));
+                assert_eq!(dir, root.join("vault").join(name));
+                let original = root.subdir("vault/original").join("sample-000000.txt");
+                let list = lookup(id).unwrap();
+                let page = list.page(None, None, || false).unwrap();
+                let output = root.subdir("private");
+                let dest =
+                    Destination::capture(output.clone(), safe_copy::account().unwrap()).unwrap();
+                let op = Operation::begin("member", id).unwrap();
+                let (starting, started) = channel();
+                let (ready, proceed) = channel();
+                restore::ON_SESSION_CHECK.set(Some(Box::new(move || {
+                    starting.send(()).unwrap();
+                    proceed.recv_timeout(Duration::from_secs(10)).unwrap();
+                })));
+                let run = |member: bool| {
+                    if member {
+                        return retrieve(&list, &page.items[0].id, &dest, &op)
+                            .is_ok_and(|r| r.items[0].state == safe_copy::State::Saved);
+                    }
+                    match action {
+                        "prune" => {
+                            restore::prune_old_sessions_at(
+                                crate::constants::BACKUP_RETENTION_DAYS,
+                                Some(list.expires + 1),
+                            ) == 1
+                        }
+                        "delete" => restore::delete_session_by_name(name).is_ok(),
+                        _ => restore::restore_session(dir).is_ok(),
+                    }
+                };
+                let (first, second, locked) = std::thread::scope(|scope| {
+                    let run_ref = &run;
+                    let next = scope.spawn(move || {
+                        started.recv_timeout(Duration::from_secs(10)).unwrap();
+                        let locked = matches!(
+                            executor::CLEANUP_LOCK.try_lock(),
+                            Err(std::sync::TryLockError::WouldBlock)
+                        );
+                        ready.send(()).unwrap();
+                        (run_ref(!member_first), locked)
+                    });
+                    let first = run(member_first);
+                    let (second, locked) = next.join().unwrap();
+                    (first, second, locked)
+                });
+                let retained = member_first || action == "restore";
+                println!("session {action} member_first={member_first} first={first} second={second} locked={locked} copy={} original={} session={}",
+                    fs::read_dir(&output).unwrap().count(),original.exists(),dir.exists());
+                assert!(first && locked);
+                assert_eq!(second, retained);
+                assert_eq!(
+                    fs::read_dir(&output).unwrap().count(),
+                    usize::from(retained)
+                );
+                if retained {
+                    assert_eq!(
+                        fs::read(output.join("sample-000000.txt")).unwrap(),
+                        b"item-0"
+                    )
+                }
+                assert_eq!(dir.exists(), action == "restore");
+                assert_eq!(original.exists(), action == "restore");
+                if action == "restore" {
+                    assert_eq!(fs::read(&original).unwrap(), b"item-0");
+                    assert_eq!(
+                        fs::read(dir.join("files/sample-000000.txt")).unwrap(),
+                        b"item-0"
+                    );
+                }
+            });
+        }
+    }
+}
