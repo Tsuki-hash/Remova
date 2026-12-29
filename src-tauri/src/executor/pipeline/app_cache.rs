@@ -311,22 +311,25 @@ impl Drop for Running {
     }
 }
 
-#[tauri::command]
-pub(crate) async fn clean_app_cache(request: Request) -> Result<Report, String> {
-    let task = Arc::new(Task::default());
-    let decision = {
-        let mut s = slots()?;
-        if s.running.is_some() {
+impl Slots {
+    fn claim(&mut self, request: &Request, task: &Arc<Task>) -> Result<Decision, String> {
+        if self.running.is_some() {
             return Err(BUSY.into());
         }
-        let d = s
+        let d = self
             .decision
             .take()
             .filter(|d| d.matches(&request.token, &request.selected, request.backup))
             .ok_or(STALE)?;
-        s.running = Some((d.token.clone(), task.clone()));
-        d
-    };
+        self.running = Some((d.token.clone(), task.clone()));
+        Ok(d)
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn clean_app_cache(request: Request) -> Result<Report, String> {
+    let task = Arc::new(Task::default());
+    let decision = slots()?.claim(&request, &task)?;
     let running = Running;
     tauri::async_runtime::spawn_blocking(move || {
         let _running = running;

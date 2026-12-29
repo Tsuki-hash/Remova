@@ -34,7 +34,8 @@ enum Editor {
     Notepad,
 }
 fn editor(app: &InstalledApp) -> Option<Editor> {
-    if !matches!(app.source.as_str(), "HKCU" | "HKLM32" | "HKLM64") || app.version.is_empty() {
+    if !matches!(app.source.as_str(), "HKCU" | "HKLM32" | "HKLM64") || app.version.trim().is_empty()
+    {
         return None;
     }
     match (app.name.as_str(), app.publisher.as_str()) {
@@ -93,12 +94,7 @@ fn resolve(app: &InstalledApp, rows: &[InstalledApp], roaming: &Path) -> Result<
         || rows.iter().any(|other| {
             !same_registration(other, app)
                 && !inventory::duplicate_views(other, app)
-                && (other.name.eq_ignore_ascii_case(&app.name)
-                    || editor(other) == Some(kind)
-                    || other
-                        .display_icon
-                        .to_lowercase()
-                        .ends_with(&format!("\\{}", image.to_lowercase())))
+                && inventory::may_share_profile(app, other, image)
         })
     {
         return Err(AMBIGUOUS.into());
@@ -108,21 +104,7 @@ fn resolve(app: &InstalledApp, rows: &[InstalledApp], roaming: &Path) -> Result<
     } else if kind == Editor::Notepad {
         // Notepad++ registers DisplayIcon and a quoted uninstaller but can
         // omit InstallLocation. Both must resolve to the same installation.
-        let icon = Path::new(app.display_icon.trim_matches('"'));
-        let parent = icon.parent().ok_or(UNSUPPORTED)?;
-        if !icon
-            .file_name()
-            .and_then(|v| v.to_str())
-            .is_some_and(|s| s.eq_ignore_ascii_case(image))
-            || !app
-                .uninstall_string
-                .trim()
-                .trim_matches('"')
-                .eq_ignore_ascii_case(parent.join("uninstall.exe").to_str().ok_or(UNSUPPORTED)?)
-        {
-            return Err(UNSUPPORTED.into());
-        }
-        parent.to_path_buf()
+        inventory::paired_install_root(app, Some(image)).ok_or(UNSUPPORTED)?
     } else {
         return Err(UNSUPPORTED.into());
     };

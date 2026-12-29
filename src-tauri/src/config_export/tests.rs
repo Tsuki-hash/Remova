@@ -126,3 +126,62 @@ fn a_copy_request_is_owned_cancelled_and_retired_independently() {
         "single-test".into()
     ));
 }
+
+#[test]
+fn incomplete_competitors_can_veto_but_never_authorize_an_export() {
+    for code in [true, false] {
+        let root = TempDir::new("editor-peer");
+        crate::backup::apply_private_acl(&root).unwrap();
+        let current = app(&root, code);
+        let roaming = root.subdir("Roaming");
+        let (sub, name, alias, image) = if code {
+            (
+                "Roaming/Code/User",
+                "keybindings.json",
+                "Microsoft Visual Studio Code",
+                "Code.exe",
+            )
+        } else {
+            (
+                "Roaming/Notepad++",
+                "shortcuts.xml",
+                "Notepad++",
+                "notepad++.exe",
+            )
+        };
+        fs::write(root.subdir(sub).join(name), b"prefs").unwrap();
+        let mut peer = current.clone();
+        peer.registry_key.push('2');
+        peer.name = alias.into();
+        peer.install_location.clear();
+        peer.version.clear();
+        let check = |p: &InstalledApp| resolve(&current, &[current.clone(), p.clone()], &roaming);
+        assert!(!supports(&peer));
+        assert_eq!(check(&peer).unwrap_err(), AMBIGUOUS);
+        peer.name = "unrelated".into();
+        assert!(check(&peer).is_ok());
+        for icon in [
+            format!(r#""C:\Program Files\Editor\{image}",0"#),
+            format!(r#"C:\a,b\{image},-1"#),
+        ] {
+            peer.display_icon = icon;
+            assert_eq!(check(&peer).unwrap_err(), AMBIGUOUS);
+        }
+    }
+}
+
+#[test]
+fn display_icon_and_uninstaller_agreement_protects_missing_install_location() {
+    let root = TempDir::new("editor-owner");
+    let mut row = app(&root, false);
+    let base = PathBuf::from(&row.install_location);
+    row.display_icon = format!(r#""{}",0"#, base.join("notepad++.exe").display());
+    row.uninstall_string = format!(r#""{}""#, base.join("uninstall.exe").display());
+    row.install_location.clear();
+    let owners = crate::protection::Owners::from_rows(&[row], None, true);
+    let protected = root.subdir("apps/Notepad++/save");
+    assert!(owners.verify(protected.to_str().unwrap()).is_err());
+    assert!(owners
+        .verify(root.subdir("independent").to_str().unwrap())
+        .is_ok());
+}

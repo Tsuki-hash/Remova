@@ -326,14 +326,22 @@ impl Owners {
         let roots = rows
             .iter()
             .filter(|row| {
-                !row.install_location.trim().is_empty()
-                    && !except.is_some_and(|app| {
-                        same_registration(row, app) || crate::inventory::duplicate_views(row, app)
-                    })
+                !except.is_some_and(|app| {
+                    same_registration(row, app) || crate::inventory::duplicate_views(row, app)
+                })
             })
-            .map(|row| row.install_location.as_str());
+            .filter_map(|row| {
+                if !row.install_location.trim().is_empty() {
+                    Some(row.install_location.clone())
+                } else {
+                    crate::inventory::paired_install_root(row, None)?
+                        .to_str()
+                        .map(str::to_owned)
+                }
+            })
+            .collect::<Vec<_>>();
         Self {
-            roots: ProtectedRoots::collect(roots),
+            roots: ProtectedRoots::collect(roots.iter().map(String::as_str)),
             complete,
         }
     }

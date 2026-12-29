@@ -32,6 +32,53 @@ pub(crate) fn normalized(path: &str) -> String {
         .to_lowercase()
 }
 
+/// A partial registration may veto ownership, never authorize a write.
+/// In particular a missing version does not rule out a profile consumer.
+pub(crate) fn may_share_profile(app: &InstalledApp, other: &InstalledApp, image: &str) -> bool {
+    let name = other.name.trim().to_ascii_lowercase();
+    let (icon, _) = crate::apps::parse_display_icon(&other.display_icon);
+    let family = match image {
+        "Code.exe" => name.contains("visual studio code"),
+        "chrome.exe" => name.starts_with("google chrome"),
+        "notepad++.exe" => name.starts_with("notepad++"),
+        _ => false,
+    };
+    family
+        || name.eq_ignore_ascii_case(app.name.trim())
+        || std::path::Path::new(&icon)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(|leaf| leaf.eq_ignore_ascii_case(image))
+        || (!other.install_location.trim().is_empty()
+            && normalized(other.install_location.trim().trim_matches('"'))
+                == normalized(app.install_location.trim().trim_matches('"')))
+}
+
+/// A display icon alone often refers to a shared system DLL. Only infer a
+/// directory when a standalone uninstaller independently names that parent.
+pub(crate) fn paired_install_root(
+    row: &InstalledApp,
+    required_image: Option<&str>,
+) -> Option<std::path::PathBuf> {
+    let (icon, _) = crate::apps::parse_display_icon(&row.display_icon);
+    let path = std::path::Path::new(&icon);
+    let parent = path.parent()?;
+    let leaf = path.file_name()?.to_str()?;
+    if !path.is_absolute()
+        || parent.parent().is_none()
+        || !leaf.to_ascii_lowercase().ends_with(".exe")
+        || required_image.is_some_and(|exe| !exe.eq_ignore_ascii_case(leaf))
+        || !row
+            .uninstall_string
+            .trim()
+            .trim_matches('"')
+            .eq_ignore_ascii_case(parent.join("uninstall.exe").to_str()?)
+    {
+        return None;
+    }
+    Some(parent.to_owned())
+}
+
 pub(crate) fn overlaps(a: &str, b: &str) -> bool {
     let a = normalized(a);
     let b = normalized(b);

@@ -268,11 +268,14 @@ fn a_committed_root_finishes_and_a_stop_never_advances_to_the_next_root() {
                 let worker = task.clone();
                 let rows = s.raw.clone();
                 let mut count = 0;
+                let members = Rc::new(RefCell::new(Vec::new()));
+                let observed = members.clone();
                 let outcome = fsutil::with_delete_observer(
-                    move |_, removed| {
+                    move |path, removed| {
                         if !removed {
                             return;
                         }
+                        observed.borrow_mut().push(path.to_owned());
                         count += 1;
                         if count == 1 && point == "during" {
                             assert!(worker.stop());
@@ -314,6 +317,33 @@ fn a_committed_root_finishes_and_a_stop_never_advances_to_the_next_root() {
                 assert_eq!(last.exists(), point != "last");
                 if point == "partial" {
                     assert_eq!(outcome.rows[0].status, "partial");
+                    let closed = members.borrow();
+                    assert_eq!(closed.len(), 1);
+                    let paths = [
+                        (first.join("index"), &b"index"[..]),
+                        (first.join("0123456789abcdef_0"), &b"file"[..]),
+                    ];
+                    assert!(paths.iter().any(|(p, _)| p == &closed[0]));
+                    for (p, bytes) in paths {
+                        if closed[0] == p {
+                            assert_eq!(
+                                fs::metadata(&p).unwrap_err().kind(),
+                                std::io::ErrorKind::NotFound
+                            );
+                            assert_eq!(
+                                outcome.rows[0].processed.logical_bytes,
+                                bytes.len().to_string()
+                            );
+                        } else {
+                            assert_eq!(fs::read(&p).unwrap(), bytes);
+                        }
+                    }
+                    assert_eq!(fs::read(last.join("index")).unwrap(), b"index");
+                    assert_eq!(fs::read(last.join("0123456789abcdef_0")).unwrap(), b"file");
+                    println!(
+                        "partial backup={backup} removed={:?} retained=1 unselected=2",
+                        closed[0].file_name().unwrap()
+                    );
                 }
                 if matches!(point, "during" | "between") {
                     assert_eq!(outcome.rows[1].status, "stopped");
@@ -587,5 +617,145 @@ fn unlocking_never_reuses_a_confirmation_after_a_new_consumer_appears() {
             assert!(!path.exists());
             println!("unlock backup={backup} locked=0 shared=0 old_grant=rejected fresh={} verified=true",success.rows[0].removed);
         });
+    }
+}
+
+#[test]
+fn shared_build_is_case_insensitive_and_competitor_pins_revalidate_contents() {
+    sample(false, |s| {
+        let root = s.root.subdir("other/resources/app");
+        let marker = root.join("product.json");
+        let mut other = s.app.clone();
+        other.registry_key.push('2');
+        other.install_location = s.root.join("other").display().to_string();
+        fs::write(s.root.join("other/Code.exe"), b"editor").unwrap();
+        s.raw.lock().unwrap().0.push(other);
+        let change = |id: &str| {
+            fs::write(
+                &marker,
+                format!(r#"{{"commit":"{id}","applicationName":"code"}}"#),
+            )
+            .unwrap()
+        };
+        change(&"b".repeat(40));
+        let plan = scan(s);
+        assert!(plan.proof.pin().is_ok());
+        change(&REV.to_ascii_uppercase());
+        let shared = scan(s);
+        assert!(
+            shared.rows.iter().all(|r| r.reason == Some("shared")),
+            "{:?}",
+            shared.rows
+        );
+        assert!(plan.proof.pin().is_err());
+        for backup in [false, true] {
+            let plan = scan(s);
+            let id = plan
+                .rows
+                .iter()
+                .find(|r| r.kind == "compiled")
+                .unwrap()
+                .id
+                .clone();
+            assert!(plan.decide(vec![id], backup).is_err());
+        }
+        let file = s
+            .profile
+            .join("CachedData")
+            .join(REV)
+            .join("0123456789abcdef.jsc");
+        assert_eq!(fs::read(file).unwrap(), b"compiled");
+    })
+}
+
+#[test]
+fn pin_denies_in_place_marker_changes_and_late_portable_switches() {
+    for (chrome, relative) in [
+        (false, "program/resources/app/product.json"),
+        (false, "program/data"),
+        (true, "Local/Google/Chrome/User Data/Last Version"),
+        (true, "Local/Google/Chrome/User Data/Last Browser"),
+    ] {
+        sample(chrome, |s| {
+            let plan = scan(s);
+            let marker = s.root.join(relative);
+            let pins = plan.proof.pin().unwrap();
+            if marker.exists() {
+                assert!(fs::OpenOptions::new().write(true).open(&marker).is_err());
+            }
+            drop(pins);
+            fs::write(&marker, b"changed").unwrap();
+            assert!(plan.proof.pin().is_err(), "{relative}");
+        })
+    }
+}
+
+#[test]
+fn claim_binds_the_original_selection_once_before_any_file_operation() {
+    for backup in [true, false] {
+        for change in ["token", "selection", "backup", "deadline", "none"] {
+            sample(false, |s| {
+                let mut decision = decide(s, backup, 1);
+                let path = decision.rows[0].path.clone();
+                let mut request = Request {
+                    token: decision.token.clone(),
+                    selected: decision.ids.clone(),
+                    backup,
+                };
+                match change {
+                    "token" => request.token.push('!'),
+                    "selection" => request.selected[0].push('!'),
+                    "backup" => request.backup = !backup,
+                    "deadline" => decision.plan.created -= TTL,
+                    _ => {}
+                }
+                let mut state = Slots {
+                    decision: Some(decision),
+                    ..Default::default()
+                };
+                let task = Arc::new(Task::default());
+                let work = state.claim(&request, &task);
+                assert_eq!(work.is_ok(), change == "none");
+                assert!(state.claim(&request, &task).is_err());
+                let count = Rc::new(RefCell::new(Vec::new()));
+                let calls = count.clone();
+                fsutil::with_delete_observer(
+                    move |p, done| {
+                        if done {
+                            calls.borrow_mut().push(p.to_owned())
+                        }
+                    },
+                    || {
+                        if let Ok(d) = work {
+                            let result = execute(d, &task, || Ok(s.context.clone())).unwrap();
+                            assert_eq!(result.rows[0].status, "done");
+                            assert_eq!(result.rows[0].backup.is_some(), backup);
+                            assert!(result.rows[0].verified);
+                            if let Some(session) = &result.rows[0].backup {
+                                let dir = backup::backup_root().join(session);
+                                assert!(crate::path_seal::verified_seal(&dir).is_ok());
+                            }
+                        }
+                    },
+                );
+                assert_eq!(count.borrow().len(), if change == "none" { 3 } else { 0 });
+                if change == "none" {
+                    assert_eq!(count.borrow().last(), Some(&path));
+                    assert!(!path.exists());
+                } else {
+                    assert_eq!(fs::read(path.join("index")).unwrap(), b"index");
+                    assert_eq!(fs::read(path.join("0123456789abcdef_0")).unwrap(), b"file");
+                    assert_eq!(fs::read_dir(backup::backup_root()).unwrap().count(), 0);
+                }
+                assert_eq!(
+                    fs::read(s.profile.join("Code Cache/js/index")).unwrap(),
+                    b"index"
+                );
+                println!(
+                    "claim backup={backup} change={change} closed={}",
+                    count.borrow().len()
+                );
+            })
+        }
     }
 }

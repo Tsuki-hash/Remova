@@ -122,19 +122,30 @@ impl Work<'_> {
     ) -> Result<(), &'static str> {
         let plan = &self.request.plan;
         let path = &self.row.path;
+        #[cfg(test)]
+        let fixture =
+            apps::inventory_test_support::current().map(|_| apps::scan_install_registrations());
         let watch = InstallationWatch::start();
         let item = self.check()?;
         let tree = plan.trees.get(&item.path).ok_or("changed")?;
         let mut live = LiveOwnership::new(RemovalOwner::Registered(None), None);
         let _pins = plan.proof.pin().map_err(|_| "changed")?;
         let current = || {
+            let unchanged = || watch.as_ref().is_some_and(InstallationWatch::unchanged);
             #[cfg(test)]
-            if apps::inventory_test_support::current().is_some() {
-                return Proof::read(&plan.app, &plan.context).is_ok_and(|(proof, owners)| {
-                    proof == plan.proof && owners.verify(&item.path).is_ok()
-                }) && (self.context)().as_ref() == Ok(&plan.context);
-            }
-            watch.as_ref().is_some_and(InstallationWatch::unchanged)
+            let unchanged = || {
+                if let Some((rows, coverage)) = &fixture {
+                    let (actual, status) = apps::scan_install_registrations();
+                    *coverage == status
+                        && rows.len() == actual.len()
+                        && rows.iter().zip(&actual).all(|(a, b)| {
+                            protection::same_registration(a, b) && a.display_icon == b.display_icon
+                        })
+                } else {
+                    unchanged()
+                }
+            };
+            unchanged()
                 && plan.proof.same_profile(&plan.context)
                 && apps::registration_stamp(&plan.app) == Some(plan.proof.stamp)
                 && (self.context)().as_ref() == Ok(&plan.context)

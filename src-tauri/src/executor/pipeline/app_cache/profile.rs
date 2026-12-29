@@ -50,7 +50,7 @@ fn code_build(install: &Path) -> Result<String, String> {
     {
         return Err(READ.into());
     }
-    Ok(commit.into())
+    Ok(commit.to_ascii_lowercase())
 }
 
 fn chrome_profile(user: &Path, image: &Path, version: &str) -> Result<PathBuf, String> {
@@ -90,13 +90,14 @@ pub(super) struct Proof {
     pub(super) stamp: u64,
     markers: Vec<(PathBuf, Id)>,
     account_id: Id,
-    build: Option<String>,
+    builds: Vec<(PathBuf, String)>,
+    chrome_version: Option<String>,
     common: bool,
     same_build: bool,
 }
 
-fn file(path: &Path) -> Result<(fsutil::DirPin, Id), String> {
-    let (_, pin) = fsutil::open_local_scan_leaf(path, 0x81, 1).map_err(|_| READ)?;
+fn file(path: &Path) -> Result<(Vec<fsutil::DirPin>, Id), String> {
+    let (mut parents, pin) = fsutil::open_local_scan_leaf(path, 0x81, 1).map_err(|_| READ)?;
     let meta = fsutil::pin_metadata(&pin).map_err(|_| READ)?;
     if !meta.is_file()
         || fsutil::is_reparse_metadata(&meta)
@@ -105,7 +106,8 @@ fn file(path: &Path) -> Result<(fsutil::DirPin, Id), String> {
         return Err(READ.into());
     }
     let id = fsutil::object_identity(&pin).map_err(|_| READ)?;
-    Ok((pin, id))
+    parents.push(pin);
+    Ok((parents, id))
 }
 
 impl Proof {
@@ -166,41 +168,30 @@ impl Proof {
             (profile, None)
         };
         let account_id = safe_copy::private_directory(&profile, &ctx.sid).map_err(|_| READ)?;
+        let mut builds: Vec<_> = build
+            .map(|id| (install.to_owned(), id))
+            .into_iter()
+            .collect();
         let mut common = false;
         let mut same_build = false;
         for other in rows.iter().filter(|r| {
             !protection::same_registration(r, app) && !inventory::duplicate_views(r, app)
         }) {
-            let icon = other
-                .display_icon
-                .split(',')
-                .next()
-                .unwrap_or("")
-                .trim_matches('"');
-            let name = other.name.to_ascii_lowercase();
-            let related = (code && name.contains("visual studio code"))
-                || (chrome && name.starts_with("google chrome"))
-                || Path::new(icon)
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .is_some_and(|n| n.eq_ignore_ascii_case(exe))
-                || (!other.install_location.trim().is_empty()
-                    && inventory::normalized(&other.install_location)
-                        == inventory::normalized(&app.install_location));
-            if !related {
+            if !inventory::may_share_profile(app, other, exe) {
                 continue;
             }
             common = true;
             let other_root = Path::new(other.install_location.trim_matches('"'));
-            if code
-                && crate::config_export::is_code(other)
-                && paths.len() < 16
-                && code_build(other_root).is_ok_and(|other_id| Some(&other_id) != build.as_ref())
-            {
-                paths.push(other_root.join("resources/app/product.json"));
-            } else {
-                same_build = true
+            if code && crate::config_export::is_code(other) && paths.len() < 16 {
+                if let Ok(other_id) = code_build(other_root) {
+                    if builds[0].1 != other_id {
+                        paths.push(other_root.join("resources/app/product.json"));
+                        builds.push((other_root.to_owned(), other_id));
+                        continue;
+                    }
+                }
             }
+            same_build = true;
         }
         let mut markers = vec![];
         for path in paths {
@@ -217,7 +208,8 @@ impl Proof {
                 stamp,
                 markers,
                 account_id,
-                build,
+                builds,
+                chrome_version: chrome.then(|| app.version.clone()),
                 common,
                 same_build,
             },
@@ -236,7 +228,7 @@ impl Proof {
             ("web", self.profile.join("Cache/Cache_Data")),
             ("js", self.profile.join("Code Cache/js")),
         ];
-        if let Some(build) = &self.build {
+        if let Some((_, build)) = self.builds.first() {
             roots.push(("compiled", self.profile.join("CachedData").join(build)))
         }
         roots
@@ -245,30 +237,42 @@ impl Proof {
     // Keep product/profile markers immutable until the last close. A new
     // registry consumer invalidates the watch, even with no file changes.
     pub(super) fn pin(&self) -> Result<Vec<fsutil::DirPin>, String> {
-        self.markers
-            .iter()
-            .map(|(path, expected)| {
-                let (pin, id) = file(path)?;
-                if &id != expected {
-                    return Err(STALE.into());
-                }
-                Ok(pin)
-            })
-            .collect()
+        let mut held = Vec::new();
+        for (path, expected) in &self.markers {
+            let (pins, id) = file(path)?;
+            if &id != expected {
+                return Err(STALE.into());
+            }
+            held.extend(pins);
+        }
+        // The ID survives an in-place rewrite. Read the ownership data again
+        // only after *all* leaves and ancestor chains deny writes and renames.
+        for (root, expected) in &self.builds {
+            if code_build(root).as_ref() != Ok(expected) {
+                return Err(STALE.into());
+            }
+        }
+        if let Some(version) = &self.chrome_version {
+            let user = self.profile.parent().ok_or(STALE)?;
+            if chrome_profile(user, &self.markers[0].0, version)? != self.profile {
+                return Err(STALE.into());
+            }
+        }
+        Ok(held)
     }
     pub(super) fn same_profile(&self, ctx: &Context) -> bool {
         safe_copy::private_directory(&self.profile, &ctx.sid).ok() == Some(self.account_id)
-            && (self.build.is_none()
-                || (fsutil::local_scan_exists(&self.markers[0].0.with_file_name("data")).ok()
-                    == Some(false)
-                    && match fsutil::local_scan_exists(&self.profile.join("User/profiles")) {
-                        Ok(false) => true,
-                        Ok(true) => {
-                            fsutil::read_local_entry_names(&self.profile.join("User/profiles"), 1)
-                                .is_ok_and(|p| p.is_empty())
-                        }
-                        Err(_) => false,
-                    }))
+            && (self.builds.is_empty()
+                || (self.builds.iter().all(|(root, _)| {
+                    fsutil::local_scan_exists(&root.join("data")).ok() == Some(false)
+                }) && match fsutil::local_scan_exists(&self.profile.join("User/profiles")) {
+                    Ok(false) => true,
+                    Ok(true) => {
+                        fsutil::read_local_entry_names(&self.profile.join("User/profiles"), 1)
+                            .is_ok_and(|p| p.is_empty())
+                    }
+                    Err(_) => false,
+                }))
     }
 }
 
