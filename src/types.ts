@@ -348,6 +348,7 @@ export type ShellAssocScanResult = {
   counts?: {missing:number;conflict:number;unknown:number;present:number;used:number};
   details?: {class:string;entry:string;status:string;origins:ShellAssocOrigin[]}[];
   sources?: {kind:string;view:string;enumerated:number;enum_limit:number;targets:number;target_limit:number;
+    displayed_by_status?:Record<string,number>;shared_missing?:number;
     shown:number;merged?:number;omitted:number;display_limit:number;stop:SourceGap|null;errors:number;first_error:SourceGap|null}[];
   orphans: ShellAssocOrphan[];
   omitted: number;

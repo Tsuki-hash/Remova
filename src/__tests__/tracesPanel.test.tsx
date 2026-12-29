@@ -273,3 +273,18 @@ it.each(["scan:cancelled","scan:busy","lost"] as const)("keeps partial facts aft
   expect(native.shellAssocOrphans).toHaveBeenCalledTimes(2);
   expect(native.portableCandidates).toHaveBeenCalledOnce();
 });
+
+
+it.each(["zh","en"] as const)("accounts for shared legacy results separately from other display limits in %s",async language=>{
+  setLang(language);
+  const L=t();
+  const result={orphans:[],omitted:0,completeness:{status:"complete",roots_scanned:2,failed_roots:[]},
+    counts:{missing:120,conflict:1,unknown:0,present:0,used:0},details:[],
+    sources:[{view:"HKCU",kind:"classes",enumerated:121,enum_limit:10000,targets:121,target_limit:200,
+      shown:121,merged:0,omitted:0,display_limit:120,shared_missing:120,displayed_by_status:{missing:120,conflict:1}}]};
+  native.shellAssocOrphans.mockResolvedValueOnce(result);
+  const view=render(<TracesPanel onClose={vi.fn()}/>);
+  await screen.findByText(L.assocConflict+" 1");
+  expect(view.container.textContent).toContain(L.assocConflict+" 1/120");
+  expect(view.container.textContent).toContain(language==="zh"?"用户级失效项共用上限 120/120":"Shared missing entries 120/120");
+});

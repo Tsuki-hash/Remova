@@ -82,6 +82,8 @@ struct Source {
     targets: u32,
     target_limit: u32,
     shown: u32,
+    displayed_by_status: BTreeMap<&'static str, u32>,
+    shared_missing: u32,
     merged: u32,
     omitted: u32,
     display_limit: usize,
@@ -185,6 +187,8 @@ impl Inventory {
             targets: 0,
             target_limit: TARGET_LIMIT,
             shown: 0,
+            displayed_by_status: BTreeMap::new(),
+            shared_missing: 0,
             merged: 0,
             omitted: 0,
             display_limit: RESULT_CAP,
@@ -365,6 +369,10 @@ impl Inventory {
                         source.omitted += 1;
                     } else if index == 0 {
                         source.shown += 1;
+                        *source.displayed_by_status.entry(status).or_default() += 1;
+                        if original && status == "missing" {
+                            source.shared_missing += 1;
+                        }
                     } else {
                         source.merged += 1;
                     }

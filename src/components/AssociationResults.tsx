@@ -24,6 +24,8 @@ export function AssociationResults({result,retry,pending}:{result:ShellAssocScan
   const details=[...result.details??[]].sort((a,b)=>(priority[a.status]??9)-(priority[b.status]??9));
   const pages=Math.ceil(details.length/PAGE);
   const current=Math.min(page,Math.max(0,pages-1));
+  const sharedMissing=result.sources?.reduce((total,source)=>total+(source.shared_missing??0),0)??0;
+  const sharedLimit=result.sources?.find(source=>source.shared_missing)?.display_limit;
   const interrupted=result.sources?.some(s=>s.stop||s.errors)||result.completeness.failed_roots.length>0;
   return <section style={{padding:12,background:"var(--surface-2)",borderRadius:10,marginBlock:10}} aria-label={L.assocCaption}>
     <strong>{L.assocCaption}</strong>
@@ -70,11 +72,16 @@ export function AssociationResults({result,retry,pending}:{result:ShellAssocScan
     </div>}
     <details style={css.muted}>
       <summary>{L.assocSources}</summary>
+      {!!sharedLimit && <div>{L.assocSharedLimit} {sharedMissing}/{sharedLimit}</div>}
       {result.sources?.map((s,i)=>{
         const stop=s.stop??s.first_error;
         return <div key={i} style={{paddingBlock:3}}>
           {s.view} · {labels[s.kind]} · {L.healthSeen} {s.enumerated}/{s.enum_limit} · {L.assocTargets} {s.targets}/{s.target_limit}
           {" · "}{L.assocShown} {s.shown}{!!s.merged && " · "+L.assocMerged+" "+s.merged} · {L.assocSkipped} {s.omitted}
+          {Object.entries(s.displayed_by_status??{}).map(([status,count])=>{
+            const independent=count-(status==="missing" ? s.shared_missing??0 : 0);
+            return independent>0 && <span key={status}> · {labels[status]??L.assocUnknown} {independent}/{s.display_limit}</span>;
+          })}
           {stop && <> · {L.assocUnfinished} · {L.healthStopped} {stop.at} · {labels[stop.reason]??L.assocUnknown}</>}
         </div>;
       })}

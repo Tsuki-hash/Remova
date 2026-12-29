@@ -190,6 +190,7 @@ export const dict = {
     meterOutside: "不在本轮范围内",
     meterRefresh: "占用已变化，请重新核对。",
     volumeChange: "卷可用空间变化",
+    assocSharedLimit: "用户级失效项共用上限",
     assocMerged: "随其他项显示",
     assocStopped: "已停止，结果未核实",
     meterPending: "正在写入，空间待核对。",

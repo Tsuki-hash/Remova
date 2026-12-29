@@ -225,6 +225,19 @@ fn resolve_every_source_before_applying_independent_display_caps() {
                 f.route("HKLM64", "link-120", NEW, "other");
             }
             let report = f.run();
+            let src = report
+                .sources
+                .iter()
+                .find(|s| s.view == "HKCU" && s.kind == "classes")
+                .unwrap();
+            let usage = serde_json::to_value(src).unwrap();
+            assert_eq!(usage["displayed_by_status"]["missing"], 120);
+            if conflict {
+                assert_eq!(usage["displayed_by_status"]["conflict"], 1);
+            }
+            assert_eq!(usage["shared_missing"], 120);
+            assert_eq!(src.shown, 120 + u32::from(conflict));
+            assert_eq!(src.omitted, u32::from(!conflict));
             assert_eq!(report.orphans.len(), 121, "{reverse} {conflict}");
             assert!(report.orphans.iter().any(|r| r.class == "com"));
             assert_eq!(report.omitted, u32::from(!conflict));

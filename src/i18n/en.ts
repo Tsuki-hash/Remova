@@ -202,6 +202,7 @@ export const dict: EnDict = {
     meterOutside: "Outside this measurement",
     meterRefresh: "Disk contents changed. Check again.",
     volumeChange: "Volume free space change",
+    assocSharedLimit: "Shared missing entries",
     assocMerged: "Shown with other entries",
     assocStopped: "Stopped. Results are unverified.",
     meterPending: "A write is in progress. Check space afterwards.",
