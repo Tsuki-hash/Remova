@@ -292,6 +292,7 @@ export const dict = {
     assocMachine64: "全机 64 位",
     assocMachine32: "全机 32 位",
     assocTargetMissing: "目标文件不存在",
+    cacheUncertain: "未收到清理结果。先核对操作记录与文件，再重新检查缓存。",
     reviewVendorTitle: "卸载前核对",
     reviewVendorTarget: "本次卸载",
     reviewVendorOther: "保留其他安装",

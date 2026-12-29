@@ -1,7 +1,9 @@
-import {useLayoutEffect,useRef,useState} from "react";
+import {useLayoutEffect,useRef,useState,useSyncExternalStore} from "react";
 import {api} from "../lib/api";
 import type {InstalledApp} from "../types";
-import type {CachePreview,CacheReport} from "../lib/appCaches";
+import type {CachePreview} from "../lib/appCaches";
+import {cacheActivity} from "../lib/appCacheActivity";
+import {installIdentity} from "../lib/batchSelection";
 import {requestConfirmEx} from "../lib/confirm";
 import {byteLabel,processedLabel} from "../lib/spaceMeter";
 import {CleanupResultDetails} from "./CleanupResultDetails";
@@ -15,29 +17,35 @@ function release(scope:string|undefined){
 export function AppCachePanel({app,disabled=false}:{app:InstalledApp;disabled?:boolean}){
   const L=t();
   const [preview,setPreview]=useState<CachePreview>();
-  const [report,setReport]=useState<CacheReport>();
+  const owner=installIdentity(app);
+  const current=useSyncExternalStore(cacheActivity.subscribe,cacheActivity.get);
+  const job=current?.owner===owner?current:undefined;
+  const report=job?.report;
+  const running=current!==undefined && current.phase!=="settled";
   const [selected,setSelected]=useState<string[]>([]);
   const [backup,setBackup]=useState(true);
-  const [phase,setPhase]=useState<"ready"|"scanning"|"confirming"|"running"|"stopping"|"finishing">("ready");
-  const [error,setError]=useState("");
+  const [localPhase,setPhase]=useState<"ready"|"scanning"|"confirming">("ready");
+  const phase=running&&job?job.phase:localPhase;
+  const [localError,setError]=useState("");
+  const error=localError || job?.error;
   const active=useRef<AbortController|null>(null);
   const scope=useRef<string|undefined>(undefined);
-  const running=useRef("");
   const trigger=useRef<HTMLButtonElement>(null);
   useLayoutEffect(()=>()=>{
     active.current?.abort();
     release(scope.current);
   },[]);
-  const busy=phase!=="ready" || disabled;
+  const busy=running||phase!=="ready"||disabled;
   const errorText:Record<string,string>={
-    "cache:stale":L.cacheChanged,"cache:busy":L.cacheBusy,"cache:elevated":L.cacheStandard,
+    "cache:uncertain":L.cacheUncertain,"cache:stale":L.cacheChanged,"cache:busy":L.cacheBusy,"cache:elevated":L.cacheStandard,
     "cache:shared":L.cacheShared,"cache:unsupported":L.cacheUnsupported,
     shared:L.cacheShared,personal:L.cachePersonal,protected:L.cacheProtected,limit:L.cacheLimit,backup:L.cacheBackupFailed,
     partial:L.cachePartial,changed:L.cacheChanged,done:L.cacheDone,stopped:L.cacheStopped,locked:L.reportFileBusy,
   };
   const reasons:Record<string,string>={web:L.cacheWeb,js:L.cacheJs,compiled:L.cacheCompiled};
   const scan=async()=>{
-    if(active.current?.signal.aborted || running.current || busy)return;
+    if(active.current?.signal.aborted || busy)return;
+    cacheActivity.clear();
     active.current?.abort();
     release(scope.current);
     scope.current=undefined;
@@ -55,6 +63,11 @@ export function AppCachePanel({app,disabled=false}:{app:InstalledApp;disabled?:b
       if(active.current===controller){if(controller.signal.aborted)active.current=null;setPhase("ready");}
     }
   };
+  const base=preview?.profile.replaceAll("/","\\").replace(/\\+$/,"");
+  const relativeFolder=(path:string)=>{
+    const normal=path.replaceAll("/","\\");
+    return base && normal.startsWith(base+"\\")?normal.slice(base.length+1):path;
+  };
   const choices=preview?.rows.filter(row=>!row.reason && selected.includes(row.id)) ?? [];
   const total=choices.reduce((sum,row)=>sum+BigInt(row.bytes),0n);
   const note=backup?L.cacheBackupNote:L.cacheNoBackup;
@@ -70,24 +83,15 @@ export function AppCachePanel({app,disabled=false}:{app:InstalledApp;disabled?:b
         message:[app.name+" · "+app.version,L.meterEstimate+" "+byteLabel(total,false),note].join("\n"),
         targets:choices.map(row=>row.path)});
       if(!ok || signal.aborted)return;
-      setPhase("running");
-      running.current=token;
-      setReport(await api.cleanAppCache(token,ids,backup));
+      await cacheActivity.run(owner,token,ids,backup);
     }catch(reason){if(!signal.aborted)setError(String(reason));}
     finally{
-      running.current="";
       if(scope.current===preview.scope){release(preview.scope);scope.current=undefined;}
       if(!signal.aborted){
         setPhase("ready");setPreview(undefined);setSelected([]);
         requestAnimationFrame(()=>trigger.current?.focus());
       }
     }
-  };
-  const stop=async()=>{
-    const token=running.current;
-    if(!token)return;
-    const accepted=await api.stopAppCache(token).catch(()=>null);
-    if(token===running.current && accepted!==null)setPhase(accepted?"stopping":"finishing");
   };
   const locked=report?.rows.filter(row=>row.status==="locked").map(row=>({
     path:row.path,kind:"dir",status:"failed",message:"sharing violation",
@@ -108,7 +112,7 @@ export function AppCachePanel({app,disabled=false}:{app:InstalledApp;disabled?:b
           {!row.reason && <input type="checkbox" disabled={busy} checked={selected.includes(row.id)}
             onChange={()=>setSelected(prev=>prev.includes(row.id)?prev.filter(id=>id!==row.id):[...prev,row.id])}/>}
           {reasons[row.kind]} {!row.reason && " · "+byteLabel(BigInt(row.bytes),false)}
-          <bdi style={{...css.exactTarget,display:"block"}}>{row.path}</bdi>
+          <bdi style={{...css.exactTarget,display:"block"}} title={row.path}>{relativeFolder(row.path)}</bdi>
         </label>
         {row.reason && <span style={css.muted}>{errorText[row.reason]??L.cacheUnknown}</span>}
       </div>)}
@@ -117,11 +121,12 @@ export function AppCachePanel({app,disabled=false}:{app:InstalledApp;disabled?:b
         <label><input type="checkbox" disabled={busy} checked={backup} onChange={e=>setBackup(e.target.checked)}/>{L.cacheBackup}</label>
         <div style={css.muted}>{note}</div>
         <div role="status">{L.meterEstimate} {byteLabel(total,false)}</div>
-        {phase==="running"?<button type="button" style={css.btnGhost} onClick={()=>void stop()}>{L.cacheStop}</button>:
-          phase==="stopping"||phase==="finishing"?<span role="status">{phase==="stopping"?L.cacheStopping:L.cacheFinishing}</span>:
-          <button type="button" disabled={busy||!choices.length} style={css.btnDanger} onClick={()=>void review()}>{L.cacheReview}</button>}
+        {!running && <button type="button" disabled={busy||!choices.length} style={css.btnDanger} onClick={()=>void review()}>{L.cacheReview}</button>}
       </>}
     </div>}
+    {job && running && <div style={{marginTop:6}}>{phase==="running"?
+      <button type="button" style={css.btnGhost} onClick={()=>void cacheActivity.stop(owner)}>{L.cacheStop}</button>:
+      <span role="status">{phase==="stopping"?L.cacheStopping:L.cacheFinishing}</span>}</div>}
     {report && !preview && <div role="status">
       {report.rows.map(row=><div key={row.path} style={{marginTop:8}}>
         <strong>{errorText[row.status]??L.cacheUnknown}</strong>

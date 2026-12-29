@@ -77,3 +77,16 @@ it("the new batch replaces both filters, including late read-only updates",async
   expect(screen.queryByText(L.healthReview)).toBeNull();
   expect(read).toHaveBeenCalledTimes(2);
 });
+
+
+it("keeps the selected registration separate from the list and returns focus to the corresponding result",async()=>{
+  mount("msi");
+  const original=await screen.findByRole("button",{name:t().healthReview});
+  await press(t().healthReview);
+  expect(screen.queryByRole("button",{name:t().healthReview})).toBeNull();
+  expect(screen.getAllByRole("button",{name:t().navBack})).toHaveLength(1);
+  expect(screen.getByText(t().introBrokenHint)).toBeTruthy();
+  const back=screen.getAllByRole("button",{name: t().navBack}).at(-1)!;
+  await act(async()=>fireEvent.click(back));
+  expect(document.activeElement).toBe(original);
+});

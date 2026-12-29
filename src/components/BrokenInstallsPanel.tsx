@@ -102,8 +102,15 @@ export function BrokenInstallsPanel({
   const [chosen,choose]=useState<number>();
   const from=useRef<HTMLButtonElement|null>(null);
   const detail=useRef<HTMLDivElement|null>(null);
-  useLayoutEffect(()=>{if(chosen!==undefined)detail.current?.focus();},[chosen]);
-  const closeRecord=()=>{choose(undefined);from.current?.focus();};
+  useLayoutEffect(()=>{
+    if(chosen!==undefined)detail.current?.focus();
+    else if(from.current){
+      from.current.focus();
+      from.current=null;
+    }
+  },[chosen]);
+  const closeRecord=()=>choose(undefined);
+  const showMsi=view==="msi" && chosen===undefined;
   // Every newer inventory (including a vendor exit or a failed refresh)
   // retires preflight checks and dialogs. Dispatched results remain valid.
   const { result, setResult, setLoadError, failRead, loadError, mounted, reading, scan, afterWrite } =
@@ -342,10 +349,10 @@ export function BrokenInstallsPanel({
   return (
     <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }}
       data-scan-state={busy ? "pending" : loadError ? "failed" : result?.completeness.status ?? "unknown"}>
-      <ToolPageHeader tool={entry??"broken"} title={entry==="msi"?L.msiTitle:L.brokenInstallsTitle}
-        headline={entry==="msi"?L.introMsi:L.introBroken}
-        hint={entry==="msi"?L.introMsiHint:L.introBrokenHint} art="report"
-        back={<BackButton onClick={onClose} />}>
+      <ToolPageHeader tool={entry??"broken"} title={showMsi?L.msiTitle:L.brokenInstallsTitle}
+        headline={showMsi?L.introMsi:L.introBroken}
+        hint={showMsi?L.introMsiHint:L.introBrokenHint} art="report"
+        back={<BackButton onClick={chosen===undefined?onClose:closeRecord} />}>
         <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
           <button style={{ ...css.btnGhost, height: 30 }} disabled={busy} onClick={() => void scan()}>
             {L.manageReload}
@@ -358,9 +365,9 @@ export function BrokenInstallsPanel({
         {progressDetails && <div style={css.exactTarget}>{progressDetails}</div>}
       </div>}
       <ActionResult source={results}/>
-      {entry && health && <InstallHealthResults data={health} busy={busy} view={view}
+      {entry && health && <div hidden={chosen!==undefined}><InstallHealthResults data={health} busy={busy} view={view}
         refresh={()=>void scan()} change={value=>{choose(undefined);setView(value);}}
-        review={(id,button)=>{from.current=button;choose(id);}}/>}
+        review={(id,button)=>{from.current=button;choose(id);}}/></div>}
       {result && <ScanCompletenessNotice completeness={result.completeness} />}
       {loadError ? (
         <div role="alert" style={{ ...css.muted, padding: "10px 0", color: "var(--danger)" }}>
@@ -375,7 +382,6 @@ export function BrokenInstallsPanel({
         result.completeness.status === "complete" && <ToolEmpty>{L.brokenInstallsEmpty}</ToolEmpty>
       ) : (
         <div className="tool-results" ref={detail} tabIndex={entry?-1:undefined}>
-          {entry && <BackButton onClick={closeRecord}/>}
           {rows.map((row,index) => entry && chosen!==index?null:(
             <div
               key={recordKey(row)} className="tool-record"
@@ -398,7 +404,7 @@ export function BrokenInstallsPanel({
                 {/* The visible label is the action; the accessible name also
                     says which record, for same-named products. */}
                 <button
-                  style={{ ...css.btn, height: 28, fontSize: 12, opacity: busy ? 0.5 : 1 }}
+                  style={{ ...css.btn, height: 28, fontSize: 12, opacity: busy || !canRetry(row) ? 0.5 : 1 }}
                   disabled={busy || !canRetry(row)}
                   aria-label={actionName(L.brokenInstallsRerun,row,index)}
                   onClick={() => void rerun(row,positionOf(row,index))}

@@ -1,0 +1,32 @@
+// @vitest-environment jsdom
+import {afterEach,it,vi,expect} from "vitest";
+import {api} from "../lib/api";
+import {space,type MeterBatch} from "../lib/spaceMeter";
+import {getHistoryRevision} from "../lib/historyRevision";
+const call=vi.hoisted(()=>vi.fn());
+vi.mock("@tauri-apps/api/core",()=>({invoke:call}));
+afterEach(()=>{space.clear();vi.clearAllMocks();});
+it.each([true,false])("expires disk estimates before cache dispatch even if the reply is lost (%s)",async lost=>{
+  const old:MeterBatch={id:"old",volume:"C:",observed:42,bytes:"11",visited:1,roots:[],groups:[],gaps:[]};
+  await space.read(async()=>old);
+  let finish!:(value:MeterBatch)=>void;
+  const earlier=space.read(()=>new Promise(resolve=>{finish=resolve;}));
+  let reply!:()=>void;
+  const revision=getHistoryRevision();
+  call.mockImplementationOnce(()=>new Promise((resolve,reject)=>{reply=()=>lost?reject(new Error("lost")):resolve({rows:[]});}));
+  const run=api.cleanAppCache("once",["root"],true);
+  expect(space.get()).toMatchObject({last:42,writing:true,reading:false});
+  expect(call).toHaveBeenCalledWith("clean_app_cache",{request:{token:"once",selected:["root"],backup:true}});
+  finish(old);
+  await earlier;
+  expect(space.get().batch).toBeUndefined();
+  reply();
+  if(lost)await expect(run).rejects.toThrow("lost");else await run;
+  expect(getHistoryRevision()).not.toEqual(revision);
+  expect(space.get().writing).toBe(false);
+  expect(space.get().batch).toBeUndefined();
+  const fresh=vi.fn(async()=>({...old,id:"new"}));
+  await Promise.all([space.read(fresh),space.read(fresh)]);
+  expect(space.get().batch?.id).toBe("new");
+  expect(fresh).toHaveBeenCalledOnce();
+});

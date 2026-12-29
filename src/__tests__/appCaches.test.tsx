@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import {afterEach,expect,it,vi} from "vitest";
 import {act,cleanup,fireEvent,render,screen} from "@testing-library/react";
+import {cacheActivity} from "../lib/appCacheActivity";
 import {api} from "../lib/api";
 import * as confirm from "../lib/confirm";
 import {t} from "../i18n";
@@ -14,7 +15,7 @@ const sample:CachePreview={scope:"fresh",profile:"C:\\Test\\Data",rows:[
   {id:"js",kind:"js",path:"C:\\Test\\Data\\Code",bytes:"4096",reason:null},
   {id:"other",kind:"compiled",path:"C:\\Test\\Data\\Other",bytes:"0",reason:"shared"},
 ]};
-afterEach(()=>{cleanup();vi.restoreAllMocks();});
+afterEach(()=>{cleanup();cacheActivity.clear();vi.restoreAllMocks();});
 function mount(){
   const scan=vi.spyOn(api,"scanAppCaches").mockResolvedValue(sample);
   const close=vi.spyOn(api,"closeAppCache").mockResolvedValue();
@@ -93,4 +94,42 @@ it("a cancelled check can be started again and a late reply is discarded",async(
   await press(t().cacheOnlyAction);
   expect(scan).toHaveBeenCalledTimes(2);
   expect(screen.getAllByRole("checkbox")).toHaveLength(3);
+});
+
+
+it("keeps the same running job, stop state and outcome after coming back to the installation",async()=>{
+  const {view,clean}=mount();
+  const stop=vi.spyOn(api,"stopAppCache").mockResolvedValue(true);
+  let finish!:(report:CacheReport)=>void;
+  clean.mockImplementation(()=>new Promise(resolve=>{finish=resolve;}));
+  const L=t();
+  await press(L.cacheOnlyAction);
+  fireEvent.click(screen.getAllByRole("checkbox")[0]!);
+  await press(L.cacheReview);
+  view.unmount();
+  const different=render(<AppCachePanel app={{...app,version:"new"}}/>);
+  expect(screen.queryByText(L.cacheStop)).toBeNull();
+  different.unmount();
+  const back=render(<AppCachePanel app={app}/>);
+  await press(L.cacheStop);
+  back.unmount();
+  render(<AppCachePanel app={app}/>);
+  expect(screen.getByText(L.cacheStopping)).toBeTruthy();
+  await act(async()=>finish({rows:[{path:sample.rows[0]!.path,status:"stopped",backup:null,removed:0,history_saved:true,
+    verified:false,processed:{logical_bytes:"0",partial:false,net_bytes:null,evidence:null}}]}));
+  expect(screen.getByText(L.cacheStopped)).toBeTruthy();
+  expect(stop).toHaveBeenCalledWith("one");
+  expect(clean).toHaveBeenCalledOnce();
+});
+
+
+it("shows one profile base and disambiguating relative folders while confirming absolute paths",async()=>{
+  const {ask}=mount();
+  await press(t().cacheOnlyAction);
+  expect(screen.getAllByText(sample.profile)).toHaveLength(1);
+  expect(screen.getByText("Cache")).toBeTruthy();
+  expect(screen.getByText("Code")).toBeTruthy();
+  fireEvent.click(screen.getAllByRole("checkbox")[1]!);
+  await press(t().cacheReview);
+  expect(ask).toHaveBeenCalledWith(expect.objectContaining({targets:[sample.rows[1]!.path]}));
 });
