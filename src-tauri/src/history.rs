@@ -10,6 +10,8 @@ use std::sync::LazyLock;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HistoryEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) processed: Option<crate::space_meter::Processed>,
     /// New records persist their ID; legacy records use a snapshot-bound ID.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub id: String,
@@ -294,10 +296,28 @@ pub fn append(
     dry_run: bool,
     backup_dir: &str,
 ) -> Result<Option<HistoryEntry>, String> {
+    append_measured(
+        app_name, deleted, failed, skipped, delayed, aborted, dry_run, backup_dir, None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn append_measured(
+    app_name: &str,
+    deleted: u32,
+    failed: u32,
+    skipped: u32,
+    delayed: u32,
+    aborted: bool,
+    dry_run: bool,
+    backup_dir: &str,
+    processed: Option<crate::space_meter::Processed>,
+) -> Result<Option<HistoryEntry>, String> {
     if dry_run {
         return Ok(None);
     }
     let entry = HistoryEntry {
+        processed,
         id: new_history_id()?,
         app_name: app_name.into(),
         deleted,
@@ -681,6 +701,7 @@ mod tests {
             aborted: false,
             dry_run: false,
             backup_dir: String::new(),
+            processed: None,
             created_at: "1".into(),
         })
         .unwrap()
@@ -750,6 +771,7 @@ mod tests {
             aborted: false,
             dry_run: false,
             backup_dir: String::new(),
+            processed: None,
             created_at: "1".into(),
         };
         let s = serde_json::to_string(&e).unwrap();

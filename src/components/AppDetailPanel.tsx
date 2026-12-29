@@ -1,3 +1,4 @@
+import { SpaceReview } from "./SpaceReview";
 import { formatInstallDate } from "../lib/decision";
 import { DetailComparison } from "./InstallComparison";
 import { installIdentity } from "../lib/batchSelection";
@@ -114,6 +115,7 @@ export function AppDetailPanel({
       </div>
 
       <div style={{ ...css.panelBody, flex: "0 0 auto", overflow: "visible", padding: hasPriority ? "8px 14px" : "18px" }}>
+        <SpaceReview path={app.install_location}/>
         <div className="software-detail-capacity">
           <div className="software-detail-metrics">
             <span className="software-detail-caption">{measuredSize ? L.detailMeasuredSize : L.detailRegisteredSize}</span>

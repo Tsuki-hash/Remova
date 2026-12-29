@@ -1,3 +1,4 @@
+import { SpaceReview } from "./SpaceReview";
 import { useLocationLabel, useOpenLocation } from "../hooks/useOpenLocation";
 import { panelWrites, usePanelWrites } from "../hooks/usePanelWrites";
 import { useReadFailure } from "../hooks/useReadFailure";
@@ -400,6 +401,7 @@ export function ScopedScanPanel({
         {hint && summaryText && <details className="tool-scope"><summary>{L.introScope}</summary>{hint}</details>}
         <button style={css.btnGhost} disabled={busy} onClick={() => void runScan()}>{L.scanStart}</button>
       </ToolPageHeader>
+      {cleanupSource==="toolcache" && <SpaceReview/>}
       <div className="remova-tool-selection">
         {manualChoice && items && <span style={css.muted}>{L.scopeCheckNext}</span>}
         <div className="remova-tool-actions">

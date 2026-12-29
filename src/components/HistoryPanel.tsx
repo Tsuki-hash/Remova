@@ -6,9 +6,11 @@ import { BackButton } from "./ui/BackButton";
 import { t } from "../i18n";
 import { VirtualList } from "./ui/VirtualList";
 import { cssStyles as css } from "../styles";
+import { processedLabel,type Processed } from "../lib/spaceMeter";
 import { historyIndex, historyRecordDetail } from "../lib/historyRecord";
 
 export type HistoryRow = {
+  processed?:Processed;
   id: string;
   app_name: string;
   deleted: number;
@@ -216,6 +218,7 @@ export function HistoryPanel({
                     : ""}
                   {/* An aborted run and a reboot-deferred one both end at 0/0;
                       without these labels the history cannot tell them apart. */}
+                  {u.h.processed && " · "+processedLabel(u.h.processed)}
                   {u.h.aborted ? ` · ${L.histAborted}` : ""}
                   {typeof u.h.delayed === "number" && u.h.delayed > 0
                     ? ` · ${L.histDelayed(u.h.delayed)}`

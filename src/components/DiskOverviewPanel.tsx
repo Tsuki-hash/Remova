@@ -1,3 +1,5 @@
+import { space } from "../lib/spaceMeter";
+import { SpaceReview } from "./SpaceReview";
 import { ToolPageHeader } from "./ToolPage";
 import { BackButton } from "./ui/BackButton";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -89,9 +91,9 @@ const cacheWrites = panelWrites();
 // subscribes to the same reads, and later refreshes start fresh ones.
 function sharePendingScan<T>(scan: () => Promise<T>) {
   let pending: Promise<T> | undefined;
-  let revision = -1;
+  let revision = "";
   const run = () => {
-    const current = cacheWrites.revision();
+    const current = cacheWrites.revision()+":"+space.revision();
     if (pending && revision === current) return pending;
     revision = current;
     const request = Promise.resolve(scan()).finally(() => {
@@ -124,17 +126,19 @@ function useDiskScan<T>(scan: (() => Promise<T>) | null) {
   });
   const { next, isCurrent, invalidate } = useRequestSeq();
   const revision = useSyncExternalStore(cacheWrites.subscribe, cacheWrites.revision);
+  const disk = useSyncExternalStore(space.subscribe,space.revision);
   const reload = useCallback(async () => {
     if (!scan) return;
+    if (space.get().writing) {setState({data:null,pending:true,error:null});return;}
     const id = next();
     setState({ data: null, pending: true, error: null });
     try {
       const data = await scan();
-      if (revision === cacheWrites.revision() && isCurrent(id)) setState({ data, pending: false, error: null });
+      if (revision === cacheWrites.revision() && disk === space.revision() && isCurrent(id)) setState({ data, pending: false, error: null });
     } catch (error) {
-      if (revision === cacheWrites.revision() && isCurrent(id)) setState({ data: null, pending: false, error: diagnosticReason(error) });
+      if (revision === cacheWrites.revision() && disk === space.revision() && isCurrent(id)) setState({ data: null, pending: false, error: diagnosticReason(error) });
     }
-  }, [isCurrent, next, scan, revision]);
+  }, [isCurrent, next, scan, revision,disk]);
   useEffect(() => {
     void reload();
     return invalidate;
@@ -145,7 +149,7 @@ function useDiskScan<T>(scan: (() => Promise<T>) | null) {
 const targetedScans = new Map<string, Promise<RegenerableScanResult>>();
 
 function scanCachePath(path: string, probe: boolean) {
-  const key = JSON.stringify([path, probe, cacheWrites.revision()]);
+  const key = JSON.stringify([path, probe, cacheWrites.revision(),space.revision()]);
   const pending = targetedScans.get(key);
   if (pending) return pending;
   const request = (probe ? api.regenerableLayouts(path, true) : api.regenerableLayouts(path))
@@ -480,6 +484,7 @@ export function DiskOverviewPanel({
         {cacheOnly && <button type="button" style={css.btnGhost} disabled={regenBusy || regenScan.pending}
           onClick={() => { setRegenSel(new Set()); void regenScan.reload(); }}>{L.manageReload}</button>}
       </ToolPageHeader>}
+      <SpaceReview start={!cacheOnly} path={focusCachePath}/>
 
       {pending.length > 0 && (
         <div style={{ padding: "8px 10px", borderRadius: 8, background: "var(--surface-2)", marginBottom: 8 }}>

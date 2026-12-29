@@ -40,6 +40,7 @@ const COMMAND_KEYS = [
   "listBackupMembers",
   "retrieveBackupFile",
   "closeBackupMembers",
+  "measureSpace",
   "reviewBeforeUninstall",
   "officialUninstall",
   "activeReportHistoryId",

@@ -182,6 +182,9 @@ pub(crate) struct Mark {
     written: u64,
 }
 impl Mark {
+    pub(crate) fn logical_file(&self) -> Option<((u32, u64), u64)> {
+        (self.attributes & 0x10 == 0).then_some((self.id, self.length))
+    }
     pub(crate) fn read(pin: &DirPin) -> std::io::Result<Self> {
         let md = fsutil::pin_metadata(pin)?;
         if fsutil::is_reparse_metadata(&md) || !(md.is_dir() || md.is_file()) {

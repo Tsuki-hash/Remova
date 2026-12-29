@@ -152,6 +152,7 @@ fn push_entry(
     seen: &mut HashSet<String>,
     path: &Path,
     roots: &TriageRoots,
+    measure: bool,
 ) -> bool {
     // The fixed layout list and the anchor enumeration describe overlapping
     // directories (Package Cache, Temp, CrashDumps, D3DSCache appear in both),
@@ -166,7 +167,9 @@ fn push_entry(
     if out.len() >= ENTRY_CAP {
         return true;
     }
-    let (size_kb, size_capped) = if class == TriageClass::ShowOnly {
+    let (size_kb, size_capped) = if !measure {
+        (None, false)
+    } else if class == TriageClass::ShowOnly {
         (
             std::fs::metadata(path)
                 .ok()
@@ -194,6 +197,15 @@ pub fn scan_space_triage() -> TriageScanResult {
 }
 
 fn scan_space_triage_in(roots: &TriageRoots, visit_cap: usize) -> TriageScanResult {
+    collect_entries(roots, visit_cap, true)
+}
+
+/// Reuse the classifications without running a size walk before object accounting.
+pub(crate) fn catalog(roots: &TriageRoots) -> TriageScanResult {
+    collect_entries(roots, ANCHOR_VISIT_CAP, false)
+}
+
+fn collect_entries(roots: &TriageRoots, visit_cap: usize, measure: bool) -> TriageScanResult {
     let mut entries: Vec<TriageEntry> = Vec::new();
     // Fixed layouts first so the delete tier is always represented.
     let win = &roots.windows;
@@ -216,7 +228,7 @@ fn scan_space_triage_in(roots: &TriageRoots, visit_cap: usize) -> TriageScanResu
             continue;
         }
         if path.try_exists().unwrap_or(false) {
-            push_entry(&mut entries, &mut seen, &path, roots);
+            push_entry(&mut entries, &mut seen, &path, roots, measure);
         }
     }
     // Swap files on the system drive root.
@@ -225,7 +237,7 @@ fn scan_space_triage_in(roots: &TriageRoots, visit_cap: usize) -> TriageScanResu
         for name in ["hiberfil.sys", "pagefile.sys", "swapfile.sys"] {
             let p = drive.join(name);
             if p.try_exists().unwrap_or(false) {
-                push_entry(&mut entries, &mut seen, &p, roots);
+                push_entry(&mut entries, &mut seen, &p, roots, measure);
             }
         }
     }
@@ -245,7 +257,25 @@ fn scan_space_triage_in(roots: &TriageRoots, visit_cap: usize) -> TriageScanResu
         if anchor.as_os_str().is_empty() {
             continue;
         }
+        if !measure && crate::scan_task::cancelled() {
+            anchor_budget_exhausted = true;
+            break;
+        }
+        let _pins = if !measure {
+            match crate::fsutil::pin_local_scan_path(anchor) {
+                Ok(pins) => Some(pins),
+                Err(_) => {
+                    truncated = true;
+                    continue;
+                }
+            }
+        } else {
+            None
+        };
         let Ok(read) = std::fs::read_dir(anchor) else {
+            if !measure {
+                truncated = true;
+            }
             continue;
         };
         for item in read {
@@ -255,11 +285,16 @@ fn scan_space_triage_in(roots: &TriageRoots, visit_cap: usize) -> TriageScanResu
                 break 'anchors;
             }
             visited += 1;
-            let Ok(e) = item else { continue };
+            let Ok(e) = item else {
+                if !measure {
+                    truncated = true;
+                }
+                continue;
+            };
             let p = e.path();
             // Only directories classify here; files under profile roots (ntuser.dat…) stay out.
             if e.file_type().is_ok_and(|kind| kind.is_dir())
-                && push_entry(&mut entries, &mut seen, &p, roots)
+                && push_entry(&mut entries, &mut seen, &p, roots, measure)
             {
                 truncated = true;
                 break 'anchors;
@@ -444,8 +479,20 @@ mod tests {
         let r = roots();
         let mut out = Vec::new();
         let mut seen = HashSet::new();
-        push_entry(&mut out, &mut seen, Path::new(r"C:\PD\Package Cache"), &r);
-        push_entry(&mut out, &mut seen, Path::new(r"c:\pd\PACKAGE CACHE"), &r);
+        push_entry(
+            &mut out,
+            &mut seen,
+            Path::new(r"C:\PD\Package Cache"),
+            &r,
+            true,
+        );
+        push_entry(
+            &mut out,
+            &mut seen,
+            Path::new(r"c:\pd\PACKAGE CACHE"),
+            &r,
+            true,
+        );
         assert_eq!(out.len(), 1, "an overlapping directory must appear once");
     }
 }

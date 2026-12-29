@@ -428,6 +428,22 @@ fn tool_roots_from(
 
 /// Fixed relative roots per domain (joined with env bases). Missing paths are skipped.
 ///
+/// Enumerate display roots only. This deliberately does not remember a scan
+/// or supply an allow-list for cleanup.
+pub(crate) fn measurement_roots() -> (Vec<PathBuf>, bool) {
+    let mut degraded = vec![];
+    let roots = tool_roots(&mut degraded);
+    let truncated = roots.len() > SPECIALTY_RESULT_CAP;
+    (
+        roots
+            .into_iter()
+            .take(SPECIALTY_RESULT_CAP)
+            .map(|(_, path, _, _)| path)
+            .collect(),
+        truncated || !degraded.is_empty(),
+    )
+}
+
 /// Every entry here is a single-owner cache whose whole directory is disposable,
 /// which is what earns it `Confirmed` / `Low` and the UI's default selection.
 /// Roots shared by several tools are NOT listed here — see `shared_cache_roots`.

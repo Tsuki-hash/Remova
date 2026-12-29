@@ -44,6 +44,7 @@ If an update is interrupted, reopen Remova and check the version. To reinstall, 
 
 - 卸载前可选择另存 VS Code 或 Notepad++ 默认配置中的快捷键文件。导出后仍须重新确认卸载。副本由你保管。
 - 在「操作记录 → 还原备份」中可将一个已验证的文件取回到私有空目录，保留原位置已有的文件。整次还原仍可单独操作。
+- 在「清理空间 → 系统盘空间体检」点「核对占用」，按文件标识去重。处理的逻辑大小与实际释放量分开显示。遇到缺失证据时会标明未核实。
 - 在「清理空间 → 卸载残留」核对清理范围，在「全部工具 → 修复安装」查看安装问题。
 - 普通分析和卸载后首次扫描可能预选符合条件的低风险项。强制清理、报告复扫和专项缓存清理初始为空选。
 
@@ -51,6 +52,7 @@ If an update is interrupted, reopen Remova and check the version. To reinstall, 
 
 - Save the default VS Code or Notepad++ shortcut file before uninstalling. You keep the copy and confirm the uninstall separately.
 - In **Activity → Restore backup**, retrieve a verified file into a private empty folder without replacing the current file. A full restore remains a separate action.
+- Select **Check disk usage** in the system drive overview to count each file once. Logical data processed and verified space freed are shown separately.
 - Review cleanup targets under **Free up space → Leftovers** and installation issues under **All tools → Repair installs**.
 - Regular analysis and the first scan after uninstall may preselect eligible low-risk items. Direct cleanup, report rescans and cache cleanup start with no selection.
 

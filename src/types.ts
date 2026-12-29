@@ -422,6 +422,7 @@ export type CleanupReport = {
 };
 
 export type FullCleanupReport = {
+  processed?: import("./lib/spaceMeter").Processed | null;
   partial_removal?: boolean;
   uninstall_status?: "not_run" | "skipped" | "observing" | "reboot_required" | "reboot_initiated" | "ok" | "failed" | "unknown";
   backup_cancelled?: boolean;
@@ -547,6 +548,7 @@ export type DirChildrenResult = {
 };
 
 export type HistoryEntry = {
+  processed?: import("./lib/spaceMeter").Processed;
   /** Persistent record ID, or a snapshot-bound ID for legacy rows. */
   id: string;
   app_name: string;

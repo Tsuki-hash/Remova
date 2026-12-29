@@ -273,6 +273,8 @@ pub struct IncompleteSizes {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FullCleanupReport {
+    #[serde(default)]
+    pub(crate) processed: Option<crate::space_meter::Processed>,
     /// Partial totals are lower bounds. Zero with incomplete inputs is unknown.
     #[serde(default)]
     pub size_incomplete: IncompleteSizes,
@@ -354,6 +356,7 @@ mod tests {
             failed: 2,
             skipped: 3,
             delayed: 4,
+            processed: None,
             size_incomplete: IncompleteSizes::default(),
             reclaimed_kb: 5,
             kept_kb: 6,

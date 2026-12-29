@@ -75,6 +75,7 @@ function summarizeReport(report: FullCleanupReport) {
     failed: report.failed,
     skipped: report.skipped,
     delayed: report.delayed,
+    processed: report.processed,
     reclaimed_kb: report.reclaimed_kb,
     kept_kb: report.kept_kb,
     size_incomplete: report.size_incomplete,

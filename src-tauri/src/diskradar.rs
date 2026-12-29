@@ -46,7 +46,7 @@ fn system_drive_letter() -> String {
     drive.chars().next().unwrap_or('C').to_string()
 }
 
-fn system_drive_roots() -> Vec<PathBuf> {
+pub(crate) fn system_drive_roots() -> Vec<PathBuf> {
     let letter = system_drive_letter();
     let root = PathBuf::from(format!("{letter}:\\"));
     vec![

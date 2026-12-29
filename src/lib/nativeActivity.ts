@@ -62,7 +62,7 @@ const GUARDED_READS = new Set([
   "begin_association_scan", "analyze_associations", "run_cleanup_dry_run",
   "begin_size_estimate", "cancel_size_estimate", "cancel_restore_preview",
   "migrate_status", "install_monitor_status", "audit_profile_root",
-  "scan_junction_ledger", "analyze_component_store", "scan_space_triage",
+  "scan_junction_ledger", "analyze_component_store", "scan_space_triage", "measure_space",
   "scan_regenerable_layouts", "scan_installer_caches", "scan_tool_caches",
   "scan_broken_installs", "scan_firewall_orphans", "scan_orphan_leftovers",
   "scan_cli_globals", "scan_cli_residue", "diagnose_locked_path",

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { space } from "../lib/spaceMeter";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { formatSize } from "../lib/format";
 import { api } from "../lib/api";
 import { UPDATE_BUSY } from "../lib/nativeActivity";
@@ -10,6 +11,8 @@ type SizeEntry = { kb: number; capped: boolean };
 const sizeEstimatePath = (app: InstalledApp) => app.install_location?.trim() ?? "";
 
 export function useSizeEstimate(apps: InstalledApp[], loading: boolean) {
+  const disk = useSyncExternalStore(space.subscribe,space.revision);
+  const cachedAt=useRef(disk);
   const [estimating, setEstimating] = useState(false);
   const [sizeMap, setSizeMap] = useState<Record<string, SizeEntry>>({});
   const [sizeProgress, setSizeProgress] = useState({ done: 0, total: 0 });
@@ -53,6 +56,12 @@ export function useSizeEstimate(apps: InstalledApp[], loading: boolean) {
   );
 
   useEffect(() => {
+    if (cachedAt.current!==disk) {
+      cachedAt.current=disk;
+      sizeCache.current.clear();
+      setSizeMap({});
+    }
+    if(space.get().writing) return;
     const groups = new Map<string, string[]>();
     for (const a of apps) {
       const path = sizeEstimatePath(a);
@@ -107,14 +116,14 @@ export function useSizeEstimate(apps: InstalledApp[], loading: boolean) {
       }).catch(() => {});
       nativeLifecycle.current = begin;
       await begin;
-      if (disposed || run.cancelled) return;
+      if (disposed || run.cancelled || disk!==space.revision()) return;
       let done = 0;
       let pendingFlush: Record<string, SizeEntry> = {};
       const flush = () => {
         const batch = pendingFlush;
         pendingFlush = {};
         flushTimer = null;
-        if (Object.keys(batch).length === 0) return;
+        if (disk!==space.revision() || Object.keys(batch).length === 0) return;
         setSizeMap((m) => ({ ...m, ...batch }));
       };
       const queueSet = (path: string, entry: SizeEntry) => {
@@ -141,7 +150,7 @@ export function useSizeEstimate(apps: InstalledApp[], loading: boolean) {
           if (!path) break;
           try {
             const est = await api.estimateDirSizeKb(path);
-            if (disposed || run.cancelled) break;
+            if (disposed || run.cancelled || disk!==space.revision()) break;
             // A 0 KB result is not a stable fact (near-empty dir or a source
             // that failed silently) — leave it uncached so the next refresh
             // re-estimates instead of freezing a zero forever.
@@ -151,7 +160,7 @@ export function useSizeEstimate(apps: InstalledApp[], loading: boolean) {
               queueSet(path, entry);
             }
           } catch (err) {
-            if (disposed || run.cancelled) break;
+            if (disposed || run.cancelled || disk!==space.revision()) break;
             // An update slot grabbed between two estimates surfaces as
             // update:busy — stop without caching so a later refresh retries.
             if (err instanceof Error && err.message === UPDATE_BUSY) break;
@@ -190,7 +199,7 @@ export function useSizeEstimate(apps: InstalledApp[], loading: boolean) {
       }
       setEstimating(false);
     };
-  }, [apps, loading]);
+  }, [apps, loading, disk]);
 
   const stopSizeEstimate = useCallback(async () => {
     const run = activeRun.current;

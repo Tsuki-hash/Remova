@@ -50,6 +50,7 @@ pub mod scan_task;
 pub mod scanner;
 pub mod shared;
 pub mod shellassoc;
+mod space_meter;
 pub mod storeapps;
 pub mod sysops;
 pub mod toolcache;
@@ -1441,7 +1442,7 @@ async fn run_full_cleanup(
             Some(request) => request.run(work),
             None => work(),
         };
-        let saved = match history::append(
+        let saved = match history::append_measured(
             &report.app_name,
             report.deleted,
             report.failed,
@@ -1450,6 +1451,7 @@ async fn run_full_cleanup(
             report.aborted,
             report.dry_run,
             &report.backup_dir,
+            report.processed.clone(),
         ) {
             Ok(entry) => entry,
             Err(error) => {
@@ -2389,6 +2391,7 @@ pub fn run() {
         // `list_backup_members`
         // `retrieve_backup_file`
         // `close_backup_members`
+        // `measure_space`
         // `review_before_uninstall`
         // `prepare_batch`
         // `inspect_cleanup_request`
@@ -2526,6 +2529,7 @@ pub fn run() {
             restore::members::list_backup_members,
             restore::members::retrieve_backup_file,
             restore::members::close_backup_members,
+            space_meter::measure_space,
             protection::vendor::review_before_uninstall,
             executor::dispatch::prepare_batch,
             executor::dispatch::inspect_cleanup_request,

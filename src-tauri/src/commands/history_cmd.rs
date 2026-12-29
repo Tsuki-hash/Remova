@@ -62,14 +62,14 @@ fn history_csv(result: history::HistoryRead, rules: &crate::ignore::IgnoreList) 
     // Excel (the default Windows .csv handler) needs a UTF-8 BOM
     // or it decodes Chinese app names as ANSI.
     let mut out = String::from(
-        "\u{FEFF}app_name,deleted,failed,skipped,delayed,aborted,backup_dir,created_at\n",
+        "\u{FEFF}app_name,deleted,failed,skipped,delayed,aborted,backup_dir,created_at,processed_logical_bytes,partial,net_released_bytes\n",
     );
     for e in result.entries {
         // No publisher or install path was recorded in legacy history.
         let hidden = crate::ignore::is_name_ignored(rules, &e.app_name);
         let hide_dir = hidden || crate::ignore::is_path_ignored(rules, &e.backup_dir);
         out.push_str(&format!(
-            "{},{},{},{},{},{},{},{}\n",
+            "{},{},{},{},{},{},{},{},{},{},{}\n",
             fsutil::csv_escape(if hidden { "<ignored>" } else { &e.app_name }),
             e.deleted,
             e.failed,
@@ -77,7 +77,26 @@ fn history_csv(result: history::HistoryRead, rules: &crate::ignore::IgnoreList) 
             e.delayed,
             e.aborted,
             fsutil::csv_escape(if hide_dir { "" } else { &e.backup_dir }),
-            fsutil::csv_escape(&e.created_at)
+            fsutil::csv_escape(&e.created_at),
+            e.processed
+                .as_ref()
+                .and_then(|p| p
+                    .logical_bytes
+                    .parse::<u128>()
+                    .ok()
+                    .filter(|n| *n != 0 || !p.partial))
+                .map(|n| n.to_string())
+                .unwrap_or_default(),
+            e.processed
+                .as_ref()
+                .map(|p| p.partial.to_string())
+                .unwrap_or_default(),
+            e.processed
+                .as_ref()
+                .filter(|p| p.evidence.is_some() && !p.partial)
+                .and_then(|p| p.net_bytes.as_ref()?.parse::<u64>().ok())
+                .map(|n| n.to_string())
+                .unwrap_or_default()
         ));
     }
     if result.corrupt_rows > 0 {
@@ -101,6 +120,7 @@ fn csv_omits_ignored_names_and_their_sessions_without_losing_counts() {
         aborted: false,
         dry_run: false,
         backup_dir: r"D:\Example-session".into(),
+        processed: None,
         created_at: "today".into(),
     };
     let entries = vec![
@@ -150,6 +170,7 @@ fn csv_omits_ignored_names_and_their_sessions_without_losing_counts() {
             delayed: 0,
             dry_run: false,
             aborted: false,
+            processed: None,
             created_at: "today".into(),
         };
         let csv = history_csv(

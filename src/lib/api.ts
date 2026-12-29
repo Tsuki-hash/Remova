@@ -1,5 +1,6 @@
 /** Thin typed wrappers around Tauri invoke — single frontend data layer. */
 import { Channel, invoke as tauriInvoke } from "@tauri-apps/api/core";
+import { space, type MeterBatch } from "./spaceMeter";
 import { currentLang } from "../i18n";
 import { trackNativeCall } from "./nativeActivity";
 import { watchPendingWrite } from "./pendingSources";
@@ -153,8 +154,17 @@ export type RestorePreview = {
 };
 
 function invoke<T>(command: string, args?: Record<string, unknown>, readOnly = false): Promise<T> {
-  const call = watchPendingWrite(command, trackNativeCall(() => tauriInvoke<T>(command, args), command, readOnly));
-  return !readOnly && mayChangeDisk.has(command) ? call.finally(diskChanged) : call;
+  const changesDisk = !readOnly && (mayChangeDisk.has(command) ||
+    (command==="run_full_cleanup" && !(args?.options as FullCleanupOptions|undefined)?.dry_run));
+  const call = trackNativeCall(() => {
+    if (!changesDisk) return tauriInvoke<T>(command,args);
+    const finish=space.write();
+    return (async()=>{
+      try {return await tauriInvoke<T>(command,args);}
+      finally {finish(); diskChanged();}
+    })();
+  },command,readOnly);
+  return watchPendingWrite(command,call);
 }
 
 export type PendingUninstallReview = { id: number; name: string; version: string; hidden?: boolean };
@@ -257,7 +267,6 @@ export const api = {
     // (orphan, single, batch and forced cleanups all use this command), so a
     // page left open during the cleanup stops showing the previous record.
     notifyHistoryChanged();
-    if (!report.dry_run) diskChanged();
     return report;
   },
   prepareBatch: (targets: { app: InstalledApp; receipt?: number }[]) =>
@@ -305,6 +314,7 @@ export const api = {
   analyzeComponentStore: () => invoke<ComponentStoreAnalysis>("analyze_component_store"),
   auditProfileRoot: () => invoke<string | null>("audit_profile_root"),
   /** Disk-space overview: judgement-table triage of anchored roots (read-only). */
+  measureSpace: (signal:AbortSignal) => panelRead(signal,scanId=>invoke<MeterBatch>("measure_space",{scanId})),
   spaceTriage: () => invoke<TriageScanResult>("scan_space_triage"),
   /** Read-only: an optional path narrows the scan to an exact fixed layout. */
   regenerableLayouts: (path?: string, probe?: boolean) => invoke<RegenerableScanResult>("scan_regenerable_layouts", probe ? { path, probe } : { path }),

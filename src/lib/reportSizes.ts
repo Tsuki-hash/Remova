@@ -1,8 +1,15 @@
+import {processedLabel} from "./spaceMeter";
 import { t, formatSize } from "../i18n";
 import type { FullCleanupReport } from "../types";
 
 /** A zero floor without complete measurements cannot establish an empty result. */
 export function reportSizes(report: FullCleanupReport, markdown = false) {
+  const old=legacySizes(report,markdown);
+  if (!report.processed) return old ? old+" · "+(markdown?"Original estimate":t().oldEstimate) : "";
+  return [processedLabel(report.processed,markdown),old].filter(Boolean).join(" · ");
+}
+
+function legacySizes(report:FullCleanupReport,markdown:boolean){
   const partial = report.size_incomplete;
   if (!report.reclaimed_kb && !report.kept_kb && !report.delayed_kb &&
       !partial?.reclaimed && !partial?.kept && !partial?.delayed) return "";
