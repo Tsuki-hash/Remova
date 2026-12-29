@@ -721,7 +721,7 @@ export const dict: EnDict = {
     migrateStateInconsistent:
       "Inconsistent migration state: the source, backup and target do not match any known phase. Inspect them manually before acting.",
     backendCleanupCancelled: "Cleanup was cancelled.",
-    backendCleanupCancelledBackup: "The operation was cancelled during backup; nothing was changed",
+    backendCleanupCancelledBackup: "Cancelled during backup. Selected items were kept. Check Activity for a saved backup.",
     backendNotRegenerable: (p: string) => `Not a regenerable fixed layout; refused: ${p}`,
     backendMigrateState: "The migration is not in a state that can be finished (reopen the panel to see the current phase)",
     backendNpmBackupFailed: "Backup failed; the npm packages were kept (see technical details)",

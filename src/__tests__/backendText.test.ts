@@ -115,3 +115,36 @@ describe("Backend error strings for cleanup and recovery", () => {
     expect(backendErrorText("some future backend string")).toBe("some future backend string");
   });
 });
+
+it.each(["zh", "en"] as const)("keeps possible backup copies visible in cancellation guidance (%s)", async lang => {
+  setLang(lang);
+  const { classifyOutcome } = await import("../lib/batchOutcome");
+  const { observation } = await import("../lib/batchSession");
+  const { appKey } = await import("../lib/appKey");
+  const app = { name: "Test", source: "HKCU", registry_key: "fixture" } as import("../types").InstalledApp;
+  for (const legacy of [false, true]) {
+    const report = {
+      app_key: appKey(app),
+      aborted: true,
+      backup_cancelled: legacy ? undefined : true,
+      uninstall_message: legacy ? "backup failed for 1 item(s); aborted" : "cleanup cancelled",
+      backup_dir: "D:\\Private",
+      backup_verified: false,
+      deleted: 0,
+      failed: 0,
+      errors: ["backup metadata read cancelled"],
+    } as import("../types").FullCleanupReport;
+    const direct = classifyOutcome(report, { empty: false, runOfficial: true });
+    const late = observation(
+      { key: appKey(app), name: "Test", app, status: "unknown", operationId: 94, detail: "" },
+      report,
+      null,
+    );
+    for (const result of [direct, late]) {
+      expect(result).toMatchObject({ status: "skipped", skipReason: "cancelled", detail: t().backendCleanupCancelledBackup });
+      expect(result.detail).toMatch(lang === "zh" ? /操作记录/ : /Activity/);
+      expect(result.detail).toMatch(lang === "zh" ? /所选.*保留|未删除所选/ : /selected items.*kept/i);
+      expect(result.detail).not.toMatch(/未做任何修改|nothing was changed|Private/i);
+    }
+  }
+});
