@@ -43,6 +43,7 @@ static PENDING: Mutex<Option<Permit>> = Mutex::new(None);
 #[derive(serde::Serialize)]
 pub(crate) struct Review {
     id: String,
+    stamp: String,
     exportable: bool,
     reasons: BTreeSet<Reason>,
     locations: Vec<String>,
@@ -256,10 +257,31 @@ fn inspect(app: &InstalledApp) -> Result<(State, Vec<String>), String> {
     Ok((state, locations))
 }
 
+// Carry a registration handle across pauses. The handle permits a fresh
+// inspection only. A launch still requires a one-use permit and a final
+// generation check at process creation.
+fn inspect_bound(
+    app: &InstalledApp,
+    original: Option<&str>,
+) -> Result<(State, Vec<String>, String), String> {
+    use crate::executor::dispatch;
+    let stamp = match original {
+        Some(bound) => {
+            dispatch::verify_stamp(app, Some(bound))?;
+            bound.to_owned()
+        }
+        None => dispatch::bind_registration(app).ok_or(IDENTITY)?,
+    };
+    let (state, locations) = inspect(app)?;
+    dispatch::verify_stamp(app, Some(&stamp))?;
+    Ok((state, locations, stamp))
+}
+
 #[tauri::command]
 pub(crate) async fn review_before_uninstall(
     app: InstalledApp,
     scan_id: u32,
+    original_stamp: Option<String>,
 ) -> Result<Review, String> {
     tauri::async_runtime::spawn_blocking(move || {
         crate::scan_task::run_scoped(scan_id, "uninstall-review", || {
@@ -267,9 +289,10 @@ pub(crate) async fn review_before_uninstall(
             let current = apps::trusted_app(&app)
                 .filter(|live| same_registration(&app, live))
                 .ok_or(IDENTITY)?;
-            let (state, locations) = inspect(&current)?;
+            let (state, locations, stamp) = inspect_bound(&current, original_stamp.as_deref())?;
             let id = inventory::token()?;
             let result = Review {
+                stamp,
                 exportable: crate::config_export::supports(&current),
                 id: id.clone(),
                 locations,
@@ -391,6 +414,21 @@ mod tests {
                     )
                 });
                 assert_eq!(validate(&app, None, true).unwrap_err(), REVIEW);
+                // A direct review and a row handed off from a batch must
+                // retain the original installation across an export pause.
+                let issue_for = |original: Option<&str>| {
+                    inspect_bound(&app, original).map(|(state, _, _)| state.registration)
+                };
+                let (initial, _, saved) = inspect_bound(&app, None).unwrap();
+                let before = initial.registration;
+                assert_eq!(issue_for(Some("")).unwrap_err(), IDENTITY);
+                assert_eq!(issue_for(Some(&before.to_string())).unwrap_err(), IDENTITY);
+                assert_eq!(issue_for(Some(&saved)).unwrap(), before);
+                apps::inventory_test_support::REGISTRATION_TIME.with(|v| v.set(v.get() + 1));
+                assert_eq!(issue_for(Some(&saved)).unwrap_err(), IDENTITY);
+                assert_ne!(issue_for(None).unwrap(), before);
+                assert_eq!(issue_for(Some(&saved)).unwrap_err(), IDENTITY);
+
                 let issue = || {
                     let (state, paths) = inspect(&app).unwrap();
                     assert_eq!(paths, std::slice::from_ref(&app.install_location));

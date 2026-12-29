@@ -12,7 +12,7 @@ afterEach(cleanup);
 const app = { name: "Fixture", version: "2.5", source: "HKCU", install_location: "C:\\Apps\\Second",
   uninstall_string: "hidden.exe --account Secret" } as InstalledApp;
 const review: VendorReview = {
-  id: "one-use", reasons: ["keys", "database", "external"], locations: ["C:\\Apps\\Second"],
+  id: "one-use", stamp: "original-install", reasons: ["keys", "database", "external"], locations: ["C:\\Apps\\Second"],
   siblings: [{ name: "Fixture", version: "1.2", source: "HKLM64", registration: "v1", location: "C:\\Apps\\First" }],
 };
 

@@ -789,12 +789,12 @@ export function useCleanupHandlers({
         starting.current = true;
         try {
           const fresh = await api.prepareBatch([{app: row.app}]);
-          if (fresh.account !== currentBatch?.account || fresh.states[0] !== "ready" || (row.stamp && row.stamp !== fresh.stamps[0]) || !canProcessBatchApp(row.app)) {
+          if (fresh.account !== currentBatch?.account || fresh.states[0] !== "ready" || !row.stamp || row.stamp !== fresh.stamps[0] || !canProcessBatchApp(row.app)) {
             toast.info(L.reviewIdentity);
             return;
           }
           let operationId: number | undefined;
-          const result = await launch(row.app, id => { operationId = id; });
+          const result = await launch(row.app, id => { operationId = id; }, row.stamp);
           if (!result) return;
           const reboot = result.reboot_initiated || uninstallNeedsRestart(result.message);
           const unknown = result.message.startsWith("vendor:");

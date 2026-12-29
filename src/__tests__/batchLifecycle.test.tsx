@@ -113,7 +113,7 @@ beforeEach(() => {
           return report;
         }
         case "review_before_uninstall":
-          return { id: "ok", locations: [], siblings: [], reasons: ["keys"] };
+          return { id: "ok", stamp: "111", locations: [], siblings: [], reasons: ["keys"] };
         case "run_official_uninstall":
           ledger.set(args.operationId, null);
           calls.push(
@@ -459,4 +459,100 @@ it.each([false,true])("waits for the original pending vendor before a new space 
   expect(calls.filter(x=>x.startsWith("full"))).toHaveLength(1);
   expect(calls.filter(x=>x.startsWith("single"))).toHaveLength(Number(separate));
   space.clear();
+});
+
+it.each([0,1])("retains the batch registration on every single-item review of row %i", async index => {
+  const {api}=await import("../lib/api");
+  const {props}=await setup();
+  officialMode = "done";
+  const initial = props().ops.batchResults[index]!;
+  expect(initial.stamp).toBe("111");
+  const review = vi.spyOn(api,"reviewBeforeUninstall");
+  const preview = vi.spyOn(api,"previewConfigExport").mockResolvedValue({id:"export",name:"shortcuts.xml",bytes:5});
+  const save = vi.spyOn(api,"exportConfig").mockResolvedValue({folder:"isolated",items:[{name:"shortcuts.xml",state:"saved"}]});
+  const close = vi.spyOn(api,"closeConfigExport").mockResolvedValue(undefined);
+  try {
+    for (const phase of ["first", "after export", "abandon", "cancel", "same"]) {
+      let live = phase === "first" ? "222" : "111";
+      review.mockClear().mockImplementation(async (_app,_id,stamp) => {
+        if (stamp && stamp !== live) throw new Error("personal:identity");
+        return {id:"review",stamp:live,locations:[],reasons:[],siblings:[],exportable:true};
+      });
+      let job!:Promise<void>;
+      await act(async () => {
+        job=props().ops.batchActions.single(initial,props().vendor.startUninstall);
+      });
+      await waitFor(()=>expect(review).toHaveBeenCalledOnce());
+      expect(review.mock.calls[0]![2]).toBe("111");
+      if (phase !== "first") {
+        await waitFor(()=>expect(getConfirm()?.actions?.[0]).toBeTruthy());
+        act(()=>getConfirm()!.actions![0]!.run());
+        await waitFor(()=>expect(getConfirm()?.checkbox?.required).toBe(true));
+        if (phase === "abandon") {
+          live="222";
+          await approve(false);
+        } else {
+          act(()=>setConfirmChecked(true));
+          await approve();
+          await waitFor(()=>expect(getConfirm()?.message).toBe(t().copyExported));
+          if (phase === "after export") live="222";
+          await approve();
+        }
+        await waitFor(()=>expect(review).toHaveBeenCalledTimes(2));
+        expect(review.mock.calls[1]![2]).toBe("111");
+        if (live==="111") await approve(phase==="same");
+      }
+      await act(async()=>job);
+      expect(getConfirm()).toBeNull();
+      expect(calls.filter(c=>c.startsWith("single "))).toHaveLength(phase==="same"?1:0);
+      const row=props().ops.batchResults[index]!;
+      expect(row.stamp).toBe("111");
+      expect(row.status).toBe(phase==="same"?"ok":initial.status);
+      expect(props().ops.batchResults[1-index]!.status).toBe(index===0?"not_run":"review");
+    }
+    expect(preview).toHaveBeenCalledTimes(4);
+    expect(close).toHaveBeenCalledTimes(4);
+    expect(save).toHaveBeenCalledTimes(3);
+  } finally {
+    review.mockRestore(); preview.mockRestore(); save.mockRestore(); close.mockRestore();
+  }
+});
+
+it.each([false,true])("preserves all three batch rows while the middle export pauses the queue (save=%s)",async save=>{
+  const {api}=await import("../lib/api");
+  const third={...apps[0]!,registry_key:"E",install_location:"C:\\Fixture\\E"};
+  const targets=[...apps,third].map(app=>({app}));
+  let round=0;
+  const check=vi.spyOn(api,"prepareBatch").mockImplementation(async list=>{
+    expect(list.map(r=>r.app)).toEqual(targets.map(r=>r.app));
+    ++round;
+    return {account:"same",rules:"v1",stamps:["c","d","e"],states:["ready","ready","ready"],
+      handoffs:["c"+round,"d"+round,"e"+round],exportable:[false,true,false]};
+  });
+  const preview=vi.spyOn(api,"previewConfigExport").mockResolvedValue({id:"paused",name:"shortcuts.xml",bytes:4});
+  const close=vi.spyOn(api,"closeConfigExport").mockResolvedValue(undefined);
+  const copy=vi.spyOn(api,"exportConfig").mockResolvedValue({folder:"private",items:[{name:"shortcuts.xml",state:"saved"}]});
+  try {
+    const job=confirmAttempt(targets,"new",undefined,()=>true,()=>true);
+    await waitFor(()=>expect(getConfirm()?.actions).toHaveLength(1));
+    act(()=>getConfirm()!.actions![0]!.run());
+    await waitFor(()=>expect(getConfirm()?.checkbox?.required).toBe(true));
+    expect(preview).toHaveBeenCalledExactlyOnceWith(apps[1],{batchStamp:"d1"});
+    if(save){
+      setConfirmChecked(true);settleConfirm(true);
+      await waitFor(()=>expect(getConfirm()?.message).toBe(t().copyExported));
+    }
+    expect(calls).toEqual([]);
+    settleConfirm(save);
+    await waitFor(()=>expect(getConfirm()?.actions).toHaveLength(1));
+    expect(copy).toHaveBeenCalledTimes(Number(save));
+    expect(close).toHaveBeenCalledExactlyOnceWith("paused");
+    expect(calls).toEqual([]);
+    settleConfirm(true);
+    const result=await job;
+    expect(result?.queue).toEqual(targets.map(t=>t.app));
+    expect([...result!.handoffs.values()]).toEqual(["c3","d3","e3"]);
+  } finally {
+    check.mockRestore();preview.mockRestore();close.mockRestore();copy.mockRestore();
+  }
 });

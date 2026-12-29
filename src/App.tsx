@@ -1272,7 +1272,7 @@ export default function App() {
               batchContent={onDismiss => !batching && <BatchSummaryPanel
                 results={batchResults} rules={ignoreRules} actions={batchActions}
                 onAttempt={() => { setShowBatchSummary(true); goNav("software"); }}
-                launch={(app, onDispatch) => startUninstall(app, onDispatch, () => {
+                launch={(app, onDispatch, stamp) => startUninstall(app, onDispatch, stamp, () => {
                   setShowBatchSummary(true);
                   goNav("software");
                 })}
@@ -1350,7 +1350,7 @@ export default function App() {
         <WindowInspector backLabel={nav === "software" ? L.winBack : L.navBack} apps={apps} onManage={() => { setShowInspector(false); goNav("startup"); }} onBack={() => setShowInspector(false)}
           onSelect={(app, review, current) => {
             if (taskNavigationBlocked()) return;
-            if (review) return startUninstall(app, undefined, () => { setShowInspector(false); goNav("software"); }, current);
+            if (review) return startUninstall(app, undefined, undefined, () => { setShowInspector(false); goNav("software"); }, current);
             goNav("software");
             setShowInspector(false);
             selectApp(app);

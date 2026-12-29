@@ -229,20 +229,21 @@ export function useAnalyzeFlow({
   }, [setReport, setScan, setSelectedPaths, setUninstallReview]);
 
   const runVendor = useCallback(
-    async (app: InstalledApp, deep: boolean, onDispatch?: (id: number) => void, onApproved?: () => void, current: () => boolean = () => true) => {
+    async (app: InstalledApp, deep: boolean, onDispatch?: (id: number) => void, originalStamp?: string, onApproved?: () => void, current: () => boolean = () => true) => {
       if (busyRef.current) return;
       busyRef.current = true;
       setUninstallingKey(appKey(app));
       let dispatched = false;
       let outcome: OfficialUninstallResult | undefined;
       try {
-        const inspect = () => runReadOnly(id => api.reviewBeforeUninstall(app, id), value => value.locations.length);
-        let review = await inspect();
+        const inspect = (stamp?: string) => runReadOnly(id => api.reviewBeforeUninstall(app, id, stamp), value => value.locations.length);
+        let review = await inspect(originalStamp);
+        const stamp = originalStamp ?? review.stamp;
         let checked = loadRescanAfterUninstall();
         for (;;) {
           if (!current()) return;
           const strings = t();
-          if (!review.id) throw new Error(strings.reviewIdentity);
+          if (!review.id || (stamp && review.stamp !== stamp)) throw new Error("personal:identity");
           let exporting = false;
           const options = vendorOptions(app, review, false, undefined, () => { if (deep) checked=getConfirmChecked(); exporting = true; });
           const choice = deep ? await requestConfirmEx({
@@ -251,7 +252,8 @@ export function useAnalyzeFlow({
           if (!current()) return;
           if (exporting) {
             if (!await exportFirst(app, {vendorReview:review.id}, current) || !current()) return;
-            review = await inspect();
+            if (!stamp) throw new Error("personal:identity");
+            review = await inspect(stamp);
             continue;
           }
           if (!choice.ok) return;
@@ -309,8 +311,8 @@ export function useAnalyzeFlow({
     [scanApp, refreshApps, setSelected, setScan, setSelectedPaths, rememberUninstall, claimVendor, setUninstallReview,
       runReadOnly, setUninstallingKey, setUninstallStage, setError, busyRef],
   );
-  const startUninstall = useCallback((app: InstalledApp, onDispatch?: (id: number) => void, onApproved?: () => void, current?: () => boolean) =>
-    runVendor(app, true, onDispatch, onApproved, current), [runVendor]);
+  const startUninstall = useCallback((app: InstalledApp, onDispatch?: (id: number) => void, originalStamp?: string, onApproved?: () => void, current?: () => boolean) =>
+    runVendor(app, true, onDispatch, originalStamp, onApproved, current), [runVendor]);
   const openDeepFromDrawer = useCallback((app: InstalledApp) => { void startUninstall(app); }, [startUninstall]);
   const openOfficialOnly = useCallback((app: InstalledApp) => runVendor(app, false), [runVendor]);
 

@@ -15,7 +15,7 @@ vi.mock("../lib/vendorReview", async (original) => ({
 }));
 vi.mock("../lib/api", () => ({
   api: { analyze: analyzeMock, suggestIgnoreRules: suggestMock, officialUninstall: officialMock,
-    reviewBeforeUninstall: vi.fn(async () => ({ id: "reviewed", reasons: [], locations: [], siblings: [] })),
+    reviewBeforeUninstall: vi.fn(async () => ({ id: "reviewed", stamp: "registration", reasons: [], locations: [], siblings: [] })),
   beginAssociationScan: vi.fn(async () => 1), cancelAssociationScan: vi.fn(async () => {}),
     associationScanProgress: vi.fn(async () => null) },
 }));
@@ -313,6 +313,8 @@ describe("useAnalyzeFlow request sequencing", () => {
       const { result }=renderHook(()=>useAnalyzeFlow({goNav:()=>{},flow:flow as never,refreshApps:async()=>{},busyRef:{current:false}}));
       await act(async()=>{await result.current.startUninstall(app("AppA"));});
       expect(defaults).toEqual([initial,!initial]);
+      const {api}=await import("../lib/api");
+      expect(vi.mocked(api.reviewBeforeUninstall).mock.calls.at(-1)?.[2]).toBe("registration");
       expect(prefs.loadRescanAfterUninstall()).toBe(initial);
       expect(save).toHaveBeenCalledOnce();
       expect(officialMock).not.toHaveBeenCalled();

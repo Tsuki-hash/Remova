@@ -82,6 +82,7 @@ export type CopyReport = { folder: string; items: { name: string; state: "saved"
 export type ConfigGrant = {vendorReview:string} | {batchStamp:string};
 export type BatchPreflight = { handoffs?: (string | null)[]; exportable?: boolean[]; account: string; rules: string; stamps: (string | null)[]; states: BatchCheck[] };
 export type VendorReview = {
+  stamp?: string;
   exportable?: boolean;
   id: string;
   reasons: ("accounts" | "keys" | "connections" | "messages" | "database" | "saves" | "external" | "shared" | "unverified")[];
@@ -310,8 +311,8 @@ export const api = {
   stopAppCache: (token:string)=>invoke<boolean>("stop_app_cache",{token}),
   closeConfigExport: (previewId:string) => invoke<void>("close_config_export", {previewId}),
   cancelCopy: (kind:"config"|"member", operationId:string) => invoke<boolean>("cancel_copy",{kind,operationId}),
-  reviewBeforeUninstall: (app: InstalledApp, scanId: number) =>
-    invoke<VendorReview>("review_before_uninstall", { app, scanId }),
+  reviewBeforeUninstall: (app: InstalledApp, scanId: number, originalStamp?: string) =>
+    invoke<VendorReview>("review_before_uninstall", { app, scanId, ...(originalStamp !== undefined && { originalStamp }) }),
   officialUninstall: async (app: InstalledApp, vendorReview?: string, operationId?: number): Promise<OfficialUninstallResult> => {
     const id = operationId ?? await api.beginCleanupOperation();
     try {

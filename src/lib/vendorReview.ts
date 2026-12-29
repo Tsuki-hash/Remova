@@ -51,10 +51,11 @@ export async function confirmVendor(app: InstalledApp, backup: boolean,
   current = () => true,
   jointTargets?: string[],
   signal?: AbortSignal,
+  originalStamp?: string,
 ): Promise<string | undefined> {
   const active = () => !signal?.aborted && current();
   if (!active()) return;
-  const work = (id: number) => api.reviewBeforeUninstall(app, id);
+  const work = (id: number) => api.reviewBeforeUninstall(app, id, originalStamp);
   let review: VendorReview;
   if (read) review = await read(work, r => r.locations.length);
   else {
@@ -79,12 +80,15 @@ export async function confirmVendor(app: InstalledApp, backup: boolean,
     }
   }
   if (!active() || !review.id) return;
+  if (originalStamp && originalStamp !== review.stamp) throw new Error("personal:identity");
   let exporting=false;
   const ok = await requestConfirm({ ...vendorOptions(app, review, backup, jointTargets?.length,()=>{exporting=true;}),
     targets: jointTargets, ...(signal && { signal }) });
   if (exporting && active()) {
-    if (await exportFirst(app,{vendorReview:review.id},active,signal) && active())
-      return confirmVendor(app,backup,read,current,jointTargets,signal);
+    if (await exportFirst(app,{vendorReview:review.id},active,signal) && active()) {
+      if (!review.stamp) throw new Error("personal:identity");
+      return confirmVendor(app,backup,read,current,jointTargets,signal,review.stamp);
+    }
     return;
   }
   if (ok && active()) return review.id;

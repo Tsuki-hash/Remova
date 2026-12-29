@@ -39,7 +39,7 @@ export type BatchItemResult = {
   uninstallReview?: number;
 } & BatchOutcome;
 
-export type Launcher = (app: InstalledApp, onDispatch?: (id: number) => void) => Promise<OfficialUninstallResult | undefined>;
+export type Launcher = (app: InstalledApp, onDispatch: (id: number) => void, originalStamp: string) => Promise<OfficialUninstallResult | undefined>;
 export type BatchActions = {
   ids: number[];
   current?: number;

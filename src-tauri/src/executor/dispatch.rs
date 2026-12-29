@@ -220,7 +220,7 @@ fn key(app: &InstalledApp) -> RegistrationKey {
     (app.source.clone(), app.registry_key.to_lowercase())
 }
 
-fn bind_registration(app: &InstalledApp) -> Option<String> {
+pub(crate) fn bind_registration(app: &InstalledApp) -> Option<String> {
     let generation = crate::apps::registration_stamp(app)?;
     let mut bindings = BINDINGS.lock().ok()?;
     let key = key(app);
@@ -242,7 +242,7 @@ fn bind_registration(app: &InstalledApp) -> Option<String> {
     Some(handle)
 }
 
-pub(super) fn verify_stamp(app: &InstalledApp, bound: Option<&str>) -> Result<(), String> {
+pub(crate) fn verify_stamp(app: &InstalledApp, bound: Option<&str>) -> Result<(), String> {
     let Some(handle) = bound else {
         return Ok(());
     };
