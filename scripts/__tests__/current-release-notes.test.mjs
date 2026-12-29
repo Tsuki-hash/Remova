@@ -19,7 +19,8 @@ test("the current unsigned release opens with the required verification steps", 
     copyFileSync(join(root, "scripts", name), join(work, "scripts", name));
   }
   const source = readFileSync(join(root, "CHANGELOG.md"), "utf8");
-  const run = (text, updater = process.env.REMOVA_CI_UPDATER === "true") => {
+  const configured = process.env.REMOVA_CI_UPDATER ?? String(version === "1.6.1");
+  const run = (text, updater = configured === "true") => {
     writeFileSync(join(work, "CHANGELOG.md"), text);
     const result = spawnSync("pwsh", ["-NoProfile", "-NonInteractive", "-File",
       join(work, "scripts", "extract-release-notes.ps1"), "-Tag", "v" + version,
@@ -33,7 +34,9 @@ test("the current unsigned release opens with the required verification steps", 
   assert.ok(body.startsWith("## Remova " + version));
   assert.ok(body.includes("Remova_" + version + "_x64-setup.exe"));
   assert.match(body, /SHA256SUMS\.txt/);
-  if (version === "1.6.0") {
+  {
+    const body = source.split("## [1.6.0]")[1]?.split("\n## ")[0];
+    assert.ok(body);
     assert.match(body,/联合卸载超时.*清理.*停止.*重新扫描.*确认/);
     assert.match(body,/combined uninstall.*times out.*cleanup stops.*scan again.*confirm/i);
     assert.match(body,/MSI.*maintenance.*conflict/i);
@@ -73,4 +76,15 @@ test("the CI release check uses the repository update switch without signing cre
   assert.equal(plugins.updater.requireSignedVersion, true);
   assert.equal(plugins.updater.pubkey, "");
   assert.deepEqual(plugins.updater.endpoints, ["https://github.com/Tsuki-hash/Remova/releases/latest/download/latest.json"]);
+});
+
+test("the first update-enabled version includes both transition instructions after checksum verification", () => {
+  const changelog = readFileSync(join(root, "CHANGELOG.md"), "utf8").replaceAll("\r\n", "\n");
+  const notes = changelog.split("## [1.6.1]")[1]?.split("\n## ")[0];
+  assert.ok(notes);
+  const notice = readFileSync(join(root, ".github/UPDATER_NOTICE.md"), "utf8").replaceAll("\r\n", "\n").trim();
+  assert.ok(notes.includes(notice));
+  assert.ok(notes.indexOf("Get-FileHash") > 0 && notes.indexOf(notice) > notes.indexOf("Get-FileHash"));
+  assert.match(notes, /同一渠道/);
+  assert.match(notes, /same channel/i);
 });

@@ -6,6 +6,50 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.6.1] - Unreleased
+
+本版提供未签名 Windows 安装包。Windows 可能显示发布者或 SmartScreen 提示。
+
+### 下载与校验
+
+从此发布页下载所选发行包和 `SHA256SUMS.txt`。在下载目录打开 PowerShell，将示例文件名替换为实际下载的 EXE、MSI 或 ZIP 文件名。
+
+```powershell
+Get-FileHash -LiteralPath '.\Remova_1.6.1_x64-setup.exe' -Algorithm SHA256
+```
+
+将输出的 Hash 与 `SHA256SUMS.txt` 中同名文件的摘要比对。一致后再运行安装程序或解压便携版。
+
+### 应用内更新
+
+使用 1.6.0 或更早的当前用户版？请先下载本页文件名以 `x64-setup.exe` 结尾的安装包，核对 SHA-256，再用原 Windows 账户以普通权限手动安装一次。
+
+该构建已嵌入更新公钥，你可在 Remova 中安装后续提供更新签名的版本。启动时会自动检查更新。选择「下载并安装」并确认后，Remova 会下载并验证更新包，然后关闭应用并启动安装程序。
+
+MSI 全机版和便携版请继续手动下载对应的 MSI 或 ZIP。若以管理员身份运行当前用户版，请退出并以普通权限重新打开，再使用应用内更新。
+
+### In-app updates
+
+If you use the per-user EXE edition of Remova 1.6.0 or earlier, download the installer ending in `x64-setup.exe` from this release. Verify its SHA-256 against `SHA256SUMS.txt`, then install it once under the same Windows account without elevation.
+
+This build includes the update verification key. Remova checks for new versions at startup. When a signed update is available, select **Download and install** and confirm. Remova will download and verify the update, then close and start the installer.
+
+Continue to update the all-users MSI and portable ZIP editions manually. If you launched the per-user edition as administrator, reopen it normally to use in-app updates.
+
+更新中断时请先重开并核对版本。需要重装时，请下载同一渠道的安装包并校验，参阅 [恢复说明](RECOVERY.md)。
+
+If an update is interrupted, reopen Remova and check the version. To reinstall, download and verify a package from the same channel. See [Recovery](RECOVERY.md).
+
+### 中文
+
+- 在「清理空间 → 卸载残留」核对清理范围，在「全部工具 → 修复安装」查看安装问题。
+- 普通分析和卸载后首次扫描可能预选符合条件的低风险项。强制清理、报告复扫和专项缓存清理初始为空选。
+
+### English
+
+- Review cleanup targets under **Free up space → Leftovers** and installation issues under **All tools → Repair installs**.
+- Regular analysis and the first scan after uninstall may preselect eligible low-risk items. Direct cleanup, report rescans and cache cleanup start with no selection.
+
 ## [1.6.0] - 2026-12-27
 
 本版提供未签名 Windows 安装包。Windows 可能显示发布者或 SmartScreen 提示。
