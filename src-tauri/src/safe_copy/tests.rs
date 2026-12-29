@@ -195,3 +195,41 @@ fn a_public_target_cannot_receive_private_bytes() {
         b"private keys fixture"
     );
 }
+
+#[test]
+#[ignore = "reads a 1 GiB temporary source and cancels the copy mid-stream"]
+fn large_stream_cancel_leaves_no_candidate_or_handle() {
+    let (root, dest, source) = setup();
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .open(&source.path)
+        .unwrap();
+    file.set_len(1 << 30).unwrap();
+    drop(file);
+    let start = std::time::Instant::now();
+    let large = Source::inspect(source.path, source.name, None).unwrap();
+    let elapsed = start.elapsed();
+    let count = Cell::new(0usize);
+    let saving = std::time::Instant::now();
+    let report = save(
+        &dest,
+        std::slice::from_ref(&large),
+        &[],
+        || Ok(()),
+        || {
+            count.set(count.get() + 1);
+            count.get() >= 1025
+        },
+    );
+    assert_eq!(report.items[0].reason.as_deref(), Some(CANCEL));
+    assert_eq!(fs::read_dir(&dest.path).unwrap().count(), 0);
+    assert_eq!(fs::metadata(&large.path).unwrap().len(), 1 << 30);
+    fs::rename(&large.path, root.join("retained.bin")).unwrap();
+    println!(
+        "large source bytes={} verification_ms={} copy_until_cancel_ms={} checks={} retained=0",
+        large.len,
+        elapsed.as_millis(),
+        saving.elapsed().as_millis(),
+        count.get()
+    );
+}

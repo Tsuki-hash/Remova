@@ -196,3 +196,51 @@ fn duplicate_views_never_supply_a_stamp_or_action_to_a_different_app() {
     );
     assert_eq!(out[0].action, None);
 }
+
+#[test]
+#[ignore = "serial timing sample over synthetic desktop registration rows"]
+fn combined_diagnosis_uses_a_single_inventory_and_keeps_both_views() {
+    use std::time::Instant;
+    let mut records = vec![];
+    let mut keys = vec![];
+    for n in 0..2000 {
+        let id = format!("{{ABCDEF00-1111-2222-3333-{n:012}}}");
+        let mut product = app(&id, "HKLM64");
+        product.install_location = format!(r"C:\Generated\{n}");
+        records.push(product);
+        keys.push(id);
+    }
+    let raw = Collected::complete(records);
+    let known = Collected::complete(keys);
+    let pending = view(&[], false);
+    let mut timings = vec![];
+    let mut first = vec![];
+    for round in 0..=20 {
+        let mut reads = 0;
+        let started = Instant::now();
+        let facts = Facts::read(raw.clone(), Some(&Default::default()), |path| {
+            reads += 1;
+            Some(path.rsplit('\\').next().unwrap().parse::<usize>().unwrap() >= 200)
+        });
+        assert_eq!(reads, 2000);
+        let early = facts.join(&pending, &pending, &[]);
+        let ready = started.elapsed().as_micros();
+        assert!(early.iter().all(|r| r.sources == [Some(true), None, None]));
+        let partial = facts.join(&known, &pending, &[]);
+        assert_eq!(partial.len(), 2000);
+        let result = facts.join(&known, &known, &[]);
+        assert_eq!(result.len(), 2000);
+        assert_eq!(
+            result
+                .iter()
+                .filter(|r| r.reasons.contains(&"missing_location"))
+                .count(),
+            200
+        );
+        if round > 0 {
+            timings.push(started.elapsed().as_micros());
+            first.push(ready);
+        }
+    }
+    println!("health rows=2000 missing=200 early_us={first:?} completed_us={timings:?}");
+}

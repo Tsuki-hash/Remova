@@ -197,3 +197,100 @@ fn waiting_across_the_deadline_never_creates_a_file() {
         assert_eq!(fs::read_dir(&dest).unwrap().count(), 0);
     });
 }
+
+#[test]
+#[ignore = "creates an isolated 100,000-file vault, run serially"]
+fn large_index_paging_keeps_one_verified_session() {
+    let start = Instant::now();
+    let before = super::super::SESSION_CHECKS.get();
+    fixture(true, false, 99_999, |_, _dir, id, _| {
+        let list = lookup(id).unwrap();
+        assert_eq!(
+            list.nodes.iter().filter(|n| n.digest.is_some()).count(),
+            100_000
+        );
+        let initial = super::super::SESSION_CHECKS.get();
+        assert_eq!(initial - before, 1);
+        let first = list.page(None, None, || false).unwrap();
+        let parent = &first.items[0].id;
+        println!(
+            "vault ready including fixture creation ms={} nodes={} limits={MAX_BYTES} checks={}",
+            start.elapsed().as_millis(),
+            list.nodes.len(),
+            initial - before
+        );
+        let mut timings = vec![];
+        let mut cursor = None;
+        let mut members = std::collections::HashSet::new();
+        for _ in 0..20 {
+            let now = Instant::now();
+            let page = list
+                .page(Some(parent), cursor.as_deref(), || false)
+                .unwrap();
+            timings.push(now.elapsed().as_micros());
+            assert_eq!(page.items.len(), PAGE);
+            for m in page.items {
+                assert!(m.bytes.is_some() && !m.directory);
+                assert!(members.insert(m.id));
+            }
+            cursor = page.next;
+        }
+        assert_eq!(members.len(), 4000);
+        assert_eq!(super::super::SESSION_CHECKS.get(), initial);
+        println!("paged 20 x 200 members full revalidation=0 us {timings:?}");
+    });
+    println!(
+        "vault closed and fixture removed ms={}",
+        start.elapsed().as_millis()
+    );
+}
+#[test]
+fn preview_grants_are_bounded_and_closing_one_does_not_retire_its_neighbors() {
+    fixture(false, false, 1, |_, dir, id, name| {
+        let next = || {
+            super::super::preview_session(name, dir)
+                .unwrap()
+                .member_version
+                .unwrap()
+        };
+        let a = next();
+        let b = next();
+        assert!(lookup(id).is_err());
+        let list = lookup(&a).unwrap();
+        let page = list.page(None, None, || false).unwrap();
+        close_backup_members(a.clone());
+        assert!(lookup(&a).is_err());
+        assert!(lookup(&b).unwrap().node(&page.items[0].id).is_err());
+        assert!(lookup(&b).unwrap().page(None, None, || false).is_ok());
+        close_backup_members(b);
+    });
+}
+#[test]
+fn a_completed_export_blocks_reusing_its_directory_for_a_member() {
+    fixture(false, false, 1, |root, dir, id, _| {
+        let list = lookup(id).unwrap();
+        let page = list.page(None, None, || false).unwrap();
+        let path = root.join("shortcuts.xml");
+        fs::write(&path, b"test preferences").unwrap();
+        let config = safe_copy::Source::inspect(path, "shortcuts.xml".into(), None).unwrap();
+        let folder = root.subdir("copies");
+        let destination =
+            Destination::capture(folder.clone(), safe_copy::account().unwrap()).unwrap();
+        let first = safe_copy::save(&destination, &[config], &[], || Ok(()), || false);
+        assert_eq!(first.items[0].state, safe_copy::State::Saved);
+        assert!(Destination::capture(folder.clone(), safe_copy::account().unwrap()).is_err());
+        let op = Operation::begin("member", id).unwrap();
+        let result = retrieve(&list, &page.items[0].id, &destination, &op).unwrap();
+        assert_eq!(result.items[0].state, safe_copy::State::Failed);
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        assert_eq!(
+            fs::read(folder.join("shortcuts.xml")).unwrap(),
+            b"test preferences"
+        );
+        assert_eq!(
+            fs::read(dir.join("files/sample-000000.txt")).unwrap(),
+            b"item-0"
+        );
+        super::super::validate_session(dir, || false).unwrap();
+    });
+}

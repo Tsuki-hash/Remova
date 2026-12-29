@@ -28,7 +28,11 @@ struct RestoreInputs {
     imports: Vec<(PathBuf, PathBuf, String, &'static str)>,
 }
 
+#[cfg(test)]
+thread_local! {static SESSION_CHECKS:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
 fn validate_session(session: &Path, cancelled: impl Fn() -> bool) -> Result<RestoreInputs, String> {
+    #[cfg(test)]
+    SESSION_CHECKS.set(SESSION_CHECKS.get() + 1);
     if cancelled() {
         return Err("restore cancelled before any changes".into());
     }

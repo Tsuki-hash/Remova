@@ -455,3 +455,44 @@ fn long_cache_warnings_preserve_the_affected_folder() {
         label.chars().count() <= 120 && label.starts_with("C:") && label.ends_with("blocked-cache")
     );
 }
+
+#[test]
+#[ignore = "serial capacity sample with thousands of temporary cache members"]
+fn over_budget_root_cannot_expand_or_prevent_an_independent_cleanup() {
+    sample(false, |s| {
+        let base = s.profile.join("Cache/Cache_Data");
+        for n in 3..=8193 {
+            fs::write(base.join(format!("{n:016x}_0")), b"x").unwrap();
+            if n < 8191 {
+                continue;
+            }
+            let start = Instant::now();
+            let plan = scan(s);
+            let duration = start.elapsed();
+            let large = &plan.rows[0];
+            let normal = &plan.rows[1];
+            println!(
+                "cache entries={n} elapsed_us={} status={:?} verified_bytes={} other={:?}",
+                duration.as_micros(),
+                large.reason,
+                large.bytes,
+                normal.reason
+            );
+            assert_eq!(normal.reason, None);
+            if n == 8193 {
+                assert!(large.reason.is_some());
+                let id = normal.id.clone();
+                let decision = plan.decide(vec![id], true).unwrap();
+                let start = Instant::now();
+                let report = execute(decision, &Task::default(), || Ok(s.context.clone())).unwrap();
+                assert_eq!(report.rows[0].removed, 3);
+                assert!(report.rows[0].verified && report.rows[0].backup.is_some());
+                assert_eq!(fs::read_dir(&base).unwrap().count(), 8193);
+                println!(
+                    "bounded independent backup and cleanup elapsed_us={} removed=3 remaining=8193",
+                    start.elapsed().as_micros()
+                );
+            }
+        }
+    })
+}
