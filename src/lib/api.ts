@@ -4,7 +4,7 @@ import { space, type MeterBatch } from "./spaceMeter";
 import { currentLang } from "../i18n";
 import { trackNativeCall } from "./nativeActivity";
 import { watchPendingWrite, vendorChanged } from "./pendingSources";
-import {followOperation,readOperation,type Reply as CleanupReply} from "./cleanupObservation";
+import {followOperation,readOperation,vendorTerminal,type Reply as CleanupReply} from "./cleanupObservation";
 import { notifyHistoryChanged } from "./historyRevision";
 import type { InstallHealth } from "./installHealth";
 import type { CachePreview, CacheReport } from "./appCaches";
@@ -227,14 +227,19 @@ async function panelRead<T>(signal: AbortSignal | undefined, read: (scanId?: num
 // Transfer the space reservation before invoke releases its own. A rejected
 // IPC can still have produced a history entry and a backup. An operation
 // refused before native dispatch has no report and no history to announce.
-function recoverReply(app:InstalledApp, id:number, full:boolean) {
+function recoverReply(app:InstalledApp, id:number, options?:FullCleanupOptions) {
   const release=space.write();
   let notified=false;
-  const announce=()=>{if(full&&!notified){notified=true;notifyHistoryChanged();}};
-  followOperation(id,()=>api.inspectCleanupRequest(id,app),state=>{
-    if(state==="unknown" || state==="terminal")announce();
-    if(!full)vendorChanged();
-    release();
+  const announce=()=>{if(options&&!notified){notified=true;notifyHistoryChanged();}};
+  followOperation(id,()=>api.inspectCleanupRequest(id,app),(state,reply)=>{
+    try {
+      if(state==="unknown" || state==="terminal")announce();
+      if(!options)vendorChanged();
+      else if(!options.skip_official_uninstall && state==="terminal") {
+        const status=reply?.report?.uninstall_status;
+        if(reply?.late || (status && status!=="not_run" && status!=="skipped"))vendorTerminal(id);
+      }
+    } finally {release();}
   },announce);
 }
 
@@ -303,7 +308,7 @@ export const api = {
     try {
       const report = await invoke<FullCleanupReport>("run_full_cleanup",
         {app,items,options,...(id!==undefined && {operationId:id})},false,
-        id===undefined?undefined:()=>recoverReply(app,id,true));
+        id===undefined?undefined:()=>recoverReply(app,id,options));
       notifyHistoryChanged();
       return report;
     }catch(error){
@@ -339,7 +344,7 @@ export const api = {
     try {
       const result = await invoke<OfficialUninstallResult>("run_official_uninstall",
         { app, ...(vendorReview && { vendorReview }), operationId: id },false,
-        operationId===undefined?()=>recoverReply(app,id,false):undefined);
+        operationId===undefined?()=>recoverReply(app,id):undefined);
       // Existing batch requests own their observations in the batch session.
       return operationId === undefined && result.message.startsWith("vendor:")
         ? { ...result, operation_id: id } : result;

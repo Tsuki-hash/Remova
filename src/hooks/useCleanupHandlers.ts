@@ -1,5 +1,6 @@
 import { space } from "../lib/spaceMeter";
-import {followOperation} from "../lib/cleanupObservation";
+import {useNativePathRules} from "./useRetainedPaths";
+import {followOperation,vendorTerminal} from "../lib/cleanupObservation";
 import { vendorChanged } from "../lib/pendingSources";
 import { observeVendor, observedReport } from "../lib/uninstallFeedback";
 import { beginReview, retainObservedReview } from "../lib/resultReview";
@@ -200,23 +201,30 @@ export function useCleanupHandlers({
   useLayoutEffect(() => {
     batchView.current = { apps, filtered, multi, listUpdating };
   }, [apps, filtered, multi, listUpdating]);
+  // Hidden sessions can outlive both summary panels. Resolve the same
+  // native aliases for pending rows even when neither panel is mounted.
+  const observedLocations=useMemo(()=>sessions.flatMap(session=>session.rows.flatMap(row=>
+    row.status==="unknown" && row.app && row.operationId ? [row.app.install_location] : [])),[sessions]);
+  const batchPaths=useMemo(()=>[...ignorePaths],[ignorePaths]);
+  const visibility=useNativePathRules(batchPaths,observedLocations);
   const batchIgnoreRules = useRef<{ publishers: readonly string[]; names: readonly string[]; paths:readonly string[] } | null>(null);
   useLayoutEffect(() => {
-    batchIgnoreRules.current = { publishers: ignorePub, names: ignoreName, paths:ignorePaths };
+    batchIgnoreRules.current = { publishers: ignorePub, names: ignoreName, paths:visibility.paths };
     return () => { batchIgnoreRules.current = null; };
-  }, [ignorePub, ignoreName, ignorePaths]);
+  }, [ignorePub, ignoreName, visibility.paths]);
   const canProcessBatchApp = useCallback((app: InstalledApp) => {
     const rules = batchIgnoreRules.current;
     return !!rules && !isAppIgnored(app, rules.publishers, rules.names,rules.paths);
   }, []);
 
-  const releaseObservation=useCallback((id:number)=>{
+  const releaseObservation=useCallback((id:number,terminal=false)=>{
     const end=vendorReads.current.get(id);
     if(!end)return;
     expiredReads.current.add(id);
     vendorReads.current.delete(id);
     end();
-    vendorChanged();
+    if(terminal)vendorTerminal(id);
+    else vendorChanged();
   },[]);
 
   // A hidden row has no controls. Keep the observation private and scoped
@@ -225,11 +233,14 @@ export function useCleanupHandlers({
     const stop:Array<()=>void>=[];
     for(const session of sessions)for(const row of session.rows){
       const {app,operationId:id}=row;
-      if(!app || !id || row.status!=="unknown" || canProcessBatchApp(app) || expiredReads.current.has(id))continue;
-      stop.push(followOperation(id,()=>api.inspectCleanupRequest(id,app),()=>releaseObservation(id)));
+      if(!app || !id || row.status!=="unknown" || expiredReads.current.has(id))continue;
+      const hidden=row.restriction==="ignored" || isAppIgnored(app,ignorePub,ignoreName,
+        visibility.pending ? ignorePaths : visibility.paths);
+      if(!hidden)continue;
+      stop.push(followOperation(id,()=>api.inspectCleanupRequest(id,app),state=>releaseObservation(id,state==="terminal")));
     }
     return ()=>stop.forEach(retire=>retire());
-  },[sessions,ignoreName,ignorePub,ignorePaths,canProcessBatchApp,releaseObservation]);
+  },[sessions,ignoreName,ignorePub,ignorePaths,visibility.paths,visibility.pending,releaseObservation]);
 
   const backupEnabledRef = useRef(false);
   /** Invalidates an in-flight verify probe when a newer cleanup starts. */
@@ -789,7 +800,7 @@ export function useCleanupHandlers({
           if (next === row) toast.info(L.batchPending);
           else {
             terminal = true;
-            vendorChanged();
+            vendorTerminal(row.operationId);
             update(row, next);
           }
         } catch (err) {

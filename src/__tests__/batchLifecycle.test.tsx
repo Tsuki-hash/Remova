@@ -638,3 +638,46 @@ it("joins a late lookup when the visible row becomes hidden, with no report veri
   expect(calls.filter(x=>x.startsWith("verify")||x.startsWith("single"))).toEqual([]);
   expect(calls.filter(x=>x.startsWith("full"))).toHaveLength(1);
 });
+
+it.each(["match","visible","unreadable"] as const)("observes operation visibility under native-only ignore rules (%s)",async mode=>{
+  const {space}=await import("../lib/spaceMeter");
+  const {api}=await import("../lib/api");
+  const flags=vi.spyOn(api,"ignoredPathFlags").mockImplementation(async paths=>{
+    if(mode==="unreadable")throw new Error("inventory:rules");
+    return paths.map(path=>mode==="match" && path===apps[0]!.install_location);
+  });
+  const original=apps[0]!.install_location;
+  const rules={ignorePaths:[] as string[]};
+  try{
+    apps[0]!.install_location="C:\\UncreatedVisibilityFixture\\SHARED~1\\Tool";
+    first="vendor:timeout";
+    const {props,redrawRules}=state(rules);
+    let start!:Promise<void>;
+    await act(async()=>{start=props().ops.batchCleanup();});
+    await approve();await act(async()=>start);
+    const row=props().ops.batchResults[0]!;
+    expect(row.status).toBe("unknown");
+    expect(space.get().writing).toBe(true);
+    delayedCheck=Promise.resolve();
+    rules.ignorePaths=["C:\\UncreatedVisibilityFixture\\Shared Components"];
+    await act(async()=>redrawRules());
+    expect(flags).toHaveBeenCalled();
+    const checks=()=>calls.filter(x=>x.startsWith("check"));
+    if(mode==="visible"){
+      expect(checks()).toEqual([]);
+      expect(space.get().writing).toBe(true);
+      await act(async()=>props().ops.batchActions.check(row));
+    }else{
+      await waitFor(()=>expect(space.get().writing).toBe(false));
+      expect(props().ops.batchResults[0]!.status).toBe("unknown");
+      const view=render(<BatchSummaryPanel results={props().ops.batchResults} actions={props().ops.batchActions}
+        rules={{names:[],publishers:[],paths:rules.ignorePaths}} launch={props().vendor.startUninstall}
+        onRetryFailed={props().ops.retryFailedBatch} onDismiss={noop}/>);
+      await screen.findByText(t().backendAppIgnored);
+      expect(view.container.textContent).not.toContain("SHARED~1");
+    }
+    expect(checks()).toEqual(["check C #51"]);
+    expect(calls.filter(x=>x.startsWith("full"))).toHaveLength(1);
+    expect(space.get().writing).toBe(false);
+  }finally{apps[0]!.install_location=original;flags.mockRestore();}
+});

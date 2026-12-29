@@ -130,25 +130,61 @@ it.each(["uninstall","force","orphan","toolcache"] as const)("refreshes history 
   expect(space.get().writing).toBe(false);
 });
 
-it("keeps a lost combined uninstall pending after its history arrives, without replaying the command",async()=>{
+it.each(["done","3010"] as const)("refreshes a lost combined uninstall only at the late vendor result (%s)",async message=>{
+  const {PendingUninstallReviews}=await import("../components/PendingUninstallReviews");
+  const {onVendorChange}=await import("../lib/pendingSources");
+  const changed=vi.fn();
+  const unsubscribe=onVendorChange(changed);
+  const id=message==="done"?73:74;
+  try {
+    const {space}=await import("../lib/spaceMeter");
+    const {getHistoryRevision}=await import("../lib/historyRevision");
+    const previousRevision=getHistoryRevision();
+    let polls=0;
+    invoke.mockImplementation(async(command:string)=>{
+      if(command==="list_pending_uninstall_reviews")return polls===2?[{id:1,name:"Sample",version:"1.0"}]:[];
+      if(command==="run_full_cleanup")throw new Error("transport");
+      if(command==="inspect_cleanup_request")return {operation_id:id,
+        report:{...report,uninstall_status:"observing",uninstall_message:"vendor:timeout"},
+        late:++polls>1?{had_command:true,ok:true,message}:null};
+      throw new Error("unexpected command "+command);
+    });
+    await expect(api.fullCleanup({} as never,[],{
+      dry_run:false,skip_official_uninstall:false,backup_enabled:true,cleanup_source:"uninstall",
+    },id)).rejects.toThrow("transport");
+    await waitFor(()=>expect(getHistoryRevision()).toBe(previousRevision+1));
+    expect(space.get().writing).toBe(true);
+    render(<PendingUninstallReviews onGoOrphans={noop} busy={false} showEmpty/>);
+    const reads=()=>invoke.mock.calls.filter(([cmd])=>cmd==="list_pending_uninstall_reviews").length;
+    await waitFor(()=>expect(reads()).toBe(1));
+    expect(changed).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Sample/)).toBeNull();
+    await waitFor(()=>expect(space.get().writing).toBe(false),{timeout:3000});
+    expect(getHistoryRevision()).toBe(previousRevision+1);
+    expect(polls).toBe(2);
+    expect(invoke.mock.calls.filter(([command])=>command==="run_full_cleanup")).toHaveLength(1);
+    expect(changed).toHaveBeenCalledOnce();
+    expect(await screen.findByText("Sample · 1.0")).toBeTruthy();
+    expect(reads()).toBe(2);
+  } finally {unsubscribe();}
+});
+
+it.each(["expired","residue","wrong"] as const)("does not announce vendor completion for %s",async mode=>{
+  const {onVendorChange}=await import("../lib/pendingSources");
   const {space}=await import("../lib/spaceMeter");
-  const {getHistoryRevision}=await import("../lib/historyRevision");
-  const previousRevision=getHistoryRevision();
-  let polls=0;
-  invoke.mockImplementation(async(command:string)=>{
-    if(command==="run_full_cleanup")throw new Error("transport");
-    if(command==="inspect_cleanup_request")return {operation_id:73,
-      report:{...report,uninstall_status:"observing",uninstall_message:"vendor:timeout"},
-      late:++polls>1?{had_command:true,ok:true,message:"done"}:null};
-    throw new Error("unexpected command "+command);
-  });
-  await expect(api.fullCleanup({} as never,[],{
-    dry_run:false,skip_official_uninstall:false,backup_enabled:true,cleanup_source:"uninstall",
-  },73)).rejects.toThrow("transport");
-  await waitFor(()=>expect(getHistoryRevision()).toBe(previousRevision+1));
-  expect(space.get().writing).toBe(true);
-  await waitFor(()=>expect(space.get().writing).toBe(false),{timeout:3000});
-  expect(getHistoryRevision()).toBe(previousRevision+1);
-  expect(polls).toBe(2);
-  expect(invoke.mock.calls.filter(([command])=>command==="run_full_cleanup")).toHaveLength(1);
+  const changed=vi.fn();
+  const unsubscribe=onVendorChange(changed);
+  try{
+    invoke.mockImplementation(async(command:string)=>{
+      if(command==="run_full_cleanup")throw new Error("transport");
+      if(command==="inspect_cleanup_request" && mode!=="expired")return {
+        operation_id:mode==="wrong"?32:31,report:{...report,uninstall_message:"done"},late:null};
+      throw new Error("batch:expired");
+    });
+    await expect(api.fullCleanup({} as never,[],{
+      dry_run:false,skip_official_uninstall:mode==="residue",backup_enabled:true,cleanup_source:"uninstall",
+    },31)).rejects.toThrow("transport");
+    await waitFor(()=>expect(space.get().writing).toBe(false));
+    expect(changed).not.toHaveBeenCalled();
+  }finally{unsubscribe();}
 });
