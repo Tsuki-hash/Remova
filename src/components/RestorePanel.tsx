@@ -1,5 +1,7 @@
 import { AppStack } from "./AppStack";
-import { BackupMembers, memberMessage, MemberReceipt, type CopyReceipt } from "./BackupMembers";
+import { BackupMembers, memberMessage, MemberReceipt } from "./BackupMembers";
+import {useMemberCopy} from "../hooks/useMemberCopy";
+import {getConfirm} from "../lib/confirm";
 import { ToolTitle, ToolEmpty } from "./MoreToolCard";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BackButton } from "./ui/BackButton";
@@ -14,6 +16,7 @@ type ActionFocus = { opener: HTMLButtonElement; nearby: string[] };
 
 export function RestorePanel({
   sessions,
+  memberCopy,
   loading,
   loadError,
   onReload,
@@ -35,6 +38,7 @@ export function RestorePanel({
   onClose,
 }: {
   sessions: BackupSession[];
+  memberCopy?: ReturnType<typeof useMemberCopy>;
   loading?: boolean;
   loadError?: string | null;
   onReload?: () => void;
@@ -61,9 +65,21 @@ export function RestorePanel({
   });
   const panel = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
-  const [copying, setCopying] = useState(false);
-  const [receipt,setReceipt]=useState<CopyReceipt>();
-  const currentReceipt=receipt?.label===pick ? receipt : undefined;
+  const localCopy=useMemberCopy();
+  const {copying,setCopying,receipts,clear,record}=memberCopy ?? localCopy;
+  const currentReceipt=receipts.find(item=>item.label===pick);
+  // A failed or empty list cannot establish a new session for an old
+  // receipt. Keep its original label and never attach its retry to a new pick.
+  const receipt=currentReceipt ?? receipts.find(item=>!sessions.some(s=>s.name===item.label));
+  const retryPreview=(event?:React.MouseEvent<HTMLButtonElement>)=>{
+    if(getConfirm())return;
+    const active=document.activeElement;
+    if(active===document.body || active===event?.currentTarget){
+      title.current?.focus();
+    }
+    clear(pick);
+    (onRetryPreview ?? onReload)?.();
+  };
   const busy = restoreBusy || copying;
   const [actionFocus, setActionFocus] = useState<ActionFocus | null>(null);
   useLayoutEffect(() => {
@@ -194,7 +210,7 @@ export function RestorePanel({
                     name="restore-session"
                     checked={pick === s.name}
                     disabled={busy}
-                    onChange={() => {setReceipt(undefined); setPick(s.name);}}
+                    onChange={() => setPick(s.name)}
                   />
                   {details}
                 </label> : <div className="remova-restore-row-main"><ToolGlyph name="folder" size={18} />{details}</div>}
@@ -224,14 +240,14 @@ export function RestorePanel({
           </div>
         ))}
       </div>}
-      {currentReceipt && <MemberReceipt key={currentReceipt.version+currentReceipt.operation} outcome={currentReceipt} busy={busy}
-        refresh={past || !selected ? undefined : ()=>{setReceipt(undefined);(onRetryPreview ?? onReload)?.();}}/>}
+      {receipt && <MemberReceipt key={receipt.version+receipt.operation} outcome={receipt} busy={busy}
+        refresh={!currentReceipt || past || !selected ? undefined : retryPreview}/>}
       {selected && !loadError && <section aria-label={L.restorePreviewTitle} style={{ marginTop: 12, paddingTop: 10, borderTop: "1px solid var(--border)" }}>
         <strong>{L.restorePreviewTitle}</strong>
         {previewLoading ? <p role="status" style={css.muted}>{L.loadingGeneric}</p>
           : previewError ? <div role="alert" style={{ marginTop: 8 }}>
             {L.restoreLoadFailed}: {previewError}
-            <button style={css.btnGhost} disabled={busy} onClick={onRetryPreview ?? onReload}>{L.manageReload}</button>
+            <button style={css.btnGhost} disabled={busy} onClick={retryPreview}>{L.manageReload}</button>
           </div> : selectedPreview && <>
             <p style={{ margin: "8px 0" }}>{L.restorePreviewSummary(selectedPreview.files, selectedPreview.registry, selectedPreview.path_entries)}</p>
             {selectedPreview.existing > 0 && <p style={{ color: "var(--warn-ink)", margin: "6px 0" }}>{L.restoreConflict(selectedPreview.existing)}</p>}
@@ -244,9 +260,9 @@ export function RestorePanel({
             <p style={{ ...css.muted, fontSize: 12, lineHeight: 1.5, margin: "6px 0" }}>{L.restorePreviewHint}</p>
             {!currentReceipt && selectedPreview.member_version && !selectedPreview.manual_file_restore &&
               <BackupMembers key={selectedPreview.member_version} version={selectedPreview.member_version}
-                label={selectedPreview.name} expired={past} onReceipt={setReceipt}
+                label={selectedPreview.name} expired={past} onReceipt={record}
                 focusSession={()=> (panel.current?.querySelector<HTMLInputElement>("input:checked") ?? title.current)?.focus()}
-                busy={busy} setCopying={setCopying} refresh={onRetryPreview ?? onReload}/>}
+                busy={busy} setCopying={setCopying} refresh={retryPreview}/>}
             {selectedPreview.member_notice && selectedPreview.member_notice !== "member:expired" &&
               <p role="status" style={css.muted}>{memberMessage(selectedPreview.member_notice)}</p>}
             {previewEntries.length < selectedPreview.files && <p style={css.muted}>{L.restorePreviewLimited(previewEntries.length, selectedPreview.files)}</p>}

@@ -15,7 +15,7 @@ const native = vi.hoisted(() => ({ previewRestore: vi.fn(), backupSessions: vi.f
   beginAssociationScan: vi.fn(async () => 201), cancelAssociationScan: vi.fn(async () => {}),
   associationScanProgress: vi.fn(async () => null) }));
 vi.mock("../lib/api", () => ({ api: native }));
-vi.mock("../lib/confirm", () => ({ requestConfirm: vi.fn(async () => true) }));
+vi.mock("../lib/confirm", () => ({ getConfirm: () => null, requestConfirm: vi.fn(async () => true) }));
 vi.mock("../lib/toast", () => ({ toast: { success: vi.fn(), info: vi.fn(), error: vi.fn() } }));
 afterEach(() => { cleanup(); setLang("zh"); });
 beforeEach(() => {

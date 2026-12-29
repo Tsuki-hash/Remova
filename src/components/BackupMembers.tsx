@@ -4,6 +4,7 @@ import { getConfirm, requestConfirm } from "../lib/confirm";
 import { copyMessage, openCopyFolder, runCopy } from "../lib/saveCopy";
 import { cssStyles as css } from "../styles";
 import { t } from "../i18n";
+import type {CopyReceipt} from "../hooks/useMemberCopy";
 
 export function memberMessage(error:unknown) {
   switch (String(error).replace(/^Error: /,"")) {
@@ -16,7 +17,7 @@ export function memberMessage(error:unknown) {
 }
 
 type Position = { parent?:string; cursor?:string; title?:string };
-export type CopyReceipt = { label:string; version:string; operation:string; saved?:boolean; reason?:unknown; file:string; folder?:string };
+
 
 function browsingMessage(error:unknown) {
   const code=String(error).replace(/^Error: /,"");

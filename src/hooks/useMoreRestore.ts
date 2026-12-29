@@ -1,4 +1,5 @@
 import { diagnostic, publishDiagnostic, useDiagnostic } from "./useDiagnostic";
+import { useMemberCopy } from "./useMemberCopy";
 import { useReadFailure } from "./useReadFailure";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, type IgnoreLists } from "../lib/api";
@@ -86,6 +87,7 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
   const listGeneration = useRef(0);
   const listScope = useRef<string | null>(null);
   const listPending = useRef(false);
+  const memberCopy=useMemberCopy();
   const [sessions, setSessions] = useState<BackupSession[]>([]);
   const [restorePick, setRestorePick] = useState("");
   const [restoreBusy, setRestoreBusy] = useState(false);
@@ -414,6 +416,7 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
 
   return {
     sessions,
+    memberCopy,
     restoreLoading,
     restoreLoadError,
     restorePreview: restorePreview?.name === restorePick ? restorePreview : null,

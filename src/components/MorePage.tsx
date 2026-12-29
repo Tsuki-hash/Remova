@@ -582,6 +582,7 @@ export function MorePage({
       {openTool === "restore" && (
         <RestorePanel
           sessions={rest.sessions}
+          memberCopy={rest.memberCopy}
           preview={rest.restorePreview}
           previewLoading={rest.previewLoading}
           previewError={rest.previewError}

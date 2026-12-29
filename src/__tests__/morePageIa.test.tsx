@@ -7,7 +7,7 @@ import { MorePage, type MorePageHandle } from "../components/MorePage";
 import { Sidebar } from "../components/Shell";
 import { ConfirmHost } from "../components/ui/ConfirmHost";
 import { useMoreRestore } from "../hooks/useMoreRestore";
-import { t } from "../i18n";
+import { t,setLang } from "../i18n";
 import { requestBackupSession } from "../lib/backupSessionNavigation";
 import { api } from "../lib/api";
 import { getConfirm, settleConfirm } from "../lib/confirm";
@@ -20,6 +20,10 @@ vi.mock("../lib/api", () => ({
     history: vi.fn().mockResolvedValue([]),
     previewRestore: vi.fn(),
     cancelRestorePreview: vi.fn(async () => true),
+    closeBackupMembers: vi.fn(async()=>{}),
+    listBackupMembers: vi.fn(),
+    retrieveBackupFile: vi.fn(),
+    cancelCopy: vi.fn(async()=>true),
     deleteBackupSession: vi.fn(),
     restoreSessionByName: vi.fn(),
     cancelRestore: vi.fn(),
@@ -55,7 +59,7 @@ beforeEach(() => {
   vi.mocked(api.restoreSessionByName).mockReset();
   vi.mocked(api.cancelRestore).mockReset();
 });
-afterEach(() => { settleConfirm(false); cleanup(); vi.clearAllMocks(); });
+afterEach(() => { settleConfirm(false); cleanup(); vi.clearAllMocks(); setLang("zh"); });
 
 function Toolbox({ visible = true, sidebar = false }: { visible?: boolean; sidebar?: boolean }) {
   const restore = useMoreRestore(props.onError);
@@ -419,7 +423,7 @@ it("focuses tool search after closing restore opened from another page", async (
   expect(document.activeElement).toBe(screen.getByLabelText(L.moreSearchTools));
 });
 
-const vaultSession = (name: string) => ({ name, size_kb: 2, created_at: "", sealed: true, status: "verified" as const });
+const vaultSession = (name: string) => ({ name, size_kb: 2, created_at: "", sealed: true, status: "pending_verification" as const });
 const vaultPreview = (name: string) => ({ name, review_version: "preview", files: 1, registry: 0, path_entries: 0, existing: 0, unavailable: 0, entries: [] });
 
 it.each(["settled", "pending"])("retires the history read on a direct catalog switch (%s)", async mode => {
@@ -645,3 +649,74 @@ it.each(["打开方式","协议","open with","open-with","protocol","COM"])("fin
   fireEvent.change(screen.getByLabelText(t().moreSearchTools),{target:{value:term}});
   expect(screen.getByText(t().tracesTitle).closest("button")).toBeTruthy();
 });
+
+function VaultRecords({visible=true}:{visible?:boolean}) {
+  const restore=useMoreRestore(props.onError);
+  return <><ConfirmHost/>{visible && <MorePage {...props} restore={restore} area="records"/>}</>;
+}
+function memberFixture(){
+  const name="1900000000_Editor";
+  const list=vi.mocked(api.backupSessions).mockResolvedValue([{...vaultSession(name),expires_at_unix:4102444800}]);
+  vi.mocked(api.previewRestore).mockResolvedValue({...vaultPreview(name),member_version:"browse"});
+  vi.mocked(api.listBackupMembers).mockResolvedValue({items:[{id:"member",relative:"settings/a.txt",bytes:1,directory:false}],next:null});
+  const page=render(<VaultRecords/>);
+  fireEvent.click(screen.getByRole("button",{name:t().restore}));
+  return {list,page};
+}
+for(const lang of ["zh","en"] as const){
+  it.each(["stop","stop-late","vanished","read-error","lost","left"] as const)("keeps one file receipt after %s in "+lang,async phase=>{
+    setLang(lang);
+    const L=t();
+    const {vendorChanged}=await import("../lib/pendingSources");
+    const {list,page}=memberFixture();
+    let finish!:()=>void;
+    const save=vi.mocked(api.retrieveBackupFile).mockImplementationOnce(()=>new Promise((resolve,reject)=>{
+      finish=()=>phase==="lost"?reject(new Error("unavailable")):
+        resolve({folder:"D:\\copy",items:[{name:"a.txt",state:phase==="stop-late"?"unverified":"saved"}]});
+    }));
+    fireEvent.click(await screen.findByText(L.memberBrowse));
+    fireEvent.click(await screen.findByText(L.memberGet));
+    await act(async()=>settleConfirm(true));
+    expect(save).toHaveBeenCalledOnce();
+    const leaving=phase.startsWith("stop")||phase==="left";
+    if(leaving){
+      vi.mocked(api.cancelCopy).mockResolvedValueOnce(phase!=="stop-late");
+      await act(async()=>settleConfirm(false));
+      expect(api.cancelCopy).toHaveBeenCalledExactlyOnceWith("member",save.mock.calls[0]![2]);
+      if(phase==="left")page.rerender(<VaultRecords visible={false}/>);
+      else fireEvent.click(screen.getByRole("button",{name:L.batchHistory}));
+    }else{
+      if(phase==="read-error")list.mockRejectedValueOnce(new Error("transport"));
+      else list.mockResolvedValueOnce([]);
+      await act(async()=>vendorChanged());
+      await waitFor(()=>expect(list).toHaveBeenCalledTimes(2));
+    }
+    await act(async()=>finish());
+    if(phase==="left")page.rerender(<VaultRecords/>);
+    else if(leaving)fireEvent.click(screen.getByRole("button",{name:L.restore}));
+    expect(await screen.findByText(["lost","stop-late"].includes(phase)?L.copyUnknown:L.copySaved)).toBeTruthy();
+    expect(screen.getByText("settings/a.txt")).toBeTruthy();
+    if(phase!=="lost")expect(screen.getByText(L.copyOpen)).toBeTruthy();
+    expect(api.restoreSessionByName).not.toHaveBeenCalled();
+    expect(save).toHaveBeenCalledOnce();
+    if(!leaving)expect(api.cancelCopy).not.toHaveBeenCalled();
+  });
+  it.each(["read","saved"] as const)("keeps keyboard focus when refreshing after %s in "+lang,async phase=>{
+    setLang(lang);
+    const L=t();
+    memberFixture();
+    if(phase==="read")vi.mocked(api.listBackupMembers).mockRejectedValueOnce("scan:busy");
+    else vi.mocked(api.retrieveBackupFile).mockResolvedValueOnce({folder:"D:\\copy",items:[{name:"a.txt",state:"saved"}]});
+    fireEvent.click(await screen.findByText(L.memberBrowse));
+    if(phase==="saved"){
+      fireEvent.click(await screen.findByText(L.memberGet));
+      await act(async()=>settleConfirm(true));
+    }
+    const fresh=await screen.findByText(L.memberFresh);
+    fresh.focus();fireEvent.click(fresh);
+    await screen.findByText(L.memberBrowse);
+    expect(document.activeElement).not.toBe(document.body);
+    expect(api.previewRestore).toHaveBeenCalledTimes(2);
+    expect(api.retrieveBackupFile).toHaveBeenCalledTimes(phase==="saved"?1:0);
+  });
+}
