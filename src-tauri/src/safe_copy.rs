@@ -15,7 +15,7 @@ pub(crate) mod probe {
     type Action = Box<dyn FnMut(usize)>;
     thread_local! {
         static EVENTS:RefCell<[usize;4]>= const{ RefCell::new([0;4]) };
-        pub(super) static ACTION:RefCell<Option<Action>>=const{RefCell::new(None)};
+        pub(crate) static ACTION:RefCell<Option<Action>>=const{RefCell::new(None)};
         pub(crate) static SHELL:RefCell<Option<String>>=RefCell::new(super::account().ok());
     }
     pub(crate) fn reset() {
@@ -439,6 +439,11 @@ pub(crate) fn save(
                 return Err(CANCEL.into());
             }
             validate_access(&file)?;
+            // The renamed entry is still delete-on-close until this last step.
+            verify()?;
+            if stop() {
+                return Err(CANCEL.into());
+            }
             publish::keep_published_entry(&file).map_err(|_| UNSUPPORTED)?;
             published = true;
             #[cfg(test)]

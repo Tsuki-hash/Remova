@@ -427,3 +427,40 @@ fn a_source_grant_removed_during_copy_is_never_reported_as_verified() {
         }
     }
 }
+
+#[test]
+fn withdrawing_the_grant_after_rename_prevents_retention() {
+    for late in [false, true] {
+        let (_root, dest, src) = setup();
+        let active = std::rc::Rc::new(Cell::new(true));
+        let during = active.clone();
+        probe::reset();
+        probe::ACTION.set(Some(Box::new(move |event| {
+            if event == if late { probe::KEPT } else { probe::RENAMED } {
+                during.set(false);
+            }
+        })));
+        let report = save(
+            &dest,
+            std::slice::from_ref(&src),
+            &[],
+            || {
+                if active.get() {
+                    Ok(())
+                } else {
+                    Err("config:stale".into())
+                }
+            },
+            || false,
+        );
+        probe::ACTION.set(None);
+        assert!(!active.get());
+        assert_eq!(probe::counts(), [1, src.len as usize, 1, usize::from(late)]);
+        assert_eq!(fs::read_dir(&dest.path).unwrap().count(), usize::from(late));
+        assert_eq!(
+            report.items[0].state,
+            if late { State::Saved } else { State::Failed }
+        );
+        assert_eq!(fs::read(src.path).unwrap(), b"private keys fixture");
+    }
+}

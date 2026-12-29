@@ -660,3 +660,75 @@ fn identically_named_top_level_entries_show_their_distinguishing_parent() {
         close_backup_members(id);
     }
 }
+
+#[test]
+fn cancelling_member_session_revalidation_never_writes_or_reports_a_stale_backup() {
+    fixture(false, false, 1, |root, dir, id, _| {
+        let list = lookup(id).unwrap();
+        let page = list.page(None, None, || false).unwrap();
+        let op = Operation::begin("member", id).unwrap();
+        let output = root.subdir("review");
+        let dest = Destination::capture(output.clone(), safe_copy::account().unwrap()).unwrap();
+        let target = id.to_owned();
+        super::super::ON_SESSION_CHECK.set(Some(Box::new(move || {
+            assert!(!safe_copy::cancel_copy("config".into(), target.clone()));
+            assert!(safe_copy::cancel_copy("member".into(), target));
+        })));
+        safe_copy::probe::reset();
+        let err = retrieve(&list, &page.items[0].id, &dest, &op).unwrap_err();
+        assert_eq!(err, "copy:cancel");
+        assert_eq!(safe_copy::probe::counts(), [0; 4]);
+        assert_eq!(fs::read_dir(output).unwrap().count(), 0);
+        assert_eq!(
+            fs::read(dir.join("files/sample-000000.txt")).unwrap(),
+            b"item-0"
+        );
+        assert!(list.check().is_ok());
+    });
+}
+
+#[test]
+fn the_deadline_is_rechecked_before_retention_but_never_undoes_a_committed_copy() {
+    for phase in [safe_copy::probe::RENAMED, safe_copy::probe::KEPT] {
+        fixture(false, false, 1, |root, dir, id, _| {
+            let list = lookup(id).unwrap();
+            let page = list.page(None, None, || false).unwrap();
+            let op = Operation::begin("member", id).unwrap();
+            let output = root.subdir("deadline");
+            let dest = Destination::capture(output.clone(), safe_copy::account().unwrap()).unwrap();
+            let expires = list.expires;
+            TEST_CLOCK.set(Some(expires - 1));
+            safe_copy::probe::reset();
+            safe_copy::probe::ACTION.set(Some(Box::new(move |at| {
+                if at == phase {
+                    TEST_CLOCK.set(Some(expires));
+                }
+            })));
+            let result = retrieve(&list, &page.items[0].id, &dest, &op).unwrap();
+            TEST_CLOCK.set(None);
+            safe_copy::probe::ACTION.set(None);
+            let keep = phase == safe_copy::probe::KEPT;
+            let counts = safe_copy::probe::counts();
+            println!(
+                "deadline at {phase} publication={counts:?} status={:?}",
+                result.items[0].state
+            );
+            assert_eq!(counts, [1, 6, 1, usize::from(keep)]);
+            assert_eq!(fs::read_dir(&output).unwrap().count(), usize::from(keep));
+            if keep {
+                assert_eq!(result.items[0].state, safe_copy::State::Saved);
+                assert_eq!(
+                    fs::read(output.join("sample-000000.txt")).unwrap(),
+                    b"item-0"
+                );
+            } else {
+                assert_eq!(result.items[0].reason.as_deref(), Some("member:expired"));
+            }
+            assert_eq!(
+                fs::read(dir.join("files/sample-000000.txt")).unwrap(),
+                b"item-0"
+            );
+            assert!(list.check().is_ok());
+        });
+    }
+}
