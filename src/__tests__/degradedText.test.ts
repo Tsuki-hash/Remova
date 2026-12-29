@@ -22,6 +22,7 @@ describe("degradedText", () => {
     expect(degradedText("localappdata_not_set")).toBe(L.degradedLocalAppDataNotSet);
     expect(degradedText("pe_budget_exhausted:37")).toBe(L.degradedPeBudgetExhausted(37));
     expect(degradedText("empty_shells_skipped:3")).toBe(L.degradedEmptyShellsSkipped(3));
+    expect(degradedText("cache_discovery_truncated")).toBe(L.degradedCacheDiscovery);
     expect(degradedText("home_dot_truncated")).toBe(L.degradedHomeDotTruncated);
     expect(degradedText("muicache_truncated")).toBe(L.degradedMuicacheTruncated);
     expect(degradedText("temp_partial")).toBe(L.degradedTempPartial);

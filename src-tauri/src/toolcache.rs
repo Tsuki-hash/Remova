@@ -474,64 +474,16 @@ fn tool_roots(degraded: &mut Vec<String>) -> Vec<(ToolDomain, PathBuf, &'static 
     .or_else(|| crate::sysops::known_folder(&windows::Win32::UI::Shell::FOLDERID_ProgramFiles));
     #[cfg(not(windows))]
     let program_files = env_path("ProgramFiles(x86)").or_else(|| env_path("ProgramFiles"));
-    let mut out = tool_roots_from(
+    let fixed = tool_roots_from(
         &up,
         &local,
         program_files.as_deref(),
         &ToolCacheEnv::from_process(),
     );
-    out.extend(vscode_family_caches(&roaming, degraded));
-    out.extend(chromium_profile_caches(&local, degraded));
-    out.retain(|(_, p, _, _)| p.exists());
-    out
+    discovery::combine(fixed, &roaming, &local, degraded)
 }
 
-/// VS Code and its forks keep two cache directories side by side under
-/// `%APPDATA%`. That pairing is the signature used here, rather than a list of
-/// product names: forks (VSCodium, Cursor, Windsurf, Positron, …) are then
-/// covered without being named, and a list would have to be maintained.
-fn vscode_family_caches(
-    roaming: &Path,
-    degraded: &mut Vec<String>,
-) -> Vec<(ToolDomain, PathBuf, &'static str, RuleMode)> {
-    let Ok(rd) = std::fs::read_dir(roaming) else {
-        // Not-found is just "no editors here"; anything else is a root we could
-        // not look at, which must not read as "no editor caches".
-        if std::fs::metadata(roaming).is_ok() {
-            degraded.push(crate::scanner::unreadable_root_code(roaming));
-        }
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for entry in rd.flatten() {
-        if !crate::scan_task::checkpoint("files", out.len()) {
-            return out;
-        }
-        let dir = entry.path();
-        if !dir.is_dir() {
-            continue;
-        }
-        // A junction here would resolve the caches somewhere other than where
-        // the reported path says they are.
-        if crate::fsutil::is_reparse_point(&dir) {
-            continue;
-        }
-        let cache = dir.join("Cache");
-        let cached_data = dir.join("CachedData");
-        if !(cache.is_dir() && cached_data.is_dir()) {
-            continue;
-        }
-        out.push((ToolDomain::Browser, cache, "editor-cache", RuleMode::Delete));
-        out.push((
-            ToolDomain::Browser,
-            cached_data,
-            "editor-cached-data",
-            RuleMode::Delete,
-        ));
-    }
-    out.sort_by_cached_key(|(_, p, _, _)| p.to_string_lossy().to_lowercase());
-    out
-}
+mod discovery;
 
 /// Chromium-based browsers and their User Data roots, as path segments under
 /// `%LOCALAPPDATA%`. Chrome and Edge were the only two covered before; the rest
@@ -553,58 +505,6 @@ const CHROMIUM_USER_DATA_ROOTS: &[&[&str]] = &[
 
 /// Disposable cache directories inside a Chromium profile.
 const CHROMIUM_PROFILE_CACHES: &[&str] = &["Cache", "Code Cache", "GPUCache"];
-
-/// Cache directories for every profile of every known Chromium browser.
-///
-/// Only `Default` and numbered `Profile N` are enumerated — the other entries in
-/// User Data are settings, extensions and local state.
-fn chromium_profile_caches(
-    local: &Path,
-    degraded: &mut Vec<String>,
-) -> Vec<(ToolDomain, PathBuf, &'static str, RuleMode)> {
-    let mut out = Vec::new();
-    for segments in CHROMIUM_USER_DATA_ROOTS {
-        let mut root = local.to_path_buf();
-        for segment in *segments {
-            root = root.join(segment);
-        }
-        let Ok(rd) = std::fs::read_dir(&root) else {
-            // A known browser root that exists but cannot be read is a real gap;
-            // one that is simply absent is not.
-            if std::fs::metadata(&root).is_ok() {
-                degraded.push(crate::scanner::unreadable_root_code(&root));
-            }
-            continue;
-        };
-        for entry in rd.flatten() {
-            if !crate::scan_task::checkpoint("files", out.len()) {
-                return out;
-            }
-            let profile = entry.path();
-            if !profile.is_dir() {
-                continue;
-            }
-            if crate::fsutil::is_reparse_point(&profile) {
-                continue;
-            }
-            let name = entry.file_name().to_string_lossy().to_string();
-            let numbered = name
-                .strip_prefix("Profile ")
-                .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()));
-            if name != "Default" && !numbered {
-                continue;
-            }
-            for cache in CHROMIUM_PROFILE_CACHES {
-                let cand = profile.join(cache);
-                if cand.is_dir() {
-                    out.push((ToolDomain::Browser, cand, "browser-cache", RuleMode::Delete));
-                }
-            }
-        }
-    }
-    out.sort_by_cached_key(|(_, p, _, _)| p.to_string_lossy().to_lowercase());
-    out
-}
 
 /// Candidate shared cache roots for a given profile and environment.
 ///
@@ -887,6 +787,9 @@ pub fn scan_tool_caches() -> Result<ScopedScanResult, String> {
     }
     let mut empty_shells = 0usize;
     let roots = tool_roots(&mut report.degraded);
+    if crate::scan_task::cancelled() {
+        return Ok(ScopedScanResult::empty());
+    }
     for (domain, path, label, mode) in roots {
         if !crate::scan_task::checkpoint("files", out.len()) {
             return Ok(ScopedScanResult::empty());
@@ -895,16 +798,15 @@ pub fn scan_tool_caches() -> Result<ScopedScanResult, String> {
             // Recognised but never offered — see `RuleMode::KeepOnly`.
             continue;
         }
-        let existed = path.exists();
-        if existed
-            && push_item(&mut out, &mut scanned, path, domain, label, true)
-                == PushOutcome::EmptyShell
-        {
+        if push_item(&mut out, &mut scanned, path, domain, label, true) == PushOutcome::EmptyShell {
             // The root was there but held nothing: a name-matching shell.
             empty_shells += 1;
         }
     }
     // Each shared root bounds itself, so neither crowds the other out.
+    if crate::scan_task::cancelled() {
+        return Ok(ScopedScanResult::empty());
+    }
     for root in shared_cache_roots(&mut report.degraded) {
         if !crate::scan_task::checkpoint("files", out.len()) {
             return Ok(ScopedScanResult::empty());
@@ -947,6 +849,7 @@ pub fn scan_tool_caches() -> Result<ScopedScanResult, String> {
 
 #[cfg(test)]
 mod tests {
+    use super::discovery::{chromium_profile_caches, vscode_family_caches};
     use super::*;
 
     /// A fixture root that removes itself on drop, including on panic. The
@@ -1367,6 +1270,43 @@ mod tests {
 
     /// Forks are recognised by the cache layout, not by name, so an editor this
     /// project has never heard of is still covered.
+    #[test]
+    fn editor_and_browser_discovery_bound_candidates_before_the_final_scan() {
+        let root = unique_temp("cache-discovery");
+        let browser = root.join("Google/Chrome/User Data");
+        let roaming = root.join("Roaming");
+        for n in (0..=SPECIALTY_RESULT_CAP / 2).rev() {
+            for (base, name, leaves) in [
+                (
+                    &roaming,
+                    format!("editor-{n:03}"),
+                    &["Cache", "CachedData"][..],
+                ),
+                (&browser, format!("Profile {n}"), CHROMIUM_PROFILE_CACHES),
+            ] {
+                for leaf in leaves {
+                    std::fs::create_dir_all(base.join(&name).join(leaf)).unwrap();
+                }
+            }
+        }
+        for (path, discover) in [
+            (
+                &roaming,
+                vscode_family_caches as fn(&Path, &mut Vec<String>) -> Vec<_>,
+            ),
+            (&root.path().to_owned(), chromium_profile_caches),
+        ] {
+            let mut degraded = vec![];
+            let list = discover(path, &mut degraded);
+            assert_eq!(list.len(), SPECIALTY_RESULT_CAP);
+            assert!(!degraded.is_empty());
+            let names = |list: &[(ToolDomain, PathBuf, &'static str, RuleMode)]| {
+                list.iter().map(|r| r.1.clone()).collect::<Vec<_>>()
+            };
+            assert_eq!(names(&list), names(&discover(path, &mut Vec::new())));
+        }
+    }
+
     #[test]
     fn vscode_family_caches_are_found_by_layout_not_name() {
         let root = unique_temp("editors");

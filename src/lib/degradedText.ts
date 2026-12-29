@@ -30,6 +30,8 @@ export function degradedText(raw: string): string {
       return L.degradedProfileNotSet;
     case "localappdata_not_set":
       return L.degradedLocalAppDataNotSet;
+    case "cache_discovery_truncated":
+      return L.degradedCacheDiscovery;
     case "home_dot_truncated":
       return L.degradedHomeDotTruncated;
     case "muicache_truncated":

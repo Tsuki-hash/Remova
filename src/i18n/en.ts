@@ -1338,6 +1338,7 @@ export const dict: EnDict = {
     degradedDownloadsRootMissing: "The Downloads folder could not be located; it was not scanned",
     degradedProfileNotSet: "USERPROFILE is not set; the shared cache root under it was not scanned",
     degradedLocalAppDataNotSet: "LOCALAPPDATA is not set; the JetBrains cache root was not scanned",
+    degradedCacheDiscovery: "Cache discovery reached its limit. Some folders may be missing.",
     degradedHomeDotTruncated: "Home dot-directory scan reached its limit; results may be incomplete",
     degradedMuicacheTruncated: "MuiCache scan reached its limit; results may be incomplete",
     degradedTempPartial: "Some TEMP folders could not be read; temporary-file results may be incomplete",

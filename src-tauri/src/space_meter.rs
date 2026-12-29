@@ -382,7 +382,13 @@ pub(crate) async fn measure_space(scan_id: u32) -> Result<Batch, String> {
             } else {
                 partial = true;
             }
+            if scan_task::cancelled() {
+                return Err("scan:cancelled".into());
+            }
             let (cache, gap) = crate::toolcache::measurement_roots();
+            if scan_task::cancelled() {
+                return Err("scan:cancelled".into());
+            }
             partial |= gap;
             rows.extend(
                 cache

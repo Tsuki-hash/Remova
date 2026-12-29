@@ -1323,6 +1323,7 @@ export const dict = {
     degradedDownloadsRootMissing: "找不到“下载”文件夹，未扫描该目录",
     degradedProfileNotSet: "USERPROFILE 环境变量未设置，未扫描其下的共享缓存根",
     degradedLocalAppDataNotSet: "LOCALAPPDATA 环境变量未设置，未扫描 JetBrains 缓存根",
+    degradedCacheDiscovery: "缓存扫描已达到上限，部分目录可能未列出。",
     degradedHomeDotTruncated: "主目录点目录扫描达到上限，结果可能不完整",
     degradedMuicacheTruncated: "MuiCache 扫描达到上限，结果可能不完整",
     degradedTempPartial: "部分 TEMP 目录无法读取，临时文件结果可能不完整",
