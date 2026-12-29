@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { CloseGlyph } from "./Glyph";
 import { t } from "../../i18n";
+import { cssStyles as css } from "../../styles";
 import { dismissToast, getToasts, subscribeToasts, type ToastItem } from "../../lib/toast";
 
 const KIND_COLOR: Record<ToastItem["kind"], string> = {
@@ -88,6 +89,9 @@ export function ToastHost() {
                 {item.detail}
               </div>
             )}
+            {item.action && <button type="button" style={{...css.btnGhost,marginTop:6}} onClick={item.action.run}>
+              {item.action.label}
+            </button>}
           </div>
           <button
             type="button"

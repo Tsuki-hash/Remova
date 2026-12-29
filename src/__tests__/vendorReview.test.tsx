@@ -217,7 +217,11 @@ it.each(["lost","failed","switched","cancelled"] as const)("never replays the ol
     await act(async()=>fireEvent.click(screen.getByText(L.exportFirst)));
     fireEvent.click(screen.getByRole("checkbox"));
     await act(async()=>fireEvent.click(screen.getByText(L.copyChoose)));
-    if(scenario!=="switched"){
+    if(scenario==="switched"){
+      const {getToasts}=await import("../lib/toast");
+      expect(getToasts().some(item=>item.sticky && item.message===L.copyFailed)).toBe(true);
+      expect(read).toHaveBeenCalledOnce();
+    }else{
       expect(screen.getByText(scenario==="lost"?L.copyUnknown:scenario==="cancelled"?L.copyCancelled:L.copyFailed)).toBeTruthy();
       await act(async()=>fireEvent.click(screen.getByText(L.configAbandon)));
       expect(read).toHaveBeenCalledTimes(2);
@@ -230,5 +234,45 @@ it.each(["lost","failed","switched","cancelled"] as const)("never replays the ol
     expect(uninstall).not.toHaveBeenCalled();
   } finally {
     close.mockRestore();copy.mockRestore();preview.mockRestore();uninstall.mockRestore();
+  }
+});
+
+it.each(["zh","en"] as const)("keeps a committed export independent of a newer prompt in %s",async lang=>{
+  const {exportFirst}=await import("../lib/saveCopy");
+  const {getConfirm,requestConfirm,setConfirmChecked,settleConfirm}=await import("../lib/confirm");
+  const {toast,getToasts}=await import("../lib/toast");
+  const {waitFor}=await import("@testing-library/react");
+  setLang(lang);toast.clear();
+  const preview=vi.spyOn(api,"previewConfigExport").mockResolvedValue({id:"grant",name:"keys.xml",bytes:4});
+  const close=vi.spyOn(api,"closeConfigExport").mockResolvedValue(undefined);
+  const stop=vi.spyOn(api,"cancelCopy").mockResolvedValue(false);
+  let finish!:()=>void;
+  const save=vi.spyOn(api,"exportConfig").mockImplementation(()=>new Promise(resolve=>{
+    finish=()=>resolve({folder:"D:\\Copy",items:[{name:"keys.xml",state:"saved"}]});
+  }));
+  const owner=new AbortController();
+  try{
+    const pending=exportFirst(app,{vendorReview:"review"},()=>true,owner.signal);
+    await waitFor(()=>expect(getConfirm()?.checkbox).toBeTruthy());
+    setConfirmChecked(true);settleConfirm(true);
+    await waitFor(()=>expect(save).toHaveBeenCalledOnce());
+    owner.abort();
+    const other=requestConfirm({title:"Unrelated"});
+    const id=getConfirm()?.id;
+    finish();
+    expect(await pending).toBe(false);
+    expect(getConfirm()?.id).toBe(id);
+    expect(getConfirm()?.title).toBe("Unrelated");
+    const receipts=getToasts().filter(item=>item.sticky);
+    expect(receipts).toHaveLength(1);
+    expect(receipts[0]?.message).toBe(t().copyExported);
+    expect(receipts[0]?.action?.label).toBe(t().copyOpen);
+    expect(save).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledExactlyOnceWith("grant");
+    expect(stop).toHaveBeenCalledOnce();
+    settleConfirm(false);await other;
+  }finally{
+    settleConfirm(false);toast.clear();setLang("zh");
+    for(const spy of [preview,save,close,stop])spy.mockRestore();
   }
 });

@@ -44,21 +44,28 @@ export async function runCopy(kind:"config"|"member", name:string,
   if (signal?.aborted || getConfirm()) throw new Error("copy:cancel");
   const id=crypto.randomUUID();
   const progress=new AbortController();
-  const close=()=>progress.abort();
-  signal?.addEventListener("abort",close,{once:true});
-  let finished=false;
-  void requestConfirm({title:L.copyProgress,message:name,progress:true,cancelLabel:L.copyStop,
-    signal:progress.signal}).then(()=>{
-    if (finished) return;
-    toast.info(L.copyStopping);
+  let running=false;
+  let requested=false;
+  const stop=()=>{
+    if(!running || requested)return;
+    requested=true;
+    toast.info(t().copyStopping);
     void api.cancelCopy(kind,id).catch(()=>{});
-  });
+  };
+  // Deliver owner cancellation immediately. Dialog settlement runs later
+  // and can race the native reply in the same event loop turn.
+  const abort=()=>{stop();progress.abort();};
+  signal?.addEventListener("abort",abort,{once:true});
+  void requestConfirmEx({title:L.copyProgress,message:name,progress:true,cancelLabel:L.copyStop,
+    signal:progress.signal}).then(stop);
   try {
+    if(signal?.aborted)throw new Error("copy:cancel");
+    running=true;
     return await start(id);
   } finally {
-    finished=true;
-    signal?.removeEventListener("abort",close);
-    close();
+    running=false;
+    signal?.removeEventListener("abort",abort);
+    progress.abort();
   }
 }
 
@@ -68,6 +75,7 @@ export async function exportFirst(app:InstalledApp,grant:ConfigGrant,current:()=
   const L=t();
   let preview:Awaited<ReturnType<typeof api.previewConfigExport>> | undefined;
   let report:CopyReport|undefined;
+  let submitted:string|undefined;
   let message: string;
   try {
     try {
@@ -80,15 +88,28 @@ export async function exportFirst(app:InstalledApp,grant:ConfigGrant,current:()=
         confirmLabel:L.copyChoose,cancelLabel:L.copyReturn});
       if (!active()) return false;
       if (!choice.ok || !choice.checked) return true;
-      report=await runCopy("config",name,op=>api.exportConfig(id,name,op),signal);
+      report=await runCopy("config",name,op=>{
+        submitted=op;
+        return api.exportConfig(id,name,op);
+      },signal);
       const item=report.items[0];
       message=item?.state==="saved" ? L.copyExported : item?.state==="skipped" ? (item.reason ? copyMessage(item.reason) : L.copySkipped) :
         item?.state==="unverified" ? L.copyUnknown : copyMessage(item?.reason);
     } catch(error) {
       message=preview ? copyMessage(error) : (copyMessage(error)===L.copyUnknown ? L.copyStale : copyMessage(error));
     }
-    if(!active()) return false;
     const saved=report?.items[0]?.state==="saved";
+    if(!active()) {
+      // Losing the right to resume this uninstall cannot revoke a completed
+      // copy. Keep the receipt outside the dialog owned by a later action.
+      if(submitted) {
+        const receipt={sticky:true,channel:submitted,detail:preview?.name,
+          action:report?.folder ? openCopyFolder(report.folder) : undefined};
+        if(saved)toast.success(message,receipt);
+        else toast.info(message,receipt);
+      }
+      return false;
+    }
     return await requestConfirm({title:L.exportFirst, message, signal,
       actions:report?.folder ? [openCopyFolder(report.folder)] : [],
       confirmLabel:saved ? L.copyReturn : L.configAbandon, cancelLabel:L.cancel});

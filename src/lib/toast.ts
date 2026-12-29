@@ -9,9 +9,12 @@ export type ToastItem = {
   message: string;
   sticky?: boolean;
   detail?: string;
+  action?: {label:string;run:()=>void};
   /** Progress/status channel — only one toast per channel at a time. */
   channel?: string;
 };
+
+type ToastOptions = Omit<ToastItem,"id"|"kind"|"message"> & {ttl?:number};
 
 type Listener = () => void;
 
@@ -27,7 +30,7 @@ function emit() {
 function push(
   kind: ToastKind,
   message: string,
-  opts?: { sticky?: boolean; detail?: string; channel?: string; ttl?: number },
+  opts?: ToastOptions,
 ) {
   // Replace the result of one operation without dismissing other recoveries.
   const retained = items.filter(previous => {
@@ -45,6 +48,7 @@ function push(
     sticky: opts?.sticky,
     detail: opts?.detail,
     channel: opts?.channel,
+    action: opts?.action,
   };
   // Evict only transient messages. A full stack of recovery notices can
   // still show the newest status in the host's scrollable region.
@@ -81,20 +85,20 @@ export function dismissToast(id: number) {
 export const toast = {
   success(
     message: string,
-    opts?: { sticky?: boolean; detail?: string; channel?: string; ttl?: number },
+    opts?: ToastOptions,
   ) {
     return push("success", message, opts);
   },
   error(
     message: string,
-    opts?: { sticky?: boolean; detail?: string; channel?: string; ttl?: number },
+    opts?: ToastOptions,
   ) {
  // Errors need longer on-screen time for screen readers / slow readers.
     return push("error", message, { ttl: 7000, ...opts });
   },
   info(
     message: string,
-    opts?: { sticky?: boolean; detail?: string; channel?: string; ttl?: number },
+    opts?: ToastOptions,
   ) {
     return push("info", message, opts);
   },

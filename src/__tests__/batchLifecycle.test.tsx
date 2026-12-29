@@ -681,3 +681,51 @@ it.each(["match","visible","unreadable"] as const)("observes operation visibilit
     expect(space.get().writing).toBe(false);
   }finally{apps[0]!.install_location=original;flags.mockRestore();}
 });
+
+for(const lang of ["zh","en"] as const){
+  it.each(["saved","unverified","lost"] as const)("keeps the "+lang+" submitted export receipt after the batch is cancelled (%s)",async stateName=>{
+    const {api}=await import("../lib/api");
+    const {setLang}=await import("../i18n");
+    const {toast}=await import("../lib/toast");
+    const {ToastHost}=await import("../components/ui/ToastHost");
+    setLang(lang);
+    toast.clear();
+    const prepare=vi.spyOn(api,"prepareBatch").mockResolvedValue({account:"same",rules:"v1",stamps:["a","b"],
+      states:["ready","ready"],handoffs:["1","2"],exportable:[true,true]});
+    const preview=vi.spyOn(api,"previewConfigExport").mockResolvedValue({id:"x",name:"shortcuts.xml",bytes:6});
+    const stop=vi.spyOn(api,"cancelCopy").mockResolvedValue(lang==="en");
+    const close=vi.spyOn(api,"closeConfigExport").mockResolvedValue(undefined);
+    const open=vi.spyOn(api,"openPath").mockResolvedValue(undefined);
+    let finish!:()=>void;
+    const copy=vi.spyOn(api,"exportConfig").mockImplementation(()=>new Promise((resolve,reject)=>{
+      finish=()=>stateName==="lost"?reject(new Error("transport")):
+        resolve({folder:"D:\\Private",items:[{name:"shortcuts.xml",state:stateName}]});
+    }));
+    try{
+      const {props}=state();
+      render(<ToastHost/>);
+      let task!:Promise<void>;
+      await act(async()=>{task=props().ops.batchCleanup();});
+      await waitFor(()=>expect(getConfirm()?.actions).toHaveLength(2));
+      await act(async()=>getConfirm()!.actions![lang==="en"?1:0]!.run());
+      await act(async()=>{setConfirmChecked(true);settleConfirm(true);});
+      expect(getConfirm()?.progress).toBe(true);
+      await act(async()=>settleConfirm(false));
+      act(()=>props().ops.cancelBatch());
+      await act(async()=>{finish();await task;});
+      expect(getConfirm()).toBeNull();
+      expect(screen.getByText(stateName==="saved"?t().copyExported:t().copyUnknown)).toBeTruthy();
+      expect(screen.getByText(/shortcuts\.xml/)).toBeTruthy();
+      expect(document.body.textContent).not.toContain("D:\\Private");
+      if(stateName!=="lost"){
+        fireEvent.click(screen.getByRole("button",{name:t().copyOpen}));
+        expect(open).toHaveBeenCalledExactlyOnceWith("D:\\Private");
+      }else expect(screen.queryByText(t().copyOpen)).toBeNull();
+      for(const method of [prepare,preview,stop,close,copy])expect(method).toHaveBeenCalledOnce();
+      expect(calls).toEqual([]);
+    }finally{
+      for(const mock of [prepare,preview,stop,close,open,copy])mock.mockRestore();
+      cleanup();toast.clear();setLang("zh");
+    }
+  });
+}
