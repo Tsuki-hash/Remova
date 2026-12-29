@@ -1,6 +1,7 @@
 import { AppStack } from "./AppStack";
+import { BackupMembers, memberMessage } from "./BackupMembers";
 import { ToolTitle, ToolEmpty } from "./MoreToolCard";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BackButton } from "./ui/BackButton";
 import { currentLang, formatSize, t } from "../i18n";
 import { cssStyles as css } from "../styles";
@@ -22,7 +23,7 @@ export function RestorePanel({
   previewError,
   pick,
   setPick,
-  busy,
+  busy: restoreBusy,
   msgs,
   resultName,
   runningRestore,
@@ -60,6 +61,8 @@ export function RestorePanel({
   });
   const panel = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
+  const [copying, setCopying] = useState(false);
+  const busy = restoreBusy || copying;
   const [actionFocus, setActionFocus] = useState<ActionFocus | null>(null);
   useLayoutEffect(() => {
     if (busy || !actionFocus) return;
@@ -90,6 +93,18 @@ export function RestorePanel({
     }
   };
 
+  // Re-render at the first native retention boundary, even if the panel
+  // stays open. Native code checks the clock again inside the write lock.
+  const [clock, setClock] = useState(Date.now);
+  useEffect(() => {
+    const deadlines = sessions.map(backupRetentionExpiry).filter((x): x is number => x !== null && x * 1000 > clock);
+    if (!deadlines.length) return;
+    const next = deadlines.reduce((a, b) => Math.min(a, b));
+    const timer = setTimeout(() => setClock(Date.now()), Math.max(1, Math.min(2_147_483_647, next*1000 - Date.now())));
+    return () => clearTimeout(timer);
+  }, [clock,sessions]);
+  const selectedExpiry = sessions.find(s => s.name === pick)?.expires_at_unix;
+  const past = typeof selectedExpiry === "number" && selectedExpiry > 0 && selectedExpiry * 1000 <= clock;
   const orderedSessions = [...sessions].sort((a, b) =>
     (backupRetentionExpiry(a) ?? Number.MAX_SAFE_INTEGER) - (backupRetentionExpiry(b) ?? Number.MAX_SAFE_INTEGER));
   const groups = [
@@ -160,9 +175,9 @@ export function RestorePanel({
                 <strong title={s.name}>{label}</strong>
                 <span className="remova-restore-meta">{L.restoreCreated} {date}{size != null && ` · ${formatSize(size)}`}</span>
                 {expiryDate && expiry !== null && <span className="remova-restore-meta">
-                  {expiry * 1000 <= Date.now() ? L.restoreRetentionPassed(expiryDate) : L.restoreRetentionEnds(expiryDate)}
+                  {expiry * 1000 <= clock ? L.restoreRetentionPassed(expiryDate) : L.restoreRetentionEnds(expiryDate)}
                 </span>}
-                {availability[status] && !verified && <span className="remova-restore-reason" data-pending={status === "pending_verification"}>{availability[status]}</span>}
+                {expiry !== null && expiry * 1000 <= clock ? <span className="remova-restore-reason">{L.memberExpired}</span> : availability[status] && !verified && <span className="remova-restore-reason" data-pending={status === "pending_verification"}>{availability[status]}</span>}
               </span>;
               return (
               <div
@@ -223,6 +238,11 @@ export function RestorePanel({
               </p>
               : selectedPreview.unavailable > 0 && <p style={{ color: "var(--warn-ink)", margin: "6px 0" }}>{L.restoreUnavailable(selectedPreview.unavailable)}</p>}
             <p style={{ ...css.muted, fontSize: 12, lineHeight: 1.5, margin: "6px 0" }}>{L.restorePreviewHint}</p>
+            {selectedPreview.member_version && !past && !selectedPreview.manual_file_restore &&
+              <BackupMembers key={selectedPreview.member_version} version={selectedPreview.member_version}
+                label={labelFor(selectedPreview.name)} busy={busy} setCopying={setCopying} refresh={onRetryPreview ?? onReload}/>}
+            {selectedPreview.member_notice && selectedPreview.member_notice !== "member:expired" &&
+              <p role="status" style={css.muted}>{memberMessage(selectedPreview.member_notice)}</p>}
             {previewEntries.length < selectedPreview.files && <p style={css.muted}>{L.restorePreviewLimited(previewEntries.length, selectedPreview.files)}</p>}
             {previewEntries.length > 0 && <details open={selectedPreview.existing > 0 || !!selectedPreview.resumable || selectedPreview.unavailable > 0} style={{ marginTop: 8 }}>
               <summary style={{ cursor: "pointer" }}>{L.restoreTargets}</summary>

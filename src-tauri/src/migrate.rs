@@ -793,7 +793,7 @@ fn check_recovery_paths(source: &Path, target: &Path, backup: &Path) -> Vec<Stri
 }
 
 #[cfg(windows)]
-fn source_encrypted(metadata: &std::fs::Metadata) -> bool {
+pub(crate) fn source_encrypted(metadata: &std::fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_ENCRYPTED;
     metadata.file_attributes() & FILE_ATTRIBUTE_ENCRYPTED.0 != 0

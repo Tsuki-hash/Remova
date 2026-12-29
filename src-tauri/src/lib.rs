@@ -8,6 +8,7 @@ pub mod bounded_cmd;
 pub mod cliglobals;
 pub mod cliresidue;
 pub mod commands;
+mod config_export;
 pub mod constants;
 pub mod deep_reg;
 pub mod dirsize;
@@ -41,6 +42,7 @@ pub mod regenclean;
 pub mod regops;
 pub mod regscan;
 pub mod restore;
+mod safe_copy;
 pub mod safety;
 pub mod scan_allow;
 pub mod scan_contract;
@@ -2380,6 +2382,13 @@ pub fn run() {
         // `update_install_baseline`
         // `match_previous_install`
         // `close_inventory`
+        // `preview_config_export`
+        // `export_config`
+        // `close_config_export`
+        // `cancel_copy`
+        // `list_backup_members`
+        // `retrieve_backup_file`
+        // `close_backup_members`
         // `review_before_uninstall`
         // `prepare_batch`
         // `inspect_cleanup_request`
@@ -2510,6 +2519,13 @@ pub fn run() {
             inventory::update_install_baseline,
             inventory::match_previous_install,
             inventory::close_inventory,
+            config_export::preview_config_export,
+            config_export::export_config,
+            config_export::close_config_export,
+            safe_copy::cancel_copy,
+            restore::members::list_backup_members,
+            restore::members::retrieve_backup_file,
+            restore::members::close_backup_members,
             protection::vendor::review_before_uninstall,
             executor::dispatch::prepare_batch,
             executor::dispatch::inspect_cleanup_request,

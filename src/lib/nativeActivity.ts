@@ -23,8 +23,8 @@ const READ_ONLY_COMMANDS = new Set([
   "ignored_path_flags",
   "list_cleanup_history",
   "list_backup_sessions",
-  "preview_restore_session",
-  "cancel_restore",
+  "preview_restore_session", "list_backup_members", "close_backup_members",
+  "cancel_restore", "cancel_copy", "close_config_export",
   "check_github_latest",
   "online_update_supported",
   "list_local_drives",
@@ -66,7 +66,7 @@ const GUARDED_READS = new Set([
   "scan_regenerable_layouts", "scan_installer_caches", "scan_tool_caches",
   "scan_broken_installs", "scan_firewall_orphans", "scan_orphan_leftovers",
   "scan_cli_globals", "scan_cli_residue", "diagnose_locked_path",
-  "deep_registry_check", "suggest_ignore_rules",
+  "deep_registry_check", "suggest_ignore_rules", "preview_config_export",
 ]);
 
 let active = 0;

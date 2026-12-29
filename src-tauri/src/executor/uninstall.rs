@@ -501,7 +501,8 @@ pub(crate) fn run_reviewed_uninstall(
     if super::dispatch::waiting() {
         return Err("batch:running".into());
     }
-    let generation = crate::protection::vendor::validate(app, review, true)?;
+    let review = review.ok_or(crate::protection::vendor::STALE)?;
+    let generation = crate::protection::vendor::validate(app, Some(review), true)?;
     Ok(run_bound_uninstall(
         app,
         crate::sysops::is_elevated_for_gate(),
@@ -612,7 +613,7 @@ fn verify_handoff(
     stamp: Option<&str>,
     generation: Option<u64>,
 ) -> Result<std::sync::MutexGuard<'static, ()>, String> {
-    super::dispatch::verify_stamp(live, stamp)?;
+    super::dispatch::check_handoff(live, stamp, true)?;
     crate::msi_target::verify(live, None).map_err(|_| crate::protection::vendor::IDENTITY)?;
     if let Some(expected) = generation {
         if !crate::protection::same_registration(requested, live)

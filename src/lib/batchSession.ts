@@ -11,6 +11,7 @@ import { observedReport } from "./uninstallFeedback";
 import { beginReview, retainObservedReview } from "./resultReview";
 import { classifyOutcome, saveWarnings } from "./batchOutcome";
 import { toast } from "./toast";
+import { branch, exportFirst } from "./saveCopy";
 
 export type Intent = "new" | "retry" | "resume";
 export type Session = {
@@ -158,10 +159,22 @@ export async function confirmAttempt(targets: Target[], intent: Intent, session:
   let backup = session?.backup ?? false;
   let stop = session?.stop ?? true;
   const removed = new Set<string>();
+  const handoffs = new Map<string,string>();
+  const exportable = new Set<string>();
   const inspect = async () => {
     const check = await api.prepareBatch(targets);
     check.states = check.states.map((state, i) => visible(targets[i]!.app) ? state : "ignored");
     const result = checkedList(targets, check, session?.account);
+    handoffs.clear();
+    exportable.clear();
+    targets.forEach(({app,receipt},i)=>{
+      const id=installIdentity(app);
+      const ticket=check.handoffs ? check.handoffs[i] : check.stamps[i];
+      if (ticket && receipt===undefined) {
+        handoffs.set(id,ticket);
+        if (check.exportable?.[i]) exportable.add(id);
+      }
+    });
     if (session && valid() && result.excluded.length) onChecked?.(result.excluded);
     return result;
   };
@@ -180,6 +193,7 @@ export async function confirmAttempt(targets: Target[], intent: Intent, session:
     const title = intent === "new" ? L.batchUninstall : intent === "retry" ? L.batchRetryFailed : L.batchResume;
     const names = permitted.map(x => targetLabel(x.app) + " · " + (x.receipt === undefined ? L.batchMode : L.batchResidualOnly));
     let changed = false;
+    let exporting: InstalledApp | undefined;
     const { ok, checked } = await requestConfirmEx({
       title, confirmLabel: title, danger: true,
       message: [
@@ -189,11 +203,21 @@ export async function confirmAttempt(targets: Target[], intent: Intent, session:
       ].join("\n"),
       checkbox: { label: L.confirmBackupBeforeCleanup, defaultChecked: backup, status: L.cleanupBackupStatus },
       toggle: { label: L.batchStopped, initial: stop, onChange: value => { stop = value; } },
+      actions: permitted.flatMap(({app},i) => exportable.has(installIdentity(app)) ?
+        [branch(L.exportFirst+" · "+names[i],()=>{backup=getConfirmChecked(); exporting=app;})] : []),
       remove: permitted.map(({app}, index) => ({ label: names[index]!, run: () => {
         backup = getConfirmChecked();
         removed.add(installIdentity(app)); changed = true;
       } })),
     });
+    if (exporting && valid()) {
+      const ticket=handoffs.get(installIdentity(exporting));
+      if(!ticket || !await exportFirst(exporting,{batchStamp:ticket},valid) || !valid()) return;
+      const next=await inspect();
+      if(next.account!==review.account) throw new Error("batch:state");
+      review=next;
+      continue;
+    }
     if (!ok && !changed) return;
     if (!valid()) { toast.info(t().cleanupSelectionChanged); return; }
     if (ok) backup = checked;
@@ -205,7 +229,7 @@ export async function confirmAttempt(targets: Target[], intent: Intent, session:
       toast.info(t().cleanupSelectionChanged);
       continue;
     }
-    return { queue: permitted.map(x => x.app), backup, stop, account: review.account, excluded,
+    return { queue: permitted.map(x => x.app), backup, stop, account: review.account, excluded, handoffs,
       stamps: new Map(permitted.map(x => [installIdentity(x.app),x.stamp])),
       receipts: new Map(permitted.flatMap(x => x.receipt === undefined ? [] : [[appKey(x.app),x.receipt] as const])) };
   }

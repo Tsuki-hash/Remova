@@ -1307,7 +1307,7 @@ fn run_full_cleanup_with_preflight(
             return ignore_read_abort(app, false, error);
         }
     }
-    if let Err(error) = super::dispatch::verify_stamp(app, opts.batch_stamp.as_deref()) {
+    if let Err(error) = super::dispatch::check_handoff(app, opts.batch_stamp.as_deref(), false) {
         return ignore_read_abort(app, false, error);
     }
     let selected: Vec<&CleanupItem> = items
@@ -1427,7 +1427,9 @@ fn run_full_cleanup_with_preflight(
                         revalidate::for_backup(app, source, &plan)
                     })
                     .and_then(|_| crate::protection::verify_all(&plan.trees).map_err(String::from))
-                    .and_then(|_| super::dispatch::verify_stamp(app, opts.batch_stamp.as_deref()));
+                    .and_then(|_| {
+                        super::dispatch::check_handoff(app, opts.batch_stamp.as_deref(), false)
+                    });
             if let Err(error) = valid {
                 return aborted_report(
                     app,

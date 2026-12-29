@@ -3,6 +3,7 @@
  * UI mounts ConfirmHost once; callers `await requestConfirm(...)`.
  */
 export type ConfirmCheckbox = {
+  required?: boolean;
   label: string;
   defaultChecked?: boolean;
   /** Visible consequence of the current checkbox choice. */
@@ -10,6 +11,7 @@ export type ConfirmCheckbox = {
 };
 
 export type ConfirmOptions = {
+  progress?: boolean;
   /** An asynchronous check must not replace a newer dialog or outlive its view. */
   signal?: AbortSignal;
   title: string;
@@ -91,6 +93,7 @@ export function getConfirmChecked(): boolean {
 
 export function settleConfirm(ok: boolean, requestId?: number) {
   if (requestId !== undefined && current?.id !== requestId) return;
+  if (ok && (current?.progress || (current?.checkbox?.required && !currentChecked))) return;
   const checked = ok ? currentChecked : false;
   const r = resolver;
   current = null;

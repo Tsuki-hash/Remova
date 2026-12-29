@@ -396,3 +396,34 @@ it.each([true,false])("coalesces pending observation before a single chunked rev
   expect(calls.filter(x=>x.startsWith("verify"))).toEqual(stop?["verify 64"]:["verify 64","verify 16"]);
   expect(calls.filter(x=>x.startsWith("single"))).toHaveLength(1);
 });
+
+
+it.each([0,1])("pauses an initial batch before any dispatch to export row %i", async index=>{
+  const {api} = await import("../lib/api");
+  let round = 0;
+  const check = vi.spyOn(api,"prepareBatch").mockImplementation(async()=>{
+    ++round;
+    return {account:"me",rules:"ok",states:["ready","ready"],stamps:["c","d"],
+      handoffs:["c"+round,"d"+round],exportable:[true,true]};
+  });
+  const preview = vi.spyOn(api,"previewConfigExport").mockResolvedValue({id:"p",name:"shortcuts.xml",bytes:10});
+  const close = vi.spyOn(api,"closeConfigExport").mockResolvedValue(undefined);
+  try {
+    const job=confirmAttempt(apps.map(app=>({app})),"new",undefined,()=>true,()=>true);
+    await waitFor(()=>expect(getConfirm()?.actions).toHaveLength(2));
+    const action = getConfirm()!.actions![index]!;
+    act(()=>action.run());
+    await waitFor(()=>expect(getConfirm()?.checkbox?.required).toBe(true));
+    expect(preview).toHaveBeenCalledWith(apps[index],{batchStamp:index?"d1":"c1"});
+    expect(calls).toEqual([]);
+    settleConfirm(false);
+    await waitFor(()=>expect(getConfirm()?.actions).toHaveLength(2));
+    expect(close).toHaveBeenCalledWith("p");
+    expect(calls).toEqual([]);
+    settleConfirm(true);
+    const result=await job;
+    expect(result?.queue).toEqual(apps);
+    expect([...result!.handoffs.values()]).toEqual(["c3","d3"]);
+    expect([...result!.stamps.values()]).toEqual(["c","d"]);
+  } finally {check.mockRestore();preview.mockRestore();close.mockRestore();}
+});

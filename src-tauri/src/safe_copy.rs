@@ -1,0 +1,470 @@
+//! Save an authorized file to a new, user-controlled location. Neither IPC
+//! command accepts a source path or a destination path from the webview.
+mod access;
+#[cfg(test)]
+mod tests;
+
+use crate::{
+    fsutil::{self, DirPin},
+    path_seal,
+    restore::publish,
+    sysops,
+};
+use std::{
+    collections::BTreeSet,
+    fs::File,
+    io::{self, Seek},
+    path::{Path, PathBuf},
+};
+use windows::Win32::Storage::FileSystem::READ_CONTROL;
+
+type Error = String;
+type Id = (u64, [u8; 16]);
+const PRIVATE: &str = "copy:private";
+const FOLDER: &str = "copy:folder";
+const SOURCE: &str = "copy:source";
+const CHANGED: &str = "copy:changed";
+const CANCEL: &str = "copy:cancel";
+const ACCOUNT: &str = "copy:account";
+const UNSUPPORTED: &str = "copy:unsupported";
+
+pub(crate) fn account() -> Result<String, Error> {
+    sysops::current_user_sid().ok_or_else(|| ACCOUNT.into())
+}
+
+pub(crate) fn interactive_account() -> Result<String, Error> {
+    let sid = account()?;
+    if sysops::shell_user_sid().as_ref() != Some(&sid) {
+        return Err(ACCOUNT.into());
+    }
+    Ok(sid)
+}
+
+pub(crate) fn valid_name(name: &str) -> bool {
+    if name.is_empty()
+        || name.ends_with(['.', ' '])
+        || name.encode_utf16().count() > 255
+        || name
+            .chars()
+            .any(|c| c.is_control() || r#"<>:"/\|?*"#.contains(c))
+    {
+        return false;
+    }
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end()
+        .to_ascii_uppercase();
+    !matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$" | "CLOCK$"
+    ) && !["COM", "LPT"].iter().any(|prefix| {
+        stem.strip_prefix(prefix)
+            .is_some_and(|s| s.chars().count() == 1 && "0123456789¹²³".contains(s))
+    })
+}
+
+fn plain(file: &File) -> Result<(), Error> {
+    let meta = file.metadata().map_err(|_| SOURCE)?;
+    if !meta.is_file()
+        || fsutil::is_reparse_metadata(&meta)
+        || crate::migrate::source_encrypted(&meta)
+    {
+        return Err(UNSUPPORTED.into());
+    }
+    fsutil::reject_named_data_streams(file).map_err(|_| UNSUPPORTED.into())
+}
+
+fn open_file(path: &Path) -> Result<File, Error> {
+    let (_pins, leaf) =
+        fsutil::open_local_scan_leaf(path, READ_CONTROL.0 | 0x81, 1).map_err(|_| SOURCE)?;
+    if leaf.file_link_count().map_err(|_| SOURCE)? != 1 {
+        return Err(SOURCE.into());
+    }
+    let file = fsutil::clone_pinned_regular_file(&leaf).map_err(|_| SOURCE)?;
+    plain(&file)?;
+    Ok(file)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Source {
+    path: PathBuf,
+    name: String,
+    id: Id,
+    len: u64,
+    digest: String,
+}
+
+impl Source {
+    pub(crate) fn matches(&self, id: Id, len: u64) -> bool {
+        self.id == id && self.len == len
+    }
+
+    pub(crate) fn inspect(
+        path: PathBuf,
+        name: String,
+        expected: Option<&str>,
+    ) -> Result<Self, Error> {
+        if !valid_name(&name) {
+            return Err(SOURCE.into());
+        }
+        let file = open_file(&path)?;
+        let id = fsutil::object_identity(&file).map_err(|_| SOURCE)?;
+        let len = file.metadata().map_err(|_| SOURCE)?.len();
+        let digest = path_seal::publication_reader_digest(&file).map_err(|_| {
+            if crate::executor::cleanup_cancelled() {
+                CANCEL
+            } else {
+                SOURCE
+            }
+        })?;
+        if expected.is_some_and(|s| s != digest) {
+            return Err(CHANGED.into());
+        }
+        Ok(Self {
+            path,
+            name,
+            id,
+            len,
+            digest,
+        })
+    }
+
+    fn open(&self) -> Result<File, Error> {
+        let file = open_file(&self.path)?;
+        if fsutil::object_identity(&file).map_err(|_| SOURCE)? != self.id
+            || file.metadata().map_err(|_| SOURCE)?.len() != self.len
+        {
+            return Err(CHANGED.into());
+        }
+        Ok(file)
+    }
+}
+
+pub(crate) struct Destination {
+    path: PathBuf,
+    sid: String,
+    id: Id,
+    shell: Option<String>,
+}
+
+impl Destination {
+    pub(crate) fn capture(path: PathBuf, sid: String) -> Result<Self, Error> {
+        if account()? != sid
+            || !crate::safety::is_safe_restore_target(&path)
+            || !crate::safety::is_safe_restore_parent(&path)
+        {
+            return Err(FOLDER.into());
+        }
+        let (_, dir) = open_dir(&path)?;
+        let id = fsutil::object_identity(&dir).map_err(|_| FOLDER)?;
+        let dest = Self {
+            path,
+            sid,
+            id,
+            shell: None,
+        };
+        dest.check(&dir, &[], None)?;
+        Ok(dest)
+    }
+
+    pub(crate) fn pick(owner: isize, sid: &str) -> Result<Self, Error> {
+        if interactive_account()? != sid {
+            return Err(ACCOUNT.into());
+        }
+        let path = crate::folder_references::pick_folder(owner)?.ok_or(CANCEL)?;
+        if interactive_account()? != sid {
+            return Err(ACCOUNT.into());
+        }
+        let mut dest = Self::capture(PathBuf::from(path), sid.to_owned())?;
+        dest.shell = Some(sid.to_owned());
+        Ok(dest)
+    }
+
+    fn check(&self, dir: &DirPin, kept: &[Source], temporary: Option<&str>) -> Result<(), Error> {
+        if account()? != self.sid
+            || self
+                .shell
+                .as_ref()
+                .is_some_and(|sid| sysops::shell_user_sid().as_ref() != Some(sid))
+        {
+            return Err(ACCOUNT.into());
+        }
+        if fsutil::object_identity(dir).map_err(|_| FOLDER)? != self.id
+            || fsutil::object_identity(&open_dir(&self.path)?.1).map_err(|_| FOLDER)? != self.id
+        {
+            return Err(CHANGED.into());
+        }
+        access::readers(dir, &self.sid, true)?;
+        let expected = kept.len() + usize::from(temporary.is_some());
+        let (entries, capped) = fsutil::read_pinned_directory_entries(dir, expected + 1, || false)
+            .map_err(|_| FOLDER)?;
+        if capped || entries.len() != expected {
+            return Err(FOLDER.into());
+        }
+        for (name, _) in entries {
+            let name = name.to_str().ok_or(FOLDER)?;
+            if Some(name) == temporary {
+                continue;
+            }
+            let prior = kept.iter().find(|src| src.name == name).ok_or(FOLDER)?;
+            let file = prior.open()?;
+            access::readers(&file, &self.sid, true)?;
+            if path_seal::publication_reader_digest(&file).map_err(|_| CHANGED)? != prior.digest {
+                return Err(CHANGED.into());
+            }
+        }
+        Ok(())
+    }
+}
+
+fn open_dir(path: &Path) -> Result<(Vec<DirPin>, DirPin), Error> {
+    let (parents, dir) =
+        fsutil::open_local_scan_leaf(path, READ_CONTROL.0 | 0x81, 1).map_err(|_| FOLDER)?;
+    let meta = fsutil::pin_metadata(&dir).map_err(|_| FOLDER)?;
+    if !meta.is_dir()
+        || fsutil::is_reparse_metadata(&meta)
+        || crate::migrate::source_encrypted(&meta)
+    {
+        return Err(UNSUPPORTED.into());
+    }
+    Ok((parents, dir))
+}
+
+#[derive(Debug, PartialEq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum State {
+    Saved,
+    Failed,
+    Skipped,
+    Unverified,
+}
+#[derive(Debug, serde::Serialize)]
+pub(crate) struct Item {
+    pub(crate) name: String,
+    pub(crate) state: State,
+    pub(crate) reason: Option<String>,
+}
+#[derive(Debug, serde::Serialize)]
+pub(crate) struct Report {
+    pub(crate) items: Vec<Item>,
+    pub(crate) folder: String,
+}
+
+fn preflight(dest: &Destination, sources: &[Source], excluded: &[PathBuf]) -> Result<(), Error> {
+    if !publish::automatic_file_restore_supported() {
+        return Err(UNSUPPORTED.into());
+    }
+    let mut names = BTreeSet::new();
+    for src in sources {
+        if !valid_name(&src.name)
+            || !names.insert(src.name.to_lowercase())
+            || !crate::safety::is_safe_restore_target(&dest.path.join(&src.name))
+        {
+            return Err(FOLDER.into());
+        }
+    }
+    if dest.shell.is_some() {
+        crate::protection::Owners::read(None)
+            .verify(dest.path.to_str().ok_or(FOLDER)?)
+            .map_err(|_| "copy:scope")?;
+    }
+    let mut roots = excluded.to_vec();
+    roots.extend(sources.iter().map(|s| s.path.clone()));
+    roots.push(crate::backup::backup_root());
+    roots.extend(crate::scan_allow::pending_paths()?);
+    for id in [
+        windows::Win32::UI::Shell::FOLDERID_Startup,
+        windows::Win32::UI::Shell::FOLDERID_CommonStartup,
+    ] {
+        if let Some(path) = sysops::known_folder(&id) {
+            roots.push(path);
+        }
+    }
+    crate::protection::ProtectedRoots::resolved(&roots)
+        .verify(dest.path.to_str().ok_or(FOLDER)?)
+        .map_err(|_| "copy:scope".into())
+}
+
+pub(crate) fn save(
+    dest: &Destination,
+    sources: &[Source],
+    excluded: &[PathBuf],
+    verify: impl Fn() -> Result<(), Error>,
+    stop: impl Fn() -> bool,
+) -> Report {
+    let mut report = Report {
+        folder: dest.path.to_string_lossy().into_owned(),
+        items: sources
+            .iter()
+            .map(|src| Item {
+                name: src.name.clone(),
+                state: State::Skipped,
+                reason: None,
+            })
+            .collect(),
+    };
+    let mut kept = Vec::new();
+    for (src, item) in sources.iter().zip(&mut report.items) {
+        let mut published = false;
+        let result = (|| -> Result<Source, Error> {
+            if stop() {
+                return Err(CANCEL.into());
+            }
+            preflight(dest, sources, excluded)?;
+            verify()?;
+            let (_chain, dir) = open_dir(&dest.path)?;
+            dest.check(&dir, &kept, None)?;
+            let source = src.open()?;
+            let source_readers = access::readers(&source, &dest.sid, false)?;
+            let target = dest.path.join(&src.name);
+            let tmp = fsutil::atomic_tmp_path(&target);
+            let temp_name = tmp.file_name().and_then(|s| s.to_str()).ok_or(FOLDER)?;
+            if temp_name.eq_ignore_ascii_case(&src.name) {
+                return Err(FOLDER.into());
+            }
+            let mut file = publish::create_temporary_file(&dir, temp_name.as_ref(), READ_CONTROL.0)
+                .map_err(|_| FOLDER)?;
+            let id = fsutil::object_identity(&file).map_err(|_| FOLDER)?;
+            let validate_access = |file: &File| -> Result<(), Error> {
+                plain(file)?;
+                if !access::readers(file, &dest.sid, true)?.is_subset(&source_readers) {
+                    return Err(PRIVATE.into());
+                }
+                Ok(())
+            };
+            validate_access(&file)?;
+            publish::check_temporary_publication(&file).map_err(|_| UNSUPPORTED)?;
+            let digest = path_seal::stream_digest(&source, &file, &stop).map_err(|_| {
+                if stop() {
+                    CANCEL
+                } else {
+                    "copy:write"
+                }
+            })?;
+            file.sync_all().map_err(|_| "copy:write")?;
+            file.rewind().map_err(|_| "copy:write")?;
+            if digest != src.digest
+                || file.metadata().map_err(|_| CHANGED)?.len() != src.len
+                || path_seal::stream_digest(&file, io::sink(), &stop).map_err(|_| CHANGED)?
+                    != src.digest
+            {
+                return Err(CHANGED.into());
+            }
+            plain(&source)?;
+            validate_access(&file)?;
+            let _current = src.open()?;
+            preflight(dest, sources, excluded)?;
+            dest.check(&dir, &kept, Some(temp_name))?;
+            verify()?;
+            if stop() {
+                return Err(CANCEL.into());
+            }
+            publish::commit_file(&file, src.name.as_ref()).map_err(|_| FOLDER)?;
+            dest.check(&dir, &kept, Some(&src.name))?;
+            if stop() {
+                return Err(CANCEL.into());
+            }
+            publish::keep_published_entry(&file).map_err(|_| UNSUPPORTED)?;
+            published = true;
+            drop(file);
+            let retained = Source {
+                path: target,
+                id,
+                ..src.clone()
+            };
+            let reopened = retained.open()?;
+            validate_access(&reopened)?;
+            if path_seal::publication_reader_digest(&reopened).map_err(|_| CHANGED)? != src.digest {
+                return Err(CHANGED.into());
+            }
+            Ok(retained)
+        })();
+        match result {
+            Ok(file) => {
+                kept.push(file);
+                item.state = State::Saved;
+            }
+            Err(reason) => {
+                item.state = if published {
+                    State::Unverified
+                } else if reason == CANCEL {
+                    State::Skipped
+                } else {
+                    State::Failed
+                };
+                item.reason = Some(reason);
+                break;
+            }
+        }
+    }
+    report
+}
+
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
+
+static OPERATIONS: Mutex<Vec<Operation>> = Mutex::new(Vec::new());
+pub(crate) struct Operation {
+    kind: &'static str,
+    id: String,
+    stop: Arc<AtomicBool>,
+}
+
+impl Operation {
+    pub(crate) fn begin(kind: &'static str, id: &str) -> Result<CopyGuard, Error> {
+        if id.is_empty() || id.len() > 64 || !id.is_ascii() {
+            return Err(CHANGED.into());
+        }
+        let mut ops = OPERATIONS.lock().map_err(|_| CHANGED)?;
+        if ops.iter().any(|op| op.kind == kind && op.id == id) || ops.len() >= 4 {
+            return Err("copy:busy".into());
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        ops.push(Operation {
+            kind,
+            id: id.into(),
+            stop: stop.clone(),
+        });
+        Ok(CopyGuard(stop))
+    }
+}
+
+pub(crate) struct CopyGuard(Arc<AtomicBool>);
+impl CopyGuard {
+    pub(crate) fn stopped(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+    pub(crate) fn locked<T>(&self, work: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
+        let _lock = crate::executor::wait_for_cleanup_lock(|| self.stopped()).ok_or(CANCEL)?;
+        if self.stopped() {
+            return Err(CANCEL.into());
+        }
+        crate::executor::with_operation_cancellation(self.0.clone(), work)
+    }
+}
+impl Drop for CopyGuard {
+    fn drop(&mut self) {
+        if let Ok(mut ops) = OPERATIONS.lock() {
+            ops.retain(|op| !Arc::ptr_eq(&op.stop, &self.0));
+        }
+    }
+}
+
+#[tauri::command]
+pub(crate) fn cancel_copy(kind: String, operation_id: String) -> bool {
+    let Ok(ops) = OPERATIONS.lock() else {
+        return false;
+    };
+    let Some(op) = ops
+        .iter()
+        .find(|op| op.kind == kind && op.id == operation_id)
+    else {
+        return false;
+    };
+    op.stop.store(true, Ordering::Release);
+    true
+}

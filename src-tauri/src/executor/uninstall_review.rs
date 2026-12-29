@@ -41,7 +41,7 @@ pub(super) fn fail_next_verification() {
     FAIL_NEXT_VERIFY.set(true);
 }
 
-pub(super) fn has_review(app: &InstalledApp) -> bool {
+pub(crate) fn has_review(app: &InstalledApp) -> bool {
     reviews().lock().map_or(true, |reviews| {
         reviews
             .by_app

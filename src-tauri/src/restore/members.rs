@@ -1,0 +1,529 @@
+//! A short-lived directory index tied to one verified preview. Cache entries
+//! are read hints. A write always re-authorizes the session under CLEANUP_LOCK.
+use super::{payload::Inventory, RestoreInputs};
+use crate::{
+    executor, fsutil, inventory, path_seal,
+    safe_copy::{self, Destination, Operation},
+};
+use std::{
+    collections::{BTreeMap, HashMap, VecDeque},
+    fs::File,
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+#[cfg(test)]
+mod tests;
+
+const STALE: &str = "member:stale";
+const LIMIT: &str = "member:limit";
+const MANUAL: &str = "member:manual";
+const PAGE: usize = 200;
+const TTL: Duration = Duration::from_secs(300);
+const MAX_BYTES: usize = 48 * 1024 * 1024;
+const MAX_ACTIVE: usize = 2;
+const ROOT: usize = usize::MAX;
+type Error = String;
+type Id = (u64, [u8; 16]);
+
+#[cfg(test)]
+thread_local! { static TEST_CLOCK:std::cell::Cell<Option<u64>>=const {std::cell::Cell::new(None)}; }
+
+fn now() -> Result<u64, Error> {
+    #[cfg(test)]
+    if let Some(t) = TEST_CLOCK.get() {
+        return Ok(t);
+    }
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .map_err(|_| MANUAL.into())
+}
+fn within(expiry: Option<u64>, clock: u64) -> Result<(), Error> {
+    if clock >= expiry.ok_or(MANUAL)? {
+        return Err("member:expired".into());
+    }
+    Ok(())
+}
+
+#[derive(PartialEq)]
+struct Stamp {
+    folder: Id,
+    map: (Id, u64, SystemTime),
+    manifest: Option<(Id, u64, SystemTime)>,
+    seal: String,
+}
+
+fn fingerprint(seal: &path_seal::PathMapSeal) -> Result<String, Error> {
+    let digest = path_seal::map_digest(&serde_json::to_vec(seal).map_err(|_| STALE)?);
+    if digest.is_empty() {
+        return Err(STALE.into());
+    }
+    Ok(digest)
+}
+fn metadata(file: &File) -> Result<(Id, u64, SystemTime), Error> {
+    let m = file.metadata().map_err(|_| STALE)?;
+    Ok((
+        fsutil::object_identity(file).map_err(|_| STALE)?,
+        m.len(),
+        m.modified().map_err(|_| STALE)?,
+    ))
+}
+
+// Pins live for one read/write only. An idle browser cannot prevent pruning.
+struct Held {
+    stamp: Stamp,
+    _pins: Vec<fsutil::DirPin>,
+    _files: Vec<File>,
+}
+fn hold(session: &Path) -> Result<Held, Error> {
+    let pins = fsutil::pin_local_scan_path(session).map_err(|_| STALE)?;
+    let folder = fsutil::object_identity(pins.last().ok_or(STALE)?).map_err(|_| STALE)?;
+    let (seal, file) = path_seal::hold_verified_seal(session).map_err(|_| STALE)?;
+    let open = |rel: &str| fsutil::open_local_regular_file(&session.join(rel)).map_err(|_| STALE);
+    let map = open("files/path_map.json")?;
+    let stamp = metadata(&map)?;
+    let mut files = vec![file, map];
+    let manifest = if seal.file_manifest_digest.is_some() {
+        let file = open(path_seal::FILE_MANIFEST_NAME)?;
+        let mark = metadata(&file)?;
+        files.push(file);
+        Some(mark)
+    } else {
+        None
+    };
+    Ok(Held {
+        stamp: Stamp {
+            folder,
+            map: stamp,
+            manifest,
+            seal: fingerprint(&seal)?,
+        },
+        _pins: pins,
+        _files: files,
+    })
+}
+
+struct Node {
+    grant: std::sync::OnceLock<String>,
+    key: String,
+    relative: String,
+    digest: Option<String>,
+    children: Vec<usize>,
+}
+struct Index {
+    id: String,
+    name: String,
+    session: PathBuf,
+    sid: String,
+    stamp: Stamp,
+    expires: u64,
+    created: Instant,
+    roots: Vec<usize>,
+    nodes: Vec<Node>,
+    claimed: AtomicBool,
+}
+
+#[derive(serde::Serialize)]
+struct Member {
+    id: String,
+    relative: String,
+    directory: bool,
+    bytes: Option<u64>,
+}
+#[derive(serde::Serialize)]
+pub(crate) struct Page {
+    items: Vec<Member>,
+    next: Option<String>,
+}
+
+static INDEXES: Mutex<VecDeque<Arc<Index>>> = Mutex::new(VecDeque::new());
+fn lookup(id: &str) -> Result<Arc<Index>, Error> {
+    let mut indexes = INDEXES.lock().map_err(|_| STALE)?;
+    indexes.retain(|i| i.created.elapsed() < TTL);
+    indexes
+        .iter()
+        .find(|i| i.id == id)
+        .cloned()
+        .ok_or_else(|| STALE.into())
+}
+
+#[tauri::command]
+pub(crate) fn close_backup_members(version: String) {
+    if let Ok(mut indexes) = INDEXES.lock() {
+        indexes.retain(|i| i.id != version);
+    }
+}
+
+fn expires(dir: &Path, name: &str) -> Option<u64> {
+    super::session_expiry(dir, name, crate::constants::BACKUP_RETENTION_DAYS)
+}
+
+pub(super) fn index(
+    dir: &Path,
+    name: &str,
+    inputs: &RestoreInputs,
+    stop: impl Fn() -> bool,
+) -> Result<String, Error> {
+    let expiry = expires(dir, name);
+    within(expiry, now()?)?;
+    let held = hold(dir)?;
+    if fingerprint(&inputs.seal)? != held.stamp.seal {
+        return Err(STALE.into());
+    }
+    let mut result = Index {
+        id: inventory::token()?,
+        name: name.into(),
+        session: dir.into(),
+        sid: safe_copy::account()?,
+        stamp: held.stamp,
+        expires: expiry.ok_or(MANUAL)?,
+        created: Instant::now(),
+        roots: Vec::new(),
+        nodes: Vec::new(),
+        claimed: AtomicBool::new(false),
+    };
+    result.build(inputs, &stop)?;
+    let id = result.id.clone();
+    if stop() {
+        return Err(STALE.into());
+    }
+    let mut indexes = INDEXES.lock().map_err(|_| STALE)?;
+    while indexes.len() >= MAX_ACTIVE {
+        indexes.pop_front();
+    }
+    // Only one idle reaper, including across repeated opens and closes.
+    static REAPING: AtomicBool = AtomicBool::new(false);
+    if !REAPING.swap(true, Ordering::AcqRel) {
+        let spawn = std::thread::Builder::new()
+            .name("backup-index".into())
+            .spawn(|| loop {
+                std::thread::sleep(Duration::from_secs(5));
+                let Ok(mut all) = INDEXES.lock() else {
+                    return;
+                };
+                all.retain(|i| i.created.elapsed() < TTL && now().is_ok_and(|t| t < i.expires));
+                if all.is_empty() {
+                    REAPING.store(false, Ordering::Release);
+                    return;
+                }
+            });
+        if spawn.is_err() {
+            REAPING.store(false, Ordering::Release);
+            return Err(LIMIT.into());
+        }
+    }
+    indexes.push_back(Arc::new(result));
+    Ok(id)
+}
+
+impl Index {
+    fn build(&mut self, inputs: &RestoreInputs, stop: &impl Fn() -> bool) -> Result<(), Error> {
+        let inventory = inputs.inventory.as_ref().ok_or(MANUAL)?;
+        let mut by_key = HashMap::<String, usize>::new();
+        let mut budget = MAX_BYTES;
+        let mut names = BTreeMap::<String, String>::new();
+        for (key, path) in &inputs.map {
+            if !super::is_safe_map_rel(key)
+                || inputs
+                    .seal
+                    .targets
+                    .binary_search(&path_seal::normalize_target(path))
+                    .is_err()
+            {
+                return Err(MANUAL.into());
+            }
+            let name = Path::new(path)
+                .file_name()
+                .and_then(|v| v.to_str())
+                .ok_or(MANUAL)?;
+            if !safe_copy::valid_name(name) {
+                return Err(MANUAL.into());
+            }
+            names.insert(key.clone(), name.into());
+        }
+        let mut counts = HashMap::new();
+        for name in names.values() {
+            *counts.entry(name.to_lowercase()).or_insert(0usize) += 1;
+        }
+        for (n, name) in names.values_mut().enumerate() {
+            if counts[&name.to_lowercase()] > 1 {
+                *name = format!("#{}/{name}", n + 1);
+            }
+        }
+        let mut add = |key: &str, digest: Option<&str>| -> Result<(), Error> {
+            if stop() {
+                return Err(STALE.into());
+            }
+            let relative = key.strip_prefix("files/").ok_or(MANUAL)?;
+            let mut parts = relative.split('/');
+            let root = parts.next().ok_or(MANUAL)?;
+            let mut display = names.get(root).ok_or(MANUAL)?.clone();
+            let mut path = format!("files/{root}");
+            let mut parent = ROOT;
+            for depth in 0..=64 {
+                let next = parts.next();
+                let leaf = next.is_none();
+                if let Inventory::Complete(entries) = inventory {
+                    if !leaf && entries.get(&path) != Some(&None) {
+                        return Err(MANUAL.into());
+                    }
+                }
+                let folded = path.to_lowercase();
+                let index = if let Some(&index) = by_key.get(&folded) {
+                    let existing = &self.nodes[index];
+                    if existing.key != path
+                        || existing.digest.is_some()
+                        || (leaf && digest.is_some())
+                    {
+                        return Err(MANUAL.into());
+                    }
+                    index
+                } else {
+                    if self.nodes.len() >= path_seal::MAX_PAYLOAD_NODES {
+                        return Err(LIMIT.into());
+                    }
+                    budget = budget
+                        .checked_sub(320 + path.len() * 2 + display.len())
+                        .ok_or(LIMIT)?;
+                    let index = self.nodes.len();
+                    self.nodes.push(Node {
+                        grant: Default::default(),
+                        key: path.clone(),
+                        relative: display.clone(),
+                        digest: if leaf {
+                            digest.map(str::to_owned)
+                        } else {
+                            None
+                        },
+                        children: vec![],
+                    });
+                    by_key.insert(folded, index);
+                    if parent == ROOT {
+                        self.roots.push(index);
+                    } else {
+                        self.nodes[parent].children.push(index);
+                    }
+                    index
+                };
+                let Some(part) = next else {
+                    return Ok(());
+                };
+                if depth >= 64 || !safe_copy::valid_name(part) {
+                    return Err(MANUAL.into());
+                }
+                parent = index;
+                path.push('/');
+                path.push_str(part);
+                display.push('/');
+                display.push_str(part);
+            }
+            Err(LIMIT.into())
+        };
+        match inventory {
+            Inventory::Complete(files) => {
+                for (key, digest) in files {
+                    add(key, digest.as_deref())?;
+                }
+            }
+            Inventory::LegacyFiles(files) => {
+                for (key, digest) in files {
+                    add(key, Some(digest))?;
+                }
+            }
+        }
+        if !self.nodes.iter().any(|n| n.digest.is_some()) {
+            return Err(MANUAL.into());
+        }
+        Ok(())
+    }
+
+    fn live(&self) -> Result<(), Error> {
+        within(Some(self.expires), now()?)?;
+        if self.created.elapsed() >= TTL
+            || Some(self.expires) != expires(&self.session, &self.name)
+            || safe_copy::account()? != self.sid
+            || super::session_path(&self.name)? != self.session
+        {
+            return Err(STALE.into());
+        }
+        Ok(())
+    }
+    fn check(&self) -> Result<Held, Error> {
+        self.live()?;
+        let h = hold(&self.session)?;
+        if h.stamp != self.stamp {
+            return Err(STALE.into());
+        }
+        Ok(h)
+    }
+    fn node(&self, token: &str) -> Result<usize, Error> {
+        let (grant, n) = token.rsplit_once(':').ok_or(STALE)?;
+        let pos = n.parse::<usize>().map_err(|_| STALE)?;
+        if self
+            .nodes
+            .get(pos)
+            .and_then(|node| node.grant.get())
+            .map(String::as_str)
+            != Some(grant)
+        {
+            return Err(STALE.into());
+        }
+        Ok(pos)
+    }
+    fn page(
+        &self,
+        parent: Option<&str>,
+        cursor: Option<&str>,
+        stop: impl Fn() -> bool,
+    ) -> Result<Page, Error> {
+        let _held = self.check()?;
+        let children = if let Some(token) = parent {
+            let node = &self.nodes[self.node(token)?];
+            if node.digest.is_some() {
+                return Err(STALE.into());
+            }
+            &node.children
+        } else {
+            &self.roots
+        };
+        // The previous page's last issued member is the cursor. Child
+        // positions increase in insertion order and belong to one parent.
+        let offset = match cursor {
+            Some(token) => {
+                children
+                    .binary_search(&self.node(token)?)
+                    .map_err(|_| STALE)?
+                    + 1
+            }
+            None => 0,
+        };
+        if cursor.is_some() && (offset >= children.len() || !offset.is_multiple_of(PAGE)) {
+            return Err(STALE.into());
+        }
+        let mut items = Vec::new();
+        for &n in children.iter().skip(offset).take(PAGE) {
+            if stop() {
+                return Err("scan:cancelled".into());
+            }
+            let row = &self.nodes[n];
+            let directory = row.digest.is_none();
+            let bytes = if directory {
+                None
+            } else {
+                fsutil::scan_path_metadata(&self.session.join(&row.key))
+                    .ok()
+                    .filter(|m| m.is_file())
+                    .map(|m| m.len())
+            };
+            if row.grant.get().is_none() {
+                let _ = row.grant.set(inventory::token()?);
+            }
+            let grant = row.grant.get().ok_or(STALE)?;
+            items.push(Member {
+                id: format!("{grant}:{n}"),
+                relative: row.relative.clone(),
+                directory,
+                bytes,
+            });
+        }
+        self.live()?;
+        let end = offset + items.len();
+        let next = if end < children.len() {
+            items.last().map(|item| item.id.clone())
+        } else {
+            None
+        };
+        Ok(Page { items, next })
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn list_backup_members(
+    version: String,
+    parent: Option<String>,
+    cursor: Option<String>,
+    scan_id: u32,
+) -> Result<Page, Error> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::scan_task::run(scan_id, || {
+            lookup(&version)?.page(
+                parent.as_deref(),
+                cursor.as_deref(),
+                crate::scan_task::cancelled,
+            )
+        })
+    })
+    .await
+    .map_err(|_| STALE)??
+}
+
+fn retrieve(
+    list: &Index,
+    member: &str,
+    dest: &Destination,
+    op: &safe_copy::CopyGuard,
+) -> Result<safe_copy::Report, Error> {
+    let node = &list.nodes[list.node(member)?];
+    let digest = node.digest.as_deref().ok_or(MANUAL)?;
+    let name = node.relative.rsplit('/').next().ok_or(MANUAL)?;
+    op.locked(|| {
+        let _held = list.check()?;
+        if !super::publish::automatic_file_restore_supported() || executor::reboot::any_pending() {
+            return Err(MANUAL.into());
+        }
+        let inputs = super::validate_session(&list.session, || op.stopped()).map_err(|_| STALE)?;
+        if fingerprint(&inputs.seal)? != list.stamp.seal {
+            return Err(STALE.into());
+        }
+        let actual = match inputs.inventory.as_ref().ok_or(MANUAL)? {
+            Inventory::Complete(entries) => entries.get(&node.key).and_then(Option::as_deref),
+            Inventory::LegacyFiles(entries) => entries.get(&node.key).map(String::as_str),
+        };
+        if actual != Some(digest) {
+            return Err(STALE.into());
+        }
+        let source =
+            safe_copy::Source::inspect(list.session.join(&node.key), name.into(), Some(digest))?;
+        let blocked = inputs.map.values().map(PathBuf::from).collect::<Vec<_>>();
+        Ok(safe_copy::save(
+            dest,
+            &[source],
+            &blocked,
+            || {
+                if executor::reboot::any_pending() {
+                    return Err(MANUAL.into());
+                }
+                list.live()
+            },
+            || op.stopped(),
+        ))
+    })
+}
+
+#[tauri::command]
+pub(crate) async fn retrieve_backup_file(
+    window: tauri::WebviewWindow,
+    version: String,
+    member: String,
+    operation_id: String,
+) -> Result<safe_copy::Report, Error> {
+    let owner = window.hwnd().map_err(|_| STALE)?.0 as isize;
+    let op = Operation::begin("member", &operation_id)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let list = lookup(&version)?;
+        list.check()?;
+        if list.nodes[list.node(&member)?].digest.is_none()
+            || list.claimed.swap(true, Ordering::AcqRel)
+        {
+            return Err(STALE.into());
+        }
+        let dest = Destination::pick(owner, &list.sid)?;
+        retrieve(&list, &member, &dest, &op)
+    })
+    .await
+    .map_err(|_| "copy:unknown")?
+}

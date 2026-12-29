@@ -602,7 +602,7 @@ export function useCleanupHandlers({
       dispatched = true;
       preflight.current = null;
       setChecking(false);
-      const {queue, stamps, receipts, account, backup, stop, excluded} = approved;
+      const {queue, stamps, handoffs, receipts, account, backup, stop, excluded} = approved;
       const attempt = ++sequence.current;
       const id = original?.id ?? attempt;
       currentId.current = id;
@@ -643,7 +643,7 @@ export function useCleanupHandlers({
           cancelRef: control,
           canProcessApp: canProcessBatchApp,
           runCleanup: (app, items, options) => {
-            const stamp = stamps.get(installIdentity(app));
+            const stamp = handoffs.get(installIdentity(app));
             if (!options.skip_official_uninstall && !stamp) throw new BeforeDispatch(L.batchItemChanged);
             return runControlledCleanup(app, items, stamp ? {...options, batch_stamp:stamp} : options, control)
               .then(({report}) => report);

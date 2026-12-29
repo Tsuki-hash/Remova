@@ -43,6 +43,7 @@ static PENDING: Mutex<Option<Permit>> = Mutex::new(None);
 #[derive(serde::Serialize)]
 pub(crate) struct Review {
     id: String,
+    exportable: bool,
     reasons: BTreeSet<Reason>,
     locations: Vec<String>,
     siblings: BTreeSet<OtherInstall>,
@@ -262,18 +263,23 @@ pub(crate) async fn review_before_uninstall(
 ) -> Result<Review, String> {
     tauri::async_runtime::spawn_blocking(move || {
         crate::scan_task::run_scoped(scan_id, "uninstall-review", || {
+            let revision = crate::config_export::revision()?;
             let current = apps::trusted_app(&app)
                 .filter(|live| same_registration(&app, live))
                 .ok_or(IDENTITY)?;
             let (state, locations) = inspect(&current)?;
             let id = inventory::token()?;
             let result = Review {
+                exportable: crate::config_export::supports(&current),
                 id: id.clone(),
                 locations,
                 reasons: state.reasons.clone(),
                 siblings: state.siblings.clone(),
             };
             let mut pending = PENDING.lock().map_err(|_| STALE)?;
+            if crate::config_export::revision()? != revision {
+                return Err(STALE.into());
+            }
             crate::scan_task::publish(|| {
                 *pending = Some(Permit {
                     id,
@@ -288,7 +294,15 @@ pub(crate) async fn review_before_uninstall(
     .map_err(|_| STALE)??
 }
 
+pub(crate) fn retire_review() -> Result<(), String> {
+    *PENDING.lock().map_err(|_| STALE)? = None;
+    Ok(())
+}
+
 pub(crate) fn validate(app: &InstalledApp, id: Option<&str>, consume: bool) -> Result<u64, String> {
+    if crate::config_export::paused() {
+        return Err(STALE.into());
+    }
     if crate::executor::reboot::any_pending() {
         return Err("reboot:pending".into());
     }

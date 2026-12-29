@@ -75,8 +75,11 @@ export type CleanupSourceId =
   | "toolcache";
 
 export type BatchCheck = "ready" | "ignored" | "unverified" | "expired" | "reviewed" | "changed";
-export type BatchPreflight = { account: string; rules: string; stamps: (string | null)[]; states: BatchCheck[] };
+export type CopyReport = { folder: string; items: { name: string; state: "saved" | "skipped" | "failed" | "unverified"; reason?: string | null }[] };
+export type ConfigGrant = {vendorReview:string} | {batchStamp:string};
+export type BatchPreflight = { handoffs?: (string | null)[]; exportable?: boolean[]; account: string; rules: string; stamps: (string | null)[]; states: BatchCheck[] };
 export type VendorReview = {
+  exportable?: boolean;
   id: string;
   reasons: ("accounts" | "keys" | "connections" | "messages" | "database" | "saves" | "external" | "shared" | "unverified")[];
   locations: string[];
@@ -136,7 +139,10 @@ export type AssociationScanProgress = {
   found: number;
   work?: { completed: number; total: number; unit: "roots" | "folders" };
 };
+export type BackupMember = { id:string; relative:string; directory:boolean; bytes:number|null };
+export type MemberPage = { items:BackupMember[]; next:string|null };
 export type RestorePreview = {
+  member_version?: string | null; member_notice?: string | null;
   name: string; files: number; registry: number; path_entries: number;
   path_scopes?: string[];
   existing: number; resumable?: number; unavailable: number;
@@ -160,7 +166,7 @@ type ProductFamilyInventory = (InventoryScan<ProductFamily> & {rules_unavailable
 // the measurement, never add an estimate. Full cleanup also has a dry-run mode
 // so that command checks the returned report separately.
 const mayChangeDisk = new Set([
-  "run_official_uninstall", "restore_session_by_name", "delete_backup_session",
+  "run_official_uninstall", "restore_session_by_name", "delete_backup_session", "export_config", "retrieve_backup_file",
   "delete_regenerable_layouts", "remove_npm_globals", "manage_yarn_classic",
   "migrate_copy", "migrate_cutover", "migrate_finish", "migrate_rollback",
   "delete_firewall_rules", "cleanup_broken_install",
@@ -258,6 +264,12 @@ export const api = {
     invoke<BatchPreflight>("prepare_batch", { targets }),
   inspectCleanupRequest: (operationId: number, app: InstalledApp) =>
     invoke<{ operation_id: number; report: FullCleanupReport | null; late: OfficialUninstallResult | null }>("inspect_cleanup_request", { operationId, app }),
+  previewConfigExport: (app: InstalledApp, grant: ConfigGrant) =>
+    invoke<{id:string; name:string; bytes:number}>("preview_config_export", {app,...grant}),
+  exportConfig: (previewId:string, selected:string, operationId:string) =>
+    invoke<CopyReport>("export_config", {previewId,selected,operationId}),
+  closeConfigExport: (previewId:string) => invoke<void>("close_config_export", {previewId}),
+  cancelCopy: (kind:"config"|"member", operationId:string) => invoke<boolean>("cancel_copy",{kind,operationId}),
   reviewBeforeUninstall: (app: InstalledApp, scanId: number) =>
     invoke<VendorReview>("review_before_uninstall", { app, scanId }),
   officialUninstall: async (app: InstalledApp, vendorReview?: string, operationId?: number): Promise<OfficialUninstallResult> => {
@@ -390,6 +402,11 @@ export const api = {
   deleteHistory: (ids: string[]) => invoke<number>("delete_cleanup_history", { ids }),
   clearHistory: () => invoke("clear_cleanup_history"),
   backupSessions: () => invoke<BackupSession[]>("list_backup_sessions"),
+  listBackupMembers: (version:string,parent:string|undefined,cursor:string|undefined,signal:AbortSignal) =>
+    panelRead(signal,scanId=>invoke<MemberPage>("list_backup_members",{version,parent,cursor,scanId})),
+  closeBackupMembers: (version:string) => invoke<void>("close_backup_members",{version}),
+  retrieveBackupFile: (version:string,member:string,operationId:string) =>
+    invoke<CopyReport>("retrieve_backup_file",{version,member,operationId}),
   previewRestore: (name: string, operationId: string) =>
     invoke<RestorePreview>("preview_restore_session", { name, operationId }),
   cancelRestorePreview: (operationId: string) => invoke<boolean>("cancel_restore_preview", { operationId }),

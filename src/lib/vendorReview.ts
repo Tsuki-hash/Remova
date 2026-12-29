@@ -4,6 +4,7 @@ import { t } from "../i18n";
 import { requestConfirm, type ConfirmOptions } from "./confirm";
 import { formatError, sourceLabel } from "./format";
 import { toast } from "./toast";
+import { branch, exportFirst } from "./saveCopy";
 
 function vendorSections(review: VendorReview, backup: boolean, jointCount?: number) {
   const L = t();
@@ -28,7 +29,7 @@ function vendorSections(review: VendorReview, backup: boolean, jointCount?: numb
   return sections;
 }
 
-export function vendorOptions(app: InstalledApp, review: VendorReview, backup: boolean, jointCount?: number): ConfirmOptions {
+export function vendorOptions(app: InstalledApp, review: VendorReview, backup: boolean, jointCount?: number, onExport?: () => void): ConfirmOptions {
   const L = t();
   const version = app.version || L.unknownField;
   return {
@@ -38,10 +39,10 @@ export function vendorOptions(app: InstalledApp, review: VendorReview, backup: b
     sections: vendorSections(review, backup, jointCount),
     confirmLabel: L.reviewVendorProceed + " · " + version,
     cancelLabel: L.reviewVendorCancel, danger: true, holdMs: 0,
-    actions: review.locations.map(path => ({
+    actions: [...(review.exportable && onExport ? [branch(L.exportFirst,onExport)] : []), ...review.locations.map(path => ({
       label: L.openLocation + " · " + path,
       run: () => { void api.openPath(path).catch(e => toast.error(formatError(e))); },
-    })),
+    }))],
   };
 }
 
@@ -78,7 +79,13 @@ export async function confirmVendor(app: InstalledApp, backup: boolean,
     }
   }
   if (!active() || !review.id) return;
-  const ok = await requestConfirm({ ...vendorOptions(app, review, backup, jointTargets?.length),
+  let exporting=false;
+  const ok = await requestConfirm({ ...vendorOptions(app, review, backup, jointTargets?.length,()=>{exporting=true;}),
     targets: jointTargets, ...(signal && { signal }) });
+  if (exporting && active()) {
+    if (await exportFirst(app,{vendorReview:review.id},active,signal) && active())
+      return confirmVendor(app,backup,read,current,jointTargets,signal);
+    return;
+  }
   if (ok && active()) return review.id;
 }

@@ -435,6 +435,15 @@ pub(crate) fn publication_file_digest(path: &Path) -> Result<String, String> {
     }
 }
 
+/// Copy or verify a single selected stream without staging the rest of its session.
+pub(crate) fn stream_digest(
+    input: impl std::io::Read,
+    output: impl std::io::Write,
+    stop: impl Fn() -> bool,
+) -> Result<String, String> {
+    v2::digest_payload_with_cancel(input, output, stop)
+}
+
 /// Hash the default stream through an already held file handle.
 #[cfg(windows)]
 pub(crate) fn publication_reader_digest(reader: impl std::io::Read) -> Result<String, String> {

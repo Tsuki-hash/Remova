@@ -229,6 +229,7 @@ function ConfirmBody({ opts }: { opts: NonNullable<ReturnType<typeof getConfirm>
       {opts.message && (
         <div
           id={descriptionId}
+          role={opts.progress ? "status" : undefined}
           tabIndex={opts.sections ? 0 : undefined}
           style={{
             fontSize: 13,
@@ -337,7 +338,7 @@ function ConfirmBody({ opts }: { opts: NonNullable<ReturnType<typeof getConfirm>
         >
           {opts.cancelLabel || L.cancel}
         </button>
-        {step === "final" ? (
+        {opts.progress ? null : step === "final" ? (
           <>
             <span id={finalHintId} role="status" style={{ fontSize: 12, color: "var(--muted)", lineHeight: 1.5, flexBasis: "100%", textAlign: "right" }}>
               {L.confirmTwoStepArmed}
@@ -362,6 +363,7 @@ function ConfirmBody({ opts }: { opts: NonNullable<ReturnType<typeof getConfirm>
           <>
             <HoldButton
               key={String(checked) + String(toggle)}
+              disabled={opts.checkbox?.required && !checked}
               label={label}
               holdLabel={opts.holdLabel}
               holdMs={holdMs}

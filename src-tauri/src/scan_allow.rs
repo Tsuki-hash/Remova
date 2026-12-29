@@ -432,6 +432,30 @@ pub(crate) fn resolve_app_files(
 ///
 /// `None` for a path that cannot be named (non-UTF-8, or nothing left after
 /// trimming) — such a path must not become an allow-list key.
+/// A save destination cannot share a tree with an outstanding cleanup scope.
+/// Return only file-system names here. No scan capability crosses this boundary.
+pub(crate) fn pending_paths() -> Result<Vec<std::path::PathBuf>, String> {
+    let mut paths = Vec::new();
+    for scan in app_maps().lock().map_err(|_| "copy:scope")?.values() {
+        for key in scan.items.keys() {
+            if let Some((path, rest)) = key.split_once('\0') {
+                if matches!(rest.split('\0').next(), Some("file" | "dir")) {
+                    paths.push(path.into());
+                }
+            }
+        }
+    }
+    for (_, scope) in maps().lock().map_err(|_| "copy:scope")?.values() {
+        for item in scope
+            .values()
+            .filter(|row| crate::protection::is_fs(&row.item))
+        {
+            paths.push((&item.item.path).into());
+        }
+    }
+    Ok(paths)
+}
+
 fn normalize(path: &str) -> Option<String> {
     crate::fsutil::path_key(std::path::Path::new(path))
 }

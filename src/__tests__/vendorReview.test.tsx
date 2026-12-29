@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, screen } from "@testing-library/react";
-import { it, expect, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, it, expect, vi } from "vitest";
 import { ConfirmHost } from "../components/ui/ConfirmHost";
 import { api, type VendorReview } from "../lib/api";
 import { confirmVendor, vendorOptions } from "../lib/vendorReview";
 import { setLang, t } from "../i18n";
 import type { InstalledApp } from "../types";
+
+afterEach(cleanup);
 
 const app = { name: "Fixture", version: "2.5", source: "HKCU", install_location: "C:\\Apps\\Second",
   uninstall_string: "hidden.exe --account Secret" } as InstalledApp;
@@ -156,5 +158,40 @@ it("does not replace a newer prompt when an earlier broken record review finishe
     settleConfirm(false);
     view.unmount();
     vi.restoreAllMocks();
+  }
+});
+
+
+it.each(["zh", "en"] as const)("saving shortcuts cannot grant a vendor launch in %s", async lang => {
+  setLang(lang);
+  const L = t();
+  const read = vi.fn().mockResolvedValueOnce({...review, exportable:true})
+    .mockResolvedValueOnce({...review,id:"renewed",exportable:true});
+  const preview = vi.spyOn(api,"previewConfigExport").mockResolvedValue({id:"preview",name:"keybindings.json",bytes:64});
+  const copy = vi.spyOn(api,"exportConfig").mockResolvedValue({folder:"D:\\Private",items:[{name:"keybindings.json",state:"saved"}]});
+  const release = vi.spyOn(api,"closeConfigExport").mockResolvedValue(undefined);
+  const uninstall = vi.spyOn(api,"officialUninstall");
+  render(<ConfirmHost/>);
+  try {
+    let job!:Promise<string|undefined>;
+    await act(async()=>{job=confirmVendor(app,false,read);});
+    await act(async()=>fireEvent.click(screen.getByText(L.exportFirst)));
+    expect(preview).toHaveBeenCalledWith(app,{vendorReview:review.id});
+    expect(copy).not.toHaveBeenCalled();
+    const selection=screen.getByRole<HTMLInputElement>("checkbox");
+    expect(selection.checked).toBe(false);
+    expect((screen.getByText(L.copyChoose).closest("button") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(selection);
+    await act(async()=>fireEvent.click(screen.getByText(L.copyChoose)));
+    expect(copy).toHaveBeenCalledTimes(1);
+    expect(uninstall).not.toHaveBeenCalled();
+    await act(async()=>fireEvent.click(screen.getByText(L.copyReturn)));
+    expect(release).toHaveBeenCalledWith("preview");
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(uninstall).not.toHaveBeenCalled();
+    await act(async()=>fireEvent.click(screen.getByText(L.reviewVendorProceed+" · "+app.version)));
+    expect(await job).toBe("renewed");
+  } finally {
+    preview.mockRestore(); copy.mockRestore(); release.mockRestore(); uninstall.mockRestore();
   }
 });

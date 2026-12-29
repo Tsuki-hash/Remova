@@ -12,6 +12,7 @@ pub(crate) mod publish;
 #[cfg(windows)]
 mod retry;
 
+pub(crate) mod members;
 mod registry_budget;
 pub(crate) use registry_budget::RegistryRestoreBudget;
 #[cfg(all(windows, test))]
@@ -1094,6 +1095,8 @@ pub struct RestorePreviewEntry {
 
 #[derive(Debug, serde::Serialize)]
 pub struct RestorePreview {
+    pub member_version: Option<String>,
+    pub member_notice: Option<String>,
     pub name: String,
     pub files: usize,
     pub registry: usize,
@@ -1157,7 +1160,17 @@ fn preview_session_with_cancel(
         !inputs.map.is_empty() && (files_need_newer_windows || inputs.inventory.is_none());
     #[cfg(not(windows))]
     let manual_file_restore = false;
+    let (member_version, member_notice) = if !manual_file_restore && !inputs.map.is_empty() {
+        match members::index(session, name, &inputs, &cancelled) {
+            Ok(id) => (Some(id), None),
+            Err(reason) => (None, Some(reason)),
+        }
+    } else {
+        (None, None)
+    };
     let mut preview = RestorePreview {
+        member_version,
+        member_notice,
         name: name.into(),
         size_kb: crate::dirsize::walk_size_kb_unbudgeted_with_cancel(session, &cancelled),
         files: inputs.map.len(),

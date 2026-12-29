@@ -144,10 +144,12 @@ pub(crate) struct Preflight {
     rules: String,
     states: Vec<&'static str>,
     stamps: Vec<Option<String>>,
+    handoffs: Vec<Option<String>>,
+    exportable: Vec<bool>,
 }
 
 fn guard() -> Result<(), String> {
-    if waiting() || super::cleanup_request::active() || super::CLEANUP_LOCK.try_lock().is_err() {
+    if waiting() || super::cleanup_request::active() || crate::config_export::paused() {
         return Err("batch:running".into());
     }
     if !matches!(
@@ -160,6 +162,9 @@ fn guard() -> Result<(), String> {
 }
 
 fn prepare(targets: Vec<Target>) -> Result<Preflight, String> {
+    let _guard = super::CLEANUP_LOCK
+        .try_lock()
+        .map_err(|_| "batch:running")?;
     guard()?;
     let (ignore, rules) = crate::inventory::visibility()?;
     let sid = crate::sysops::current_user_sid().ok_or("batch:state")?;
@@ -172,7 +177,24 @@ fn prepare(targets: Vec<Target>) -> Result<Preflight, String> {
     if crate::inventory::visibility()?.1 != rules {
         return Err("batch:state".into());
     }
+    let handoffs = targets
+        .iter()
+        .zip(&stamps)
+        .map(|(target, stamp)| {
+            stamp
+                .as_deref()
+                .map(|s| issue_handoff(&target.app, s))
+                .transpose()
+        })
+        .collect::<Result<_, _>>()?;
+    let exportable = targets
+        .iter()
+        .zip(&stamps)
+        .map(|(t, s)| s.is_some() && crate::config_export::supports(&t.app))
+        .collect();
     Ok(Preflight {
+        handoffs,
+        exportable,
         account,
         rules,
         states,
@@ -188,6 +210,7 @@ struct Binding {
     app: InstalledApp,
     generation: u64,
     handle: String,
+    handoff: Option<String>,
 }
 
 type RegistrationKey = (String, String);
@@ -213,6 +236,7 @@ fn bind_registration(app: &InstalledApp) -> Option<String> {
             app: app.clone(),
             generation,
             handle: handle.clone(),
+            handoff: None,
         },
     );
     Some(handle)
@@ -233,6 +257,64 @@ pub(super) fn verify_stamp(app: &InstalledApp, bound: Option<&str>) -> Result<()
         return Err(crate::protection::vendor::IDENTITY.into());
     }
     Ok(())
+}
+
+// Session rows retain only the registration handle. Every confirmation
+// receives a fresh launch ticket, consumed at the process-creation boundary.
+fn issue_handoff(app: &InstalledApp, stamp: &str) -> Result<String, String> {
+    let mut bindings = BINDINGS.lock().map_err(|_| "batch:state")?;
+    let binding = bindings
+        .get_mut(&key(app))
+        .filter(|b| b.handle == stamp && same_registration(&b.app, app))
+        .ok_or("batch:state")?;
+    let ticket = crate::inventory::token()?;
+    binding.handoff = Some(ticket.clone());
+    Ok(ticket)
+}
+
+pub(crate) fn revoke_handoffs() -> Result<(), String> {
+    for binding in BINDINGS.lock().map_err(|_| "batch:state")?.values_mut() {
+        binding.handoff = None;
+    }
+    Ok(())
+}
+
+pub(crate) fn check_handoff(
+    app: &InstalledApp,
+    ticket: Option<&str>,
+    consume: bool,
+) -> Result<(), String> {
+    let Some(ticket) = ticket else {
+        return Ok(());
+    };
+    let handle = {
+        let mut bindings = BINDINGS.lock().map_err(|_| "batch:state")?;
+        let binding = bindings
+            .get_mut(&key(app))
+            .filter(|b| b.handoff.as_deref() == Some(ticket) && same_registration(&b.app, app))
+            .ok_or(crate::protection::vendor::STALE)?;
+        if consume {
+            binding.handoff = None;
+        }
+        binding.handle.clone()
+    };
+    verify_stamp(app, Some(&handle))
+}
+
+#[cfg(test)]
+pub(crate) fn check_export_pause(app: &InstalledApp) {
+    let stamp = bind_registration(app).unwrap();
+    let first = issue_handoff(app, &stamp).unwrap();
+    assert!(check_handoff(app, Some(&stamp), true).is_err());
+    assert!(check_handoff(app, Some(&first), false).is_ok());
+    revoke_handoffs().unwrap();
+    assert!(check_handoff(app, Some(&first), true).is_err());
+    assert_eq!(bind_registration(app).unwrap(), stamp);
+    let fresh = issue_handoff(app, &stamp).unwrap();
+    let calls = (0..2)
+        .filter(|_| check_handoff(app, Some(&fresh), true).is_ok())
+        .count();
+    assert_eq!(calls, 1);
 }
 
 fn preflight_states(

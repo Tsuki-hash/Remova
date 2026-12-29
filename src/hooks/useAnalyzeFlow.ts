@@ -1,5 +1,6 @@
 import { installIdentity } from "../lib/batchSelection";
 import { vendorOptions } from "../lib/vendorReview";
+import { exportFirst } from "../lib/saveCopy";
 import { cleanupItemKey } from "../lib/cleanupPlan";
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { api } from "../lib/api";
@@ -235,17 +236,28 @@ export function useAnalyzeFlow({
       let dispatched = false;
       let outcome: OfficialUninstallResult | undefined;
       try {
-        const review = await runReadOnly(id => api.reviewBeforeUninstall(app, id), value => value.locations.length);
-        if (!current()) return;
-        const strings = t();
-        if (!review.id) throw new Error(strings.reviewIdentity);
-        const options = vendorOptions(app, review, false);
-        const rescan = loadRescanAfterUninstall();
-        const { ok, checked } = deep ? await requestConfirmEx({
-          ...options,
-          checkbox: { label: strings.uninstallRescanAfter, defaultChecked: rescan },
-        }) : { ok: await requestConfirm(options), checked: rescan };
-        if (!ok || !current()) return;
+        const inspect = () => runReadOnly(id => api.reviewBeforeUninstall(app, id), value => value.locations.length);
+        let review = await inspect();
+        let checked = loadRescanAfterUninstall();
+        for (;;) {
+          if (!current()) return;
+          const strings = t();
+          if (!review.id) throw new Error(strings.reviewIdentity);
+          let exporting = false;
+          const options = vendorOptions(app, review, false, undefined, () => { exporting = true; });
+          const choice = deep ? await requestConfirmEx({
+            ...options, checkbox: { label: strings.uninstallRescanAfter, defaultChecked: checked },
+          }) : { ok: await requestConfirm(options), checked };
+          if (!current()) return;
+          if (exporting) {
+            if (!await exportFirst(app, {vendorReview:review.id}, current) || !current()) return;
+            review = await inspect();
+            continue;
+          }
+          if (!choice.ok) return;
+          checked = choice.checked;
+          break;
+        }
         onApproved?.();
         if (deep) saveRescanAfterUninstall(checked);
         setSelected(app);

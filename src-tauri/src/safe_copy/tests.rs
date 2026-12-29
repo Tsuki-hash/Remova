@@ -1,0 +1,197 @@
+use super::*;
+use crate::test_support::TempDir;
+use std::cell::Cell;
+use std::fs;
+
+fn setup() -> (TempDir, Destination, Source) {
+    let root = TempDir::new("save");
+    crate::backup::apply_private_acl(&root).unwrap();
+    let path = root.subdir("Code/User").join("keybindings.json");
+    fs::write(&path, b"private keys fixture").unwrap();
+    let copy = Source::inspect(path, "keybindings.json".into(), None).unwrap();
+    let folder = Destination::capture(root.subdir("Documents/empty"), account().unwrap()).unwrap();
+    (root, folder, copy)
+}
+
+#[test]
+fn a_changed_source_replaced_destination_or_late_conflict_never_overwrites() {
+    for race in [
+        "source", "folder", "foreign", "cancel", "approval", "normal",
+    ] {
+        let (root, dest, source) = setup();
+        let original = source.path.clone();
+        let out = dest.path.join(&source.name);
+        if race == "source" {
+            fs::write(&original, b"updated").unwrap();
+        }
+        if race == "folder" {
+            fs::rename(&dest.path, root.join("previous")).unwrap();
+            fs::create_dir(&dest.path).unwrap();
+        }
+        let calls = Cell::new(0);
+        let check = || {
+            calls.set(calls.get() + 1);
+            if race == "foreign" && calls.get() == 2 {
+                fs::write(&out, b"other").unwrap();
+            }
+            if race == "approval" && calls.get() == 2 {
+                return Err("copy:stale".into());
+            }
+            Ok(())
+        };
+        let report = save(&dest, &[source], &[], check, || race == "cancel");
+        let saved = report.items[0].state == State::Saved;
+        assert_eq!(saved, race == "normal", "{race}: {report:?}");
+        assert_eq!(
+            fs::read_dir(&dest.path).unwrap().count(),
+            usize::from(saved || race == "foreign")
+        );
+        if race == "foreign" {
+            assert_eq!(fs::read(out).unwrap(), b"other");
+        } else if saved {
+            assert_eq!(fs::read(out).unwrap(), fs::read(&original).unwrap());
+        }
+        assert!(original.exists());
+    }
+}
+
+#[test]
+fn preflight_rejects_protected_locations_original_mappings_and_ambiguous_names() {
+    let (_root, dest, src) = setup();
+    for raw in [
+        r"C:\Windows\Temp",
+        r"C:\Users\test\Start Menu\Programs\Startup",
+        r"\\server\share\empty",
+        r"C:\safe\..\escape",
+    ] {
+        assert!(Destination::capture(PathBuf::from(raw), dest.sid.clone()).is_err());
+    }
+    for name in [
+        "",
+        ".",
+        "..",
+        "con",
+        "COM1.log",
+        "aux.txt",
+        "PRN .dat",
+        "NUL.",
+        "Lpt².txt",
+        "a:b",
+        "a/b",
+        "x\\y",
+        "name ",
+        "nul\0",
+    ] {
+        assert!(!valid_name(name), "{name}");
+    }
+    let calls = Cell::new(0);
+    let guard = || {
+        calls.set(calls.get() + 1);
+        Ok(())
+    };
+    for blocked in [
+        dest.path.clone(),
+        dest.path.join("keybindings.json"),
+        dest.path.parent().unwrap().to_owned(),
+    ] {
+        let report = save(&dest, std::slice::from_ref(&src), &[blocked], guard, || {
+            false
+        });
+        assert_eq!(report.items[0].state, State::Failed);
+    }
+    let mut duplicate = src.clone();
+    duplicate.name.make_ascii_uppercase();
+    let result = save(&dest, &[src, duplicate], &[], guard, || false);
+    assert!(result.items.iter().all(|i| i.state != State::Saved));
+    assert_eq!(calls.get(), 0);
+    assert_eq!(fs::read_dir(&dest.path).unwrap().count(), 0);
+}
+
+#[test]
+fn cancelled_stream_wrong_digest_and_missing_publication_support_leave_no_file() {
+    for fault in ["cancel", "digest", "volume", "windows"] {
+        let (_root, dest, mut source) = setup();
+        fs::write(&source.path, vec![77; 1024 * 1024]).unwrap();
+        source = Source::inspect(source.path, source.name, None).unwrap();
+        if fault == "digest" {
+            source.digest = "not-the-recorded-digest".to_owned();
+        }
+        let polls = Cell::new(0);
+        let run = || {
+            save(
+                &dest,
+                std::slice::from_ref(&source),
+                &[],
+                || Ok(()),
+                || {
+                    polls.set(polls.get() + 1);
+                    fault == "cancel" && polls.get() > 5
+                },
+            )
+        };
+        use publish::FileSupportFailure::*;
+        let report = match fault {
+            "volume" => publish::with_file_support_failure(DispositionUnsupported, run),
+            "windows" => publish::with_file_support_failure(LegacyWindows, run),
+            _ => run(),
+        };
+        assert_ne!(report.items[0].state, State::Saved, "{fault}");
+        assert_eq!(fs::read_dir(&dest.path).unwrap().count(), 0);
+        assert_eq!(fs::metadata(source.path).unwrap().len(), 1024 * 1024);
+    }
+}
+
+#[test]
+fn each_retained_file_is_verified_before_the_next_copy() {
+    for add_other in [true, false] {
+        let (root, dest, first) = setup();
+        let second = root.join("another.txt");
+        fs::write(&second, b"second").unwrap();
+        let other = Source::inspect(second, "another.txt".into(), None).unwrap();
+        let report = save(
+            &dest,
+            &[first, other],
+            &[],
+            || {
+                if add_other
+                    && dest.path.join("keybindings.json").exists()
+                    && !dest.path.join("foreign").exists()
+                {
+                    fs::write(dest.path.join("foreign"), b"other").unwrap();
+                }
+                Ok(())
+            },
+            || false,
+        );
+        assert_eq!(report.items[0].state, State::Saved, "{report:?}");
+        assert_eq!(
+            report.items[1].state == State::Saved,
+            !add_other,
+            "{report:?}"
+        );
+        assert_eq!(fs::read_dir(&dest.path).unwrap().count(), 2);
+        assert_eq!(
+            fs::read(dest.path.join("keybindings.json")).unwrap(),
+            b"private keys fixture"
+        );
+        assert!(Destination::capture(dest.path.clone(), dest.sid.clone()).is_err());
+    }
+}
+
+#[test]
+fn a_public_target_cannot_receive_private_bytes() {
+    let (root, dest, source) = setup();
+    let result = std::process::Command::new(crate::regops::sys_tool("icacls.exe"))
+        .arg(&dest.path)
+        .args(["/grant", "*S-1-1-0:(OI)(CI)R"])
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    let report = save(&dest, &[source], &[], || Ok(()), || false);
+    assert_eq!(report.items[0].state, State::Failed);
+    assert_eq!(fs::read_dir(&dest.path).unwrap().count(), 0);
+    assert_eq!(
+        fs::read(root.join("Code/User/keybindings.json")).unwrap(),
+        b"private keys fixture"
+    );
+}

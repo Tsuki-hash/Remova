@@ -146,12 +146,35 @@ pub fn known_folder(_id: &std::ffi::c_void) -> Option<std::path::PathBuf> {
 /// SID of the Windows account in the current process token.
 #[cfg(windows)]
 pub(crate) fn current_user_sid() -> Option<String> {
+    process_sid(unsafe { windows::Win32::System::Threading::GetCurrentProcess() })
+}
+
+/// Over-the-shoulder elevation can change the process profile. Never select
+/// that profile on behalf of the account which owns the interactive shell.
+pub(crate) fn shell_user_sid() -> Option<String> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    use windows::Win32::UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId};
+    unsafe {
+        let window = GetShellWindow();
+        let mut pid = 0;
+        if window.0.is_null() || GetWindowThreadProcessId(window, Some(&mut pid)) == 0 {
+            return None;
+        }
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let sid = process_sid(process);
+        let _ = CloseHandle(process);
+        sid
+    }
+}
+
+fn process_sid(process: windows::Win32::Foundation::HANDLE) -> Option<String> {
     use windows::Win32::Foundation::{CloseHandle, HANDLE};
     use windows::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
-    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    use windows::Win32::System::Threading::OpenProcessToken;
     unsafe {
         let mut token = HANDLE::default();
-        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).ok()?;
+        OpenProcessToken(process, TOKEN_QUERY, &mut token).ok()?;
         let mut len = 0u32;
         let _ = GetTokenInformation(token, TokenUser, None, 0, &mut len);
         if (len as usize) < std::mem::size_of::<TOKEN_USER>() {

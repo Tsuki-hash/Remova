@@ -156,6 +156,7 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
       let settled = false;
       void api.previewRestore(restorePick, id).then(preview => {
         if (current && sequence === previewSequence.current) setRestorePreview(preview);
+        else if (preview.member_version) void api.closeBackupMembers(preview.member_version).catch(()=>{});
       }).catch(error => {
         if (current && sequence === previewSequence.current) setPreviewError(diagnostic(error));
       }).finally(() => {
@@ -169,6 +170,11 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
     }
     return () => { current = false; };
   }, [restorePick, openRestore, previewVisible, previewTick, setPreviewError]);
+
+  const version = restorePreview?.member_version;
+  useEffect(() => () => {
+    if (version) void api.closeBackupMembers(version).catch(()=>{});
+  }, [version]);
 
   const loadRestore = useCallback(async (requestedName?: string, area: "records" | "more" = "more", refresh = false) => {
     if (operation.current) return;
@@ -301,7 +307,10 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
         pending.settled = true;
         if (!pending.cancelled) setPreviewLoading(false);
       }
-      if (pending.cancelled) return;
+      if (pending.cancelled) {
+        if (preview.member_version) void api.closeBackupMembers(preview.member_version).catch(()=>{});
+        return;
+      }
       setRestorePreview(preview);
       setPreviewError(null);
       if (preview.manual_file_restore && !preview.registry && !preview.path_entries) return;
