@@ -161,6 +161,7 @@ fn refusal_after_a_scan_never_deletes_or_queues_the_replacement() {
         for cause in [
             "extra",
             "shared",
+            "version",
             "partial",
             "reinstall",
             "root",
@@ -176,9 +177,12 @@ fn refusal_after_a_scan_never_deletes_or_queues_the_replacement() {
                 let mut context = s.context.clone();
                 match cause {
                     "extra" => fs::write(path.join("notes.txt"), b"new").unwrap(),
-                    "shared" => {
+                    "shared" | "version" => {
                         let mut second = s.app.clone();
                         second.registry_key.push('2');
+                        if cause == "version" {
+                            second.version = "11.0".into();
+                        }
                         s.raw.lock().unwrap().0.push(second);
                     }
                     "partial" => {
@@ -212,6 +216,12 @@ fn refusal_after_a_scan_never_deletes_or_queues_the_replacement() {
                 assert_eq!(result.rows[0].removed, 0);
                 assert!(calls.borrow().is_empty());
                 assert_eq!(fs::read(path.join("index")).unwrap(), b"index");
+                if cause == "extra" {
+                    assert_eq!(fs::read(path.join("notes.txt")).unwrap(), b"new");
+                }
+                if cause == "root" {
+                    assert_eq!(fs::read(s.root.join("original/index")).unwrap(), b"index");
+                }
             });
         }
     }
@@ -495,4 +505,87 @@ fn over_budget_root_cannot_expand_or_prevent_an_independent_cleanup() {
             }
         }
     })
+}
+
+#[test]
+fn a_real_backup_of_one_root_cannot_authorize_removal_of_another() {
+    sample(false, |s| {
+        let selected = decide(s, true, 1);
+        let saved = execute(selected, &Task::default(), || Ok(s.context.clone())).unwrap();
+        let row = &saved.rows[0];
+        assert_eq!(row.status, "done");
+        let session = backup::backup_root().join(row.backup.as_ref().unwrap());
+        let next = decide(s, true, 1);
+        let path = &next.rows[0].path;
+        assert_eq!(path, &s.profile.join("Code Cache/js"));
+        let tree = &next.plan.trees[path.to_str().unwrap()];
+        let item = approved(&s.app, path, &next.plan.proof.rules).unwrap();
+        let receipt = BackupReceipt::capture(&[item])
+            .authenticate(&session)
+            .unwrap();
+        let mut attempts = 0;
+        let mut removed = Vec::new();
+        let result = receipt.delete_recording(
+            path,
+            None,
+            true,
+            Some(tree),
+            || {
+                attempts += 1;
+                Ok(())
+            },
+            Some(&mut |p| removed.push(p.to_owned())),
+        );
+        assert!(matches!(result, Err(FilesystemDeleteError::Unverified(_))));
+        assert_eq!(attempts, 0);
+        assert!(removed.is_empty());
+        assert_eq!(fs::read(path.join("index")).unwrap(), b"index");
+        assert_eq!(fs::read(path.join("0123456789abcdef_0")).unwrap(), b"file");
+        println!(
+            "backup first=done second=unverified calls={attempts} removed={} original=unchanged",
+            removed.len()
+        );
+    });
+}
+
+#[test]
+fn unlocking_never_reuses_a_confirmation_after_a_new_consumer_appears() {
+    use std::os::windows::fs::OpenOptionsExt;
+    for backup in [false, true] {
+        sample(false, |s| {
+            let request = decide(s, backup, 1);
+            let old = request.ids.clone();
+            let path = request.rows[0].path.clone();
+            let name = path.join("index");
+            let guard = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(1)
+                .open(&name)
+                .unwrap();
+            let blocked = execute(request, &Task::default(), || Ok(s.context.clone())).unwrap();
+            assert_eq!(blocked.rows[0].status, "locked");
+            assert_eq!(blocked.rows[0].removed, 0);
+            drop(guard);
+            let mut other = s.app.clone();
+            other.registry_key.push('2');
+            other.version = "11.0".to_owned();
+            s.raw.lock().unwrap().0.push(other);
+            let shared = scan(s);
+            let row = shared.rows.iter().find(|row| row.path == path).unwrap();
+            assert_eq!(row.reason, Some("shared"));
+            let new_id = row.id.clone();
+            assert!(shared.decide(vec![new_id], backup).is_err());
+            assert!(scan(s).decide(old, backup).is_err());
+            assert_eq!(fs::read(&name).unwrap(), b"index");
+            s.raw.lock().unwrap().0.pop();
+            let fresh = decide(s, backup, 1);
+            assert_eq!(fresh.rows[0].path, path);
+            let success = execute(fresh, &Task::default(), || Ok(s.context.clone())).unwrap();
+            assert_eq!(success.rows[0].status, "done");
+            assert!(success.rows[0].verified);
+            assert_eq!(success.rows[0].backup.is_some(), backup);
+            assert!(!path.exists());
+            println!("unlock backup={backup} locked=0 shared=0 old_grant=rejected fresh={} verified=true",success.rows[0].removed);
+        });
+    }
 }
