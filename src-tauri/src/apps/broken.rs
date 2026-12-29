@@ -31,6 +31,7 @@ pub(crate) fn broken_from_snapshot(
     // Keep hidden, unnamed and healthy rows for the ownership veto.
     let items = rows
         .iter()
+        .take_while(|_| !crate::scan_task::cancelled())
         .filter(|app| is_visible_registration(app, rules))
         .filter_map(broken_install_from)
         .map(|mut row| {
@@ -41,6 +42,12 @@ pub(crate) fn broken_from_snapshot(
             row
         })
         .collect();
+    if crate::scan_task::cancelled() {
+        return InventoryScan {
+            items: vec![],
+            completeness: ScanCompleteness::failed("scan:cancelled".into()),
+        };
+    }
     InventoryScan {
         items,
         completeness,
@@ -90,22 +97,32 @@ pub(super) fn scope(
     lookup: &impl Fn(&BrokenInstall) -> Result<Vec<BrokenKey>, String>,
 ) -> Result<Vec<BrokenKey>, String> {
     let app = &record.app;
-    if coverage.status != ScanStatus::Complete
-        || !coverage.failed_roots.is_empty()
-        || rows
-            .iter()
-            .filter(|row| crate::protection::same_registration(app, row))
-            .count()
-            != 1
-        || rows.iter().any(|row| {
-            !crate::protection::same_registration(app, row)
-                && (row.registry_key.eq_ignore_ascii_case(&app.registry_key)
-                    || crate::msi_target::claims_product(row, &record.guid))
-        })
-    {
+    if coverage.status != ScanStatus::Complete || !coverage.failed_roots.is_empty() {
+        return Err(UNVERIFIED.into());
+    }
+    let mut matched = false;
+    for row in rows {
+        if crate::scan_task::cancelled() {
+            return Err(UNVERIFIED.into());
+        }
+        if crate::protection::same_registration(app, row) {
+            if matched {
+                return Err(UNVERIFIED.into());
+            }
+            matched = true;
+        } else if row.registry_key.eq_ignore_ascii_case(&app.registry_key)
+            || crate::msi_target::claims_product(row, &record.guid)
+        {
+            return Err(UNVERIFIED.into());
+        }
+    }
+    if !matched || crate::scan_task::cancelled() {
         return Err(UNVERIFIED.into());
     }
     let mut keys = lookup(record)?;
+    if crate::scan_task::cancelled() {
+        return Err(UNVERIFIED.into());
+    }
     // A user-level entry can never authorize a machine Installer record.
     if !keys.is_empty() && !matches!(app.source.as_str(), "HKLM32" | "HKLM64") {
         return Err(UNVERIFIED.into());

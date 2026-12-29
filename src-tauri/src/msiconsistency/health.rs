@@ -42,6 +42,7 @@ struct Facts {
     registrations: BTreeMap<String, Vec<Entry>>,
     complete: bool,
     invalid: usize,
+    uncertain: BTreeSet<String>,
 }
 impl Facts {
     fn read(
@@ -53,6 +54,7 @@ impl Facts {
             registrations: BTreeMap::new(),
             complete: raw.known(),
             invalid: 0,
+            uncertain: BTreeSet::new(),
         };
         let mut paths = BTreeMap::new();
         for app in raw.rows {
@@ -64,7 +66,11 @@ impl Facts {
                 Ok(Some(p)) => p,
                 Ok(None) => continue,
                 Err(()) => {
-                    facts.complete = false;
+                    // An unknown operation cannot grant an action or prove
+                    // absence. Keep its veto local to every code it names.
+                    facts.uncertain.extend(
+                        crate::msi_target::product_claims(&app).map(|id| id.to_ascii_uppercase()),
+                    );
                     facts.invalid += 1;
                     continue;
                 }
@@ -121,13 +127,14 @@ impl Facts {
                 let hidden = entries.iter().any(|e| e.hidden);
                 let conflict = entries.len() > 1;
                 let sources = [
-                    known(!entries.is_empty(), self.complete),
+                    known(!entries.is_empty(), self.complete && self.invalid == 0),
                     known(key, keys.known()),
                     known(product, db.known()),
                 ];
                 let action = match (entries.as_slice(), candidates.get(code).map(Vec::as_slice)) {
                     ([e], Some([i]))
                         if self.complete
+                            && !self.uncertain.contains(code)
                             && !hidden
                             && !e.needs_proof
                             && e.exists == Some(false)
@@ -291,7 +298,13 @@ fn check(scan_id: u32, mut publish: impl FnMut(Health)) -> Result<Health, String
     }
     let db = Collected::from(products);
     publish(preview(&installer, &db, &sources));
+    if crate::scan_task::cancelled() {
+        return Err("scan:cancelled".into());
+    }
     let original = apps::broken_from_snapshot(&rows, coverage, rules.as_ref());
+    if crate::scan_task::cancelled() {
+        return Err("scan:cancelled".into());
+    }
     let mut report = Health {
         batch: scan_id,
         products: facts.join(&installer, &db, &original.items),

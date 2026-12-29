@@ -244,3 +244,46 @@ fn combined_diagnosis_uses_a_single_inventory_and_keeps_both_views() {
     }
     println!("health rows=2000 missing=200 early_us={first:?} completed_us={timings:?}");
 }
+
+#[test]
+fn malformed_switches_only_veto_the_product_they_claim() {
+    let current = app(A, "HKLM64");
+    for (id, complete, action) in [(B, true, Some(0)), (A, true, None), (B, false, None)] {
+        let mut peer = app(id, "HKCU");
+        peer.uninstall_string.push_str(" TRANSFORMS=x.mst");
+        let list = project(
+            vec![current.clone(), peer],
+            complete,
+            view(&[A, B], true),
+            view(&[A, B], true),
+            &[broken(&current)],
+        );
+        assert_eq!(
+            list.iter().find(|r| r.code == A).unwrap().action,
+            action,
+            "{id}"
+        );
+        assert!(list.iter().all(|r| r.code == A || r.action.is_none()));
+    }
+}
+
+#[test]
+fn cancelled_health_pass_does_not_begin_another_eligibility_lookup() {
+    let id = crate::scan_task::begin().unwrap();
+    let observed = std::cell::Cell::new(false);
+    let result = crate::scan_task::run(id, || {
+        assert!(crate::scan_task::cancel(id).unwrap());
+        let row = broken(&app(A, "HKLM64"));
+        let _ = crate::apps::scope_for_test(
+            &row,
+            std::slice::from_ref(&row.app),
+            &ScanCompleteness::complete(),
+            &|_| {
+                observed.set(true);
+                Err("unexpected lookup".into())
+            },
+        );
+    });
+    assert!(result.is_err());
+    assert!(!observed.get());
+}

@@ -1247,6 +1247,15 @@ use crate::fsutil::{to_wide, wstring_from_reg_data};
 mod broken;
 pub(crate) use broken::broken_from_snapshot;
 #[cfg(test)]
+pub(crate) fn scope_for_test(
+    row: &BrokenInstall,
+    rows: &[InstalledApp],
+    coverage: &ScanCompleteness,
+    lookup: &impl Fn(&BrokenInstall) -> Result<Vec<BrokenKey>, String>,
+) -> Result<Vec<BrokenKey>, String> {
+    broken::scope(row, rows, coverage, lookup)
+}
+#[cfg(test)]
 use broken::cleanup_broken_with;
 pub use broken::{cleanup_broken_install, scan_broken_installs};
 #[cfg(test)]

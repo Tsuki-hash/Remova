@@ -771,12 +771,19 @@ pub(crate) fn verify(app: &InstalledApp, rows: Option<&[InstalledApp]>) -> Resul
 }
 
 /// Consult both actions even on a row which cannot itself be launched.
+pub(crate) fn product_claims(row: &InstalledApp) -> impl Iterator<Item = String> + '_ {
+    code(row.registry_key.rsplit('\\').next().unwrap_or_default())
+        .into_iter()
+        .chain(
+            [&row.uninstall_string, &row.quiet_uninstall_string]
+                .into_iter()
+                .filter_map(|s| parse(s))
+                .flat_map(|p| p.codes),
+        )
+}
+
 pub(crate) fn claims_product(row: &InstalledApp, id: &str) -> bool {
-    code(row.registry_key.rsplit('\\').next().unwrap_or_default()).as_deref() == Some(id)
-        || [&row.uninstall_string, &row.quiet_uninstall_string]
-            .into_iter()
-            .filter_map(|s| parse(s))
-            .any(|p| p.codes.iter().any(|c| c == id))
+    product_claims(row).any(|code| code.eq_ignore_ascii_case(id))
 }
 /// `CommandLineToArgvW`-compatible splitting: honours doubled quotes (`""` → one
 /// literal quote) and backslash-before-quote escapes (`\"`), which a naive quote toggle dropped.
