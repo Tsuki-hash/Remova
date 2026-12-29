@@ -46,6 +46,8 @@ fn validate_session(session: &Path, cancelled: impl Fn() -> bool) -> Result<Rest
     if !session.is_dir() {
         return Err(crate::error::restore_err("session not found").to_ipc());
     }
+    #[cfg(test)]
+    crate::test_support::io_failure::check("metadata").map_err(|e| e.to_string())?;
     // Authorize the whole session before any file, PATH or registry write.
     // Missing/legacy/invalid seals never enter an automatic restore path.
     let seal = crate::path_seal::verified_seal(session)?;
@@ -299,9 +301,12 @@ fn restore_inner(
                 continue;
             }
             #[cfg(windows)]
-            let staged = match inventory.stage(stage, &src, rel) {
+            let (staged, interrupted) =
+                crate::executor::observe_cancellation(|| inventory.stage(stage, &src, rel));
+            #[cfg(windows)]
+            let staged = match staged {
                 Ok(staged) => staged,
-                Err(_) if crate::executor::cleanup_cancelled() => {
+                Err(_) if interrupted => {
                     messages.push("restore cancelled".into());
                     break;
                 }
@@ -399,7 +404,10 @@ fn restore_inner(
                     ));
                     continue;
                 };
-                match publish::publish(source, parent, name, &receipts, rel) {
+                let (result, interrupted) = crate::executor::observe_cancellation(|| {
+                    publish::publish(source, parent, name, &receipts, rel)
+                });
+                match result {
                     Ok(()) => messages.push(format!("restored {original}")),
                     Err(
                         publish::Failure::Io(error) | publish::Failure::PartialDirectory(error),
@@ -447,7 +455,7 @@ fn restore_inner(
                         }
                     }
                     Err(publish::Failure::Io(error)) => {
-                        if !crate::executor::cleanup_cancelled() {
+                        if !interrupted {
                             messages.push(format!("restore failed for {original}: {error}"));
                         }
                     }

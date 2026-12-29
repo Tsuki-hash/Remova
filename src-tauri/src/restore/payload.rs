@@ -30,6 +30,8 @@ impl Inventory {
         source: &Path,
         rel: &str,
     ) -> Result<StagedPayload, String> {
+        #[cfg(test)]
+        crate::test_support::io_failure::check("stage").map_err(|e| e.to_string())?;
         let key = format!("files/{rel}");
         let directory = match self {
             Self::Complete(entries) => entries

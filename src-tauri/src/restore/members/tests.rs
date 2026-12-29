@@ -732,3 +732,86 @@ fn the_deadline_is_rechecked_before_retention_but_never_undoes_a_committed_copy(
         });
     }
 }
+
+#[test]
+fn retrieval_preserves_metadata_failure_when_stop_arrives_after_the_last_poll() {
+    for late in [false, true] {
+        fixture(false, false, 1, |root, dir, id, _| {
+            let list = lookup(id).unwrap();
+            let page = list.page(None, None, || false).unwrap();
+            let op = Operation::begin("member", id).unwrap();
+            let output = root.subdir("retrieval");
+            let dest = Destination::capture(output.clone(), safe_copy::account().unwrap()).unwrap();
+            let target = id.to_owned();
+            crate::test_support::io_failure::arm("metadata", move || {
+                if late {
+                    assert!(safe_copy::cancel_copy("member".into(), target));
+                }
+            });
+            safe_copy::probe::reset();
+            let result = retrieve(&list, &page.items[0].id, &dest, &op);
+            assert_eq!(op.stopped(), late);
+            assert_eq!(safe_copy::probe::counts(), [0; 4]);
+            assert_eq!(fs::read_dir(output).unwrap().count(), 0);
+            assert_eq!(
+                fs::read(dir.join("files/sample-000000.txt")).unwrap(),
+                b"item-0"
+            );
+            assert_eq!(result.unwrap_err(), STALE);
+            assert!(list.check().is_ok());
+        });
+    }
+}
+
+fn stop_during_restore_failure(stage: &'static str) {
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+    fixture(false, false, 2, |_, dir, _, _| {
+        let flag = Arc::new(AtomicBool::new(false));
+        let stop = flag.clone();
+        crate::test_support::io_failure::arm(stage, move || stop.store(true, Ordering::Release));
+        let messages = executor::with_operation_cancellation(flag.clone(), || {
+            super::super::restore_session(dir)
+        })
+        .unwrap();
+        assert!(flag.load(Ordering::Acquire));
+        let target = dir.parent().unwrap().join("original");
+        for n in 0..2 {
+            let leaf = format!("sample-{n:06}.txt");
+            assert!(!target.join(&leaf).exists());
+            assert_eq!(
+                fs::read(dir.join("files").join(leaf)).unwrap(),
+                format!("item-{n}").as_bytes()
+            );
+        }
+        assert_eq!(
+            messages
+                .iter()
+                .filter(
+                    |m| m.starts_with("restore failed for ") && m.contains("simulated I/O failure")
+                )
+                .count(),
+            1,
+            "{messages:?}"
+        );
+        assert_eq!(
+            messages
+                .iter()
+                .filter(|m| *m == "restore cancelled")
+                .count(),
+            1,
+            "{messages:?}"
+        );
+        assert!(super::super::validate_session(dir, || false).is_ok());
+    });
+}
+#[test]
+fn restore_preserves_staging_failure_before_late_stop() {
+    stop_during_restore_failure("stage");
+}
+#[test]
+fn restore_preserves_publication_failure_before_late_stop() {
+    stop_during_restore_failure("publish");
+}

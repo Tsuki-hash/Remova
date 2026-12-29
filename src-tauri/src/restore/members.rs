@@ -519,12 +519,8 @@ fn retrieve(
         if !super::publish::automatic_file_restore_supported() || executor::reboot::any_pending() {
             return Err(MANUAL.into());
         }
-        let inputs = super::validate_session(&list.session, || op.stopped()).map_err(|_| {
-            if op.stopped() {
-                "copy:cancel"
-            } else {
-                STALE
-            }
+        let inputs = safe_copy::checked_step(STALE, || {
+            super::validate_session(&list.session, executor::cleanup_cancelled)
         })?;
         if fingerprint(&inputs.seal)? != list.stamp.seal {
             return Err(STALE.into());

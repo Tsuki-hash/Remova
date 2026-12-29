@@ -665,3 +665,27 @@ fn readback_failure_is_not_replaced_by_a_late_stop() {
     );
     assert!(copy_digest(io::empty(), io::sink(), || false, CHANGED).is_ok());
 }
+
+#[test]
+fn inspection_preserves_read_failures_even_when_the_owner_stops() {
+    for kind in ["config", "member"] {
+        for late in [false, true] {
+            let (_root, dest, src) = setup();
+            let id = "source-read-failure";
+            let op = Operation::begin(kind, id).unwrap();
+            crate::test_support::io_failure::arm("source", move || {
+                if late {
+                    assert!(cancel_copy(kind.into(), id.into()));
+                }
+            });
+            probe::reset();
+            let result = op
+                .locked(|| Source::inspect(src.path.clone(), src.name.clone(), Some(&src.digest)));
+            assert_eq!(op.stopped(), late);
+            assert_eq!(probe::counts(), [0; 4]);
+            assert_eq!(fs::read_dir(dest.path).unwrap().count(), 0);
+            assert_eq!(fs::read(&src.path).unwrap(), b"private keys fixture");
+            assert_eq!(result.err().as_deref(), Some(SOURCE), "{kind} {late}");
+        }
+    }
+}

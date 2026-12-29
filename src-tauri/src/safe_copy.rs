@@ -33,6 +33,13 @@ pub(crate) mod probe {
             }
         });
     }
+    pub(super) struct Reader<'a>(pub(super) &'a std::fs::File);
+    impl std::io::Read for Reader<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            crate::test_support::io_failure::check("source")?;
+            std::io::Read::read(&mut self.0, buf)
+        }
+    }
     pub(super) struct Sink<'a>(pub(super) &'a std::fs::File);
     impl Write for Sink<'_> {
         fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
@@ -164,13 +171,11 @@ impl Source {
         let file = open_file(&path)?;
         let id = fsutil::object_identity(&file).map_err(|_| SOURCE)?;
         let len = file.metadata().map_err(|_| SOURCE)?.len();
-        let digest = path_seal::publication_reader_digest(&file).map_err(|_| {
-            if crate::executor::cleanup_cancelled() {
-                CANCEL
-            } else {
-                SOURCE
-            }
-        })?;
+        #[cfg(test)]
+        let input = probe::Reader(&file);
+        #[cfg(not(test))]
+        let input = &file;
+        let digest = checked_step(SOURCE, || path_seal::publication_reader_digest(input))?;
         if expected.is_some_and(|s| s != digest) {
             return Err(CHANGED.into());
         }
@@ -379,21 +384,25 @@ fn preflight(dest: &Destination, sources: &[Source], excluded: &[PathBuf]) -> Re
         .map_err(|_| "copy:scope".into())
 }
 
-// Only the stop observed inside this stream can explain its failure.
-// A separate read or write error must survive a later cancellation request.
+// Source inspection, session validation and streaming can all block on
+// I/O. Map only a stop observed by the failing step to cancellation.
+pub(crate) fn checked_step<T>(
+    failure: &'static str,
+    work: impl FnOnce() -> Result<T, String>,
+) -> Result<T, Error> {
+    let (result, interrupted) = crate::executor::observe_cancellation(work);
+    result.map_err(|_| if interrupted { CANCEL } else { failure }.into())
+}
+
 fn copy_digest(
     input: impl io::Read,
     output: impl io::Write,
     stop: impl Fn() -> bool,
     failure: &'static str,
 ) -> Result<String, Error> {
-    let interrupted = std::cell::Cell::new(false);
-    path_seal::stream_digest(input, output, || {
-        let cancelled = stop();
-        interrupted.set(cancelled);
-        cancelled
+    checked_step(failure, || {
+        path_seal::stream_digest(input, output, || crate::executor::observe_stop(stop()))
     })
-    .map_err(|_| if interrupted.get() { CANCEL } else { failure }.into())
 }
 
 #[cfg(test)]

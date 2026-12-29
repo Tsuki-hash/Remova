@@ -678,6 +678,8 @@ pub(super) fn publish(
     entry: &str,
 ) -> Result<(), Failure> {
     check_cancelled()?;
+    #[cfg(test)]
+    crate::test_support::io_failure::check("publish")?;
     if crate::fsutil::scan_path_metadata(source)?.is_dir() {
         publish_directory(source, parent, name, receipts, entry, |_| Ok(()))
     } else {

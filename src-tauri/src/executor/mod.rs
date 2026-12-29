@@ -48,10 +48,7 @@ pub(crate) fn scoped_cleanup_cancelled() -> Option<bool> {
             }
         })
     });
-    if stopped == Some(true) {
-        CANCEL_OBSERVED.set(true);
-    }
-    stopped
+    stopped.map(observe_stop)
 }
 
 thread_local! {
@@ -60,14 +57,17 @@ thread_local! {
 
 /// A late cancel reply is not proof that cancellation caused an I/O failure.
 /// Record only a stop actually observed by this synchronous stage.
-fn observe_cancellation<T>(work: impl FnOnce() -> T) -> (T, bool) {
+pub(crate) fn observe_cancellation<T>(work: impl FnOnce() -> T) -> (T, bool) {
     let prior = CANCEL_OBSERVED.replace(false);
     let result = work();
     (result, CANCEL_OBSERVED.replace(prior))
 }
 
 pub(crate) fn cleanup_cancelled() -> bool {
-    let stopped = cleanup_stop_requested();
+    observe_stop(cleanup_stop_requested())
+}
+
+pub(crate) fn observe_stop(stopped: bool) -> bool {
     if stopped {
         CANCEL_OBSERVED.set(true);
     }
