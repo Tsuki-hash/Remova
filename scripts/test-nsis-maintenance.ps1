@@ -230,11 +230,17 @@ function Test-Updater([string]$Probe, [string]$Node, [string]$CurrentVersion, [s
 const http = require("node:http");
 const fs = require("node:fs");
 const assets = new Map([["/asset.exe", "asset.exe"], ["/modified.exe", "modified.exe"]]);
-for (const outcome of ["equal", "reject", "mismatch", "install"]) {
+for (const outcome of ["equal", "older", "truncated", "reject", "mismatch", "install"]) {
   const manifest = "release-" + outcome + ".json";
   assets.set("/" + manifest, manifest);
 }
 const server = http.createServer((req, res) => {
+  if (req.method === "GET" && req.url === "/release-offline.json") return req.socket.destroy();
+  if (req.method === "GET" && req.url === "/truncated.exe") {
+    const bytes = fs.readFileSync("asset.exe");
+    res.writeHead(200, { "Content-Length": bytes.length, "Connection": "close" });
+    return res.end(bytes.subarray(0, Math.floor(bytes.length / 2)));
+  }
   const file = assets.get(req.url);
   if (req.method !== "GET" || !file || !fs.existsSync(file)) return res.writeHead(404).end();
   res.setHeader("Content-Length", fs.statSync(file).size);
@@ -251,11 +257,15 @@ server.listen(0, "127.0.0.1", () => fs.writeFileSync("port", String(server.addre
             Start-Sleep -Milliseconds 100
         }
         $port = [int](Get-Content -Raw -LiteralPath $portFile)
+        $installedHash = (Get-FileHash -LiteralPath $binary).Hash
         $signature = (Get-Content -Raw -LiteralPath "$next.sig").Trim()
         $modified = Join-Path $lab 'modified.exe'
         Copy-Item -LiteralPath $next -Destination $modified
         [IO.File]::AppendAllText($modified, 'changed after signing')
         foreach ($case in @(
+            @{ Outcome = 'offline'; Version = $nextVersion; Asset = 'asset.exe' },
+            @{ Outcome = 'older'; Version = '0.0.1'; Asset = 'asset.exe' },
+            @{ Outcome = 'truncated'; Version = $nextVersion; Asset = 'truncated.exe' },
             @{ Outcome = 'equal'; Version = $currentVersion; Asset = 'asset.exe' },
             @{ Outcome = 'reject'; Version = $nextVersion; Asset = 'modified.exe' },
             @{ Outcome = 'mismatch'; Version = "$($parts.Major).$($parts.Minor).$($parts.Build + 2)"; Asset = 'asset.exe' },
@@ -266,7 +276,11 @@ server.listen(0, "127.0.0.1", () => fs.writeFileSync("port", String(server.addre
             } } } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $lab ("release-{0}.json" -f $case.Outcome)) -Encoding utf8NoBOM
             & $Probe $port $publicKey $case.Outcome
             if ($LASTEXITCODE -ne 0) { throw "Updater probe failed: $($case.Outcome) (exit $LASTEXITCODE)." }
-            if ($case.Outcome -ne 'install') { Assert-Installed $currentVersion }
+            if ($case.Outcome -ne 'install') {
+                Assert-Installed $currentVersion
+                if ((Get-FileHash -LiteralPath $binary).Hash -cne $installedHash) { throw 'Rejected update changed the application.' }
+                Write-Host "Updater case $($case.Outcome) retained the version, folder, binary and sentinel."
+            }
         }
         $timer.Restart()
         while ((Get-ItemProperty -LiteralPath $uninstallKey -ErrorAction SilentlyContinue).DisplayVersion -cne $nextVersion -and
