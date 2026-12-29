@@ -129,7 +129,7 @@ it("does not replace a newer prompt when an earlier broken record review finishe
     uninstall_string:"MsiExec.exe /X{11111111-1111-1111-1111-111111111111}", quiet_uninstall_string:"",
     estimated_size_kb:1, install_date:"" };
   const completeness = {status:"complete" as const, roots_scanned:1, failed_roots:[]};
-  const broken = {guid:"{11111111-1111-1111-1111-111111111111}", reason:"broken_install_missing_dir",app:record};
+  const broken = {retry_stamp:"original",guid:"{11111111-1111-1111-1111-111111111111}", reason:"broken_install_missing_dir",app:record};
   let finish!: () => void;
   vi.spyOn(api,"brokenInstalls").mockResolvedValue({items:[broken],completeness});
   vi.spyOn(api,"appIconData").mockResolvedValue(null);

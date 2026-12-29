@@ -182,3 +182,36 @@ for(const lang of ["zh","en"] as const){
       expect(remove).not.toHaveBeenCalled();expect(vendor).not.toHaveBeenCalled();
     });
 }
+
+for (const entry of ["msi","broken"] as const) {
+  for (const removable of [true,false]) {
+    it.each(["same","reinstalled","unreadable","after-rescan","unbound"] as const)(
+      entry+" preserves the original retry registration with removal "+removable+" (%s)",async change=>{
+        const data=structuredClone(sample);
+        data.retry=[0];
+        const first=data.items[0]!;
+        if(!removable)first.cleanup=null;
+        first.retry_stamp=change==="unbound"?null:"original";
+        const fresh={...first,retry_stamp:change==="reinstalled"?"new":change==="unreadable"?null:"original"};
+        const {legacy,remove,vendor}=mount(entry,data);
+        legacy.mockResolvedValue({items:[fresh],completeness:data.completeness});
+        vi.spyOn(api,"listApps").mockResolvedValue({apps:[app],completeness:data.completeness});
+        const review=vi.spyOn(await import("../lib/vendorReview"),"confirmVendor").mockImplementation(
+          async (_app,_backup,_read,_current,_targets,_signal,original)=>{
+            if(change==="after-rescan" && original==="original") throw new Error("personal:identity");
+            return "approved";
+          });
+        vendor.mockResolvedValue({had_command:true,ok:true,message:"done"});
+        await press(t().healthReview);
+        const retry=screen.getByText(t().brokenInstallsRerun) as HTMLButtonElement;
+        expect(retry.disabled).toBe(change==="unbound");
+        await act(async()=>fireEvent.click(retry));
+        expect(legacy).toHaveBeenCalledTimes(change==="unbound"?0:1);
+        const reviewed=change==="same" || change==="after-rescan";
+        expect(review).toHaveBeenCalledTimes(reviewed?1:0);
+        if(reviewed)expect(review.mock.calls[0]![6]).toBe("original");
+        expect(vendor).toHaveBeenCalledTimes(change==="same"?1:0);
+        expect(remove).not.toHaveBeenCalled();
+      });
+  }
+}

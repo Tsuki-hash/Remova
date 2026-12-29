@@ -122,6 +122,7 @@ export type OrphanScanResult = {
 
 /** An MSI product whose install directory is gone but whose record remains. */
 export type BrokenInstall = {
+  retry_stamp?: string | null;
   cleanup?: {path: string; stamp: string}[] | null;
   observing?: boolean;
   app: InstalledApp;

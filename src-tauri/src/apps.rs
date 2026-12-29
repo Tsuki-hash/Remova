@@ -1281,6 +1281,9 @@ pub struct BrokenInstall {
     pub reason: String,
     #[serde(default)]
     pub cleanup: Option<Vec<BrokenKey>>,
+    /// Identifies the original registration for inspection, never a launch permit.
+    #[serde(default)]
+    pub retry_stamp: Option<String>,
     #[serde(default)]
     pub observing: bool,
 }
@@ -1312,6 +1315,7 @@ fn broken_install_from(app: &InstalledApp) -> Option<BrokenInstall> {
         guid,
         reason: BROKEN_INSTALL_MISSING_DIR.into(),
         cleanup: None,
+        retry_stamp: None,
         observing: false,
     })
 }
@@ -1547,6 +1551,47 @@ mod tests {
     }
 
     #[test]
+    fn broken_retry_preserves_the_original_generation_without_removal_rights() {
+        use crate::executor::dispatch::verify_stamp;
+        let dir = crate::test_support::TempDir::new("retry-generation");
+        let mut app = sample_app(
+            "Retry Fixture",
+            &dir.join("absent").to_string_lossy(),
+            "MsiExec.exe /X{55111111-1111-1111-1111-111111111111}",
+        );
+        app.registry_key = "RetryFixture".into();
+        let live = app.clone();
+        let _source = inventory_test_support::use_source(move || {
+            (vec![live.clone()], ScanCompleteness::complete())
+        });
+        let rows = [app.clone()];
+        let snapshot = crate::msi_target::Snapshot::new(&rows);
+        let scan = |state| {
+            let result = broken_from_snapshot(&snapshot, state, Some(&Default::default()));
+            assert_eq!(result.items.len(), 1);
+            let record = serde_json::to_value(&result.items[0]).unwrap();
+            record["retry_stamp"].as_str().map(str::to_owned)
+        };
+        inventory_test_support::REGISTRATION_TIME.with(|time| {
+            let old = time.replace(135000000000000001);
+            let first = scan(ScanCompleteness::complete()).expect("missing original registration");
+            assert_ne!(first, time.get().to_string());
+            assert_eq!(scan(ScanCompleteness::complete()).as_ref(), Some(&first));
+            assert!(verify_stamp(&app, Some(&first)).is_ok());
+            let mut partial = ScanCompleteness::complete();
+            partial.failed_roots.push("unknown".into());
+            assert!(scan(partial).is_none());
+            time.set(time.get() + 1);
+            assert!(verify_stamp(&app, Some(&first)).is_err());
+            let next = scan(ScanCompleteness::complete()).unwrap();
+            assert_ne!(next, first);
+            assert!(verify_stamp(&app, Some(&first)).is_err());
+            assert!(verify_stamp(&app, Some(&next)).is_ok());
+            time.set(old);
+        });
+    }
+
+    #[test]
     fn broken_install_requires_msi_and_a_missing_directory() {
         let guid = "{11111111-1111-1111-1111-111111111111}";
         let msi = format!(r#"MsiExec.exe /X{guid}"#);
@@ -1648,6 +1693,7 @@ mod tests {
             guid: guid.into(),
             reason: BROKEN_INSTALL_MISSING_DIR.into(),
             cleanup: None,
+            retry_stamp: None,
             observing: false,
         };
         assert!(broken_record_matches(&record, "broken", "k", guid));
@@ -1670,6 +1716,7 @@ mod tests {
             guid: "{11111111-1111-1111-1111-111111111111}".into(),
             reason: BROKEN_INSTALL_MISSING_DIR.into(),
             cleanup: None,
+            retry_stamp: None,
             observing: false,
         };
         let err = cleanup_broken_install(&record, true).unwrap_err();

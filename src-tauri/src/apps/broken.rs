@@ -37,7 +37,13 @@ pub(crate) fn broken_from_snapshot(
         .filter_map(broken_install_from)
         .map(|mut row| {
             row.observing = observing;
-            if !observing {
+            if !observing
+                && completeness.status == ScanStatus::Complete
+                && completeness.failed_roots.is_empty()
+            {
+                // Retrying the vendor is independent of removing Installer keys.
+                // Bind to the row being displayed even when removal is unavailable.
+                row.retry_stamp = crate::executor::dispatch::bind_registration(&row.app);
                 row.cleanup = preview_scope(&row, snapshot, &completeness, &products).ok();
             }
             row

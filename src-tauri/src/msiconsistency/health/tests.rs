@@ -27,6 +27,7 @@ fn broken(app: &InstalledApp) -> BrokenInstall {
             path: app.registry_key.clone(),
             stamp: "284".into(),
         }]),
+        retry_stamp: None,
         observing: false,
     }
 }

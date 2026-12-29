@@ -13,6 +13,7 @@ const complete = (items: BrokenInstall[]) => ({
   completeness: { status: "complete", roots_scanned: 4, failed_roots: [] },
 });
 const row: BrokenInstall = {
+  retry_stamp: "original-generation",
   guid: "{11111111-1111-1111-1111-111111111111}",
   reason: "broken_install_missing_dir",
   cleanup: [{path:"HKLM64\\Products\\ProductA",stamp:"70000000000000001"},{path:"broken-app",stamp:"2"}],
@@ -1095,6 +1096,8 @@ it("submits only the record whose action was chosen", async () => {
 const sameCode = (app: Partial<typeof row.app>): BrokenInstall => ({ ...row, app: { ...row.app, ...app } });
 
 it.each([
+  ["a new generation under the same key", { ...row, retry_stamp: "replaced" }],
+  ["a record whose generation can no longer be read", { ...row, retry_stamp: null }],
   ["a registration from another source", sameCode({ source: "HKCU", registry_key: "broken-app-user" })],
   ["a registration under another key", sameCode({ registry_key: "broken-app-elsewhere" })],
   ["a replacement version", sameCode({ version:"12" })],

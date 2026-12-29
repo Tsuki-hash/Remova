@@ -333,7 +333,8 @@ fn check(scan_id: u32, mut publish: impl FnMut(Health)) -> Result<Health, String
             || !report.completeness.failed_roots.is_empty()
         {
             item.cleanup = None;
-        } else if snapshot.permits_retry(&item.app) {
+            item.retry_stamp = None;
+        } else if item.retry_stamp.is_some() && snapshot.permits_retry(&item.app) {
             report.retry.push(i)
         }
     }

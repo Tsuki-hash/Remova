@@ -141,7 +141,7 @@ export function BrokenInstallsPanel({
   };
   const eligible=(r:BrokenInstall)=>!entry || (!!result?.health && chosen!==undefined && result.items[chosen]===r &&
     result.health.products.some(p=>p.action===chosen && !p.conflict && !p.hidden));
-  const canRetry=(r:BrokenInstall)=>eligible(r) && !r.observing && (!entry ||
+  const canRetry=(r:BrokenInstall)=>eligible(r) && !!r.retry_stamp && !r.observing && (!entry ||
     (chosen!==undefined && result?.health?.retry.includes(chosen)));
   const refreshAfterWrite=(next?:(value:Inventory)=>void)=>{
     if(!mounted.current){openPanels.forEach(refresh=>refresh());return;}
@@ -202,7 +202,8 @@ export function BrokenInstallsPanel({
   };
 
   const rerun = async (row: BrokenInstall, position?: number) => {
-    if (busy || !canRetry(row) || !rows) return;
+    const original = row.retry_stamp;
+    if (busy || !original || !canRetry(row) || !rows) return;
     // The rows on screen may predate a restore of the install directory, and
     // the MSI path runs with /qn — no Windows confirmation appears afterwards.
     // State the app and the silent start, then re-check the record itself.
@@ -234,7 +235,8 @@ export function BrokenInstallsPanel({
       const confirmed = latest.items.filter((r) => sameRecord(r, row));
       const candidate = confirmed.length === 1 ? confirmed[0] : undefined;
       const complete = latest.completeness.status === "complete" && !latest.completeness.failed_roots.length;
-      const inventory = complete && candidate && !candidate.observing ? await readInventory() : undefined;
+      const inventory = complete && candidate?.retry_stamp === original && !candidate.observing
+        ? await readInventory() : undefined;
       if (!current()) return;
       if (!complete || !candidate || (entry && installIdentity(row.app)!==installIdentity(candidate.app)) || inventory?.completeness.status !== "complete" || inventory.completeness.failed_roots.length ||
           inventory.apps.filter(app => appKey(app) === appKey(candidate.app)).length !== 1 ||
@@ -245,7 +247,7 @@ export function BrokenInstallsPanel({
         if(entry)void scan();
         return;
       }
-      const review = await confirmVendor(candidate.app, false, undefined, current, undefined, signal);
+      const review = await confirmVendor(candidate.app, false, undefined, current, undefined, signal, original);
       if (!review || !current() || !operation.dispatch({row,position,phase:"vendor"})) return;
       // Starting a check must not retire an earlier vendor observation.
       // Commit ownership only when this exact uninstaller is dispatched.
