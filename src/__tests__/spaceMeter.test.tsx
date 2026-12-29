@@ -151,3 +151,16 @@ it("keeps overlapping vendor observations independent until late success or lost
     expect(watcher).toHaveBeenCalledTimes(2);
   } finally {toast.clear();}
 });
+
+
+it("a changing identity marks every affected root but leaves an unrelated zero exact",async()=>{
+  const scoped:MeterBatch={...sample,bytes:"3",groups:[{roots:[0],bytes:"3"}],gaps:[[null,"changed"],[0,"changed"],[1,"changed"]]};
+  await space.read(async()=>scoped);
+  const view=render(<SpaceReview start/>);
+  fireEvent.click(screen.getByText(new RegExp(t().meterSources)));
+  const labels=Array.from(view.container.querySelectorAll("label"),node=>node.textContent);
+  expect(labels[0]).toContain("≥ 3 B");
+  expect(labels[1]).toContain(t().reportSizeUnknown);
+  expect(labels[2]).toContain("0 B");
+  expect(labels[2]).not.toContain(t().meterChanged);
+});

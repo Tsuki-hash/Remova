@@ -325,6 +325,12 @@ fn measure_scoped(
     }
     if walk.book.changed {
         walk.gaps.insert((None, "changed"));
+        for (length, owners) in walk.book.files.values() {
+            if length.is_none() {
+                walk.gaps
+                    .extend(owners.iter().map(|&i| (Some(i), "changed")));
+            }
+        }
     }
     for (i, root) in roots.iter_mut().enumerate() {
         if walk.gaps.contains(&(Some(i), "ignored")) {

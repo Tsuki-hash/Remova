@@ -29,7 +29,12 @@ struct Reading {
     free: u64,
 }
 
+#[cfg(test)]
+thread_local! { static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
 fn read(letter: char) -> Option<Reading> {
+    #[cfg(test)]
+    READS.set(READS.get() + 1);
     let mount = crate::diskradar::volume_id(letter)?;
     let (_, free) = crate::diskradar::disk_bytes(&mount)?;
     let at = SystemTime::now()
@@ -56,6 +61,11 @@ fn pair(letter: char, before: Reading, after: Reading) -> Option<VolumeChange> {
 
 pub(crate) struct Volumes(Vec<(char, Reading)>);
 impl Volumes {
+    #[cfg(test)]
+    pub(crate) fn test_reads() -> usize {
+        READS.get()
+    }
+
     pub(crate) fn start<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Self {
         let letters = paths.into_iter().filter_map(drive).collect::<BTreeSet<_>>();
         Self(

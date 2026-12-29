@@ -280,6 +280,7 @@ fn a_committed_root_finishes_and_a_stop_never_advances_to_the_next_root() {
                 let mut count = 0;
                 let members = Rc::new(RefCell::new(Vec::new()));
                 let observed = members.clone();
+                let reads = crate::space_meter::Volumes::test_reads();
                 let outcome = fsutil::with_delete_observer(
                     move |path, removed| {
                         if !removed {
@@ -321,6 +322,24 @@ fn a_committed_root_finishes_and_a_stop_never_advances_to_the_next_root() {
                         .map(|r| (r.status, r.removed, r.verified, r.backup.is_some()))
                         .collect::<Vec<_>>()
                 );
+                let started = outcome
+                    .rows
+                    .iter()
+                    .filter(|r| r.status != "stopped")
+                    .count();
+                assert_eq!(
+                    crate::space_meter::Volumes::test_reads() - reads,
+                    2 * started,
+                    "{point}"
+                );
+                for row in &outcome.rows {
+                    if row.status == "stopped" {
+                        assert!(row.processed.volume_changes.is_empty(), "{point}");
+                    }
+                    if row.status == "done" {
+                        assert_eq!(row.processed.volume_changes.len(), 1);
+                    }
+                }
                 assert_eq!(first.exists(), matches!(point, "before" | "partial"));
                 assert_eq!(outcome.rows[0].verified, point != "before");
                 assert_eq!(outcome.rows[1].removed, if point == "last" { 3 } else { 0 });
@@ -351,7 +370,7 @@ fn a_committed_root_finishes_and_a_stop_never_advances_to_the_next_root() {
                     assert_eq!(fs::read(last.join("index")).unwrap(), b"index");
                     assert_eq!(fs::read(last.join("0123456789abcdef_0")).unwrap(), b"file");
                     println!(
-                        "partial backup={backup} removed={:?} retained=1 unselected=2",
+                        "partial backup={backup} removed={:?} retained=1 second_selected_root_retained=2",
                         closed[0].file_name().unwrap()
                     );
                 }

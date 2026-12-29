@@ -216,3 +216,38 @@ fn the_batch_and_radar_observe_the_same_volume() {
     let volume = crate::diskradar::volume_id(drive).unwrap();
     assert_eq!(value["mount"].as_str(), Some(volume.as_str()));
 }
+
+#[test]
+fn a_size_conflict_marks_all_observing_roots_but_not_an_independent_empty_root() {
+    for reverse in [false, true] {
+        let tmp = TempDir::new("meter-content-change");
+        let mut roots = Vec::new();
+        let original = tmp.subdir("first").join("data");
+        fs::write(&original, b"x").unwrap();
+        for name in ["first", "second", "third", "empty"] {
+            let dir = tmp.subdir(name);
+            if name == "second" || name == "third" {
+                fs::hard_link(&original, dir.join("alias")).unwrap();
+            }
+            roots.push(observed(&dir, 0));
+        }
+        if reverse {
+            roots[..3].reverse();
+        }
+        let changed = std::cell::Cell::new(false);
+        ENUMERATED.set(0);
+        let batch = measure(roots, &tmp, 100, || {
+            if ENUMERATED.get() == 2 && !changed.replace(true) {
+                fs::write(&original, b"new bytes").unwrap();
+            }
+            false
+        })
+        .unwrap();
+        assert!(changed.get());
+        assert_eq!(batch.bytes, "0");
+        assert!(batch.gaps.contains(&(None, "changed")));
+        for index in 0..4 {
+            assert_eq!(batch.gaps.contains(&(Some(index), "changed")), index < 3);
+        }
+    }
+}

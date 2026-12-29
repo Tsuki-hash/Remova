@@ -210,12 +210,14 @@ impl Work<'_> {
         let mut removed = vec![];
         let mut saved = None;
         let plan = &self.request.plan;
-        let before = crate::space_meter::Volumes::start([self.row.path.as_path()]);
-        let result = match self.task.begin() {
+        let (result, before) = match self.task.begin() {
             Some(flag) => {
-                executor::with_cleanup_request(flag, || self.process(&mut saved, &mut removed))
+                let before = crate::space_meter::Volumes::start([self.row.path.as_path()]);
+                let result =
+                    executor::with_cleanup_request(flag, || self.process(&mut saved, &mut removed));
+                (result, Some(before))
             }
-            None => Err("stopped"),
+            None => (Err("stopped"), None),
         };
         let path = self.row.path.clone();
         let name = path.to_str().unwrap_or_default();
@@ -230,9 +232,11 @@ impl Work<'_> {
             .filter_map(|p| plan.trees.get(name)?.members.get(p)?.logical_file())
             .map(|(_, len)| u128::from(len))
             .sum();
-        let processed =
-            crate::space_meter::Processed::new(logical, matches!(status, "partial" | "unknown"))
-                .observed(before);
+        let mut processed =
+            crate::space_meter::Processed::new(logical, matches!(status, "partial" | "unknown"));
+        if let Some(before) = before {
+            processed = processed.observed(before);
+        }
         let stopped = status == "stopped";
         let history_saved = (stopped && saved.is_none())
             || crate::history::append_measured(
