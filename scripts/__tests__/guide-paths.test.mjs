@@ -208,3 +208,29 @@ if (existsSync(file("docs/ARCHITECTURE.md"))) {
     assert.deepEqual(handlers.filter(name => declared.get(name) !== documented.get(name)), []);
   });
 }
+
+
+test("1.6.1 guides identify both save paths, optional backup and read-only diagnostics",()=>{
+  const notes=read("CHANGELOG.md").split("## [1.6.1]")[1]?.split("\n## ")[0];
+  assert.ok(notes);
+  for(const [suffix,terms] of [
+    [".md",["先导出配置","单独取回文件","只清缓存","核对占用","核对原记录","对比目标"]],
+    [".en.md",["Export settings first","Retrieve a file","Clear cache only","Check disk usage","Review original record","Compare targets"]],
+  ]){
+    const guide=read("USAGE"+suffix);
+    const intro=read("README"+suffix);
+    for(const term of terms)assert.ok(guide.includes(term),term);
+    for(const name of ["VS Code","Notepad++","Google Chrome"]){
+      assert.ok(guide.includes(name)&&intro.includes(name)&&notes.includes(name),name);
+    }
+    for(const name of ["keybindings.json","shortcuts.xml","1.6.0","1.6.1","SHA256SUMS.txt","MSI","ZIP"]){
+      assert.ok(guide.includes(name),name);
+    }
+    assert.ok(intro.includes("1.6.0")&&intro.includes("1.6.1"));
+  }
+  assert.match(read("USAGE.md"),/只清缓存.*默认不选.*备份/);
+  assert.match(read("USAGE.en.md"),/Clear cache only.*no caches selected.*backup/i);
+  assert.match(read("CONFIGURATION.md"),/副本.*七天/);
+  assert.match(read("RECOVERY.md"),/1\.6\.1 与 1\.6\.0/);
+  if(existsSync(file("docs/USER-GUIDE.md")))assert.match(read("docs/USER-GUIDE.md"),/1\.6\.1.*取回/);
+});

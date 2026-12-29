@@ -22,6 +22,8 @@ Get-FileHash -Algorithm SHA256 -LiteralPath (Read-Host 'Enter the full path to t
 - **Runtime.** Remova requires Windows 10 or 11 (x64) and Microsoft Edge WebView2. The installers can download a missing runtime. MSI uses the machine-wide runtime. Install WebView2 before launching the portable edition. For offline use, transfer the [x64 Evergreen Standalone Installer](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) from a connected machine and install the runtime first.
 - **Manual upgrades.** Download the same package type and verify its checksum. Read the [recovery guide](./RECOVERY.md) before switching channels or downgrading.
 
+**The first upgrade to 1.6.1 is manual.** If you use the per-user EXE on 1.6.0 or earlier, manually download the matching EXE when 1.6.1 is released. Check its hash against `SHA256SUMS.txt` and run it once as the same Windows user without elevation. That installs the update verification key. Remova checks for new versions at startup. Choose **Download and install** and confirm to download a signed update. Remova verifies it before starting setup. Reopen normally if running as administrator. For the machine-wide MSI or portable ZIP, keep downloading and verifying the same package type manually. If interrupted, reopen Remova and check the version before trying again.
+
 ## Find apps
 
 New profiles start on **Uninstall apps**. Existing startup choices are preserved. Change the startup page under **Settings & help → General**. Home shows common tasks, recent cleanup and pending tasks. Press **Ctrl + K** to search all tools.
@@ -50,6 +52,12 @@ New profiles start on **Uninstall apps**. Existing startup choices are preserved
 | Combined uninstall and cleanup | If requested, backs up eligible selected leftovers first. A failed backup stops the operation before launch. After verified removal, cleanup proceeds on the remaining eligible selection without another prompt. |
 | Force clean leftovers | Skips the vendor uninstaller and starts with nothing selected. Review each item carefully. Removal may leave the app unusable. |
 
+### Save shortcuts or keep the app installed
+
+- **Export settings first** appears during uninstall review for supported default profiles. Select the shortcut file explicitly. VS Code uses `keybindings.json` and Notepad++ uses `shortcuts.xml`. Save it to an empty private local folder. It may contain commands or macros. Export leaves the app installed and requires a fresh uninstall confirmation. After reinstalling, close the app and keep your new settings while comparing shortcuts. Use the original app to back up other settings, extensions, accounts and messages.
+- **Clear cache only** in app details starts with no caches selected and backup enabled. Review the installation, account and selected folders. Turning backup off removes the option to restore through Remova. Supported locations include web, script and verified build caches in the default VS Code profile and web and script caches of the default Google Chrome profile. Shared, personal and unverified content stays in place. Portable profiles, custom paths and additional browser profiles may have no eligible folders.
+- Stopping skips subsequent folders. Removal already in progress for a folder finishes first. Check the individual results and backups, then rescan the remaining targets and confirm again. Close the app to release a lock. Ending a process requires separate confirmation.
+
 ### Review targets and permissions
 
 - **Check cleanup plan** previews the selection without making changes. Regular analysis and the first automatic scan after uninstall may preselect eligible low-risk items. Force cleanup from the menu, report rescans and dedicated cache cleanup start with nothing selected. Folders and PATH entries can be selected separately even if their paths match. Preview again if the selection or method changes.
@@ -77,7 +85,17 @@ Standard cleanup backups are off by default. A requested backup must succeed bef
 - **Conflicts.** **Can resume** fills in missing files only in directories Remova can verify it created. Existing files stay in place. For **Already exists**, review the contents and move conflicting items to a safe location before previewing again. Keep the backup snapshot if a registry destination is occupied. A registry backup alone may be insufficient to recreate services or scheduled tasks.
 - **Pending restart.** A Windows Installer restart (1641) blocks cleanup and restore until restart. Remova treats an unreadable restart record as pending.
 
+### Retrieve one file
+
+Preview the session in **Activity → Restore backup**. Choose **Retrieve a file**, browse folders in pages of up to 200 items and check the relative path and size. Select **Retrieve this file** and choose an empty private local folder. Only regular files with verified digests are eligible. This leaves newer originals, the registry, PATH and full restore eligibility unchanged. Keep your copy separately. The seven-day backup cleanup does not remove it.
+
+Choose a folder outside original locations, installation folders, backups, startup folders and pending cleanup targets. At expiry, preserve the complete backup before restarting, as startup may remove it. Check manually if retention or the manifest cannot be verified. Reopen with the required permissions under the original account and preview again. After cancellation or an interrupted reply, inspect the destination before retrying.
+
 ## Storage and system tools
+
+- Start at **Free up space → System drive space overview → Check disk usage**. The overview, radar, caches and app details can show the same measurement. Each file counts once across nested folders and hard links. Selection updates the estimate without deleting anything. Measure again after changes. Logical bytes processed and free-space changes are separate. Net space freed remains unverified unless independently attributable.
+- **Broken install records** and **MSI consistency diagnostics** in **All tools → System** share the same observations. Compare folder status, uninstall records, product keys and the MSI database. Retry incomplete checks. **Review original record** opens a single identifiable registration. Rerunning the uninstaller and backing up and removing a registration require separate confirmations. Removing machine-wide records requires an administrator. Check again after restart.
+- Press **Ctrl + K**, search for **Open with** or **protocol** and select **System traces & portable apps → Compare targets**. Compare user and machine registrations in both registry views. Conflicts and unverified entries appear separately. This read-only check does not open links, execute registered commands or change COM entries.
 
 | Tool | Use and limits |
 |---|---|

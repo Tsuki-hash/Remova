@@ -60,6 +60,10 @@ Remova requires [Microsoft Edge WebView2](https://developer.microsoft.com/en-us/
 
 [Step-by-step instructions](./USAGE.en.md) · [Upgrade and recovery guide (Chinese)](./RECOVERY.md)
 
+**Version 1.6.1 is in development.** You can save the default shortcut file from VS Code or Notepad++ before uninstalling, or retrieve one verified file from a backup. Clear selected private caches for VS Code and Google Chrome, check disk usage without double counting and compare conflicting installation records and file associations. [See supported cases and limits](./USAGE.en.md#uninstall-and-cleanup).
+
+When 1.6.1 is available, users of the per-user EXE on 1.6.0 or earlier need one manual upgrade. Verify the download and run it under the same account without elevation. Later signed updates require confirmation before download, verification and installation. Continue updating machine-wide MSI and portable ZIP installations manually with the same package type.
+
 ## Safety and privacy
 
 - **Review the scope.** Use **Check cleanup plan** for a preview. Services and scheduled tasks start unchecked. Removal also requires ownership, identity and permission checks.
