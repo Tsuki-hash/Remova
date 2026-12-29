@@ -168,6 +168,7 @@ export const dict = {
     copyIndependent: "副本由你保管，不随七天备份清除。",
     memberBrowse: "单独取回文件",
     memberGet: "取回此文件",
+    memberPrevious: "上一页",
     memberNext: "下一页",
     memberBack: "返回上一级",
     memberNote: "只另存所选文件。原位置和整次还原都不受影响。",

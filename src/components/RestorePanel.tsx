@@ -238,9 +238,11 @@ export function RestorePanel({
               </p>
               : selectedPreview.unavailable > 0 && <p style={{ color: "var(--warn-ink)", margin: "6px 0" }}>{L.restoreUnavailable(selectedPreview.unavailable)}</p>}
             <p style={{ ...css.muted, fontSize: 12, lineHeight: 1.5, margin: "6px 0" }}>{L.restorePreviewHint}</p>
-            {selectedPreview.member_version && !past && !selectedPreview.manual_file_restore &&
+            {selectedPreview.member_version && !selectedPreview.manual_file_restore &&
               <BackupMembers key={selectedPreview.member_version} version={selectedPreview.member_version}
-                label={labelFor(selectedPreview.name)} busy={busy} setCopying={setCopying} refresh={onRetryPreview ?? onReload}/>}
+                label={selectedPreview.name} expired={past}
+                focusSession={()=> (panel.current?.querySelector<HTMLInputElement>("input:checked") ?? title.current)?.focus()}
+                busy={busy} setCopying={setCopying} refresh={onRetryPreview ?? onReload}/>}
             {selectedPreview.member_notice && selectedPreview.member_notice !== "member:expired" &&
               <p role="status" style={css.muted}>{memberMessage(selectedPreview.member_notice)}</p>}
             {previewEntries.length < selectedPreview.files && <p style={css.muted}>{L.restorePreviewLimited(previewEntries.length, selectedPreview.files)}</p>}

@@ -90,3 +90,23 @@ it("keeps the selected registration separate from the list and returns focus to 
   await act(async()=>fireEvent.click(back));
   expect(document.activeElement).toBe(original);
 });
+
+
+it.each(["msi","broken"] as const)("retires the selected permission check when returning to %s",async entry=>{
+  const machine=structuredClone(sample);
+  machine.items[0]!.cleanup![0]!.path="HKLM32\\Test\\Product";
+  machine.items[0]!.app.source="HKLM32";
+  let finish!:(v:boolean)=>void;
+  const elevated=vi.spyOn(api,"isElevated").mockImplementation(()=>new Promise(done=>{finish=done;}));
+  const {remove,ask,vendor}=mount(entry,machine);
+  const original=await screen.findByRole("button",{name:t().healthReview});
+  await press(t().healthReview);
+  await act(async()=>fireEvent.click(screen.getByText(t().brokenInstallsRemove)));
+  expect(elevated).toHaveBeenCalledOnce();
+  await press(t().navBack);
+  await act(async()=>finish(true));
+  expect(ask).not.toHaveBeenCalled();
+  expect(remove).not.toHaveBeenCalled();
+  expect(vendor).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(original);
+});

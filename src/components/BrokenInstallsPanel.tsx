@@ -109,7 +109,10 @@ export function BrokenInstallsPanel({
       from.current=null;
     }
   },[chosen]);
-  const closeRecord=()=>choose(undefined);
+  const closeRecord=()=>{
+    writes.retire();
+    choose(undefined);
+  };
   const showMsi=view==="msi" && chosen===undefined;
   // Every newer inventory (including a vendor exit or a failed refresh)
   // retires preflight checks and dialogs. Dispatched results remain valid.
@@ -366,8 +369,8 @@ export function BrokenInstallsPanel({
       </div>}
       <ActionResult source={results}/>
       {entry && health && <div hidden={chosen!==undefined}><InstallHealthResults data={health} busy={busy} view={view}
-        refresh={()=>void scan()} change={value=>{choose(undefined);setView(value);}}
-        review={(id,button)=>{from.current=button;choose(id);}}/></div>}
+        refresh={()=>void scan()} change={value=>{closeRecord();setView(value);}}
+        review={(id,button)=>{writes.retire();from.current=button;choose(id);}}/></div>}
       {result && <ScanCompletenessNotice completeness={result.completeness} />}
       {loadError ? (
         <div role="alert" style={{ ...css.muted, padding: "10px 0", color: "var(--danger)" }}>

@@ -180,6 +180,7 @@ export const dict: EnDict = {
     copyIndependent: "You keep this copy independently of the seven-day backup.",
     memberBrowse: "Retrieve a file",
     memberGet: "Retrieve this file",
+    memberPrevious: "Previous page",
     memberNext: "Next page",
     memberBack: "Back one level",
     memberNote: "Only the selected file will be copied. Its original location and the full restore stay unchanged.",

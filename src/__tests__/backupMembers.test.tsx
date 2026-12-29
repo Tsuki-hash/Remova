@@ -76,3 +76,101 @@ it("a missing save reply requires a new preview and never dispatches a second wr
   expect(retrieve).toHaveBeenCalledOnce();
   expect(restore).not.toHaveBeenCalled();
 });
+
+
+const file={id:"one",relative:"folder/item.txt",directory:false,bytes:6};
+it.each(["saved","unverified"] as const)("preserves %s across expiration and returns keyboard focus to its receipt",async state=>{
+  const L=t();
+  type Report=Awaited<ReturnType<typeof api.retrieveBackupFile>>;
+  let finish!:(value:Report)=>void;
+  const save=vi.spyOn(api,"retrieveBackupFile").mockImplementation(()=>new Promise(done=>{finish=done;}));
+  vi.spyOn(api,"listBackupMembers").mockResolvedValue({items:[file],next:null});
+  const panel=(expired:boolean)=><><RestorePanel {...props} sessions={[{...session,expires_at_unix:expired?1:4102444800}]}/><ConfirmHost/></>;
+  const view=render(panel(false));
+  fireEvent.click(screen.getByText(L.memberBrowse));
+  const button=await screen.findByText(L.memberGet);
+  button.focus();
+  fireEvent.click(button);
+  expect(getConfirm()?.message).toContain(session.name);
+  await act(async()=>settleConfirm(true));
+  expect(save).toHaveBeenCalledOnce();
+  view.rerender(panel(true));
+  await act(async()=>finish({items:[{name:"item.txt",state}],folder:"D:\\Output"}));
+  const receipt=await screen.findByText(state==="saved"?L.copySaved:L.copyUnknown);
+  expect(document.activeElement?.contains(receipt)).toBe(true);
+  expect(screen.getByText(file.relative)).toBeTruthy();
+  expect(screen.queryByText(L.memberBrowse)).toBeNull();
+  expect(screen.getByText(L.copyOpen)).toBeTruthy();
+  setLang("en");
+  view.rerender(panel(true));
+  expect(screen.getByText(state==="saved"?t().copySaved:t().copyUnknown)).toBeTruthy();
+  expect(save).toHaveBeenCalledOnce();
+  expect(props.onRun).not.toHaveBeenCalled();
+});
+
+it("cancelling confirmation restores focus to the same enabled member",async()=>{
+  vi.spyOn(api,"listBackupMembers").mockResolvedValue({items:[file],next:null});
+  const save=vi.spyOn(api,"retrieveBackupFile");
+  render(<><RestorePanel {...props}/><ConfirmHost/></>);
+  fireEvent.click(screen.getByText(t().memberBrowse));
+  const row=await screen.findByText(t().memberGet);
+  row.focus();
+  fireEvent.click(row);
+  await act(async()=>fireEvent.keyDown(document,{key:"Escape"}));
+  await waitFor(()=>expect(document.activeElement).toBe(row));
+  expect(save).not.toHaveBeenCalled();
+});
+
+it("keeps the parent page separate from page history inside the child",async()=>{
+  setLang("en");
+  const L=t();
+  const list=vi.spyOn(api,"listBackupMembers").mockImplementation(async(_version,parent,cursor)=>{
+    if(!parent)return cursor?{items:[{id:"dir",relative:"Directory",directory:true,bytes:null}],next:null}:{items:[file],next:"root-page-2"};
+    return {items:[file],next:cursor?null:"child-page-2"};
+  });
+  render(<RestorePanel {...props}/>);
+  fireEvent.click(screen.getByText(L.memberBrowse));
+  fireEvent.click(await screen.findByText(L.memberNext));
+  await screen.findByText("Directory");
+  expect(screen.queryByText(L.memberBack)).toBeNull();
+  expect(screen.getByText("Previous page")).toBeTruthy();
+  fireEvent.click(screen.getByText("Directory"));
+  fireEvent.click(await screen.findByText(L.memberNext));
+  await screen.findByText("Previous page");
+  fireEvent.click(screen.getByText(L.memberBack));
+  expect(await screen.findByText("Directory")).toBeTruthy();
+  expect(list.mock.calls.at(-1)?.slice(0,3)).toEqual(["preview-v1",undefined,"root-page-2"]);
+  fireEvent.click(screen.getByText("Previous page"));
+  expect(await screen.findByText(L.memberNext)).toBeTruthy();
+});
+
+
+it("withdraws the open confirmation at expiry, focuses the session and never saves",async()=>{
+  vi.spyOn(api,"listBackupMembers").mockResolvedValue({items:[file],next:null});
+  const save=vi.spyOn(api,"retrieveBackupFile");
+  const panel=(expired:boolean)=><><RestorePanel {...props} sessions={[{...session,expires_at_unix:expired?1:4102444800}]}/><ConfirmHost/></>;
+  const view=render(panel(false));
+  fireEvent.click(screen.getByText(t().memberBrowse));
+  const button=await screen.findByText(t().memberGet);
+  button.focus();
+  fireEvent.click(button);
+  expect(getConfirm()).toBeTruthy();
+  await act(async()=>view.rerender(panel(true)));
+  expect(getConfirm()).toBeFalsy();
+  expect(document.activeElement).toBe(screen.getByRole("radio"));
+  expect(save).not.toHaveBeenCalled();
+});
+
+it("does not attach a receipt to a different backup with the same display label",async()=>{
+  vi.spyOn(api,"listBackupMembers").mockResolvedValue({items:[file],next:null});
+  const save=vi.spyOn(api,"retrieveBackupFile").mockResolvedValue({items:[{name:"item.txt",state:"saved"}],folder:"D:\\Private"});
+  const view=render(<><RestorePanel {...props}/><ConfirmHost/></>);
+  fireEvent.click(screen.getByText(t().memberBrowse));
+  fireEvent.click(await screen.findByText(t().memberGet));
+  await act(async()=>settleConfirm(true));
+  await screen.findByText(t().copySaved);
+  const name="1900000001_Editor";
+  view.rerender(<><RestorePanel {...props} pick={name} sessions={[session,{...session,name}]} preview={{...data,name,member_version:"other"}}/><ConfirmHost/></>);
+  expect(screen.queryByText(t().copySaved)).toBeNull();
+  expect(save).toHaveBeenCalledOnce();
+});
