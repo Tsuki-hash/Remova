@@ -50,7 +50,7 @@ If an update is interrupted, reopen Remova and check the version. To reinstall, 
 - 在「操作记录 → 还原备份」中可将一个已验证的文件取回到私有空目录，保留原位置已有的文件。整次还原仍可单独操作。若同名备份已被替换，需重新预览后才可还原或删除。
 - 在「清理空间 → 系统盘空间体检」点「核对占用」，按文件标识去重。已处理的逻辑大小与卷可用空间变化分开显示。缺少独立依据时，实际释放标为未核实。
 - 软件详情新增「只清缓存」，支持 VS Code 和 Google Chrome 的部分专属缓存。默认不选缓存，备份默认开启。按目录核验备份，失败的目录保留。逐项复核配置目录和缓存权限，可停止后续处理。解除占用前会核对原文件和进程创建时间。
-- 「损坏的安装记录」与「MSI 一致性诊断」分别展示同一批登记的目录和来源证据。对唯一原记录单独确认操作。
+- 「损坏的安装记录」与「MSI 一致性诊断」分别展示同一批登记的目录和来源证据。两项检查共用本次扫描的产品索引，操作前重新核实原记录。
 - 系统痕迹可对比打开方式、协议和 COM 的本地目标。冲突和未核实记录单列。
 
 - 在「清理空间 → 卸载残留」核对清理范围，在「全部工具 → 系统」查看「损坏的安装记录」和「MSI 一致性诊断」。重启保护出现异常时，按「全部工具 → 修复安装」的提示处理。
@@ -62,7 +62,7 @@ If an update is interrupted, reopen Remova and check the version. To reinstall, 
 - In **Activity → Restore backup**, retrieve a verified file into a private empty folder without replacing the current file. A full restore remains a separate action. If a backup is replaced under the same name, preview the replacement before restoring or deleting it.
 - Select **Check disk usage** in the system drive overview to count each file once. Logical data processed and changes in free space are shown separately. Net space freed stays unverified without independent evidence.
 - **Clear cache only** in app details supports verified private caches for VS Code and Google Chrome. Caches start unselected with backup on. Remova rechecks the profile and cache permissions for each removal. You can stop before the next folder. Remova verifies the locked file and the process creation time before stopping a process.
-- **Broken install records** and **MSI consistency diagnostics** share folder and registration evidence. Actions require a separate confirmation for a unique original record.
+- **Broken install records** and **MSI consistency diagnostics** share folder and registration evidence. Both checks reuse the same product index. Remova checks the original registration again before acting.
 - Compare local Open with, protocol and COM targets in System traces. Conflicts and unverified entries appear separately.
 
 - Review cleanup targets under **Free up space → Leftovers**. Open **All tools → System** for **Broken install records** and **MSI consistency diagnostics**. If restart protection reports a problem, follow the instructions under **All tools → Repair installs**.

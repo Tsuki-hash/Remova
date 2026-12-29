@@ -302,3 +302,145 @@ fn retry_stops_before_context_queries_when_a_peer_read_is_cancelled() {
         assert_eq!(result.is_ok_and(|r| r.is_ok()), !cancel);
     }
 }
+
+#[test]
+fn immutable_product_claims_are_parsed_once_for_both_action_checks() {
+    use crate::msi_target::{self, lookup_probe};
+    let rows = (0..32)
+        .map(|n| app(&format!("{{593674B6-8B0D-4E23-8413-{n:012}}}"), "HKLM64"))
+        .collect::<Vec<_>>();
+    lookup_probe::CALLS.set(Some(0));
+    lookup_probe::PARSED.set(0);
+    let coverage = crate::scan_contract::ScanCompleteness::complete();
+    let snapshot = msi_target::Snapshot::new(&rows);
+    assert_eq!(lookup_probe::PARSED.get(), 0);
+    for row in rows.iter().take(8) {
+        let mut record = broken(row);
+        record.guid = row.registry_key.rsplit('\\').next().unwrap().to_owned();
+        let called = std::cell::Cell::new(false);
+        let _ = apps::preview_scope(&record, &snapshot, &coverage, &|_| {
+            called.set(true);
+            Ok(vec![])
+        });
+        assert!(called.get());
+        assert!(snapshot.permits_retry(row));
+    }
+    let calls = lookup_probe::CALLS.take();
+    let parses = lookup_probe::PARSED.get();
+    println!(
+        "registrations={} eligible=8 context={calls:?} parses={parses}",
+        rows.len()
+    );
+    assert_eq!(calls, Some(8));
+    assert_eq!(parses, rows.len());
+}
+
+#[test]
+fn snapshot_competitors_match_fresh_checks_including_hidden_and_invalid_claims() {
+    use crate::msi_target::{self, lookup_probe};
+    let target = app(A, "HKLM64");
+    let record = broken(&target);
+    let coverage = ScanCompleteness::complete();
+    for change in [
+        "none",
+        "missing",
+        "identical",
+        "view",
+        "quiet",
+        "key",
+        "invalid",
+        "different",
+        "different-invalid",
+        "other-same-key",
+    ] {
+        let mut rows = vec![target.clone()];
+        let mut other = app(B, "HKCU");
+        match change {
+            "missing" => rows.clear(),
+            "identical" => other = target.clone(),
+            "view" => other = app(A, "HKLM32"),
+            "key" => other.registry_key = format!(r"HKCU\Uninstall\{A}"),
+            "quiet" => {
+                other.name.clear();
+                other.quiet_uninstall_string = format!("msiexec /x {A}");
+            }
+            "invalid" => other.uninstall_string = format!("msiexec /x {A} TRANSFORMS=x.mst"),
+            "different-invalid" => other.uninstall_string.push_str(" TRANSFORMS=x.mst"),
+            "other-same-key" => other.registry_key = target.registry_key.to_lowercase(),
+            _ => {}
+        }
+        if change != "none" {
+            rows.push(other);
+        }
+        let snapshot = msi_target::Snapshot::new(&rows);
+        lookup_probe::CALLS.set(Some(0));
+        let retry = snapshot.permits_retry(&target);
+        assert_eq!(
+            retry,
+            msi_target::verify(&target, Some(&rows)).is_ok(),
+            "{change}"
+        );
+        lookup_probe::CALLS.set(None);
+        let can_lookup = |read: bool| {
+            let probed = std::cell::Cell::new(false);
+            let lookup = |_: &BrokenInstall| {
+                probed.set(true);
+                Err("stop before registry".to_string())
+            };
+            let _ = if read {
+                apps::preview_scope(&record, &snapshot, &coverage, &lookup)
+            } else {
+                apps::scope_for_test(&record, &rows, &coverage, &lookup)
+            };
+            probed.get()
+        };
+        assert_eq!(can_lookup(true), can_lookup(false), "{change}");
+        assert_eq!(
+            can_lookup(true),
+            matches!(change, "none" | "different" | "different-invalid"),
+            "{change}"
+        );
+    }
+}
+
+#[test]
+fn diagnosis_limits_competitor_parsing_to_the_current_inventory() {
+    use crate::msi_target::{lookup_probe, Snapshot};
+    let rows = (0..2000)
+        .map(|n| app(&format!("{{593674B6-8B0D-4E23-8413-{n:012}}}"), "HKLM64"))
+        .collect::<Vec<_>>();
+    let target = &rows[0];
+    lookup_probe::CALLS.set(Some(0));
+    lookup_probe::PARSED.set(0);
+    let snapshot = Snapshot::new(&rows);
+    let now = std::time::Instant::now();
+    for row in rows.iter().take(200) {
+        let code = row.registry_key.rsplit('\\').next().unwrap();
+        assert!(snapshot.permits_removal(row, code));
+        assert!(snapshot.permits_retry(row));
+    }
+    println!(
+        "2000 registrations, 200 candidates, 400 decisions, {} parses, elapsed={:?}",
+        lookup_probe::PARSED.get(),
+        now.elapsed()
+    );
+    assert_eq!(lookup_probe::CALLS.take(), Some(200));
+    assert_eq!(lookup_probe::PARSED.get(), rows.len());
+    // An independently acquired inventory must not reuse those decisions.
+    let mut next = rows.clone();
+    next.push(app(
+        target.registry_key.rsplit('\\').next().unwrap(),
+        "HKCU",
+    ));
+    let changed = Snapshot::new(&next);
+    assert!(!changed.permits_retry(target));
+    assert!(!changed.permits_removal(target, target.registry_key.rsplit('\\').next().unwrap()));
+    let task = crate::scan_task::begin().unwrap();
+    lookup_probe::CALLS.set(Some(0));
+    lookup_probe::PARSED.set(0);
+    lookup_probe::NEXT.set(Some(task));
+    let result = crate::scan_task::run(task, || Snapshot::new(&rows).permits_retry(target));
+    assert!(result.is_err());
+    assert_eq!(lookup_probe::PARSED.get(), 1);
+    assert_eq!(lookup_probe::CALLS.take(), Some(0));
+}

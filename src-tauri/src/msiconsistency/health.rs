@@ -304,7 +304,8 @@ fn check(scan_id: u32, mut publish: impl FnMut(Health)) -> Result<Health, String
     if crate::scan_task::cancelled() {
         return Err("scan:cancelled".into());
     }
-    let original = apps::broken_from_snapshot(&rows, coverage, rules.as_ref());
+    let snapshot = crate::msi_target::Snapshot::new(&rows);
+    let original = apps::broken_from_snapshot(&snapshot, coverage, rules.as_ref());
     if crate::scan_task::cancelled() {
         return Err("scan:cancelled".into());
     }
@@ -332,7 +333,7 @@ fn check(scan_id: u32, mut publish: impl FnMut(Health)) -> Result<Health, String
             || !report.completeness.failed_roots.is_empty()
         {
             item.cleanup = None;
-        } else if crate::msi_target::verify(&item.app, Some(&rows)).is_ok() {
+        } else if snapshot.permits_retry(&item.app) {
             report.retry.push(i)
         }
     }

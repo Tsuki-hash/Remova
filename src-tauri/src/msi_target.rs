@@ -1,6 +1,8 @@
 //! One command grammar, two consumers. Conflicting evidence can veto an
 //! inventory match, but can never be promoted to an executable action.
 use crate::apps::InstalledApp;
+mod claims;
+pub(crate) use claims::Snapshot;
 
 pub(crate) struct Product {
     pub(crate) codes: Vec<String>,
@@ -294,6 +296,7 @@ pub(crate) fn removal_product(app: &InstalledApp) -> Result<Option<String>, ()> 
 #[cfg(test)]
 pub(crate) mod lookup_probe {
     thread_local! {
+      pub(crate) static PARSED:std::cell::Cell<usize>=const {std::cell::Cell::new(0)};
       pub(crate) static NEXT:std::cell::Cell<Option<u32>>=const{std::cell::Cell::new(None)};
       pub(crate) static CALLS:std::cell::Cell<Option<usize>>=const{std::cell::Cell::new(None)};
     }
@@ -801,6 +804,12 @@ pub(crate) fn verify(app: &InstalledApp, rows: Option<&[InstalledApp]>) -> Resul
 
 /// Consult both actions even on a row which cannot itself be launched.
 pub(crate) fn product_claims(row: &InstalledApp) -> impl Iterator<Item = String> + '_ {
+    #[cfg(test)]
+    if let Some(task) = lookup_probe::NEXT.take() {
+        assert!(crate::scan_task::cancel(task).unwrap());
+    }
+    #[cfg(test)]
+    lookup_probe::PARSED.set(lookup_probe::PARSED.get() + 1);
     code(row.registry_key.rsplit('\\').next().unwrap_or_default())
         .into_iter()
         .chain(
@@ -812,10 +821,6 @@ pub(crate) fn product_claims(row: &InstalledApp) -> impl Iterator<Item = String>
 }
 
 pub(crate) fn claims_product(row: &InstalledApp, id: &str) -> bool {
-    #[cfg(test)]
-    if let Some(task) = lookup_probe::NEXT.take() {
-        assert!(crate::scan_task::cancel(task).unwrap());
-    }
     product_claims(row).any(|code| code.eq_ignore_ascii_case(id))
 }
 /// `CommandLineToArgvW`-compatible splitting: honours doubled quotes (`""` → one

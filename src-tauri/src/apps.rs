@@ -1247,6 +1247,8 @@ use crate::fsutil::{to_wide, wstring_from_reg_data};
 mod broken;
 pub(crate) use broken::broken_from_snapshot;
 #[cfg(test)]
+pub(crate) use broken::preview_scope;
+#[cfg(test)]
 pub(crate) fn scope_for_test(
     row: &BrokenInstall,
     rows: &[InstalledApp],

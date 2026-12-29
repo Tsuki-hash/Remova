@@ -9,14 +9,14 @@ const BACKUP: &str = "broken:backup_changed";
 pub fn scan_broken_installs() -> crate::scan_contract::InventoryScan<BrokenInstall> {
     let (rows, completeness) = scan_install_registrations();
     broken_from_snapshot(
-        &rows,
+        &crate::msi_target::Snapshot::new(&rows),
         completeness,
         crate::ignore::load_checked().ok().as_ref(),
     )
 }
 
 pub(crate) fn broken_from_snapshot(
-    rows: &[InstalledApp],
+    snapshot: &crate::msi_target::Snapshot<'_>,
     completeness: ScanCompleteness,
     rules: Option<&crate::ignore::IgnoreList>,
 ) -> crate::scan_contract::InventoryScan<BrokenInstall> {
@@ -29,7 +29,8 @@ pub(crate) fn broken_from_snapshot(
     };
     let observing = crate::executor::dispatch::waiting();
     // Keep hidden, unnamed and healthy rows for the ownership veto.
-    let items = rows
+    let items = snapshot
+        .rows
         .iter()
         .take_while(|_| !crate::scan_task::cancelled())
         .filter(|app| is_visible_registration(app, rules))
@@ -37,7 +38,7 @@ pub(crate) fn broken_from_snapshot(
         .map(|mut row| {
             row.observing = observing;
             if !observing {
-                row.cleanup = scope(&row, rows, &completeness, &products).ok();
+                row.cleanup = preview_scope(&row, snapshot, &completeness, &products).ok();
             }
             row
         })
@@ -119,6 +120,29 @@ pub(super) fn scope(
     if !matched || crate::scan_task::cancelled() {
         return Err(UNVERIFIED.into());
     }
+    scoped_keys(record, lookup)
+}
+
+pub(crate) fn preview_scope(
+    record: &BrokenInstall,
+    snapshot: &crate::msi_target::Snapshot<'_>,
+    coverage: &ScanCompleteness,
+    lookup: &impl Fn(&BrokenInstall) -> Result<Vec<BrokenKey>, String>,
+) -> Result<Vec<BrokenKey>, String> {
+    if coverage.status != ScanStatus::Complete
+        || !coverage.failed_roots.is_empty()
+        || !snapshot.permits_removal(&record.app, &record.guid)
+    {
+        return Err(UNVERIFIED.into());
+    }
+    scoped_keys(record, lookup)
+}
+
+fn scoped_keys(
+    record: &BrokenInstall,
+    lookup: &impl Fn(&BrokenInstall) -> Result<Vec<BrokenKey>, String>,
+) -> Result<Vec<BrokenKey>, String> {
+    let app = &record.app;
     let mut keys = lookup(record)?;
     if crate::scan_task::cancelled() {
         return Err(UNVERIFIED.into());
