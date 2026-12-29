@@ -837,3 +837,178 @@ fn backup_failure_keeps_its_root_and_only_an_independently_backed_root_can_run()
         println!("vault unavailable for first root: removed=0 retained=2; second root sealed=true closed=3");
     });
 }
+
+#[test]
+fn a_replaced_editor_user_directory_invalidates_the_reviewed_profile() {
+    for backup in [false, true] {
+        sample(false, |s| {
+            let request = decide(s, backup, 1);
+            let selected = request.rows[0].path.clone();
+            let user = s.profile.join("User");
+            fs::rename(&user, s.root.join("previous-user")).unwrap();
+            fs::create_dir(&user).unwrap();
+            let result = execute(request, &Task::default(), || Ok(s.context.clone())).unwrap();
+            assert_eq!(result.rows[0].removed, 0, "{:?}", result.rows);
+            assert!(result.rows[0].backup.is_none());
+            assert_eq!(fs::read(selected.join("index")).unwrap(), b"index");
+            let fresh = execute(decide(s, backup, 1), &Task::default(), || {
+                Ok(s.context.clone())
+            })
+            .unwrap();
+            assert_eq!(fresh.rows[0].removed, 3);
+        });
+    }
+}
+
+#[test]
+fn each_cache_removal_requires_current_private_directory_grants() {
+    for (chrome, change_user) in [(true, false), (false, false), (false, true)] {
+        for backup in [false, true] {
+            for after in [0, 1] {
+                sample(chrome, |s| {
+                    let request = decide(s, backup, 1);
+                    let selected = request.rows[0].path.clone();
+                    let change = if change_user {
+                        s.profile.join("User")
+                    } else {
+                        selected.clone()
+                    };
+                    let path = change.clone();
+                    let hit = Rc::new(std::cell::Cell::new(false));
+                    let mutated = hit.clone();
+                    let mut closed = 0;
+                    let result = fsutil::with_delete_observer(
+                        move |_, done| {
+                            if done {
+                                closed += 1;
+                            }
+                            if closed == after && !mutated.replace(true) {
+                                let output = std::process::Command::new(crate::regops::sys_tool(
+                                    "icacls.exe",
+                                ))
+                                .arg(&path)
+                                .args(["/grant", "*S-1-5-32-545:(RX)"])
+                                .output()
+                                .unwrap();
+                                assert!(output.status.success(), "{output:?}");
+                            }
+                        },
+                        || execute(request, &Task::default(), || Ok(s.context.clone())),
+                    )
+                    .unwrap();
+                    assert!(hit.get());
+                    let r = &result.rows[0];
+                    assert_eq!(
+                        r.removed, after,
+                        "chrome={chrome} user={change_user} backup={backup} {r:?}"
+                    );
+                    assert_eq!(r.status, if after == 0 { "changed" } else { "partial" });
+                    assert_eq!(r.backup.is_some(), backup);
+                    assert!(crate::safe_copy::private_directory(&change, &s.context.sid).is_err());
+                    assert_eq!(fs::read_dir(&selected).unwrap().count(), 2 - after);
+                    assert_eq!(
+                        fs::read(s.profile.join("Code Cache/js/index")).unwrap(),
+                        b"index"
+                    );
+                });
+            }
+        }
+    }
+}
+
+#[test]
+fn cancellation_observed_inside_a_root_check_is_not_a_stale_registration() {
+    for backup in [false, true] {
+        sample(true, |s| {
+            let request = decide(s, backup, 2);
+            let selected = request
+                .rows
+                .iter()
+                .map(|row| row.path.clone())
+                .collect::<Vec<_>>();
+            let task = Task::default();
+            let stopped = std::cell::Cell::new(false);
+            let result = execute(request, &task, || {
+                if !stopped.replace(true) {
+                    assert!(task.stop());
+                }
+                Ok(s.context.clone())
+            })
+            .unwrap();
+            assert!(stopped.get());
+            assert!(
+                result
+                    .rows
+                    .iter()
+                    .all(|r| r.status == "stopped" && r.removed == 0 && r.backup.is_none()),
+                "{:?}",
+                result.rows
+            );
+            assert!(crate::history::load_with_status(10)
+                .unwrap()
+                .entries
+                .is_empty());
+            for path in selected {
+                assert_eq!(fs::read(path.join("index")).unwrap(), b"index");
+            }
+        });
+    }
+}
+
+#[test]
+fn new_profile_consumers_are_checked_again_under_pinned_parents() {
+    for change in ["portable", "new_user", "empty", "none"] {
+        sample(false, |s| {
+            let request = decide(s, false, 1);
+            let root = s.root.path().to_owned();
+            let profile = s.profile.clone();
+            let path = request.rows[0].path.clone();
+            let mut once = false;
+            let result = fsutil::with_delete_observer(
+                move |_, done| {
+                    if !done && !once {
+                        once = true;
+                        match change {
+                            "portable" => fs::create_dir(root.join("program/data")).unwrap(),
+                            "new_user" => {
+                                fs::create_dir_all(profile.join("User/profiles/other")).unwrap()
+                            }
+                            "empty" => fs::create_dir_all(profile.join("User/profiles")).unwrap(),
+                            _ => {}
+                        }
+                    }
+                },
+                || execute(request, &Task::default(), || Ok(s.context.clone())),
+            )
+            .unwrap();
+            let denied = matches!(change, "portable" | "new_user");
+            assert_eq!(
+                result.rows[0].removed,
+                if denied { 0 } else { 3 },
+                "{change} {:?}",
+                result.rows
+            );
+            assert_eq!(path.exists(), denied);
+        });
+    }
+}
+
+#[test]
+fn a_late_stop_preserves_an_independent_account_failure() {
+    sample(false, |s| {
+        let request = decide(s, false, 2);
+        let task = Task::default();
+        let result = execute(request, &task, || {
+            assert!(task.stop());
+            Err("account unreadable".into())
+        })
+        .unwrap();
+        assert_eq!(result.rows[0].status, "changed");
+        assert_eq!(result.rows[1].status, "stopped");
+        assert_eq!(
+            crate::history::load_with_status(10).unwrap().entries.len(),
+            1
+        );
+        assert!(result.rows.iter().all(|r| r.removed == 0));
+    });
+}

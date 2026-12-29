@@ -130,6 +130,16 @@ impl Work<'_> {
         let tree = plan.trees.get(&item.path).ok_or("changed")?;
         let mut live = LiveOwnership::new(RemovalOwner::Registered(None), None);
         let _pins = plan.proof.pin().map_err(|_| "changed")?;
+        let profile = plan
+            .proof
+            .hold_profile(&plan.context)
+            .map_err(|_| "changed")?;
+        let selected = crate::safe_copy::PrivateDirectory::hold(path, &plan.context.sid, true)
+            .map_err(|_| "changed")?;
+        let actual = protection::tree::Mark::read(&selected.pin).map_err(|_| "changed")?;
+        if tree.members.get(path) != Some(&actual) {
+            return Err("changed");
+        }
         let current = || {
             let unchanged = || watch.as_ref().is_some_and(InstallationWatch::unchanged);
             #[cfg(test)]
@@ -145,10 +155,11 @@ impl Work<'_> {
                     unchanged()
                 }
             };
-            unchanged()
-                && plan.proof.same_profile(&plan.context)
+            (self.context)().as_ref() == Ok(&plan.context)
                 && apps::registration_stamp(&plan.app) == Some(plan.proof.stamp)
-                && (self.context)().as_ref() == Ok(&plan.context)
+                && profile.current(&plan.context)
+                && selected.check(&plan.context.sid).is_ok()
+                && unchanged()
         };
         if !current() {
             return Err("changed");
@@ -213,9 +224,16 @@ impl Work<'_> {
         let (result, before) = match self.task.begin() {
             Some(flag) => {
                 let before = crate::space_meter::Volumes::start([self.row.path.as_path()]);
-                let result =
-                    executor::with_cleanup_request(flag, || self.process(&mut saved, &mut removed));
-                (result, Some(before))
+                let (result, cancelled) = executor::with_cleanup_request(flag, || {
+                    executor::observe_cancellation(|| self.process(&mut saved, &mut removed))
+                });
+                // A late stop cannot change an independent error or undo
+                // an already committed removal.
+                if cancelled && result.is_err() && removed.is_empty() {
+                    (Err("stopped"), None)
+                } else {
+                    (result, Some(before))
+                }
             }
             None => (Err("stopped"), None),
         };

@@ -90,6 +90,7 @@ pub(super) struct Proof {
     pub(super) stamp: u64,
     markers: Vec<(PathBuf, Id)>,
     account_id: Id,
+    user_id: Option<Id>,
     builds: Vec<(PathBuf, String)>,
     chrome_version: Option<String>,
     common: bool,
@@ -144,9 +145,10 @@ impl Proof {
         let exe = if code { "Code.exe" } else { "chrome.exe" };
         let image = install.join(exe);
         let mut paths = vec![image.clone()];
-        let (profile, build) = if code {
+        let (profile, build, user_id) = if code {
             let profile = ctx.roaming.join("Code");
-            safe_copy::private_directory(&profile.join("User"), &ctx.sid).map_err(|_| READ)?;
+            let user_id =
+                safe_copy::private_directory(&profile.join("User"), &ctx.sid).map_err(|_| READ)?;
             let profiles = profile.join("User/profiles");
             if fsutil::local_scan_exists(&profiles).map_err(|_| READ)?
                 && !fsutil::read_local_entry_names(&profiles, 1)
@@ -156,7 +158,7 @@ impl Proof {
                 return Err("cache:shared".into());
             }
             paths.push(install.join("resources/app/product.json"));
-            (profile, Some(code_build(install)?))
+            (profile, Some(code_build(install)?), Some(user_id))
         } else {
             let user = ctx.local.join("Google/Chrome/User Data");
             let profile = chrome_profile(&user, &image, &app.version)?;
@@ -165,7 +167,7 @@ impl Proof {
                 user.join("Last Version"),
                 profile.join("Preferences"),
             ]);
-            (profile, None)
+            (profile, None, None)
         };
         let account_id = safe_copy::private_directory(&profile, &ctx.sid).map_err(|_| READ)?;
         let mut builds: Vec<_> = build
@@ -208,6 +210,7 @@ impl Proof {
                 stamp,
                 markers,
                 account_id,
+                user_id,
                 builds,
                 chrome_version: chrome.then(|| app.version.clone()),
                 common,
@@ -260,19 +263,65 @@ impl Proof {
         }
         Ok(held)
     }
-    pub(super) fn same_profile(&self, ctx: &Context) -> bool {
-        safe_copy::private_directory(&self.profile, &ctx.sid).ok() == Some(self.account_id)
-            && (self.builds.is_empty()
-                || (self.builds.iter().all(|(root, _)| {
-                    fsutil::local_scan_exists(&root.join("data")).ok() == Some(false)
-                }) && match fsutil::local_scan_exists(&self.profile.join("User/profiles")) {
-                    Ok(false) => true,
-                    Ok(true) => {
-                        fsutil::read_local_entry_names(&self.profile.join("User/profiles"), 1)
-                            .is_ok_and(|p| p.is_empty())
-                    }
-                    Err(_) => false,
-                }))
+    pub(super) fn hold_profile(&self, ctx: &Context) -> Result<HeldProfile, String> {
+        let hold = |dir: &Path, expected: Id| {
+            let held = safe_copy::PrivateDirectory::hold(dir, &ctx.sid, false)?;
+            if fsutil::object_identity(&held.pin).ok() != Some(expected) {
+                return Err(STALE.into());
+            }
+            Ok::<_, String>(held)
+        };
+        let profile = hold(&self.profile, self.account_id)?;
+        let user = self
+            .user_id
+            .map(|id| hold(&self.profile.join("User"), id))
+            .transpose()?;
+        let installs = self
+            .builds
+            .iter()
+            .map(|(root, _)| fsutil::pin_local_scan_path(root).map_err(|_| STALE))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(HeldProfile {
+            profile,
+            user,
+            installs,
+        })
+    }
+}
+
+pub(super) struct HeldProfile {
+    profile: safe_copy::PrivateDirectory,
+    user: Option<safe_copy::PrivateDirectory>,
+    installs: Vec<Vec<fsutil::DirPin>>,
+}
+
+impl HeldProfile {
+    pub(super) fn current(&self, ctx: &Context) -> bool {
+        if self.profile.check(&ctx.sid).is_err() {
+            return false;
+        }
+        let Some(user) = self.user.as_ref() else {
+            return self.installs.is_empty();
+        };
+        // Resolve mutable children afresh under the same pinned parents.
+        // Only a definite absence (or an empty profiles folder) is safe.
+        if user.check(&ctx.sid).is_err() {
+            return false;
+        }
+        for chain in &self.installs {
+            let Some(parent) = chain.last() else {
+                return false;
+            };
+            match fsutil::open_local_child(parent, "data".as_ref()) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                _ => return false,
+            }
+        }
+        match fsutil::open_local_child(&user.pin, "profiles".as_ref()) {
+            Ok(folder) => fsutil::read_pinned_directory_entries(&folder, 1, || false)
+                .is_ok_and(|(names, capped)| !capped && names.is_empty()),
+            Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+        }
     }
 }
 

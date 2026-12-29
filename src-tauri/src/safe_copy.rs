@@ -272,17 +272,51 @@ pub(crate) fn private_directory(path: &Path, sid: &str) -> Result<Id, Error> {
     fsutil::object_identity(&dir).map_err(|_| FOLDER.into())
 }
 
+/// Keep the reviewed directory alive for fresh descriptor reads, even when
+/// its own deletion is pending and reopening it by name would fail.
+pub(crate) struct PrivateDirectory {
+    _parents: Vec<DirPin>,
+    pub(crate) pin: DirPin,
+}
+impl PrivateDirectory {
+    pub(crate) fn hold(path: &Path, sid: &str, deletion: bool) -> Result<Self, Error> {
+        // On a selected cache directory the extra handle needs only
+        // READ_CONTROL and attributes, and must permit the deletion pin.
+        let (parents, pin) = if deletion {
+            fsutil::open_local_scan_leaf(path, READ_CONTROL.0 | 0x80, 5).map_err(|_| FOLDER)?
+        } else {
+            open_dir(path)?
+        };
+        let held = Self {
+            _parents: parents,
+            pin,
+        };
+        held.check(sid)?;
+        Ok(held)
+    }
+    pub(crate) fn check(&self, sid: &str) -> Result<(), Error> {
+        plain_directory(&self.pin)?;
+        access::readers(&self.pin, sid, true)?;
+        Ok(())
+    }
+}
+
 fn open_dir(path: &Path) -> Result<(Vec<DirPin>, DirPin), Error> {
     let (parents, dir) =
         fsutil::open_local_scan_leaf(path, READ_CONTROL.0 | 0x81, 1).map_err(|_| FOLDER)?;
-    let meta = fsutil::pin_metadata(&dir).map_err(|_| FOLDER)?;
+    plain_directory(&dir)?;
+    Ok((parents, dir))
+}
+
+fn plain_directory(dir: &DirPin) -> Result<(), Error> {
+    let meta = fsutil::pin_metadata(dir).map_err(|_| FOLDER)?;
     if !meta.is_dir()
         || fsutil::is_reparse_metadata(&meta)
         || crate::migrate::source_encrypted(&meta)
     {
         return Err(UNSUPPORTED.into());
     }
-    Ok((parents, dir))
+    Ok(())
 }
 
 #[derive(Debug, PartialEq, serde::Serialize)]
