@@ -943,6 +943,12 @@ fn cancellation_observed_inside_a_root_check_is_not_a_stale_registration() {
             })
             .unwrap();
             assert!(stopped.get());
+            assert_eq!(fs::read_dir(backup::backup_root()).unwrap().count(), 0);
+            assert!(serde_json::to_value(&result).unwrap()["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|row| row.get("unverified_backup").is_none()));
             assert!(
                 result
                     .rows
@@ -1021,6 +1027,166 @@ fn a_late_stop_preserves_an_independent_account_failure() {
 }
 
 #[test]
+fn cache_backup_history_tracks_publication_separately_from_authentication() {
+    for mode in [
+        "stop",
+        "error",
+        "error_and_stop",
+        "history_error",
+        "after_auth",
+        "normal",
+    ] {
+        sample(true, |s| {
+            let request = decide(s, true, 2);
+            let paths = request
+                .rows
+                .iter()
+                .map(|r| r.path.clone())
+                .collect::<Vec<_>>();
+            let task = Arc::new(Task::default());
+            let worker = task.clone();
+            let stop = matches!(
+                mode,
+                "stop" | "error_and_stop" | "history_error" | "after_auth"
+            );
+            let fail = matches!(mode, "error" | "error_and_stop");
+            let log_blocker = s.root.join("history/Remova");
+            if mode == "history_error" {
+                fs::write(&log_blocker, b"unavailable").unwrap();
+            }
+            let after_auth = Rc::new(std::cell::Cell::new(false));
+            let marker = after_auth.clone();
+            crate::test_support::io_failure::on("authenticate", move || {
+                if mode == "after_auth" {
+                    marker.set(true);
+                } else if stop {
+                    assert!(worker.stop());
+                }
+                if fail {
+                    return Err(std::io::Error::other("metadata unavailable"));
+                }
+                Ok(())
+            });
+            let closed = Rc::new(RefCell::new(Vec::new()));
+            let observer = closed.clone();
+            let result = fsutil::with_delete_observer(
+                move |p, done| {
+                    if done {
+                        observer.borrow_mut().push(p.to_owned());
+                    }
+                },
+                || {
+                    execute(request, &task, || {
+                        if after_auth.replace(false) {
+                            assert!(task.stop());
+                        }
+                        Ok(s.context.clone())
+                    })
+                },
+            )
+            .unwrap();
+            let vault = backup::backup_root();
+            let sessions = fs::read_dir(&vault)
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .collect::<Vec<_>>();
+            assert_eq!(sessions.len(), if stop { 1 } else { 2 });
+            for session in &sessions {
+                assert!(crate::path_seal::verified_seal(session).is_ok());
+                assert!(session.join("files/path_map.json").is_file());
+            }
+            let entries = if mode == "history_error" {
+                assert_eq!(fs::read(&log_blocker).unwrap(), b"unavailable");
+                vec![]
+            } else {
+                crate::history::load_with_status(10).unwrap().entries
+            };
+            assert_eq!(result.rows.len(), 2);
+            let first = &result.rows[0];
+            let second = &result.rows[1];
+            assert_eq!(
+                first.status,
+                if fail {
+                    "backup"
+                } else if stop {
+                    "stopped"
+                } else {
+                    "done"
+                }
+            );
+            assert_eq!(second.status, if stop { "stopped" } else { "done" });
+            for (i, path) in paths.iter().enumerate() {
+                let deleted = if i == 0 { mode == "normal" } else { !stop };
+                assert_eq!(result.rows[i].removed, if deleted { 3 } else { 0 });
+                assert_eq!(
+                    closed
+                        .borrow()
+                        .iter()
+                        .filter(|p| p.starts_with(path))
+                        .count(),
+                    result.rows[i].removed
+                );
+                if deleted {
+                    assert!(!path.exists());
+                } else {
+                    assert_eq!(fs::read(path.join("index")).unwrap(), b"index");
+                    assert_eq!(fs::read(path.join("0123456789abcdef_0")).unwrap(), b"file");
+                }
+            }
+            let wire = serde_json::to_value(&result).unwrap();
+            println!("mode={mode} sealed={} closed={} history={} verified_id={} unverified_id={} history_saved={}",
+                sessions.len(), closed.borrow().len(), entries.len(), first.backup.is_some(),
+                wire["rows"][0]["unverified_backup"].is_string(), wire["rows"][0]["history_saved"]);
+            assert_eq!(
+                entries.len(),
+                if mode == "history_error" {
+                    0
+                } else {
+                    sessions.len()
+                }
+            );
+            let mut ids = HashSet::new();
+            for (i, row) in result.rows.iter().enumerate() {
+                let reported = &wire["rows"][i];
+                let pending = reported["unverified_backup"].as_str();
+                assert_eq!(
+                    row.backup.is_some(),
+                    row.status == "done" || (i == 0 && mode == "after_auth")
+                );
+                assert_eq!(
+                    pending.is_some(),
+                    i == 0 && !matches!(mode, "normal" | "after_auth")
+                );
+                if i == 1 && stop {
+                    continue;
+                }
+                assert_eq!(reported["history_saved"], mode != "history_error");
+                let id = pending.or(row.backup.as_deref()).unwrap();
+                assert!(ids.insert(id));
+                let session = vault.join(id);
+                assert_eq!(session.file_name().unwrap(), id);
+                assert!(sessions.contains(&session));
+                let map: std::collections::BTreeMap<String, String> =
+                    serde_json::from_slice(&fs::read(session.join("files/path_map.json")).unwrap())
+                        .unwrap();
+                assert_eq!(map.len(), 1);
+                assert_eq!(Path::new(map.values().next().unwrap()), paths[i]);
+                if mode != "history_error" {
+                    let entry = entries
+                        .iter()
+                        .find(|h| Path::new(&h.backup_dir) == session)
+                        .unwrap();
+                    assert_eq!(entry.deleted, u32::from(row.status == "done"));
+                    assert_eq!(entry.skipped, u32::from(row.status == "stopped"));
+                    assert_eq!(entry.aborted, row.status == "stopped");
+                    assert_eq!(entry.failed, u32::from(row.status == "backup"));
+                }
+            }
+        });
+    }
+}
+
+#[test]
 fn a_stop_during_backup_must_not_erase_independent_scope_failures() {
     for fail_at in [3, 4] {
         for mode in ["stop", "error", "error_and_stop"] {
@@ -1058,6 +1224,19 @@ fn a_stop_during_backup_must_not_erase_independent_scope_failures() {
                 assert_eq!(first.removed, 0);
                 assert!(paths[0].exists());
                 let history = crate::history::load_with_status(10).unwrap().entries;
+                let first_wire = serde_json::to_value(first).unwrap();
+                assert!(first.backup.is_none());
+                let session =
+                    backup::backup_root().join(first_wire["unverified_backup"].as_str().unwrap());
+                assert!(session.is_dir());
+                assert!(crate::path_seal::verified_seal(&session).is_err());
+                assert_eq!(
+                    history
+                        .iter()
+                        .filter(|h| Path::new(&h.backup_dir) == session)
+                        .count(),
+                    1
+                );
                 assert_eq!(
                     history.iter().map(|h| h.failed).sum::<u32>(),
                     u32::from(failed)

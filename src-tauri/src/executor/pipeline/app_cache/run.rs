@@ -54,6 +54,13 @@ impl Task {
     }
 }
 
+// A session directory can survive a stopped or failed backup. Its identity
+// is useful for history even when no authenticated deletion receipt exists.
+struct BackupSession {
+    path: PathBuf,
+    verified: bool,
+}
+
 #[derive(Debug, Serialize)]
 pub(super) struct Outcome {
     path: PathBuf,
@@ -61,6 +68,8 @@ pub(super) struct Outcome {
     pub(super) removed: usize,
     pub(super) verified: bool,
     pub(super) backup: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unverified_backup: Option<String>,
     pub(super) processed: crate::space_meter::Processed,
     history_saved: bool,
 }
@@ -72,6 +81,7 @@ impl Outcome {
             removed: 0,
             verified: false,
             backup: None,
+            unverified_backup: None,
             processed: crate::space_meter::Processed::new(0, false),
             history_saved: true,
         }
@@ -131,7 +141,7 @@ impl Work<'_> {
 
     fn process(
         &self,
-        saved: &mut Option<PathBuf>,
+        saved: &mut Option<BackupSession>,
         removed: &mut Vec<PathBuf>,
     ) -> Result<(), &'static str> {
         let plan = &self.request.plan;
@@ -181,10 +191,13 @@ impl Work<'_> {
         let receipt = if self.request.backup {
             let items = std::slice::from_ref(&item);
             let receipt = BackupReceipt::capture(items).ok_or("stopped")?;
-            let session = backup::create_session(&plan.app.name).map_err(|_| "backup")?;
+            let session = saved.insert(BackupSession {
+                path: backup::create_session(&plan.app.name).map_err(|_| "backup")?,
+                verified: false,
+            });
             let (ok, failed, _) = backup::backup_reviewed(
                 items,
-                &session,
+                &session.path,
                 Some(&plan.trees),
                 None,
                 &mut live,
@@ -195,8 +208,8 @@ impl Work<'_> {
                 // Reading a later stop here would erase an independent error.
                 return Err("backup");
             }
-            let receipt = receipt.authenticate(&session).map_err(|_| "backup")?;
-            *saved = Some(session);
+            let receipt = receipt.authenticate(&session.path).map_err(|_| "backup")?;
+            session.verified = true;
             self.check()?;
             Some(receipt)
         } else {
@@ -274,10 +287,28 @@ impl Work<'_> {
                 0,
                 stopped,
                 false,
-                saved.as_ref().and_then(|p| p.to_str()).unwrap_or_default(),
+                saved
+                    .as_ref()
+                    .and_then(|s| s.path.to_str())
+                    .unwrap_or_default(),
                 Some(processed.clone()),
             )
             .is_ok();
+        let (backup, unverified_backup) = match saved {
+            Some(session) => {
+                let id = session
+                    .path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .map(str::to_owned);
+                if session.verified {
+                    (id, None)
+                } else {
+                    (None, id)
+                }
+            }
+            None => (None, None),
+        };
         Outcome {
             path,
             status,
@@ -285,7 +316,8 @@ impl Work<'_> {
             verified,
             processed,
             history_saved,
-            backup: saved.and_then(|p| Some(p.file_name()?.to_str()?.into())),
+            backup,
+            unverified_backup,
         }
     }
 }

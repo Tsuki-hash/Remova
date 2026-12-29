@@ -156,11 +156,14 @@ export function AppCachePanel({app,disabled=false}:{app:InstalledApp;disabled?:b
       <span role="status" ref={stopStatus} tabIndex={-1}>{phase==="stopping"?L.cacheStopping:L.cacheFinishing}</span>}</div>}
     {report && !preview && <div role="status">
       {report.rows.map(row=><div key={row.path} style={{marginTop:8}}>
-        <strong>{errorText[row.status]??L.cacheUnknown}</strong>
+        <strong>{row.status==="stopped" && (row.unverified_backup || row.backup)
+          ? L.cacheStoppedWithSession : errorText[row.status]??L.cacheUnknown}</strong>
         <bdi style={{...css.exactTarget,display:"block"}}>{row.path}</bdi>
         {row.removed>0 && <div>{L.cacheMembers} {row.removed} · {row.verified?L.cacheVerified:L.cacheUnverified}
           <div>{processedLabel(row.processed)}</div></div>}
-        {row.backup && <div>{L.cacheSaved} · <bdi>{row.backup}</bdi></div>}
+        {row.unverified_backup
+          ? <div>{L.cacheSessionUnverified} · <bdi>{row.unverified_backup}</bdi></div>
+          : row.backup && <div>{L.cacheSaved} · <bdi>{row.backup}</bdi></div>}
         {!row.history_saved && <div>{L.cacheLogError}</div>}
       </div>)}
     </div>}

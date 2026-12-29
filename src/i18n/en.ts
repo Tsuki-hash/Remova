@@ -256,6 +256,8 @@ export const dict: EnDict = {
     cacheVerified: "Removed items verified",
     cacheUnverified: "Removal unverified",
     cacheSaved: "Backup verified",
+    cacheStoppedWithSession: "Stopped. Cache kept.",
+    cacheSessionUnverified: "Unverified backup session",
     cacheLogError: "History could not be saved",
     healthReview: "Review original record",
     healthAdmin: "Removing a machine-wide record requires an administrator",

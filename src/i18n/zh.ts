@@ -244,6 +244,8 @@ export const dict = {
     cacheVerified: "已复核删除的成员",
     cacheUnverified: "删除结果待核实",
     cacheSaved: "备份已核实",
+    cacheStoppedWithSession: "已停止，缓存已保留",
+    cacheSessionUnverified: "备份记录未核实",
     cacheLogError: "操作记录未保存",
     healthReview: "核对原记录",
     healthAdmin: "全机记录，删除需管理员权限",

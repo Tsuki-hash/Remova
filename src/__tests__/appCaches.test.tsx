@@ -256,3 +256,49 @@ for(const lang of ["zh","en"] as const){
     }
   });
 }
+
+it.each(["zh", "en"] as const)("discloses unverified cache sessions after a stop or read error (%s)", async lang => {
+  setLang(lang);
+  const L = t();
+  const {clean, view} = mount();
+  const common = {removed:0, verified:false, processed:{logical_bytes:"0", partial:false, net_bytes:null, evidence:null}};
+  const interrupted = {
+    ...common, path:sample.rows[0]!.path, status:"stopped", backup:null, unverified_backup:"1234_cache", history_saved:false,
+  };
+  const later = {...common, path:sample.rows[1]!.path, status:"stopped", backup:null, history_saved:true};
+  clean.mockResolvedValueOnce({rows:[interrupted, later]});
+  async function submit(button:string) {
+    await press(button);
+    for (const box of screen.getAllByRole("checkbox").slice(0, 2)) fireEvent.click(box);
+    await press(L.cacheReview);
+  }
+  await submit(L.cacheOnlyAction);
+  view.unmount();
+  render(<AppCachePanel app={app}/>);
+  const pending = lang === "zh" ? /备份记录未核实/ : /Unverified backup session/;
+  const kept = lang === "zh" ? /已停止，缓存已保留/ : /Stopped. Cache kept/;
+  expect(screen.getByText("1234_cache").parentElement?.textContent).toMatch(pending);
+  expect(screen.getByText(kept)).toBeTruthy();
+  expect(screen.getAllByText(L.cacheStopped)).toHaveLength(1);
+  expect(screen.getByText(L.cacheLogError)).toBeTruthy();
+  expect(screen.getByRole("status").textContent).not.toContain(L.cacheSaved);
+  expect(clean).toHaveBeenCalledOnce();
+
+  clean.mockResolvedValueOnce({rows:[
+    {...interrupted, status:"backup", history_saved:true},
+    {...later, status:"done", verified:true, removed:3, backup:"1235_cache"},
+  ]});
+  await submit(L.cacheRescan);
+  expect(screen.getByText("1234_cache").parentElement?.textContent).toMatch(pending);
+  expect(screen.getByText(L.cacheBackupFailed)).toBeTruthy();
+  expect(screen.getByText("1235_cache").parentElement?.textContent).toContain(L.cacheSaved);
+  expect(screen.queryByText(L.cacheLogError)).toBeNull();
+  expect(clean).toHaveBeenCalledTimes(2);
+
+  clean.mockResolvedValueOnce({rows:[{...later, backup:"1236_cache"}]});
+  await submit(L.cacheRescan);
+  expect(screen.getByText(kept)).toBeTruthy();
+  expect(screen.getByText("1236_cache").parentElement?.textContent).toContain(L.cacheSaved);
+  expect(screen.queryByText(L.cacheStopped)).toBeNull();
+  expect(clean).toHaveBeenCalledTimes(3);
+});
