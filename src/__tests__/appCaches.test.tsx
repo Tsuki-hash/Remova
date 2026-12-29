@@ -4,7 +4,7 @@ import {act,cleanup,fireEvent,render,screen} from "@testing-library/react";
 import {cacheActivity} from "../lib/appCacheActivity";
 import {api} from "../lib/api";
 import * as confirm from "../lib/confirm";
-import {t} from "../i18n";
+import {t,setLang} from "../i18n";
 import {AppCachePanel} from "../components/AppCachePanel";
 import type {InstalledApp} from "../types";
 import type {CachePreview,CacheReport} from "../lib/appCaches";
@@ -15,7 +15,7 @@ const sample:CachePreview={scope:"fresh",profile:"C:\\Test\\Data",rows:[
   {id:"js",kind:"js",path:"C:\\Test\\Data\\Code",bytes:"4096",reason:null},
   {id:"other",kind:"compiled",path:"C:\\Test\\Data\\Other",bytes:"0",reason:"shared"},
 ]};
-afterEach(()=>{cleanup();cacheActivity.clear();vi.restoreAllMocks();});
+afterEach(()=>{cleanup();cacheActivity.clear();vi.restoreAllMocks();setLang("zh");});
 function mount(){
   const scan=vi.spyOn(api,"scanAppCaches").mockResolvedValue(sample);
   const close=vi.spyOn(api,"closeAppCache").mockResolvedValue();
@@ -150,3 +150,48 @@ it("explains per-user vault limits without silently changing the backup selectio
   expect(ask.mock.calls[0]?.[0].message).toContain(notice.textContent);
   expect(clean).not.toHaveBeenCalled();
 });
+
+for (const lang of ["zh","en"] as const){
+  it.each(["saved","lost"] as const)("retains the installation's %s reply after a different scan in "+lang,async state=>{
+    setLang(lang);
+    const {view,clean}=mount();
+    const L=t();
+    let finish!:()=>void;
+    clean.mockImplementationOnce(()=>new Promise((resolve,reject)=>{
+      finish=()=>state==="lost"?reject(new Error("transport")):resolve({rows:[{path:sample.rows[0]!.path,status:"done",
+        removed:1,verified:true,backup:null,history_saved:false,processed:{logical_bytes:"2048",partial:false,net_bytes:null,evidence:null}}]});
+    }));
+    await press(L.cacheOnlyAction);
+    fireEvent.click(screen.getAllByRole("checkbox")[0]!);
+    await press(L.cacheReview);
+    view.unmount();
+    const second=render(<AppCachePanel app={{...app,registry_key:"second",install_location:"C:\\Test\\Other"}}/>);
+    await act(async()=>finish());
+    await press(L.cacheOnlyAction);
+    expect(screen.queryByText(L.cacheLogError)).toBeNull();
+    expect(screen.queryByText(L.cacheUncertain)).toBeNull();
+    second.unmount();
+    render(<AppCachePanel app={app}/>);
+    expect(screen.getByText(state==="saved"?L.cacheLogError:L.cacheUncertain)).toBeTruthy();
+    if(state==="saved")expect(screen.getByText(L.cacheDone)).toBeTruthy();
+    expect(clean).toHaveBeenCalledOnce();
+  });
+  it.each(["elsewhere","lost","dialog"] as const)("respects the current focus after a cache reply (%s) in "+lang,async state=>{
+    setLang(lang);
+    const {clean}=mount();
+    const L=t();
+    let finish!:()=>void;
+    clean.mockImplementationOnce(()=>new Promise(resolve=>{finish=()=>resolve({rows:[]});}));
+    await press(L.cacheOnlyAction);
+    fireEvent.click(screen.getAllByRole("checkbox")[0]!);
+    await press(L.cacheReview);
+    const next=render(<button>Details</button>);
+    const button=next.getByText("Details");
+    if(state==="elsewhere")button.focus();
+    if(state==="dialog")render(<div role="dialog" aria-modal="true"/>);
+    await act(async()=>finish());
+    await act(async()=>new Promise<void>(resolve=>requestAnimationFrame(()=>resolve())));
+    expect(document.activeElement).toBe(state==="elsewhere"?button:state==="dialog"?document.body:screen.getByRole("button",{name:L.cacheRescan}));
+    expect(clean).toHaveBeenCalledOnce();
+  });
+}

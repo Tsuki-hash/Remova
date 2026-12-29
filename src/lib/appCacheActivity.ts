@@ -4,9 +4,15 @@ import type {CacheReport} from "./appCaches";
 type Snapshot={owner:string;phase:"running"|"stopping"|"finishing"|"settled";report?:CacheReport;error?:string};
 const listeners=new Set<()=>void>();
 let snapshot:Snapshot|undefined;
+// Settled results live until that installation is scanned again. An
+// unrelated scan must not discard a missed reply or history warning.
+const settled=new Map<string,Snapshot>();
 let token:string|undefined;
 function update(value?:Snapshot){
-  snapshot=value;
+  if(value?.phase==="settled"){
+    settled.set(value.owner,value);
+    snapshot=undefined;
+  }else snapshot=value;
   for(const notify of listeners)notify();
 }
 
@@ -14,13 +20,17 @@ function update(value?:Snapshot){
 // panel is remounted. Never persist the token or replay a previous request.
 export const cacheActivity={
   get:()=>snapshot,
+  result:(owner:string)=>settled.get(owner),
   subscribe(this:void,fn:()=>void){listeners.add(fn);return ()=>{listeners.delete(fn);};},
-  clear(this:void){
-    if(snapshot?.phase==="settled")update();
+  clear(this:void,owner?:string){
+    if(owner===undefined)settled.clear();
+    else settled.delete(owner);
+    for(const notify of listeners)notify();
   },
   async run(owner:string,id:string,selected:string[],backup:boolean){
     if(token!==undefined)throw new Error("cache:busy");
     token=id;
+    settled.delete(owner);
     update({owner,phase:"running"});
     try{
       const report=await api.cleanAppCache(id,selected,backup);

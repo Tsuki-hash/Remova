@@ -4,7 +4,7 @@ import type {InstalledApp} from "../types";
 import type {CachePreview} from "../lib/appCaches";
 import {cacheActivity} from "../lib/appCacheActivity";
 import {installIdentity} from "../lib/batchSelection";
-import {requestConfirmEx} from "../lib/confirm";
+import {getConfirm,requestConfirmEx} from "../lib/confirm";
 import {byteLabel,processedLabel} from "../lib/spaceMeter";
 import {CleanupResultDetails} from "./CleanupResultDetails";
 import {cssStyles as css} from "../styles";
@@ -20,14 +20,15 @@ export function AppCachePanel({app,disabled=false}:{app:InstalledApp;disabled?:b
   const owner=installIdentity(app);
   const current=useSyncExternalStore(cacheActivity.subscribe,cacheActivity.get);
   const job=current?.owner===owner?current:undefined;
-  const report=job?.report;
-  const running=current!==undefined && current.phase!=="settled";
+  const settled=useSyncExternalStore(cacheActivity.subscribe,()=>cacheActivity.result(owner));
+  const report=settled?.report;
+  const running=current!==undefined;
   const [selected,setSelected]=useState<string[]>([]);
   const [backup,setBackup]=useState(true);
   const [localPhase,setPhase]=useState<"ready"|"scanning"|"confirming">("ready");
   const phase=running&&job?job.phase:localPhase;
   const [localError,setError]=useState("");
-  const error=localError || job?.error;
+  const error=localError || settled?.error;
   const active=useRef<AbortController|null>(null);
   const scope=useRef<string|undefined>(undefined);
   const trigger=useRef<HTMLButtonElement>(null);
@@ -45,7 +46,7 @@ export function AppCachePanel({app,disabled=false}:{app:InstalledApp;disabled?:b
   const reasons:Record<string,string>={web:L.cacheWeb,js:L.cacheJs,compiled:L.cacheCompiled};
   const scan=async()=>{
     if(active.current?.signal.aborted || busy)return;
-    cacheActivity.clear();
+    cacheActivity.clear(owner);
     active.current?.abort();
     release(scope.current);
     scope.current=undefined;
@@ -90,7 +91,12 @@ export function AppCachePanel({app,disabled=false}:{app:InstalledApp;disabled?:b
       if(scope.current===preview.scope){release(preview.scope);scope.current=undefined;}
       if(!signal.aborted){
         setPhase("ready");setPreview(undefined);setSelected([]);
-        requestAnimationFrame(()=>trigger.current?.focus());
+        requestAnimationFrame(()=>{
+          const button=trigger.current;
+          if(signal.aborted || !button?.isConnected || button.disabled || getConfirm())return;
+          const doc=button.ownerDocument;
+          if(doc.activeElement===doc.body && !doc.querySelector('[aria-modal="true"]'))button.focus();
+        });
       }
     }
   };
