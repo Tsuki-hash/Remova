@@ -3,7 +3,8 @@ import { Channel, Resource, invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { space, type MeterBatch } from "./spaceMeter";
 import { currentLang } from "../i18n";
 import { trackNativeCall } from "./nativeActivity";
-import { watchPendingWrite } from "./pendingSources";
+import { watchPendingWrite, vendorChanged } from "./pendingSources";
+import {followOperation,readOperation,type Reply as CleanupReply} from "./cleanupObservation";
 import { notifyHistoryChanged } from "./historyRevision";
 import type { InstallHealth } from "./installHealth";
 import type { CachePreview, CacheReport } from "./appCaches";
@@ -157,7 +158,7 @@ export type RestorePreview = {
   entries: { target: string; status: "available" | "existing" | "resumable" | "missing" | "blocked" | "unverified"; backup_entry?: string }[];
 };
 
-function invoke<T>(command: string, args?: Record<string, unknown>, readOnly = false): Promise<T> {
+function invoke<T>(command: string, args?: Record<string, unknown>, readOnly = false, onRejection?:()=>void): Promise<T> {
   const changesDisk = !readOnly && (mayChangeDisk.has(command) ||
     (command==="run_full_cleanup" && !(args?.options as FullCleanupOptions|undefined)?.dry_run));
   const call = trackNativeCall(() => {
@@ -165,6 +166,7 @@ function invoke<T>(command: string, args?: Record<string, unknown>, readOnly = f
     const finish=space.write();
     return (async()=>{
       try {return await tauriInvoke<T>(command,args);}
+      catch(error){onRejection?.();throw error;}
       finally {finish(); diskChanged();}
     })();
   },command,readOnly);
@@ -220,6 +222,20 @@ async function panelRead<T>(signal: AbortSignal | undefined, read: (scanId?: num
   } finally {
     signal.removeEventListener("abort", cancel);
   }
+}
+
+// Transfer the space reservation before invoke releases its own. A rejected
+// IPC can still have produced a history entry and a backup. An operation
+// refused before native dispatch has no report and no history to announce.
+function recoverReply(app:InstalledApp, id:number, full:boolean) {
+  const release=space.write();
+  let notified=false;
+  const announce=()=>{if(full&&!notified){notified=true;notifyHistoryChanged();}};
+  followOperation(id,()=>api.inspectCleanupRequest(id,app),state=>{
+    if(state==="unknown" || state==="terminal")announce();
+    if(!full)vendorChanged();
+    release();
+  },announce);
 }
 
 export const api = {
@@ -283,18 +299,23 @@ export const api = {
     ...(options?.scope_revision !== undefined && { scopeRevision: options.scope_revision }),
     ...(options?.uninstall_review !== undefined && { uninstallReview: options.uninstall_review }) }),
   fullCleanup: async (app: InstalledApp, items: CleanupItem[], options: FullCleanupOptions, operationId?: number) => {
-    const report = await invoke<FullCleanupReport>("run_full_cleanup", { app, items, options, ...(operationId !== undefined && { operationId }) });
-    // The native command appends the history record before it answers, so the
-    // write is already on disk here. Announce it once, for every entry point
-    // (orphan, single, batch and forced cleanups all use this command), so a
-    // page left open during the cleanup stops showing the previous record.
-    notifyHistoryChanged();
-    return report;
+    const id=operationId ?? (options.dry_run ? undefined : await api.beginCleanupOperation());
+    try {
+      const report = await invoke<FullCleanupReport>("run_full_cleanup",
+        {app,items,options,...(id!==undefined && {operationId:id})},false,
+        id===undefined?undefined:()=>recoverReply(app,id,true));
+      notifyHistoryChanged();
+      return report;
+    }catch(error){
+      // A caller that reserved an operation owns cancellation of that ID.
+      if(operationId===undefined && id!==undefined)void api.cancelCleanup(id).catch(()=>{});
+      throw error;
+    }
   },
   prepareBatch: (targets: { app: InstalledApp; receipt?: number }[]) =>
     invoke<BatchPreflight>("prepare_batch", { targets }),
   inspectCleanupRequest: (operationId: number, app: InstalledApp) =>
-    invoke<{ operation_id: number; report: FullCleanupReport | null; late: OfficialUninstallResult | null }>("inspect_cleanup_request", { operationId, app }),
+    readOperation(operationId,app,()=>invoke<CleanupReply>("inspect_cleanup_request", { operationId, app })),
   previewConfigExport: (app: InstalledApp, grant: ConfigGrant) =>
     invoke<{id:string; name:string; bytes:number}>("preview_config_export", {app,...grant}),
   exportConfig: (previewId:string, selected:string, operationId:string) =>
@@ -317,7 +338,8 @@ export const api = {
     const id = operationId ?? await api.beginCleanupOperation();
     try {
       const result = await invoke<OfficialUninstallResult>("run_official_uninstall",
-        { app, ...(vendorReview && { vendorReview }), operationId: id });
+        { app, ...(vendorReview && { vendorReview }), operationId: id },false,
+        operationId===undefined?()=>recoverReply(app,id,false):undefined);
       // Existing batch requests own their observations in the batch session.
       return operationId === undefined && result.message.startsWith("vendor:")
         ? { ...result, operation_id: id } : result;

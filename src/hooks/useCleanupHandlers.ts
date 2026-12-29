@@ -1,4 +1,5 @@
 import { space } from "../lib/spaceMeter";
+import {followOperation} from "../lib/cleanupObservation";
 import { vendorChanged } from "../lib/pendingSources";
 import { observeVendor, observedReport } from "../lib/uninstallFeedback";
 import { beginReview, retainObservedReview } from "../lib/resultReview";
@@ -208,6 +209,27 @@ export function useCleanupHandlers({
     const rules = batchIgnoreRules.current;
     return !!rules && !isAppIgnored(app, rules.publishers, rules.names,rules.paths);
   }, []);
+
+  const releaseObservation=useCallback((id:number)=>{
+    const end=vendorReads.current.get(id);
+    if(!end)return;
+    expiredReads.current.add(id);
+    vendorReads.current.delete(id);
+    end();
+    vendorChanged();
+  },[]);
+
+  // A hidden row has no controls. Keep the observation private and scoped
+  // to its original operation, without opening a report or a retry.
+  useLayoutEffect(()=>{
+    const stop:Array<()=>void>=[];
+    for(const session of sessions)for(const row of session.rows){
+      const {app,operationId:id}=row;
+      if(!app || !id || row.status!=="unknown" || canProcessBatchApp(app) || expiredReads.current.has(id))continue;
+      stop.push(followOperation(id,()=>api.inspectCleanupRequest(id,app),()=>releaseObservation(id)));
+    }
+    return ()=>stop.forEach(retire=>retire());
+  },[sessions,ignoreName,ignorePub,ignorePaths,canProcessBatchApp,releaseObservation]);
 
   const backupEnabledRef = useRef(false);
   /** Invalidates an in-flight verify probe when a newer cleanup starts. */
@@ -773,10 +795,7 @@ export function useCleanupHandlers({
         } catch (err) {
           if (current()) {
             if ((err instanceof Error ? err.message : err)==="batch:expired") {
-              expiredReads.current.add(row.operationId);
-              vendorReads.current.get(row.operationId)?.();
-              vendorReads.current.delete(row.operationId);
-              vendorChanged();
+              releaseObservation(row.operationId);
             }
             toast.error(formatError(err, "cleanup"));
           }
@@ -809,7 +828,7 @@ export function useCleanupHandlers({
         finally { starting.current = false; setShowBatchSummary(true); }
       },
     };
-  }, [sessions, currentBatch, busyRef, startBatch, L, canProcessBatchApp, setMulti]);
+  }, [sessions, currentBatch, busyRef, startBatch, L, canProcessBatchApp, releaseObservation, setMulti]);
 
   return {
     dryRunning,

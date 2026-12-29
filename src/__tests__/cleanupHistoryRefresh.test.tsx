@@ -4,7 +4,7 @@
 // the IPC wrapper announces the write once the command resolves — for every
 // entry point, because orphan, single, batch and forced cleanups all use it.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { setLang } from "../i18n";
 
 const invoke = vi.fn();
@@ -47,12 +47,13 @@ it.each(["zh", "en"] as const)("shows the new record when a cleanup finishes on 
   // The native command appends the record before it answers, so the history
   // file already holds it while the promise is still pending.
   let finish!: (value: unknown) => void;
-  invoke.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  invoke.mockResolvedValueOnce(41).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
   const cleanupPromise = api.fullCleanup(
     {} as never,
     [],
     { dry_run: false, skip_official_uninstall: true, backup_enabled: false },
   );
+  await waitFor(()=>expect(finish).toBeTypeOf("function"));
   // Home stays mounted and keeps showing the previous record meanwhile.
   expect(screen.getByText(previous.app_name)).toBeTruthy();
 
@@ -71,7 +72,8 @@ it("does not announce a history write when the cleanup command fails", async () 
   await screen.findByText(previous.app_name);
   const reads = invoke.mock.calls.filter(([command]) => command === "list_cleanup_history").length;
 
-  invoke.mockImplementationOnce(async () => { throw new Error("cleanup refused"); });
+  invoke.mockResolvedValueOnce(41).mockImplementationOnce(async () => { throw new Error("cleanup refused"); })
+    .mockRejectedValueOnce(new Error("batch:expired")).mockResolvedValueOnce(true);
   await expect(api.fullCleanup(
     {} as never,
     [],
@@ -85,11 +87,68 @@ it("does not announce a history write when the cleanup command fails", async () 
 it("still reports the native write failure through the report", async () => {
   home();
   await screen.findByText(previous.app_name);
-  invoke.mockImplementationOnce(async () => ({ ...report, history_save_failed: true }));
+  invoke.mockResolvedValueOnce(41).mockImplementationOnce(async () => ({ ...report, history_save_failed: true }));
   const result = await api.fullCleanup(
     {} as never,
     [],
     { dry_run: false, skip_official_uninstall: true, backup_enabled: false },
   );
   expect(result.history_save_failed).toBe(true);
+});
+
+it.each(["uninstall","force","orphan","toolcache"] as const)("refreshes history and the vault once after a lost %s acknowledgement",async source=>{
+  const {useMoreRestore}=await import("../hooks/useMoreRestore");
+  const {renderHook}=await import("@testing-library/react");
+  const {getHistoryRevision}=await import("../lib/historyRevision");
+  const {space}=await import("../lib/spaceMeter");
+  const vault={name:"1800000000_session",sealed:false,status:"unsealed",created_at:"",size_kb:null};
+  let written=false;
+  invoke.mockImplementation(async(command:string)=>{
+    if(command==="list_cleanup_history")return {entries,corrupt_rows:0};
+    if(command==="list_backup_sessions")return written?[vault]:[];
+    if(command==="begin_cleanup_operation")return 42;
+    if(command==="cancel_cleanup")return false;
+    if(command==="run_full_cleanup"){written=true;entries=[appended,previous];throw new Error("lost reply");}
+    if(command==="inspect_cleanup_request")return {operation_id:42,report:{...report,uninstall_message:"done"},late:null};
+    throw new Error("unexpected command "+command);
+  });
+  home();
+  await screen.findByText(previous.app_name);
+  const open=renderHook(()=>useMoreRestore(noop));
+  await act(async()=>{open.result.current.setPreviewVisible(true);await open.result.current.loadRestore();});
+  const rev=getHistoryRevision();
+  await act(async()=>{await expect(api.fullCleanup({} as never,[],{
+    dry_run:false,skip_official_uninstall:source!=="uninstall",backup_enabled:true,cleanup_source:source,
+  },source==="uninstall"||source==="force"?42:undefined)).rejects.toThrow("lost reply");});
+  await waitFor(()=>expect(getHistoryRevision()).toBe(rev+1));
+  expect(await screen.findByText(appended.app_name)).toBeTruthy();
+  await waitFor(()=>expect(open.result.current.sessions).toEqual([vault]));
+  const count=(name:string)=>invoke.mock.calls.filter(([kind])=>kind===name).length;
+  expect(count("list_cleanup_history")).toBe(2);
+  expect(count("list_backup_sessions")).toBe(2);
+  expect(count("run_full_cleanup")).toBe(1);
+  expect(space.get().writing).toBe(false);
+});
+
+it("keeps a lost combined uninstall pending after its history arrives, without replaying the command",async()=>{
+  const {space}=await import("../lib/spaceMeter");
+  const {getHistoryRevision}=await import("../lib/historyRevision");
+  const previousRevision=getHistoryRevision();
+  let polls=0;
+  invoke.mockImplementation(async(command:string)=>{
+    if(command==="run_full_cleanup")throw new Error("transport");
+    if(command==="inspect_cleanup_request")return {operation_id:73,
+      report:{...report,uninstall_status:"observing",uninstall_message:"vendor:timeout"},
+      late:++polls>1?{had_command:true,ok:true,message:"done"}:null};
+    throw new Error("unexpected command "+command);
+  });
+  await expect(api.fullCleanup({} as never,[],{
+    dry_run:false,skip_official_uninstall:false,backup_enabled:true,cleanup_source:"uninstall",
+  },73)).rejects.toThrow("transport");
+  await waitFor(()=>expect(getHistoryRevision()).toBe(previousRevision+1));
+  expect(space.get().writing).toBe(true);
+  await waitFor(()=>expect(space.get().writing).toBe(false),{timeout:3000});
+  expect(getHistoryRevision()).toBe(previousRevision+1);
+  expect(polls).toBe(2);
+  expect(invoke.mock.calls.filter(([command])=>command==="run_full_cleanup")).toHaveLength(1);
 });

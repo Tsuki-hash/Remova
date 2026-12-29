@@ -146,7 +146,7 @@ afterEach(() => {
   cleanup();
   settleConfirm(false);
 });
-function state() {
+function state(visibility?:{ignoreName?:string[];ignorePub?:string[];ignorePaths?:string[]}) {
   const busyRef = { current: false };
   const input = { busyRef, flow, refreshApps: async () => {} };
   const hook = renderHook(() => ({
@@ -162,6 +162,7 @@ function state() {
       aiEnabled: false,
       aiRisk: null,
       multi: new Set(apps.map(appKey)),
+      ...visibility,
     }),
     vendor: useAnalyzeFlow({ ...input, goNav: noop }),
   }));
@@ -175,7 +176,7 @@ function state() {
       onDismiss={noop}
     />
   );
-  return { props, panel };
+  return { props, panel, redrawRules:hook.rerender };
 }
 async function approve(ok = true) {
   await waitFor(() => expect(getConfirm()).toBeTruthy());
@@ -555,4 +556,85 @@ it.each([false,true])("preserves all three batch rows while the middle export pa
   } finally {
     check.mockRestore();preview.mockRestore();close.mockRestore();copy.mockRestore();
   }
+});
+
+it.each(["name","publisher","path"] as const)("observes the original operation without exposing a row hidden by %s",async by=>{
+  const {space}=await import("../lib/spaceMeter");
+  const rules={ignoreName:[] as string[],ignorePub:[] as string[],ignorePaths:[] as string[]};
+  first="vendor:timeout";
+  const {props,redrawRules}=state(rules);
+  let start!:Promise<void>;
+  await act(async()=>{start=props().ops.batchCleanup();});
+  await approve();await act(async()=>start);
+  const row=props().ops.batchResults[0]!;
+  expect(row.status).toBe("unknown");
+  expect(space.get().writing).toBe(true);
+  if(by==="name")rules.ignoreName=[apps[0]!.name];
+  if(by==="publisher")rules.ignorePub=[apps[0]!.publisher];
+  if(by==="path")rules.ignorePaths=[apps[0]!.install_location];
+  delayedCheck=Promise.resolve();
+  act(()=>redrawRules());
+  await waitFor(()=>expect(space.get().writing).toBe(false));
+  expect(calls.filter(x=>x.startsWith("check"))).toEqual(["check C #51"]);
+  expect(calls.filter(x=>x.startsWith("full"))).toHaveLength(1);
+  expect(calls.filter(x=>x.startsWith("single")||x.startsWith("verify"))).toHaveLength(0);
+  expect(props().ops.batchResults[0]!.operationId).toBe(51);
+});
+
+it.each(["late","expired","cancelled","unreachable"] as const)("keeps space reads behind a missing vendor reply until %s",async mode=>{
+  const {space}=await import("../lib/spaceMeter");
+  const {api}=await import("../lib/api");
+  const old=vi.mocked(invoke).getMockImplementation()!;
+  let release!:()=>void;
+  const pending=new Promise<void>(done=>{release=done;});
+  const requests:string[]=[];
+  vi.mocked(invoke).mockImplementation(async(cmd,raw)=>{
+    const id=(raw as {operationId?:number})?.operationId;
+    if(cmd==="run_official_uninstall"){requests.push("launch "+id);throw new Error("response lost");}
+    if(cmd==="cancel_cleanup"){requests.push("cancel "+id);if(mode==="unreachable")throw new Error("transport");return mode==="cancelled";}
+    if(cmd==="inspect_cleanup_request"){
+      requests.push("inspect "+id);
+      await pending;
+      if(mode==="expired"||mode==="cancelled")throw new Error("batch:expired");
+      return {operation_id:id,late:{had_command:true,ok:true,message:"done"},report:null};
+    }
+    return old(cmd,raw);
+  });
+  const app=apps[0]!;
+  await expect(api.officialUninstall(app,"review")).rejects.toThrow("response lost");
+  await waitFor(()=>expect(requests).toContain("inspect 51"));
+  expect(space.get().writing).toBe(true);
+  const read=vi.fn(async()=>({id:"after",volume:"fixture",bytes:"42",observed:42,visited:1,groups:[],roots:[],gaps:[]}));
+  await space.read(read);
+  expect(read).not.toHaveBeenCalled();
+  release();
+  await waitFor(()=>expect(space.get().writing).toBe(false));
+  await space.read(read);
+  expect(read).toHaveBeenCalledOnce();
+  expect(requests.filter(x=>x.startsWith("launch"))).toEqual(["launch 51"]);
+  expect(requests.filter(x=>x.startsWith("cancel"))).toEqual(["cancel 51"]);
+  space.clear();
+});
+
+it("joins a late lookup when the visible row becomes hidden, with no report verification",async()=>{
+  const {space}=await import("../lib/spaceMeter");
+  const rules={ignoreName:[] as string[]};
+  first="vendor:timeout";
+  const {props,redrawRules}=state(rules);
+  let start!:Promise<void>;
+  await act(async()=>{start=props().ops.batchCleanup();});
+  await approve();await act(async()=>start);
+  const row=props().ops.batchResults[0]!;
+  let release!:()=>void;
+  delayedCheck=new Promise(done=>{release=done;});
+  let lookup!:Promise<void>;
+  await act(async()=>{lookup=props().ops.batchActions.check(row);});
+  rules.ignoreName=[apps[0]!.name];
+  act(()=>redrawRules());
+  expect(space.get().writing).toBe(true);
+  await act(async()=>{release();await lookup;});
+  await waitFor(()=>expect(space.get().writing).toBe(false));
+  expect(calls.filter(x=>x.startsWith("check"))).toEqual(["check C #51"]);
+  expect(calls.filter(x=>x.startsWith("verify")||x.startsWith("single"))).toEqual([]);
+  expect(calls.filter(x=>x.startsWith("full"))).toHaveLength(1);
 });
