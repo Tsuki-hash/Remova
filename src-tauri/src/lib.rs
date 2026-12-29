@@ -2392,6 +2392,11 @@ pub fn run() {
         // `retrieve_backup_file`
         // `close_backup_members`
         // `measure_space`
+        // `scan_app_caches`
+        // `prepare_app_cache`
+        // `close_app_cache`
+        // `clean_app_cache`
+        // `stop_app_cache`
         // `review_before_uninstall`
         // `prepare_batch`
         // `inspect_cleanup_request`
@@ -2530,6 +2535,11 @@ pub fn run() {
             restore::members::retrieve_backup_file,
             restore::members::close_backup_members,
             space_meter::measure_space,
+            executor::app_cache::scan_app_caches,
+            executor::app_cache::prepare_app_cache,
+            executor::app_cache::close_app_cache,
+            executor::app_cache::clean_app_cache,
+            executor::app_cache::stop_app_cache,
             protection::vendor::review_before_uninstall,
             executor::dispatch::prepare_batch,
             executor::dispatch::inspect_cleanup_request,

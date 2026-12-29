@@ -221,6 +221,32 @@ pub fn gate_cleanup_item(
     source: CleanupSource,
     ignore: &crate::ignore::IgnoreList,
 ) -> GateDecision {
+    gate_item(app, item, source, ignore, false)
+}
+
+/// Only an adapter-verified installation and profile can supply this
+/// association. There is no public cleanup-source string for this path.
+pub(crate) fn gate_owned_cache(
+    target: &crate::executor::app_cache::OwnedCache,
+    ignore: &crate::ignore::IgnoreList,
+) -> GateDecision {
+    let (app, item) = target.parts();
+    if item.kind != ItemKind::Dir
+        || item.user_library
+        || crate::safety::is_user_library_path(&item.path)
+        || crate::shared::is_common_files_vendor_path(&item.path)
+    {
+        return GateDecision::Skip("protected cache location");
+    }
+    gate_item(Some(app), item, CleanupSource::Uninstall, ignore, true)
+}
+fn gate_item(
+    app: Option<&InstalledApp>,
+    item: &CleanupItem,
+    source: CleanupSource,
+    ignore: &crate::ignore::IgnoreList,
+    bound_cache: bool,
+) -> GateDecision {
     if source == CleanupSource::Orphan && !source.allow_ok(item) {
         return GateDecision::Skip("path not associated with app");
     }
@@ -321,7 +347,7 @@ pub fn gate_cleanup_item(
             if !crate::association::cf_vendor_associated(app, &item.path) {
                 return GateDecision::Skip("shared runtime");
             }
-        } else if !crate::association::path_associated_with_app(app, item) {
+        } else if !bound_cache && !crate::association::path_associated_with_app(app, item) {
             // Registry/Path / non-CF FS also require association when app is known.
             return GateDecision::Skip("path not associated with app");
         }

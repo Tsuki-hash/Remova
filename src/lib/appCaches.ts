@@ -1,0 +1,10 @@
+import type {Processed} from "./spaceMeter";
+
+export type CachePreview={
+  scope:string; profile:string;
+  rows:{id:string;kind:string;path:string;bytes:string;reason:string|null}[];
+};
+export type CacheReport={
+  rows:{path:string;status:string;removed:number;verified:boolean;backup:string|null;
+    processed:Processed;history_saved:boolean}[];
+};

@@ -1,0 +1,291 @@
+//! One cancellation boundary per root. After the first irreversible step the
+//! parent may stop later roots, but cannot label this one as cancelled.
+use super::*;
+use crate::regops::InstallationWatch;
+
+#[derive(Default)]
+struct State {
+    stop: bool,
+    last_committed: bool,
+    current: Option<Arc<AtomicU8>>,
+}
+#[derive(Default)]
+pub(super) struct Task(Mutex<State>);
+impl Task {
+    pub(super) fn stop(&self) -> bool {
+        let Ok(mut s) = self.0.lock() else {
+            return false;
+        };
+        if s.last_committed {
+            return false;
+        }
+        s.stop = true;
+        if let Some(flag) = &s.current {
+            let _ = flag.compare_exchange(
+                cleanup_request::PREPARING,
+                cleanup_request::CANCELLED,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            );
+        }
+        true
+    }
+    fn stopped(&self) -> bool {
+        self.0.lock().map_or(true, |s| s.stop)
+    }
+    fn begin(&self) -> Option<Arc<AtomicU8>> {
+        let mut s = self.0.lock().ok()?;
+        if s.stop {
+            return None;
+        }
+        let flag = Arc::new(AtomicU8::new(cleanup_request::PREPARING));
+        s.current = Some(flag.clone());
+        Some(flag)
+    }
+    fn commit(&self, last: bool) -> bool {
+        let Ok(mut s) = self.0.lock() else {
+            return false;
+        };
+        if s.stop || !executor::enter_cleanup_deletion() {
+            return false;
+        }
+        s.last_committed = last;
+        true
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub(super) struct Outcome {
+    path: PathBuf,
+    pub(super) status: &'static str,
+    pub(super) removed: usize,
+    pub(super) verified: bool,
+    pub(super) backup: Option<String>,
+    pub(super) processed: crate::space_meter::Processed,
+    history_saved: bool,
+}
+#[derive(Serialize)]
+pub(crate) struct Report {
+    pub(super) rows: Vec<Outcome>,
+}
+
+struct Work<'a> {
+    request: &'a Decision,
+    task: &'a Task,
+    context: &'a dyn Fn() -> Result<Context, String>,
+    row: &'a Row,
+    last: bool,
+}
+fn classify(err: FilesystemDeleteError) -> &'static str {
+    match err {
+        FilesystemDeleteError::Io(e) | FilesystemDeleteError::Inspection(e)
+            if matches!(e.raw_os_error(), Some(32 | 33)) =>
+        {
+            "locked"
+        }
+        FilesystemDeleteError::PartialRemoval => "unknown",
+        FilesystemDeleteError::BackupUnavailable(_) | FilesystemDeleteError::Unverified(_) => {
+            "backup"
+        }
+        _ => "changed",
+    }
+}
+impl Work<'_> {
+    fn check(&self) -> Result<CleanupItem, &'static str> {
+        let plan = &self.request.plan;
+        if executor::cleanup_cancelled() {
+            return Err("stopped");
+        }
+        if (self.context)().as_ref() != Ok(&plan.context) {
+            return Err("changed");
+        }
+        let (proof, owners) = Proof::read(&plan.app, &plan.context).map_err(|_| "unknown")?;
+        if proof != plan.proof || proof.shared(self.row.kind) {
+            return Err("changed");
+        }
+        let name = self.row.path.to_str().ok_or("unknown")?;
+        owners.verify(name).map_err(|_| "shared")?;
+        let item = approved(&plan.app, &self.row.path, &proof.rules)?;
+        crate::safe_copy::private_directory(&self.row.path, &plan.context.sid)
+            .map_err(|_| "unknown")?;
+        let tree = Tree::exclusive_cache(&self.row.path, &mut Budget::new());
+        if tree.blocked().is_some() || plan.trees.get(name) != Some(&tree) {
+            return Err("changed");
+        }
+        Ok(item)
+    }
+
+    fn process(
+        &self,
+        saved: &mut Option<PathBuf>,
+        removed: &mut Vec<PathBuf>,
+    ) -> Result<(), &'static str> {
+        let plan = &self.request.plan;
+        let path = &self.row.path;
+        let watch = InstallationWatch::start();
+        let item = self.check()?;
+        let tree = plan.trees.get(&item.path).ok_or("changed")?;
+        let mut live = LiveOwnership::new(RemovalOwner::Registered(None), None);
+        let _pins = plan.proof.pin().map_err(|_| "changed")?;
+        let current = || {
+            #[cfg(test)]
+            if apps::inventory_test_support::current().is_some() {
+                return Proof::read(&plan.app, &plan.context).is_ok_and(|(proof, owners)| {
+                    proof == plan.proof && owners.verify(&item.path).is_ok()
+                }) && (self.context)().as_ref() == Ok(&plan.context);
+            }
+            watch.as_ref().is_some_and(InstallationWatch::unchanged)
+                && plan.proof.same_profile(&plan.context)
+                && apps::registration_stamp(&plan.app) == Some(plan.proof.stamp)
+                && (self.context)().as_ref() == Ok(&plan.context)
+        };
+        if !current() {
+            return Err("changed");
+        }
+        let receipt = if self.request.backup {
+            let items = std::slice::from_ref(&item);
+            let receipt = BackupReceipt::capture(items);
+            if executor::cleanup_cancelled() {
+                return Err("stopped");
+            }
+            let session = backup::create_session(&plan.app.name).map_err(|_| "backup")?;
+            let (ok, failed, _) = backup::backup_reviewed(
+                items,
+                &session,
+                Some(&plan.trees),
+                None,
+                &mut live,
+                &|| if current() { Ok(()) } else { Err(STALE.into()) },
+            );
+            if ok != 1 || failed != 0 {
+                return Err(if executor::cleanup_cancelled() {
+                    "stopped"
+                } else {
+                    "backup"
+                });
+            }
+            let receipt = receipt.authenticate(&session).map_err(|_| "backup")?;
+            *saved = Some(session);
+            self.check()?;
+            Some(receipt)
+        } else {
+            None
+        };
+        let rules = ignore::WriteRules::new(plan.proof.rules.clone());
+        let mut gate = live.for_tree(&item.path);
+        let check = || {
+            gate().map_err(FilesystemDeleteError::Refused)?;
+            if !current() {
+                return Err(FilesystemDeleteError::ScanChanged);
+            }
+            rules.hold().map_err(FilesystemDeleteError::Refused)
+        };
+        let mut record = |member: &Path| removed.push(member.to_owned());
+        if !self.task.commit(self.last) {
+            return Err("stopped");
+        }
+        if let Some(receipt) = receipt {
+            receipt
+                .delete_recording(path, None, true, Some(tree), check, Some(&mut record))
+                .map_err(classify)
+        } else {
+            let pinned = fsutil::PinnedLocalDeleteTree::with_entry_limit(path, tree.members.len())
+                .map_err(|e| classify(e.into()))?;
+            pinned.check_reviewed(tree).map_err(|_| "changed")?;
+            pinned.remove_cache_members(check, record).map_err(classify)
+        }
+    }
+    fn run(&self) -> Outcome {
+        let mut removed = vec![];
+        let mut saved = None;
+        let plan = &self.request.plan;
+        let result = match self.task.begin() {
+            Some(flag) => {
+                executor::with_cleanup_request(flag, || self.process(&mut saved, &mut removed))
+            }
+            None => Err("stopped"),
+        };
+        let path = self.row.path.clone();
+        let name = path.to_str().unwrap_or_default();
+        let verified=!removed.is_empty()&&removed.iter().all(|p|matches!(fsutil::scan_path_metadata(p),Err(e) if e.kind()==std::io::ErrorKind::NotFound));
+        let status = match result {
+            Ok(()) => "done",
+            Err(_) if !removed.is_empty() => "partial",
+            Err(reason) => reason,
+        };
+        let logical = removed
+            .iter()
+            .filter_map(|p| plan.trees.get(name)?.members.get(p)?.logical_file())
+            .map(|(_, len)| u128::from(len))
+            .sum();
+        let processed =
+            crate::space_meter::Processed::new(logical, matches!(status, "partial" | "unknown"));
+        let stopped = status == "stopped";
+        let history_saved = (stopped && saved.is_none())
+            || crate::history::append_measured(
+                &plan.app.name,
+                u32::from(status == "done"),
+                u32::from(!stopped && status != "done"),
+                u32::from(stopped),
+                0,
+                stopped,
+                false,
+                saved.as_ref().and_then(|p| p.to_str()).unwrap_or_default(),
+                Some(processed.clone()),
+            )
+            .is_ok();
+        Outcome {
+            path,
+            status,
+            removed: removed.len(),
+            verified,
+            processed,
+            history_saved,
+            backup: saved.and_then(|p| Some(p.file_name()?.to_str()?.into())),
+        }
+    }
+}
+pub(super) fn execute(
+    mut request: Decision,
+    task: &Task,
+    context: impl Fn() -> Result<Context, String>,
+) -> Result<Report, String> {
+    let _guard = executor::wait_for_cleanup_lock(|| task.stopped());
+    if executor::reboot::any_pending()
+        || executor::dispatch::waiting()
+        || crate::config_export::paused()
+    {
+        return Err(BUSY.into());
+    }
+    if request.plan.created.elapsed() >= TTL {
+        return Err(STALE.into());
+    }
+    let mut approved = std::mem::take(&mut request.plan.trees);
+    let selected = std::mem::take(&mut request.rows);
+    let rows = selected
+        .iter()
+        .enumerate()
+        .map(|(i, row)| {
+            request.plan.trees.clear();
+            if let Some((name, tree)) = approved.remove_entry(row.path.to_str().unwrap_or_default())
+            {
+                request.plan.trees.insert(name, tree);
+            }
+            Work {
+                request: &request,
+                task,
+                context: &context,
+                row,
+                last: i + 1 == selected.len(),
+            }
+            .run()
+        })
+        .collect::<Vec<_>>();
+    let locks = rows
+        .iter()
+        .filter(|row| row.status == "locked")
+        .filter_map(|row| Some((row.path.to_str()?.to_owned(), true)))
+        .collect::<Vec<_>>();
+    crate::locks::remember_failed_lock_roots(&request.plan.app.install_location, &locks);
+    Ok(Report { rows })
+}

@@ -3,6 +3,7 @@
 use crate::scanner::{CleanupItem, ItemKind};
 use std::path::Path;
 
+pub(crate) mod app_cache;
 mod backup_receipt;
 mod revalidate;
 use backup_receipt::{BackupReceipt, FilesystemDeleteError};

@@ -1,0 +1,96 @@
+// @vitest-environment jsdom
+import {afterEach,expect,it,vi} from "vitest";
+import {act,cleanup,fireEvent,render,screen} from "@testing-library/react";
+import {api} from "../lib/api";
+import * as confirm from "../lib/confirm";
+import {t} from "../i18n";
+import {AppCachePanel} from "../components/AppCachePanel";
+import type {InstalledApp} from "../types";
+import type {CachePreview,CacheReport} from "../lib/appCaches";
+
+const app={name:"Editor",version:"1",source:"HKCU",install_location:"C:\\Test\\App",registry_key:"key"} as InstalledApp;
+const sample:CachePreview={scope:"fresh",profile:"C:\\Test\\Data",rows:[
+  {id:"web",kind:"web",path:"C:\\Test\\Data\\Cache",bytes:"2048",reason:null},
+  {id:"js",kind:"js",path:"C:\\Test\\Data\\Code",bytes:"4096",reason:null},
+  {id:"other",kind:"compiled",path:"C:\\Test\\Data\\Other",bytes:"0",reason:"shared"},
+]};
+afterEach(()=>{cleanup();vi.restoreAllMocks();});
+function mount(){
+  const scan=vi.spyOn(api,"scanAppCaches").mockResolvedValue(sample);
+  const close=vi.spyOn(api,"closeAppCache").mockResolvedValue();
+  const prepare=vi.spyOn(api,"prepareAppCache").mockResolvedValue("one");
+  const clean=vi.spyOn(api,"cleanAppCache").mockResolvedValue({rows:[]});
+  const ask=vi.spyOn(confirm,"requestConfirmEx").mockResolvedValue({ok:true,checked:false});
+  const view=render(<AppCachePanel app={app}/>);
+  return {scan,close,prepare,clean,ask,view};
+}
+async function press(label:string){
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:label}));});
+}
+it("starts empty, excludes shared rows and resubmits only a freshly reviewed subset",async()=>{
+  const L=t();
+  const {scan,clean,prepare,ask}=mount();
+  await press(L.cacheOnlyAction);
+  const boxes=screen.getAllByRole<HTMLInputElement>("checkbox");
+  expect(boxes).toHaveLength(3);
+  expect(boxes.map(b=>b.checked)).toEqual([false,false,true]);
+  expect(screen.getByText(L.cacheShared)).toBeTruthy();
+  expect(screen.getByRole<HTMLButtonElement>("button",{name:L.cacheReview}).disabled).toBe(true);
+  fireEvent.click(boxes[0]!);
+  fireEvent.click(boxes[2]!);
+  await press(L.cacheReview);
+  expect(prepare).toHaveBeenCalledWith("fresh",["web"],false);
+  expect(ask).toHaveBeenCalledWith(expect.objectContaining({targets:[sample.rows[0]!.path],message:expect.stringContaining(L.cacheNoBackup)}));
+  expect(clean).toHaveBeenCalledWith("one",["web"],false);
+  await press(L.cacheRescan);
+  expect(scan).toHaveBeenCalledTimes(2);
+  expect(clean).toHaveBeenCalledOnce();
+  expect((screen.getAllByRole("checkbox")[0] as HTMLInputElement).checked).toBe(false);
+});
+it("closes the grant on view change while a confirmation is pending",async()=>{
+  const {view,ask,clean,close}=mount();
+  let finish!:(value:confirm.ConfirmResult)=>void;
+  ask.mockImplementation(()=>new Promise(resolve=>{finish=resolve;}));
+  await press(t().cacheOnlyAction);
+  fireEvent.click(screen.getAllByRole("checkbox")[1]!);
+  await press(t().cacheReview);
+  view.unmount();
+  await act(async()=>finish({ok:true,checked:false}));
+  expect(clean).not.toHaveBeenCalled();
+  expect(close).toHaveBeenCalledWith("fresh");
+});
+it("shows actual closed members and remaining rows even after accepting stop",async()=>{
+  const {clean}=mount();
+  const stop=vi.spyOn(api,"stopAppCache").mockResolvedValue(true);
+  let finish!:(report:CacheReport)=>void;
+  clean.mockImplementation(()=>new Promise(resolve=>{finish=resolve;}));
+  const L=t();
+  await press(L.cacheOnlyAction);
+  fireEvent.click(screen.getAllByRole("checkbox")[0]!);
+  fireEvent.click(screen.getAllByRole("checkbox")[1]!);
+  await press(L.cacheReview);
+  await press(L.cacheStop);
+  expect(stop).toHaveBeenCalledWith("one");
+  expect(screen.getByText(L.cacheStopping)).toBeTruthy();
+  await act(async()=>finish({rows:["partial","stopped"].map((status,i)=>({
+    path:sample.rows[i]!.path,removed:1-i,status,verified:i===0,backup:null,history_saved:true,
+    processed:{logical_bytes:"105",partial:true,net_bytes:null,evidence:null}
+  }))}));
+  expect(screen.getByText(L.cachePartial)).toBeTruthy();
+  expect(screen.getByText(L.cacheStopped)).toBeTruthy();
+  expect(screen.getByText(new RegExp(L.cacheVerified))).toBeTruthy();
+});
+
+
+it("a cancelled check can be started again and a late reply is discarded",async()=>{
+  const {scan,close}=mount();
+  let finish!:(value:CachePreview)=>void;
+  scan.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+  await press(t().cacheOnlyAction);
+  await press(t().cancelScan);
+  await act(async()=>finish(sample));
+  expect(close).toHaveBeenCalledWith("fresh");
+  await press(t().cacheOnlyAction);
+  expect(scan).toHaveBeenCalledTimes(2);
+  expect(screen.getAllByRole("checkbox")).toHaveLength(3);
+});

@@ -1,3 +1,4 @@
+import { AppCachePanel } from "./AppCachePanel";
 import { SpaceReview } from "./SpaceReview";
 import { formatInstallDate } from "../lib/decision";
 import { DetailComparison } from "./InstallComparison";
@@ -246,6 +247,7 @@ export function AppDetailPanel({
           </dl>
         </details>
 
+        <AppCachePanel key={"cache-"+installIdentity(app)} app={app} disabled={uninstalling}/>
         <DetailComparison key={installIdentity(app)} rowKey={appKey(app)} />
         <details className="software-detail-info">
         <summary className="software-detail-section">{L.basicInfo}</summary>

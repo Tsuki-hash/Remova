@@ -242,6 +242,12 @@ impl Budget<'_> {
 
 impl Tree {
     pub(crate) fn inspect(root: &Path, budget: &mut Budget<'_>) -> Self {
+        Self::inspect_with_links(root, budget, false)
+    }
+    pub(crate) fn exclusive_cache(root: &Path, budget: &mut Budget<'_>) -> Self {
+        Self::inspect_with_links(root, budget, true)
+    }
+    fn inspect_with_links(root: &Path, budget: &mut Budget<'_>, exclusive: bool) -> Self {
         let mut tree = Self::default();
         if (budget.stopped)() || root.file_name().is_none() {
             tree.reasons.insert(Reason::Unverified);
@@ -249,7 +255,7 @@ impl Tree {
         }
         let inspected = fsutil::pin_local_scan_path(root).and_then(|pins| {
             let pin = pins.last().ok_or_else(|| std::io::Error::other(UNKNOWN))?;
-            tree.visit(pin, root, 0, budget, false)
+            tree.visit(pin, root, 0, budget, false, exclusive)
         });
         if inspected.is_err()
             || (budget.stopped)()
@@ -268,7 +274,8 @@ impl Tree {
     pub(crate) fn retained_stamp(root: &Path, budget: &mut Budget<'_>) -> Option<String> {
         let mut tree = Self::default();
         let pins = fsutil::pin_local_scan_path(root).ok()?;
-        tree.visit(pins.last()?, root, 0, budget, true).ok()?;
+        tree.visit(pins.last()?, root, 0, budget, true, false)
+            .ok()?;
         if (budget.stopped)()
             || tree.members.is_empty()
             || tree.reasons.contains(&Reason::Unverified)
@@ -287,6 +294,7 @@ impl Tree {
         depth: usize,
         budget: &mut Budget<'_>,
         totals_only: bool,
+        exclusive: bool,
     ) -> std::io::Result<()> {
         if (budget.stopped)() || depth > budget.depth {
             return Err(std::io::Error::other(UNKNOWN));
@@ -322,6 +330,9 @@ impl Tree {
         }
         self.members.insert(path.to_path_buf(), Mark::read(pin)?);
         if !before.is_dir() {
+            if exclusive && pin.file_link_count()? != 1 {
+                self.reasons.insert(Reason::Shared);
+            }
             return Ok(());
         }
         let (entries, capped) =
@@ -341,7 +352,14 @@ impl Tree {
             }
             let result =
                 fsutil::inspect_child(pin, &name, attributes & 0x10 != 0).and_then(|child| {
-                    self.visit(&child, &path.join(&name), depth + 1, budget, totals_only)
+                    self.visit(
+                        &child,
+                        &path.join(&name),
+                        depth + 1,
+                        budget,
+                        totals_only,
+                        exclusive,
+                    )
                 });
             if result.is_err() {
                 self.reasons.insert(Reason::Unverified);

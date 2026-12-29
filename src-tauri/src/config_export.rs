@@ -52,6 +52,9 @@ fn editor(app: &InstalledApp) -> Option<Editor> {
         _ => None,
     }
 }
+pub(crate) fn is_code(app: &InstalledApp) -> bool {
+    editor(app) == Some(Editor::Code)
+}
 pub(crate) fn supports(app: &InstalledApp) -> bool {
     editor(app).is_some()
 }

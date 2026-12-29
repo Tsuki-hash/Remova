@@ -52,7 +52,7 @@ const READ_ONLY_COMMANDS = new Set([
   "review_registry_sources",
   "prepare_batch",
   "inspect_cleanup_request",
-  "review_before_uninstall",
+  "review_before_uninstall", "close_app_cache", "stop_app_cache",
 ]);
 
 // These probes can occupy a worker or update a temporary scan snapshot.
@@ -66,7 +66,7 @@ const GUARDED_READS = new Set([
   "scan_regenerable_layouts", "scan_installer_caches", "scan_tool_caches",
   "scan_broken_installs", "scan_firewall_orphans", "scan_orphan_leftovers",
   "scan_cli_globals", "scan_cli_residue", "diagnose_locked_path",
-  "deep_registry_check", "suggest_ignore_rules", "preview_config_export",
+  "deep_registry_check", "suggest_ignore_rules", "preview_config_export", "scan_app_caches", "prepare_app_cache",
 ]);
 
 let active = 0;

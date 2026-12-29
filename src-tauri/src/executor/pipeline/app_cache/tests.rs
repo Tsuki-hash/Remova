@@ -1,0 +1,457 @@
+use super::*;
+use crate::{
+    apps::inventory_test_support as source,
+    scan_contract::ScanCompleteness,
+    test_support::{EnvVar, TempDir},
+};
+use std::{cell::RefCell, fs, rc::Rc};
+
+const REV: &str = "1234567890abcdef1234567890abcdef12345678";
+
+type Rows = Arc<Mutex<(Vec<InstalledApp>, ScanCompleteness)>>;
+struct Sample {
+    root: TempDir,
+    app: InstalledApp,
+    profile: PathBuf,
+    context: Context,
+    raw: Rows,
+}
+
+fn sample(chrome: bool, work: impl FnOnce(&Sample)) {
+    let _env = backup::lock_backup_env();
+    let root = TempDir::new("app-slim");
+    backup::apply_private_acl(&root).unwrap();
+    let _vault = EnvVar::set("REMOVA_BACKUP_DIR", root.subdir("vault"));
+    let _store = crate::path_seal::TestStore::new(root.join("seals"));
+    let _history = crate::history::use_history_dir(&root.subdir("history"));
+    let install = root.subdir("program");
+    let (name, publisher, exe) = if chrome {
+        ("Google Chrome", "Google LLC", "chrome.exe")
+    } else {
+        (
+            "Microsoft Visual Studio Code",
+            "Microsoft Corporation",
+            "Code.exe",
+        )
+    };
+    let app = InstalledApp {
+        name: name.into(),
+        publisher: publisher.into(),
+        version: "10.0".into(),
+        source: "HKLM64".into(),
+        registry_key: format!("HKLM64\\Fixture\\{exe}"),
+        display_icon: String::new(),
+        install_date: String::new(),
+        estimated_size_kb: 0,
+        install_location: install.display().to_string(),
+        uninstall_string: "never.exe".into(),
+        quiet_uninstall_string: String::new(),
+    };
+    fs::write(install.join(exe), b"synthetic program").unwrap();
+    let context = Context {
+        roaming: root.subdir("Roaming"),
+        local: root.subdir("Local"),
+        sid: crate::safe_copy::account().unwrap(),
+        elevated: false,
+    };
+    let profile = if chrome {
+        let data = root.subdir("Local/Google/Chrome/User Data");
+        fs::write(data.join("Last Version"), b"10.0").unwrap();
+        let text = install.join(exe).display().to_string();
+        fs::write(
+            data.join("Last Browser"),
+            text.encode_utf16()
+                .flat_map(u16::to_le_bytes)
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+        let default = root.subdir("Local/Google/Chrome/User Data/Default");
+        fs::write(default.join("Preferences"), b"account").unwrap();
+        default
+    } else {
+        let product = root.subdir("program/resources/app");
+        fs::write(
+            product.join("product.json"),
+            format!(r#"{{"commit":"{REV}","applicationName":"code"}}"#),
+        )
+        .unwrap();
+        let data = root.subdir("Roaming/Code");
+        root.subdir("Roaming/Code/User");
+        let compiled = root.subdir(&format!("Roaming/Code/CachedData/{REV}"));
+        fs::write(compiled.join("0123456789abcdef.jsc"), b"compiled").unwrap();
+        data
+    };
+    for path in ["Cache/Cache_Data", "Code Cache/js"] {
+        let path = profile.join(path);
+        fs::create_dir_all(&path).unwrap();
+        fs::write(path.join("index"), b"index").unwrap();
+        fs::write(path.join("0123456789abcdef_0"), b"file").unwrap();
+    }
+    fs::write(profile.join("save.db"), b"personal").unwrap();
+    let raw = Arc::new(Mutex::new((
+        vec![app.clone()],
+        ScanCompleteness::complete(),
+    )));
+    let rows = raw.clone();
+    let _source = source::use_source(move || rows.lock().unwrap().clone());
+    let rules = root.join("rules.json");
+    let fixture = Sample {
+        root,
+        app,
+        profile,
+        context,
+        raw,
+    };
+    crate::ignore::with_test_ignore_path(rules, || work(&fixture));
+    assert_eq!(fs::read(install.join(exe)).unwrap(), b"synthetic program");
+    assert_eq!(
+        fs::read(fixture.profile.join("save.db")).unwrap(),
+        b"personal"
+    );
+}
+fn scan(s: &Sample) -> Plan {
+    collect(&s.app, &s.context).unwrap()
+}
+fn decide(s: &Sample, backup: bool, count: usize) -> Decision {
+    let plan = scan(s);
+    let ids = plan
+        .rows
+        .iter()
+        .filter(|r| r.reason.is_none())
+        .take(count)
+        .map(|r| r.id.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(ids.len(), count, "{:?}", plan.rows);
+    plan.decide(ids, backup).unwrap()
+}
+
+#[test]
+fn both_products_keep_unselected_roots_and_personal_files() {
+    for chrome in [false, true] {
+        for backup in [false, true] {
+            sample(chrome, |s| {
+                let selection = decide(s, backup, 1);
+                let target = selection.rows[0].path.clone();
+                let result =
+                    execute(selection, &Task::default(), || Ok(s.context.clone())).unwrap();
+                assert_eq!(result.rows[0].status, "done", "{:?}", result.rows);
+                println!("cache control chrome={chrome} backup={backup} closed={} verified={} logical={}",result.rows[0].removed,result.rows[0].verified,result.rows[0].processed.logical_bytes);
+                assert_eq!(result.rows[0].removed, 3);
+                assert_eq!(result.rows[0].backup.is_some(), backup);
+                assert!(!target.exists());
+                assert_eq!(
+                    fs::read(s.profile.join("Code Cache/js/index")).unwrap(),
+                    b"index"
+                );
+                assert!(s.profile.join("Cache").is_dir());
+                assert!(result.rows[0].verified);
+                if backup {
+                    let saved = backup::backup_root().join(result.rows[0].backup.as_ref().unwrap());
+                    let seal = crate::path_seal::verified_seal(&saved).unwrap();
+                    assert!(seal.file_manifest_digest.is_some());
+                }
+            });
+        }
+    }
+}
+
+#[test]
+fn refusal_after_a_scan_never_deletes_or_queues_the_replacement() {
+    for backup in [false, true] {
+        for cause in [
+            "extra",
+            "shared",
+            "partial",
+            "reinstall",
+            "root",
+            "account",
+            "backup",
+        ] {
+            if !backup && cause == "backup" {
+                continue;
+            }
+            sample(false, |s| {
+                let choice = decide(s, backup, 1);
+                let path = choice.rows[0].path.clone();
+                let mut context = s.context.clone();
+                match cause {
+                    "extra" => fs::write(path.join("notes.txt"), b"new").unwrap(),
+                    "shared" => {
+                        let mut second = s.app.clone();
+                        second.registry_key.push('2');
+                        s.raw.lock().unwrap().0.push(second);
+                    }
+                    "partial" => {
+                        s.raw.lock().unwrap().1 = ScanCompleteness::failed("denied".into())
+                    }
+                    "reinstall" => s.raw.lock().unwrap().0[0].version.push('2'),
+                    "root" => {
+                        fs::rename(&path, s.root.join("original")).unwrap();
+                        fs::create_dir(&path).unwrap();
+                        fs::write(path.join("index"), b"index").unwrap();
+                    }
+                    "account" => context.sid.push('2'),
+                    _ => {
+                        fs::remove_dir(backup::backup_root()).unwrap();
+                        fs::write(backup::backup_root(), b"block").unwrap();
+                    }
+                }
+                let calls = Rc::new(RefCell::new(Vec::new()));
+                let observed = calls.clone();
+                let result = fsutil::with_delete_observer(
+                    move |p, done| {
+                        if done {
+                            observed.borrow_mut().push(p.to_owned())
+                        }
+                    },
+                    || execute(choice, &Task::default(), || Ok(context.clone())),
+                )
+                .unwrap();
+                println!("cache preflight cause={cause} backup={backup} status={} closed={} index_intact={}",result.rows[0].status,calls.borrow().len(),fs::read(path.join("index")).unwrap()==b"index");
+                assert_ne!(result.rows[0].status, "done", "{cause}");
+                assert_eq!(result.rows[0].removed, 0);
+                assert!(calls.borrow().is_empty());
+                assert_eq!(fs::read(path.join("index")).unwrap(), b"index");
+            });
+        }
+    }
+}
+
+#[test]
+fn reject_foreign_selections_and_retain_non_cache_contents() {
+    sample(false, |s| {
+        for foreign in ["toolcache", "other", "../program", ""] {
+            assert!(scan(s).decide(vec![foreign.into()], false).is_err());
+        }
+        let choice = decide(s, true, 1);
+        assert!(!choice.matches("wrong", &choice.ids, true));
+        assert!(!choice.matches(&choice.token, &choice.ids, false));
+        assert!(!choice.matches(&choice.token, &["wrong".into()], true));
+        assert!(choice.matches(&choice.token, &choice.ids, true));
+        for extra in ["profile.db", "personal.txt", "keep.sav"] {
+            let p = s.profile.join("Cache/Cache_Data").join(extra);
+            fs::write(&p, b"preserve").unwrap();
+            let scan = scan(s);
+            let row = scan
+                .rows
+                .iter()
+                .find(|r| r.path == p.parent().unwrap())
+                .unwrap();
+            assert!(row.reason.is_some());
+            fs::remove_file(p).unwrap();
+        }
+    });
+}
+
+#[test]
+fn a_committed_root_finishes_and_a_stop_never_advances_to_the_next_root() {
+    for backup in [false, true] {
+        for point in ["before", "during", "between", "partial", "last"] {
+            sample(true, |s| {
+                let decision = decide(s, backup, 2);
+                let first = decision.rows[0].path.clone();
+                let last = decision.rows[1].path.clone();
+                let task = Arc::new(Task::default());
+                if point == "before" {
+                    assert!(task.stop());
+                }
+                let worker = task.clone();
+                let rows = s.raw.clone();
+                let mut count = 0;
+                let outcome = fsutil::with_delete_observer(
+                    move |_, removed| {
+                        if !removed {
+                            return;
+                        }
+                        count += 1;
+                        if count == 1 && point == "during" {
+                            assert!(worker.stop());
+                        }
+                        if count == 3 && point == "between" {
+                            assert!(worker.stop())
+                        }
+                        if count == 1 && point == "partial" {
+                            rows.lock().unwrap().1 = ScanCompleteness::failed("changed".into());
+                        }
+                        if count == 4 && point == "last" {
+                            assert!(!worker.stop());
+                        }
+                    },
+                    || execute(decision, &task, || Ok(s.context.clone())),
+                )
+                .unwrap();
+                assert_eq!(
+                    outcome.rows[0].removed,
+                    match point {
+                        "before" => 0,
+                        "partial" => 1,
+                        _ => 3,
+                    },
+                    "{point} {:?}",
+                    outcome.rows
+                );
+                println!(
+                    "cache stop backup={backup} point={point} rows={:?}",
+                    outcome
+                        .rows
+                        .iter()
+                        .map(|r| (r.status, r.removed, r.verified, r.backup.is_some()))
+                        .collect::<Vec<_>>()
+                );
+                assert_eq!(first.exists(), matches!(point, "before" | "partial"));
+                assert_eq!(outcome.rows[0].verified, point != "before");
+                assert_eq!(outcome.rows[1].removed, if point == "last" { 3 } else { 0 });
+                assert_eq!(last.exists(), point != "last");
+                if point == "partial" {
+                    assert_eq!(outcome.rows[0].status, "partial");
+                }
+                if matches!(point, "during" | "between") {
+                    assert_eq!(outcome.rows[1].status, "stopped");
+                }
+            });
+        }
+    }
+}
+
+#[test]
+fn shared_profile_keeps_common_data_and_revalidates_the_build_specific_root() {
+    for changed in [false, true] {
+        sample(false, |s| {
+            let second = s.root.subdir("other/resources/app");
+            let product = second.join("product.json");
+            let update = |commit: &str| {
+                fs::write(
+                    &product,
+                    format!(r#"{{"commit":"{commit}","applicationName":"code"}}"#),
+                )
+                .unwrap()
+            };
+            update(&"a".repeat(40));
+            let mut other = s.app.clone();
+            other.registry_key.push('2');
+            other.install_location = s.root.join("other").display().to_string();
+            fs::write(s.root.join("other/Code.exe"), b"other").unwrap();
+            s.raw.lock().unwrap().0.push(other);
+            let shared = s.profile.join("Cache/Cache_Data/index");
+            let member = s
+                .profile
+                .join("CachedData")
+                .join(REV)
+                .join("0123456789abcdef.jsc");
+            fs::OpenOptions::new()
+                .write(true)
+                .open(&shared)
+                .unwrap()
+                .set_len(2 << 30)
+                .unwrap();
+            fs::OpenOptions::new()
+                .write(true)
+                .open(&member)
+                .unwrap()
+                .set_len(1 << 30)
+                .unwrap();
+            let plan = scan(s);
+            assert_eq!(
+                plan.rows
+                    .iter()
+                    .filter(|r| r.reason == Some("shared"))
+                    .count(),
+                2
+            );
+            let selected = plan.rows.iter().find(|r| r.reason.is_none()).unwrap();
+            assert_eq!(selected.bytes, (1u64 << 30).to_string());
+            let choice = decide(s, false, 1);
+            if changed {
+                update(REV)
+            }
+            let report = execute(choice, &Task::default(), || Ok(s.context.clone())).unwrap();
+            assert_eq!(
+                report.rows[0].removed,
+                if changed { 0 } else { 2 },
+                "{:?}",
+                report.rows
+            );
+            assert_eq!(member.exists(), changed);
+            assert_eq!(fs::metadata(shared).unwrap().len(), 2 << 30);
+            assert!(s.profile.join("CachedData").is_dir());
+        })
+    }
+}
+
+#[test]
+fn request_does_not_accept_authority_from_other_tools() {
+    for key in ["uninstall", "registry", "path", "force", "reboot", "scope"] {
+        let mut payload = serde_json::json!({"token":"a","selected":["b"],"backup":true});
+        payload[key] = true.into();
+        assert!(serde_json::from_value::<Request>(payload).is_err());
+    }
+    sample(true, |s| {
+        assert!(
+            toolcache::app_cache_item(&s.profile.join("Cache/Cache_Data"), RuleMode::KeepOnly)
+                .is_none()
+        );
+        let mut choice = decide(s, false, 1);
+        choice.plan.created -= TTL;
+        assert!(!choice.matches(&choice.token, &choice.ids, false));
+        let duplicate = scan(s);
+        let id = duplicate.rows[0].id.clone();
+        assert!(duplicate.decide(vec![id.clone(), id], true).is_err());
+        let mut hkcu = s.app.clone();
+        hkcu.source = "HKCU".to_string();
+        s.raw.lock().unwrap().0 = vec![hkcu.clone()];
+        let mut elevated = s.context.clone();
+        elevated.elevated = true;
+        assert!(collect(&hkcu, &elevated).is_err());
+    });
+}
+
+#[test]
+fn hard_linked_member_is_never_selectable() {
+    sample(false, |s| {
+        let extra = s.profile.join("Cache/Cache_Data/0123456789abcdef_1");
+        fs::hard_link(s.profile.join("save.db"), &extra).unwrap();
+        let p = scan(s);
+        assert!(p.rows[0].reason.is_some());
+        assert!(p.rows[1].reason.is_none());
+        let id = p.rows[0].id.clone();
+        assert!(p.decide(vec![id], false).is_err());
+    });
+}
+
+#[test]
+fn lock_keeps_original_and_only_a_new_scan_can_retry() {
+    use std::os::windows::fs::OpenOptionsExt;
+    for backup in [false, true] {
+        sample(true, |s| {
+            let request = decide(s, backup, 1);
+            let name = request.rows[0].path.join("index");
+            let holder = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(1)
+                .open(&name)
+                .unwrap();
+            let report = execute(request, &Task::default(), || Ok(s.context.clone())).unwrap();
+            assert_eq!(report.rows[0].removed, 0);
+            assert_eq!(report.rows[0].status, "locked", "{:?}", report.rows);
+            drop(holder);
+            assert_eq!(fs::read(&name).unwrap(), b"index");
+            let retry = execute(decide(s, backup, 1), &Task::default(), || {
+                Ok(s.context.clone())
+            })
+            .unwrap();
+            assert_eq!(retry.rows[0].status, "done");
+        })
+    }
+}
+
+#[test]
+fn long_cache_warnings_preserve_the_affected_folder() {
+    let long = PathBuf::from(r"C:\Test")
+        .join("软".repeat(130))
+        .join("blocked-cache");
+    let reason = crate::scanner::unreadable_root_code(&long);
+    let label = reason.strip_prefix("unreadable_root:").unwrap();
+    assert!(
+        label.chars().count() <= 120 && label.starts_with("C:") && label.ends_with("blocked-cache")
+    );
+}

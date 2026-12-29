@@ -2165,7 +2165,7 @@ pub(crate) fn remove_regenerable_contents(
                 &mut |_| Ok(()),
                 false,
             )?;
-            tree.remove_objects(false, false, check)
+            tree.remove_objects(false, false, check, |_| {})
         })();
         if let Err(error) = removed {
             first_error.get_or_insert(error);
@@ -2850,19 +2850,19 @@ impl PinnedLocalDeleteTree {
     }
 
     pub(crate) fn remove(self) -> std::io::Result<()> {
-        self.remove_objects(false, false, || Ok(()))
+        self.remove_objects(false, false, || Ok(()), |_| {})
     }
 
     #[cfg(test)]
     pub(crate) fn remove_scanned(self) -> std::io::Result<()> {
-        self.remove_objects(false, true, || Ok(()))
+        self.remove_objects(false, true, || Ok(()), |_| {})
     }
 
     pub(crate) fn remove_scanned_checked<E: From<std::io::Error>, G>(
         self,
         check: impl FnMut() -> Result<G, E>,
     ) -> Result<(), E> {
-        self.remove_objects(false, true, check)
+        self.remove_objects(false, true, check, |_| {})
     }
 
     pub(crate) fn remove_backed_up(self) -> std::io::Result<()> {
@@ -2877,7 +2877,23 @@ impl PinnedLocalDeleteTree {
         for (_, _, pin) in &self.objects {
             verify_backed_object(pin).map_err(E::from)?;
         }
-        self.remove_objects(true, true, before_remove)
+        self.remove_objects(true, true, before_remove, |_| {})
+    }
+
+    /// Called only after a reviewed member has been closed. A partial
+    /// failure must not erase the already committed members of the row.
+    pub(crate) fn remove_cache_members<E: From<std::io::Error>, G>(
+        self,
+        check: impl FnMut() -> Result<G, E>,
+        removed: impl FnMut(&Path),
+    ) -> Result<(), E> {
+        for (_, dir, pin) in &self.objects {
+            verify_backed_object(pin).map_err(E::from)?;
+            if !dir && pin.file_link_count()? != 1 {
+                return Err(std::io::Error::other("shared cache member").into());
+            }
+        }
+        self.remove_objects(true, true, check, removed)
     }
 
     fn remove_objects<E: From<std::io::Error>, G>(
@@ -2885,6 +2901,7 @@ impl PinnedLocalDeleteTree {
         verify_streams: bool,
         ignore_readonly: bool,
         mut check: impl FnMut() -> Result<G, E>,
+        mut removed: impl FnMut(&Path),
     ) -> Result<(), E> {
         #[cfg(not(windows))]
         let _ = (verify_streams, ignore_readonly);
@@ -2965,6 +2982,7 @@ impl PinnedLocalDeleteTree {
             }
             #[cfg(not(windows))]
             drop(pin);
+            removed(&_path);
             #[cfg(test)]
             DELETE_OBSERVER.with_borrow_mut(|observer| {
                 if let Some(observer) = observer {

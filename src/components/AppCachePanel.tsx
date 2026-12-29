@@ -1,0 +1,138 @@
+import {useLayoutEffect,useRef,useState} from "react";
+import {api} from "../lib/api";
+import type {InstalledApp} from "../types";
+import type {CachePreview,CacheReport} from "../lib/appCaches";
+import {requestConfirmEx} from "../lib/confirm";
+import {byteLabel,processedLabel} from "../lib/spaceMeter";
+import {CleanupResultDetails} from "./CleanupResultDetails";
+import {cssStyles as css} from "../styles";
+import {t} from "../i18n";
+
+function release(scope:string|undefined){
+  if(scope) void api.closeAppCache(scope).catch(()=>{});
+}
+
+export function AppCachePanel({app,disabled=false}:{app:InstalledApp;disabled?:boolean}){
+  const L=t();
+  const [preview,setPreview]=useState<CachePreview>();
+  const [report,setReport]=useState<CacheReport>();
+  const [selected,setSelected]=useState<string[]>([]);
+  const [backup,setBackup]=useState(true);
+  const [phase,setPhase]=useState<"ready"|"scanning"|"confirming"|"running"|"stopping"|"finishing">("ready");
+  const [error,setError]=useState("");
+  const active=useRef<AbortController|null>(null);
+  const scope=useRef<string|undefined>(undefined);
+  const running=useRef("");
+  const trigger=useRef<HTMLButtonElement>(null);
+  useLayoutEffect(()=>()=>{
+    active.current?.abort();
+    release(scope.current);
+  },[]);
+  const busy=phase!=="ready" || disabled;
+  const errorText:Record<string,string>={
+    "cache:stale":L.cacheChanged,"cache:busy":L.cacheBusy,"cache:elevated":L.cacheStandard,
+    "cache:shared":L.cacheShared,"cache:unsupported":L.cacheUnsupported,
+    shared:L.cacheShared,personal:L.cachePersonal,protected:L.cacheProtected,limit:L.cacheLimit,backup:L.cacheBackupFailed,
+    partial:L.cachePartial,changed:L.cacheChanged,done:L.cacheDone,stopped:L.cacheStopped,locked:L.reportFileBusy,
+  };
+  const reasons:Record<string,string>={web:L.cacheWeb,js:L.cacheJs,compiled:L.cacheCompiled};
+  const scan=async()=>{
+    if(active.current?.signal.aborted || running.current || busy)return;
+    active.current?.abort();
+    release(scope.current);
+    scope.current=undefined;
+    const controller=new AbortController();
+    active.current=controller;
+    setPreview(undefined);setSelected([]);setBackup(true);setError("");setPhase("scanning");
+    try{
+      const fresh=await api.scanAppCaches(app,controller.signal);
+      if(controller.signal.aborted){release(fresh.scope);return;}
+      scope.current=fresh.scope;
+      setPreview(fresh);
+    }catch(reason){
+      if(!controller.signal.aborted)setError(String(reason));
+    }finally{
+      if(active.current===controller){if(controller.signal.aborted)active.current=null;setPhase("ready");}
+    }
+  };
+  const choices=preview?.rows.filter(row=>!row.reason && selected.includes(row.id)) ?? [];
+  const total=choices.reduce((sum,row)=>sum+BigInt(row.bytes),0n);
+  const note=backup?L.cacheBackupNote:L.cacheNoBackup;
+  const review=async()=>{
+    const signal=active.current?.signal;
+    if(!preview || !choices.length || busy || !signal || signal.aborted || scope.current!==preview.scope)return;
+    const ids=choices.map(row=>row.id);
+    setPhase("confirming");
+    try{
+      const token=await api.prepareAppCache(preview.scope,ids,backup);
+      if(signal.aborted)return;
+      const {ok}=await requestConfirmEx({signal,title:L.cacheConfirm,confirmLabel:L.cacheConfirm,danger:true,
+        message:[app.name+" · "+app.version,L.meterEstimate+" "+byteLabel(total,false),note].join("\n"),
+        targets:choices.map(row=>row.path)});
+      if(!ok || signal.aborted)return;
+      setPhase("running");
+      running.current=token;
+      setReport(await api.cleanAppCache(token,ids,backup));
+    }catch(reason){if(!signal.aborted)setError(String(reason));}
+    finally{
+      running.current="";
+      if(scope.current===preview.scope){release(preview.scope);scope.current=undefined;}
+      if(!signal.aborted){
+        setPhase("ready");setPreview(undefined);setSelected([]);
+        requestAnimationFrame(()=>trigger.current?.focus());
+      }
+    }
+  };
+  const stop=async()=>{
+    const token=running.current;
+    if(!token)return;
+    const accepted=await api.stopAppCache(token).catch(()=>null);
+    if(token===running.current && accepted!==null)setPhase(accepted?"stopping":"finishing");
+  };
+  const locked=report?.rows.filter(row=>row.status==="locked").map(row=>({
+    path:row.path,kind:"dir",status:"failed",message:"sharing violation",
+  }))??[];
+  return <section style={{paddingBlock:8,fontSize:13,lineHeight:1.6,overflowWrap:"anywhere"}} aria-label={L.cacheOnlyAction}>
+    <button type="button" ref={trigger} disabled={busy && phase!=="scanning"} style={css.btnGhost}
+      onClick={()=>phase==="scanning"?active.current?.abort():void scan()}>
+      {phase==="scanning"?L.cancelScan:preview||report||error?L.cacheRescan:L.cacheOnlyAction}
+    </button>
+    {error && <div role="alert">{errorText[error]??L.cacheUnknown}</div>}
+    {preview && <div style={{padding:12,background:"var(--surface-2)",borderRadius:10,marginTop:8}}>
+      <strong>{app.name} · {app.version} · {app.source}</strong>
+      <div style={css.muted}>{L.cacheHint}</div>
+      <bdi style={css.exactTarget}>{preview.profile}</bdi>
+      {!preview.rows.length && <div role="status">{L.cacheNothing}</div>}
+      {preview.rows.map(row=><div key={row.id} style={{borderTop:"1px solid var(--border)",marginTop:6,paddingTop:6}}>
+        <label>
+          {!row.reason && <input type="checkbox" disabled={busy} checked={selected.includes(row.id)}
+            onChange={()=>setSelected(prev=>prev.includes(row.id)?prev.filter(id=>id!==row.id):[...prev,row.id])}/>}
+          {reasons[row.kind]} {!row.reason && " · "+byteLabel(BigInt(row.bytes),false)}
+          <bdi style={{...css.exactTarget,display:"block"}}>{row.path}</bdi>
+        </label>
+        {row.reason && <span style={css.muted}>{errorText[row.reason]??L.cacheUnknown}</span>}
+      </div>)}
+      {preview.rows.some(row=>!row.reason) && <>
+        <div style={css.muted}>{L.cacheProof}</div>
+        <label><input type="checkbox" disabled={busy} checked={backup} onChange={e=>setBackup(e.target.checked)}/>{L.cacheBackup}</label>
+        <div style={css.muted}>{note}</div>
+        <div role="status">{L.meterEstimate} {byteLabel(total,false)}</div>
+        {phase==="running"?<button type="button" style={css.btnGhost} onClick={()=>void stop()}>{L.cacheStop}</button>:
+          phase==="stopping"||phase==="finishing"?<span role="status">{phase==="stopping"?L.cacheStopping:L.cacheFinishing}</span>:
+          <button type="button" disabled={busy||!choices.length} style={css.btnDanger} onClick={()=>void review()}>{L.cacheReview}</button>}
+      </>}
+    </div>}
+    {report && !preview && <div role="status">
+      {report.rows.map(row=><div key={row.path} style={{marginTop:8}}>
+        <strong>{errorText[row.status]??L.cacheUnknown}</strong>
+        <bdi style={{...css.exactTarget,display:"block"}}>{row.path}</bdi>
+        {row.removed>0 && <div>{L.cacheMembers} {row.removed} · {row.verified?L.cacheVerified:L.cacheUnverified}
+          <div>{processedLabel(row.processed)}</div></div>}
+        {row.backup && <div>{L.cacheSaved} · <bdi>{row.backup}</bdi></div>}
+        {!row.history_saved && <div>{L.cacheLogError}</div>}
+      </div>)}
+    </div>}
+    {!!locked.length && !preview && <CleanupResultDetails items={locked} lockRoot={app.install_location}
+      retryBusy={busy} onRescan={()=>void scan()} allowElevatedRestart={false}/>}
+  </section>;
+}

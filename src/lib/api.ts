@@ -5,6 +5,7 @@ import { currentLang } from "../i18n";
 import { trackNativeCall } from "./nativeActivity";
 import { watchPendingWrite } from "./pendingSources";
 import { notifyHistoryChanged } from "./historyRevision";
+import type { CachePreview, CacheReport } from "./appCaches";
 import type { BackupSession } from "./backupSession";
 import type {
   AiConfigView,
@@ -179,7 +180,7 @@ const mayChangeDisk = new Set([
   "run_official_uninstall", "restore_session_by_name", "delete_backup_session", "export_config", "retrieve_backup_file",
   "delete_regenerable_layouts", "remove_npm_globals", "manage_yarn_classic",
   "migrate_copy", "migrate_cutover", "migrate_finish", "migrate_rollback",
-  "delete_firewall_rules", "cleanup_broken_install",
+  "delete_firewall_rules", "cleanup_broken_install", "clean_app_cache",
 ]);
 
 function diskChanged() {
@@ -277,6 +278,16 @@ export const api = {
     invoke<{id:string; name:string; bytes:number}>("preview_config_export", {app,...grant}),
   exportConfig: (previewId:string, selected:string, operationId:string) =>
     invoke<CopyReport>("export_config", {previewId,selected,operationId}),
+  scanAppCaches: (app:InstalledApp,signal:AbortSignal)=>panelRead(signal,async scanId=>{
+    const preview=await invoke<CachePreview>("scan_app_caches",{app,scanId},true);
+    if(signal.aborted) await api.closeAppCache(preview.scope);
+    return preview;
+  }),
+  prepareAppCache: (scope:string,selected:string[],backup:boolean)=>invoke<string>("prepare_app_cache",{scope,selected,backup}),
+  closeAppCache: (scope:string):Promise<void>=>invoke<void>("close_app_cache",{scope}),
+  cleanAppCache: (token:string,selected:string[],backup:boolean)=>
+    invoke<CacheReport>("clean_app_cache",{request:{token,selected,backup}}).finally(notifyHistoryChanged),
+  stopAppCache: (token:string)=>invoke<boolean>("stop_app_cache",{token}),
   closeConfigExport: (previewId:string) => invoke<void>("close_config_export", {previewId}),
   cancelCopy: (kind:"config"|"member", operationId:string) => invoke<boolean>("cancel_copy",{kind,operationId}),
   reviewBeforeUninstall: (app: InstalledApp, scanId: number) =>

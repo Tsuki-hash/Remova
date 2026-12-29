@@ -387,7 +387,19 @@ impl ScanGaps {
 
 /// The `unreadable_root:<path>` degraded code for a root a scan could not read.
 pub fn unreadable_root_code(root: &Path) -> String {
-    let path = root.to_string_lossy().chars().take(120).collect::<String>();
+    let path = root.to_string_lossy();
+    if path.chars().nth(120).is_some() {
+        let head = path.chars().take(36).collect::<String>();
+        let tail = path
+            .chars()
+            .rev()
+            .take(83)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect::<String>();
+        return format!("unreadable_root:{head}…{tail}");
+    }
     format!("unreadable_root:{path}")
 }
 

@@ -219,6 +219,12 @@ impl Destination {
     }
 }
 
+pub(crate) fn private_directory(path: &Path, sid: &str) -> Result<Id, Error> {
+    let (_parents, dir) = open_dir(path)?;
+    access::readers(&dir, sid, true)?;
+    fsutil::object_identity(&dir).map_err(|_| FOLDER.into())
+}
+
 fn open_dir(path: &Path) -> Result<(Vec<DirPin>, DirPin), Error> {
     let (parents, dir) =
         fsutil::open_local_scan_leaf(path, READ_CONTROL.0 | 0x81, 1).map_err(|_| FOLDER)?;

@@ -203,6 +203,18 @@ impl BackupReceipt {
         reviewed: Option<&crate::protection::tree::Tree>,
         before_remove: impl FnMut() -> Result<G, FilesystemDeleteError>,
     ) -> Result<(), FilesystemDeleteError> {
+        self.delete_recording(path, scanned_id, directory, reviewed, before_remove, None)
+    }
+
+    pub(super) fn delete_recording<G>(
+        &self,
+        path: &Path,
+        scanned_id: Option<(u32, u64)>,
+        directory: bool,
+        reviewed: Option<&crate::protection::tree::Tree>,
+        before_remove: impl FnMut() -> Result<G, FilesystemDeleteError>,
+        removed: Option<&mut dyn FnMut(&Path)>,
+    ) -> Result<(), FilesystemDeleteError> {
         let unverified = FilesystemDeleteError::Unverified;
         let source = path
             .to_str()
@@ -222,9 +234,21 @@ impl BackupReceipt {
             .map_err(|error| unverified(error.clone()))?;
         let tree = crate::fsutil::PinnedLocalDeleteTree::with_entry_limit(
             path,
-            crate::path_seal::MAX_PAYLOAD_NODES,
+            if removed.is_some() {
+                reviewed.map_or(crate::path_seal::MAX_PAYLOAD_NODES, |tree| {
+                    tree.members.len()
+                })
+            } else {
+                crate::path_seal::MAX_PAYLOAD_NODES
+            },
         )
-        .map_err(|error| unverified(error.to_string()))?;
+        .map_err(|error| {
+            if removed.is_some() && matches!(error.raw_os_error(), Some(32 | 33)) {
+                FilesystemDeleteError::Io(error)
+            } else {
+                unverified(error.to_string())
+            }
+        })?;
         if let Some(expected) = scanned_id {
             if tree.root_pin().file_identity().ok() != Some(expected) || tree.is_dir() != directory
             {
@@ -238,7 +262,11 @@ impl BackupReceipt {
         let _backup = files
             .hold(root_key)
             .map_err(FilesystemDeleteError::BackupUnavailable)?;
-        tree.remove_backed_up_checked(before_remove)
+        if let Some(removed) = removed {
+            tree.remove_cache_members(before_remove, removed)
+        } else {
+            tree.remove_backed_up_checked(before_remove)
+        }
     }
 
     #[cfg(not(windows))]

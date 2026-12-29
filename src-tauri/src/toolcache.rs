@@ -854,6 +854,24 @@ fn push_item(
     PushOutcome::Reported
 }
 
+/// Reuse the normal cache classification, without publishing an entry
+/// in the global specialty allow-list.
+pub(crate) fn app_cache_item(path: &Path, mode: RuleMode) -> Option<CleanupItem> {
+    if !mode_offers_deletion(mode) {
+        return None;
+    }
+    let mut rows = vec![];
+    push_item(
+        &mut rows,
+        &mut HashSet::new(),
+        path.to_owned(),
+        ToolDomain::Browser,
+        "app-cache",
+        true,
+    );
+    rows.pop()
+}
+
 /// Scan specialty tool caches. Results feed the toolcache allow-list.
 ///
 /// Returns `Result` so the caller can tell a scan that ran from one that never
