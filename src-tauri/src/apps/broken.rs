@@ -208,6 +208,13 @@ pub(super) fn cleanup_broken_with<V: Fn(&str) -> Result<bool, String>>(
         return Err("app is ignored".into());
     }
     let policy = crate::ignore::WriteRules::new(rules);
+    // The current process may have been relaunched with another user's
+    // credentials. Do not let that switch the HKCU hive under review.
+    let interactive = if target.app.source == "HKCU" {
+        Some(crate::safe_copy::interactive_account().map_err(|_| UNVERIFIED)?)
+    } else {
+        None
+    };
     let (backup_dir, verified) = backup(&target, keys)?;
     let mut report = BrokenCleanupReport {
         removed: vec![],
@@ -228,6 +235,12 @@ pub(super) fn cleanup_broken_with<V: Fn(&str) -> Result<bool, String>>(
             let _rules = policy.hold()?;
             if crate::executor::reboot::any_pending() {
                 return Err(crate::executor::reboot::PENDING_MESSAGE.into());
+            }
+            if interactive
+                .as_ref()
+                .is_some_and(|sid| crate::safe_copy::interactive_account().as_ref() != Ok(sid))
+            {
+                return Err(UNVERIFIED.into());
             }
             if !crate::regops::delete_key(&item.path)? {
                 return Err(STALE.into());

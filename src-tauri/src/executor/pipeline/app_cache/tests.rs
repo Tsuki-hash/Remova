@@ -769,3 +769,52 @@ fn claim_binds_the_original_selection_once_before_any_file_operation() {
         }
     }
 }
+
+#[test]
+fn backup_failure_keeps_its_root_and_only_an_independently_backed_root_can_run() {
+    sample(true, |s| {
+        let choice = decide(s, true, 2);
+        let blocked = choice.rows[0].path.clone();
+        let eligible = choice.rows[1].path.clone();
+        let vault = backup::backup_root();
+        assert_eq!(vault, s.root.join("vault"));
+        fs::remove_dir(&vault).unwrap();
+        fs::write(&vault, b"unavailable").unwrap();
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        let observed = calls.clone();
+        let checks = std::cell::Cell::new(0);
+        let result = fsutil::with_delete_observer(
+            move |p, done| {
+                if done {
+                    observed.borrow_mut().push(p.to_owned())
+                }
+            },
+            || {
+                execute(choice, &Task::default(), || {
+                    checks.set(checks.get() + 1);
+                    if checks.get() == 3 {
+                        fs::remove_file(&vault).unwrap();
+                        fs::create_dir(&vault).unwrap();
+                    }
+                    Ok(s.context.clone())
+                })
+            },
+        )
+        .unwrap();
+        assert_eq!(result.rows[0].status, "backup", "{:?}", result.rows);
+        assert_eq!(result.rows[0].removed, 0);
+        assert_eq!(fs::read(blocked.join("index")).unwrap(), b"index");
+        assert_eq!(
+            fs::read(blocked.join("0123456789abcdef_0")).unwrap(),
+            b"file"
+        );
+        assert_eq!(result.rows[1].status, "done");
+        assert!(result.rows[1].verified);
+        assert!(!eligible.exists());
+        assert_eq!(calls.borrow().len(), 3);
+        assert!(calls.borrow().iter().all(|p| p.starts_with(&eligible)));
+        let session = vault.join(result.rows[1].backup.as_ref().unwrap());
+        assert!(crate::path_seal::verified_seal(&session).is_ok());
+        println!("vault unavailable for first root: removed=0 retained=2; second root sealed=true closed=3");
+    });
+}

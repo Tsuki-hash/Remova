@@ -11,7 +11,10 @@ fn exercise(case: &str) {
     let location = dir.path().join("missing");
     let rules = dir.path().join("rules.json");
     let snapshot = dir.path().join("copy");
-    let user = case == "user" || case == "cross";
+    let user = matches!(
+        case,
+        "user" | "cross" | "other_account" | "same_account" | "changed_account"
+    );
     let hive = if user { "HKCU" } else { "HKLM64" };
     let target = InstalledApp {
         name: "Broken".into(),
@@ -80,17 +83,26 @@ fn exercise(case: &str) {
             if case == "replacement" && snapshot.exists() {
                 product.stamp = "8".into();
             }
-            Ok(if case == "user" || !calls.calls().is_empty() {
-                vec![]
-            } else {
-                vec![product]
-            })
+            Ok(
+                if matches!(
+                    case,
+                    "user" | "same_account" | "other_account" | "changed_account"
+                ) || !calls.calls().is_empty()
+                {
+                    vec![]
+                } else {
+                    vec![product]
+                },
+            )
         };
         let backup = |_: &BrokenInstall, keys: &[BrokenKey]| -> Result<_, String> {
             if case == "backup_failure" {
                 return Err("fixture backup failed".into());
             }
             std::fs::write(&snapshot, serde_json::to_vec(keys).unwrap()).unwrap();
+            if case == "changed_account" {
+                crate::safe_copy::probe::SHELL.set(Some("changed".into()));
+            }
             if case == "repaired" {
                 std::fs::create_dir(&location).unwrap();
             }
@@ -112,10 +124,21 @@ fn exercise(case: &str) {
             backup,
         )
     };
+    if case == "other_account" {
+        crate::safe_copy::probe::SHELL.set(Some("other".into()));
+    }
     let outcome = crate::ignore::with_test_ignore_path(rules.clone(), run);
+    if case == "other_account" {
+        crate::safe_copy::probe::SHELL.set(crate::safe_copy::account().ok());
+        assert!(!snapshot.exists());
+    }
+    if case == "changed_account" {
+        crate::safe_copy::probe::SHELL.set(crate::safe_copy::account().ok());
+        assert!(snapshot.exists());
+    }
     let actual = calls.calls();
     let wanted: Vec<String> = match case {
-        "normal" | "user" => approved.iter().map(|x| x.path.clone()).collect(),
+        "normal" | "user" | "same_account" => approved.iter().map(|x| x.path.clone()).collect(),
         "after_first" => vec![PRODUCT.into()],
         _ => vec![],
     };
@@ -284,4 +307,11 @@ fn broken_removes_only_the_unchanged_reviewed_keys_once() {
     for case in ["normal", "user"] {
         exercise(case);
     }
+}
+
+#[test]
+fn an_elevated_registry_backup_stays_in_the_same_interactive_account() {
+    exercise("same_account");
+    exercise("other_account");
+    exercise("changed_account");
 }

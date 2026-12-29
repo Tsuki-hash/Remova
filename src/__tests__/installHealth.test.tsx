@@ -110,3 +110,20 @@ it.each(["msi","broken"] as const)("retires the selected permission check when r
   expect(vendor).not.toHaveBeenCalled();
   expect(document.activeElement).toBe(original);
 });
+
+
+it.each(["broken","msi"] as const)("separates the vault prerequisite from machine ownership via %s",async entry=>{
+  const scoped={...sample,backup_requires_admin:true};
+  vi.spyOn(api,"isElevated").mockResolvedValue(false);
+  const {remove,vendor,ask}=mount(entry,scoped);
+  ask.mockResolvedValue({ok:false,checked:false});
+  await press(t().healthReview);
+  expect(screen.queryByText(t().healthAdmin)).toBeNull();
+  const notice=screen.getByText(/备份.*管理员|backup.*administrator/i);
+  const button=screen.getByText(t().brokenInstallsRemove);
+  await act(async()=>fireEvent.click(button));
+  expect(ask).toHaveBeenCalledWith(expect.objectContaining({title:t().elevateAskTitle,message:notice.textContent}));
+  expect(document.activeElement).toBe(button);
+  expect(remove).not.toHaveBeenCalled();
+  expect(vendor).not.toHaveBeenCalled();
+});

@@ -70,7 +70,8 @@ export function AppCachePanel({app,disabled=false}:{app:InstalledApp;disabled?:b
   };
   const choices=preview?.rows.filter(row=>!row.reason && selected.includes(row.id)) ?? [];
   const total=choices.reduce((sum,row)=>sum+BigInt(row.bytes),0n);
-  const note=backup?L.cacheBackupNote:L.cacheNoBackup;
+  const note=!backup ? L.cacheNoBackup : preview?.backup_requires_admin
+    ? (app.source==="HKCU" ? L.cacheUserVault : L.cacheMachineVault) : L.cacheBackupNote;
   const review=async()=>{
     const signal=active.current?.signal;
     if(!preview || !choices.length || busy || !signal || signal.aborted || scope.current!==preview.scope)return;

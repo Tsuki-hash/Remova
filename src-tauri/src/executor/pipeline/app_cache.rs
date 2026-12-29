@@ -222,6 +222,7 @@ fn slots() -> Result<std::sync::MutexGuard<'static, Slots>, String> {
 
 #[derive(Serialize)]
 pub(crate) struct Preview {
+    backup_requires_admin: bool,
     scope: String,
     rows: Vec<Row>,
     profile: PathBuf,
@@ -244,6 +245,7 @@ pub(crate) async fn scan_app_caches(app: InstalledApp, scan_id: u32) -> Result<P
                 .ok_or(STALE)?;
             let plan = collect(&current, &Context::current()?)?;
             let preview = Preview {
+                backup_requires_admin: !plan.context.elevated,
                 scope: plan.scope.clone(),
                 rows: plan.rows.clone(),
                 profile: plan.proof.profile.clone(),

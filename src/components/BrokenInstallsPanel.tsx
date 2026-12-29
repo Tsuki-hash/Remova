@@ -285,12 +285,13 @@ export function BrokenInstallsPanel({
 
   const remove = async (row: BrokenInstall, position?: number, button?:HTMLButtonElement) => {
     if (busy || !canRemove(row)) return;
-    if(entry && machine(row)){
+    const vault=!!result?.health?.backup_requires_admin;
+    if(entry && (machine(row) || vault)){
       const checking=writes.begin();
       if(!checking)return;
       try{
         if(await isKnownNonElevated()){
-          if(!checking.signal.aborted)await offerElevatedRestart(t().healthAdmin,checking.signal);
+          if(!checking.signal.aborted)await offerElevatedRestart(machine(row)?t().healthAdmin:t().healthVault,checking.signal);
           if(!checking.signal.aborted)restoreFocus.current=button;
           return;
         }
@@ -414,7 +415,8 @@ export function BrokenInstallsPanel({
                 >
                   {row === identified && running?.phase === "vendor" ? L.brokenInstallsRunning : L.brokenInstallsRerun}
                 </button>
-                {entry && canRemove(row) && machine(row) && <span style={css.muted}>{L.healthAdmin}</span>}
+                {entry && canRemove(row) && (machine(row)||result?.health?.backup_requires_admin) &&
+                  <span style={css.muted}>{machine(row)?L.healthAdmin:L.healthVault}</span>}
                 {entry && !canRemove(row) && !canRetry(row) && !row.observing && <span>{L.healthNoAccess}</span>}
                 <button
                   style={{ ...css.btnGhost, height: 28, color: "var(--danger-text)" }}

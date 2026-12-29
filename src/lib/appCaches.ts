@@ -1,6 +1,7 @@
 import type {Processed} from "./spaceMeter";
 
 export type CachePreview={
+  backup_requires_admin?:boolean;
   scope:string; profile:string;
   rows:{id:string;kind:string;path:string;bytes:string;reason:string|null}[];
 };

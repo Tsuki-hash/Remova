@@ -193,6 +193,7 @@ struct Source {
 }
 #[derive(Serialize)]
 pub(crate) struct Health {
+    backup_requires_admin: bool,
     batch: u32,
     products: Vec<Product>,
     sources: Vec<Source>,
@@ -244,7 +245,9 @@ fn check(scan_id: u32, mut publish: impl FnMut(Health)) -> Result<Health, String
             }),
         })
     }
+    let backup_requires_admin = !crate::sysops::is_process_elevated().unwrap_or(false);
     let preview = |keys: &Collected<String>, db: &Collected<String>, sources: &[Source]| Health {
+        backup_requires_admin,
         batch: scan_id,
         products: facts.join(keys, db, &[]),
         items: vec![],
@@ -306,6 +309,7 @@ fn check(scan_id: u32, mut publish: impl FnMut(Health)) -> Result<Health, String
         return Err("scan:cancelled".into());
     }
     let mut report = Health {
+        backup_requires_admin,
         batch: scan_id,
         products: facts.join(&installer, &db, &original.items),
         sources,

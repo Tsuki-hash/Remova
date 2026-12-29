@@ -4,6 +4,7 @@ export type DiagnosticSource={
   name:string;view:string;observed:number;stop:{at:number;reason:string}|null;
 };
 export type InstallHealth={
+  backup_requires_admin?:boolean;
   batch:number;items:BrokenInstall[];retry:number[];rules_unavailable:boolean;
   completeness:ScanCompleteness;pending:boolean;sources:DiagnosticSource[];
   products:{

@@ -133,3 +133,20 @@ it("shows one profile base and disambiguating relative folders while confirming 
   await press(t().cacheReview);
   expect(ask).toHaveBeenCalledWith(expect.objectContaining({targets:[sample.rows[1]!.path]}));
 });
+
+
+it("explains per-user vault limits without silently changing the backup selection",async()=>{
+  const {scan,prepare,clean,ask}=mount();
+  scan.mockResolvedValue({...sample,backup_requires_admin:true});
+  ask.mockResolvedValue({ok:false,checked:false});
+  await press(t().cacheOnlyAction);
+  const notice=screen.getByText(/管理员|administrator/i);
+  expect(notice.textContent).toMatch(/当前用户|per-user/i);
+  const boxes=screen.getAllByRole<HTMLInputElement>("checkbox");
+  expect(boxes.at(-1)?.checked).toBe(true);
+  fireEvent.click(boxes[0]!);
+  await press(t().cacheReview);
+  expect(prepare).toHaveBeenCalledExactlyOnceWith("fresh",["web"],true);
+  expect(ask.mock.calls[0]?.[0].message).toContain(notice.textContent);
+  expect(clean).not.toHaveBeenCalled();
+});
