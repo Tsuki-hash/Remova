@@ -44,45 +44,46 @@ pub(super) struct BackupReceipt {
     path_plan: Option<crate::regops::BackedPathPlan>,
 }
 
+#[cfg(test)]
+thread_local! {pub(super) static CAPTURES:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
+
 impl BackupReceipt {
-    pub(super) fn capture(items: &[CleanupItem]) -> Self {
-        #[cfg(windows)]
-        {
-            let identities = items
-                .iter()
-                .filter(|item| matches!(item.kind, ItemKind::File | ItemKind::Dir))
-                .map(|item| {
+    // An interrupted capture must never be usable as a partial receipt.
+    pub(super) fn capture(items: &[CleanupItem]) -> Option<Self> {
+        let mut receipt = Self::default();
+        for item in items {
+            if crate::executor::cleanup_cancelled() {
+                return None;
+            }
+            #[cfg(windows)]
+            match item.kind {
+                ItemKind::File | ItemKind::Dir => {
+                    #[cfg(test)]
+                    {
+                        CAPTURES.set(CAPTURES.get() + 1);
+                        crate::test_support::io_failure::check("identity").unwrap();
+                    }
                     let identity = crate::fsutil::CleanupTreeIdentity::capture(
                         Path::new(&item.path),
                         crate::path_seal::MAX_PAYLOAD_NODES,
                     )
                     .map_err(|error| error.to_string());
-                    (item.path.clone(), identity)
-                })
-                .collect();
-            Self {
-                identities,
-                paths_selected: items.iter().any(|item| matches!(item.kind, ItemKind::Path)),
+                    receipt.identities.insert(item.path.clone(), identity);
+                }
+                ItemKind::Path => receipt.paths_selected = true,
                 #[cfg(not(test))]
-                registry: items
-                    .iter()
-                    .filter(|item| matches!(item.kind, ItemKind::Registry))
-                    .map(|item| {
-                        let source =
-                            crate::regops::RegistrySource::capture(&item.path).and_then(|source| {
-                                source.ok_or("registry source was missing before backup".into())
-                            });
-                        (item.path.clone(), source)
-                    })
-                    .collect(),
-                ..Self::default()
+                ItemKind::Registry => {
+                    let source =
+                        crate::regops::RegistrySource::capture(&item.path).and_then(|source| {
+                            source.ok_or("registry source was missing before backup".into())
+                        });
+                    receipt.registry.insert(item.path.clone(), source);
+                }
+                #[cfg(test)]
+                ItemKind::Registry => {}
             }
         }
-        #[cfg(not(windows))]
-        {
-            let _ = items;
-            Self::default()
-        }
+        (!crate::executor::cleanup_cancelled()).then_some(receipt)
     }
 
     #[cfg(windows)]

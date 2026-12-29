@@ -586,6 +586,7 @@ fn a_real_backup_of_one_root_cannot_authorize_removal_of_another() {
         let tree = &next.plan.trees[path.to_str().unwrap()];
         let item = approved(&s.app, path, &next.plan.proof.rules).unwrap();
         let receipt = BackupReceipt::capture(&[item])
+            .unwrap()
             .authenticate(&session)
             .unwrap();
         let mut attempts = 0;

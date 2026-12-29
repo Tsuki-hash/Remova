@@ -180,10 +180,7 @@ impl Work<'_> {
         }
         let receipt = if self.request.backup {
             let items = std::slice::from_ref(&item);
-            let receipt = BackupReceipt::capture(items);
-            if executor::cleanup_cancelled() {
-                return Err("stopped");
-            }
+            let receipt = BackupReceipt::capture(items).ok_or("stopped")?;
             let session = backup::create_session(&plan.app.name).map_err(|_| "backup")?;
             let (ok, failed, _) = backup::backup_reviewed(
                 items,

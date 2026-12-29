@@ -97,6 +97,9 @@ fn plan_cleanup_items(
     let ownership = (source == crate::policy::CleanupSource::Orphan)
         .then(crate::orphans::CleanupOwnership::read);
     for it in items {
+        if super::scoped_cleanup_cancelled() == Some(true) {
+            break;
+        }
         let decision = crate::policy::gate_cleanup_item(Some(app), it, source, ignore);
         let refused_reason = if !decision.is_allow() {
             Some(decision.message())
@@ -150,16 +153,36 @@ fn try_backup_phase(
     plan: &CleanupPlan,
     opts: &FullCleanupOptions,
     scan: Option<&crate::scan_allow::AppFileSnapshot>,
+    create_point: impl FnOnce(&str) -> (bool, String),
 ) -> BackupOutcome {
+    let interrupted = |ok, message| {
+        BackupOutcome::Abort(Box::new(aborted_report(
+            app,
+            String::new(),
+            false,
+            false,
+            "cleanup cancelled".into(),
+            false,
+            ok,
+            message,
+            vec![],
+        )))
+    };
+    if super::cleanup_cancelled() {
+        return interrupted(false, String::new());
+    }
     let mut restore_point_ok = false;
     let mut restore_point_msg = String::new();
     if opts.restore_point {
-        let (rp_ok, rp_msg) = crate::sysops::create_restore_point(&format!(
+        let (rp_ok, rp_msg) = create_point(&format!(
             "Remova: {}",
             app.name.chars().take(40).collect::<String>()
         ));
         restore_point_ok = rp_ok;
         restore_point_msg = rp_msg;
+        if super::cleanup_cancelled() {
+            return interrupted(restore_point_ok, restore_point_msg);
+        }
     }
     // Backup session is optional (product opt-in). Restore point stays decoupled.
     if !opts.backup_enabled {
@@ -180,12 +203,13 @@ fn try_backup_phase(
             restore_point_msg,
         };
     }
+    // Finish the read-only capture before creating any session directory.
+    let Some(receipt) = BackupReceipt::capture(&plan.allowed) else {
+        return interrupted(restore_point_ok, restore_point_msg);
+    };
     match crate::backup::create_session(&app.name) {
         Ok(session) => {
             let backup_dir = session.to_string_lossy().to_string();
-            // Only items that pass the cleanup gate — the same set the delete
-            // phase will act on, decided once and above.
-            let receipt = BackupReceipt::capture(&plan.allowed);
             // A backup is not ready until its published contents authenticate.
             // Observe both phases under the same stop classification.
             let (prepared, cancelled) = super::observe_cancellation(|| {
@@ -1331,6 +1355,9 @@ fn run_full_cleanup_with_preflight(
 
     // A new cleanup replaces the lock-end authorization; stale failed paths
     // must never remain valid across reports.
+    if cancelled() {
+        return ignore_read_abort(app, false, "cleanup cancelled".into());
+    }
     crate::locks::remember_failed_lock_roots(
         &guard,
         &app.install_location,
@@ -1347,6 +1374,9 @@ fn run_full_cleanup_with_preflight(
         scan,
     );
 
+    if cancelled() {
+        return ignore_read_abort(app, false, "cleanup cancelled".into());
+    }
     let vendor = !opts.skip_official_uninstall && scan.is_some();
     if vendor && opts.backup_enabled {
         if let Err(error) =
@@ -1356,9 +1386,12 @@ fn run_full_cleanup_with_preflight(
         }
     }
 
+    if cancelled() {
+        return ignore_read_abort(app, false, "cleanup cancelled".into());
+    }
     let before = crate::space_meter::Volumes::start(plan.trees.keys().map(Path::new));
     let (backup_dir, receipt, restore_point_ok, restore_point_msg) =
-        match try_backup_phase(app, &plan, opts, scan) {
+        match try_backup_phase(app, &plan, opts, scan, crate::sysops::create_restore_point) {
             BackupOutcome::Ready {
                 backup_dir,
                 receipt,
@@ -3098,6 +3131,132 @@ mod tests {
         assert!(kept.exists(), "nothing may be deleted on an aborted run");
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn cancelled_plans_stop_before_creating_a_restore_point_or_a_backup() {
+        use crate::executor::cleanup_request::{self, CleanupRequest};
+        let _env = crate::backup::lock_backup_env();
+        let _owners = isolated_file_owners();
+        for (stop, point, backup) in [
+            ("normal", true, true),
+            ("normal", true, false),
+            ("normal", false, true),
+            ("planned", true, true),
+            ("planned", true, false),
+            ("planned", false, true),
+            ("point", true, true),
+            ("point", true, false),
+            ("identity", false, true),
+        ] {
+            let root = crate::test_support::TempDir::new("backup-admission");
+            let _vault = crate::test_support::EnvVar::set("REMOVA_BACKUP_DIR", root.join("vault"));
+            let _store = crate::path_seal::TestStore::new(root.join("seals"));
+            let install = root.subdir("FixtureApp");
+            let app = crate::apps::InstalledApp {
+                name: "DemoApp".into(),
+                publisher: "Vendor".into(),
+                version: "1.0".into(),
+                install_location: install.display().to_string(),
+                uninstall_string: String::new(),
+                quiet_uninstall_string: String::new(),
+                source: "HKLM64".into(),
+                registry_key: String::new(),
+                estimated_size_kb: 0,
+                install_date: String::new(),
+                display_icon: String::new(),
+            };
+
+            let options = FullCleanupOptions {
+                batch_stamp: None,
+                vendor_review: None,
+                dry_run: false,
+                skip_official_uninstall: true,
+                backup_enabled: backup,
+                restore_point: point,
+                cleanup_source: None,
+                scope_revision: None,
+                uninstall_review: None,
+            };
+            let items = (0..3)
+                .map(|i| {
+                    let path = install.join(format!("sample-{i}"));
+                    std::fs::write(&path, b"original").unwrap();
+                    let mut item = crate::scan_allow::test_item(path.to_str().unwrap());
+                    item.kind = ItemKind::File;
+                    item
+                })
+                .collect::<Vec<_>>();
+            let id = cleanup_request::begin().unwrap();
+            let request = CleanupRequest::claim(id).unwrap();
+            let mut points = 0;
+            backup_receipt::CAPTURES.set(0);
+            let outcome = crate::ignore::with_test_ignore_path(root.join("rules.json"), || {
+                request.run(|| {
+                    let plan = plan_cleanup_items(
+                        &app,
+                        &items,
+                        cleanup_source_from_opts(&options),
+                        &Default::default(),
+                        None,
+                    );
+                    assert_eq!(plan.allowed.len(), 3);
+                    if stop == "planned" {
+                        assert!(cleanup_request::cancel(id));
+                    }
+                    if stop == "identity" {
+                        crate::test_support::io_failure::on("identity", move || {
+                            assert!(cleanup_request::cancel(id));
+                            Ok(())
+                        });
+                    }
+                    try_backup_phase(&app, &plan, &options, None, |_| {
+                        points += 1;
+                        if stop == "point" {
+                            assert!(cleanup_request::cancel(id));
+                        }
+                        (true, "test point".to_owned())
+                    })
+                })
+            });
+            let count = std::fs::read_dir(root.join("vault"))
+                .map(|entries| entries.count())
+                .unwrap_or(0);
+            let captures = backup_receipt::CAPTURES.get();
+            println!("stop={stop} restore_point={point} backup={backup} point_calls={points} sessions={count} captures={captures}");
+            for item in &items {
+                assert_eq!(std::fs::read(&item.path).unwrap(), b"original");
+            }
+            assert_eq!(points, usize::from(point && stop != "planned"));
+            assert_eq!(count, usize::from(backup && stop == "normal"));
+            assert_eq!(
+                captures,
+                if backup && stop == "normal" {
+                    3
+                } else {
+                    usize::from(stop == "identity")
+                }
+            );
+            match outcome {
+                BackupOutcome::Abort(report) => {
+                    assert_ne!(stop, "normal", "{report:?}");
+                    assert_eq!(report.uninstall_message, "cleanup cancelled");
+                    assert_eq!(report.deleted + report.delayed, 0);
+                    assert_eq!(report.restore_point_ok, stop == "point");
+                    assert!(report.backup_dir.is_empty());
+                }
+                BackupOutcome::Ready {
+                    receipt,
+                    restore_point_ok,
+                    ..
+                } => {
+                    assert_eq!(stop, "normal");
+                    assert_eq!(receipt.is_some(), backup);
+                    assert_eq!(restore_point_ok, point);
+                }
+            }
+        }
+    }
+
     /// backup enabled but nothing to back up must not create (and seal)
     /// an empty session that the Safety Vault then offers for restore.
     #[test]
@@ -3184,7 +3343,7 @@ mod tests {
             path_mock::install(&original, "");
             let session =
                 crate::backup::create_session(if wrote { "applied" } else { "before" }).unwrap();
-            let receipt = BackupReceipt::capture(&items);
+            let receipt = BackupReceipt::capture(&items).unwrap();
             let (_, failed, errors) = crate::backup::backup_items(&items, &session);
             assert_eq!(failed, 0, "{errors:?}");
             let verified = receipt.authenticate(&session).unwrap();
