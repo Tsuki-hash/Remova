@@ -729,3 +729,48 @@ for(const lang of ["zh","en"] as const){
     }
   });
 }
+
+it.each(["retry","hidden"] as const)("shares the native visibility retry with the operation owner (%s)",async mode=>{
+  const {api}=await import("../lib/api");
+  const {space}=await import("../lib/spaceMeter");
+  const original=apps[0]!.install_location;
+  const rules={ignoreName:[] as string[],ignorePub:[] as string[],ignorePaths:[] as string[]};
+  let recovering=false;
+  const flags=vi.spyOn(api,"ignoredPathFlags").mockImplementation(async paths=>{
+    if(!recovering)throw new Error("inventory:rules");
+    return paths.map(()=>mode==="hidden");
+  });
+  try{
+    apps[0]!.install_location="C:\\VisibilityFixture\\SHARED~1\\Tool";
+    first="vendor:timeout";
+    const {props,redrawRules}=state(rules);
+    let start!:Promise<void>;
+    await act(async()=>{start=props().ops.batchCleanup();});
+    await approve();await act(async()=>start);
+    const row=props().ops.batchResults[0]!;
+    expect(row.status).toBe("unknown");
+    delayedCheck=Promise.resolve();
+    rules.ignorePaths=["C:\\VisibilityFixture\\Shared Components"];
+    await act(async()=>redrawRules());
+    await waitFor(()=>expect(space.get().writing).toBe(false));
+    const panel=()=> <BatchSummaryPanel results={props().ops.batchResults} actions={props().ops.batchActions}
+      rules={{names:[],publishers:[],paths:rules.ignorePaths}} launch={props().vendor.startUninstall}
+      onRetryFailed={props().ops.retryFailedBatch} onDismiss={noop}/>;
+    const view=render(panel());
+    const retry=await screen.findByRole("button",{name:t().retry});
+    expect(screen.queryByText(t().batchRefresh)).toBeNull();
+    recovering=true;
+    await act(async()=>fireEvent.click(retry));
+    view.rerender(panel());
+    if(mode==="retry"){
+      fireEvent.click(await screen.findByRole("button",{name:t().batchRefresh}));
+      await waitFor(()=>expect(props().ops.batchResults[0]!.status).toBe("ok"));
+    }else{
+      expect(screen.queryByText(t().batchRefresh)).toBeNull();
+      expect(view.container.textContent).not.toContain("SHARED~1");
+    }
+    expect(calls.filter(call=>call.startsWith("check"))).toHaveLength(mode==="retry"?2:1);
+    expect(calls.filter(call=>call.startsWith("full"))).toHaveLength(1);
+    expect(flags).toHaveBeenCalledTimes(2);
+  }finally{apps[0]!.install_location=original;flags.mockRestore();}
+});

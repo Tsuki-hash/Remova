@@ -41,6 +41,7 @@ export type BatchItemResult = {
 
 export type Launcher = (app: InstalledApp, onDispatch: (id: number) => void, originalStamp: string) => Promise<OfficialUninstallResult | undefined>;
 export type BatchActions = {
+  visibility?: ReturnType<typeof useNativePathRules> & {source:readonly string[];rows:BatchItemResult[]};
   ids: number[];
   current?: number;
   choose: (id: number) => void;
@@ -68,7 +69,13 @@ export function BatchSummaryPanel({
   const L = t();
   const label = L.backendAppIgnored;
   const targets = useMemo(() => results.map(row=>row.app?.install_location ?? ""), [results]);
-  const {paths,retry,pending} = useNativePathRules(rules?.paths, targets);
+  // An interactive summary must observe and retry the same native read
+  // that controls its actions. Standalone reports own their own check.
+  const owner=actions?.visibility;
+  const shared=owner && owner.rows===results && owner.source.length===(rules?.paths?.length ?? 0) &&
+    owner.source.every((path,i)=>path===rules?.paths?.[i]) ? owner : undefined;
+  const local=useNativePathRules(shared ? undefined : rules?.paths, targets);
+  const {paths,retry,pending}=shared ?? local;
   const display = useMemo(() => results.map(row => {
     const {publishers = [], names = []} = rules ?? {};
     const hidden = row.restriction === "ignored" || (row.app ? isAppIgnored(row.app, publishers, names, paths)

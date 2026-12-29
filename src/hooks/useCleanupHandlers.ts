@@ -203,10 +203,12 @@ export function useCleanupHandlers({
   }, [apps, filtered, multi, listUpdating]);
   // Hidden sessions can outlive both summary panels. Resolve the same
   // native aliases for pending rows even when neither panel is mounted.
-  const observedLocations=useMemo(()=>sessions.flatMap(session=>session.rows.flatMap(row=>
-    row.status==="unknown" && row.app && row.operationId ? [row.app.install_location] : [])),[sessions]);
+  const observedLocations=useMemo(()=>sessions.flatMap(session=>session.rows.map(
+    row=>row.app?.install_location ?? "")),[sessions]);
   const batchPaths=useMemo(()=>[...ignorePaths],[ignorePaths]);
-  const visibility=useNativePathRules(batchPaths,observedLocations);
+  const {paths,pending,retry}=useNativePathRules(batchPaths,observedLocations);
+  const visibility=useMemo(()=>({paths,pending,retry,source:ignorePaths,rows:batchResults}),
+    [paths,pending,retry,ignorePaths,batchResults]);
   const batchIgnoreRules = useRef<{ publishers: readonly string[]; names: readonly string[]; paths:readonly string[] } | null>(null);
   useLayoutEffect(() => {
     batchIgnoreRules.current = { publishers: ignorePub, names: ignoreName, paths:visibility.paths };
@@ -775,7 +777,7 @@ export function useCleanupHandlers({
       }));
     };
     return {
-      ids: sessions.map(x => x.id), current: currentBatch?.id,
+      ids: sessions.map(x => x.id), current: currentBatch?.id, visibility,
       choose: id => {
         if (busyRef.current || starting.current) return;
         currentId.current = id;
@@ -839,7 +841,7 @@ export function useCleanupHandlers({
         finally { starting.current = false; setShowBatchSummary(true); }
       },
     };
-  }, [sessions, currentBatch, busyRef, startBatch, L, canProcessBatchApp, releaseObservation, setMulti]);
+  }, [sessions, currentBatch, busyRef, startBatch, L, canProcessBatchApp, releaseObservation, setMulti, visibility]);
 
   return {
     dryRunning,
