@@ -89,6 +89,8 @@ impl BackupReceipt {
     pub(super) fn authenticate(mut self, session: &Path) -> Result<Self, String> {
         use std::io::Read;
 
+        #[cfg(test)]
+        crate::test_support::io_failure::check("authenticate").map_err(|e| e.to_string())?;
         let (seal, seal_pin) = crate::path_seal::hold_verified_seal(session)?;
         self.metadata_pins.push(seal_pin);
         if self.paths_selected {

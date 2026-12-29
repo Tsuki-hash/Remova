@@ -186,8 +186,10 @@ fn try_backup_phase(
             // Only items that pass the cleanup gate — the same set the delete
             // phase will act on, decided once and above.
             let receipt = BackupReceipt::capture(&plan.allowed);
-            let ((_ok, fail, errors), cancelled) = super::observe_cancellation(|| {
-                crate::backup::backup_reviewed(
+            // A backup is not ready until its published contents authenticate.
+            // Observe both phases under the same stop classification.
+            let (prepared, cancelled) = super::observe_cancellation(|| {
+                let (_, fail, errors) = crate::backup::backup_reviewed(
                     &plan.allowed,
                     &session,
                     Some(&plan.trees),
@@ -203,41 +205,34 @@ fn try_backup_phase(
                         }
                         revalidate::for_backup(app, cleanup_source_from_opts(opts), plan)
                     },
-                )
-            });
-            if fail > 0 {
-                let mut report = aborted_report(
-                    app,
-                    backup_dir,
-                    false,
-                    false,
-                    if cancelled {
-                        "cleanup cancelled".into()
-                    } else {
-                        format!("backup failed for {fail} item(s); aborted")
-                    },
-                    false,
-                    restore_point_ok,
-                    restore_point_msg,
-                    errors,
                 );
-                report.backup_cancelled = cancelled;
-                return BackupOutcome::Abort(Box::new(report));
-            }
-            let receipt = match receipt.authenticate(&session) {
+                if fail > 0 {
+                    return Err((format!("backup failed for {fail} item(s); aborted"), errors));
+                }
+                receipt
+                    .authenticate(&session)
+                    .map_err(|error| ("backup session failed".to_owned(), vec![error]))
+            });
+            let receipt = match prepared {
                 Ok(receipt) => receipt,
-                Err(error) => {
-                    return BackupOutcome::Abort(Box::new(aborted_report(
+                Err((message, errors)) => {
+                    let mut report = aborted_report(
                         app,
                         backup_dir,
                         false,
                         false,
-                        "backup session failed".into(),
+                        if cancelled {
+                            "cleanup cancelled".into()
+                        } else {
+                            message
+                        },
                         false,
                         restore_point_ok,
                         restore_point_msg,
-                        vec![error],
-                    )));
+                        errors,
+                    );
+                    report.backup_cancelled = cancelled;
+                    return BackupOutcome::Abort(Box::new(report));
                 }
             };
             BackupOutcome::Ready {

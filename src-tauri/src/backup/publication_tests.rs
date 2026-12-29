@@ -636,3 +636,120 @@ fn verified_cleanup_preview_and_repeated_restore_preserve_later_writes() {
     assert_eq!(fs::read(&file).unwrap(), b"new owner");
     assert_eq!(fs::read(sibling).unwrap(), b"keep");
 }
+
+#[cfg(windows)]
+fn backup_outcome(mode: &'static str, count: usize) {
+    use crate::executor::cleanup_request::{self, CleanupRequest};
+    use crate::test_support::io_failure;
+    let _lock = lock_backup_env();
+    let _inventory = isolated_inventory();
+    let root = crate::test_support::TempDir::new("backup-outcome");
+    let _store = crate::path_seal::TestStore::new(root.join("seals"));
+    let _vault = crate::test_support::EnvVar::set("REMOVA_BACKUP_DIR", root.join("Backup"));
+    let _history = crate::history::use_history_dir(&root.subdir("history"));
+    let source = source(&root);
+    let files = (0..count)
+        .map(|i| source.join(format!("item-{i}")))
+        .collect::<Vec<_>>();
+    let items = files
+        .iter()
+        .map(|file| {
+            fs::write(file, b"keep original").unwrap();
+            let mut selected = item(file);
+            selected.kind = ItemKind::File;
+            selected
+        })
+        .collect::<Vec<_>>();
+    let id = cleanup_request::begin().unwrap();
+    let request = CleanupRequest::claim(id).unwrap();
+    let cancel = move || assert!(cleanup_request::cancel(id));
+    match mode {
+        "read_stop" => io_failure::on("authenticate", move || {
+            cancel();
+            Ok(())
+        }),
+        "read_error" => io_failure::arm("authenticate", || {}),
+        "read_error_stop" => io_failure::arm("authenticate", cancel),
+        "write_error_stop" => io_failure::arm("backup item", cancel),
+        "write_later_stop" => io_failure::on("backup item", move || {
+            io_failure::arm("backup item", cancel);
+            Err(std::io::Error::other("simulated I/O failure on first item"))
+        }),
+        "write_error" => io_failure::arm("backup item", || {}),
+        "normal" => (),
+        _ => unreachable!(),
+    }
+    let report = request.run(|| {
+        crate::executor::run_full_cleanup(
+            &app(&source),
+            &items,
+            &crate::executor::FullCleanupOptions {
+                batch_stamp: None,
+                vendor_review: None,
+                dry_run: false,
+                skip_official_uninstall: true,
+                backup_enabled: true,
+                restore_point: false,
+                cleanup_source: None,
+                scope_revision: None,
+                uninstall_review: None,
+            },
+        )
+    });
+    assert!(!cleanup_request::cancel(id));
+    assert!(!report.uninstall_ok || mode == "normal");
+    assert_eq!(report.delayed, 0);
+    let session = Path::new(&report.backup_dir);
+    assert!(session.starts_with(root.path()));
+    assert_eq!(
+        crate::path_seal::verified_seal(session).is_ok(),
+        !mode.starts_with("write"),
+        "{report:?}"
+    );
+    if mode == "normal" {
+        assert!(report.backup_verified && !report.aborted && !report.backup_cancelled);
+        assert_eq!(report.deleted, count as u32);
+        assert!(files.iter().all(|p| !p.exists()));
+        return;
+    }
+    assert!(report.aborted && !report.backup_verified);
+    assert_eq!(report.deleted, 0);
+    for file in files {
+        assert_eq!(fs::read(file).unwrap(), b"keep original");
+    }
+    assert_eq!(
+        report.backup_cancelled,
+        mode == "read_stop",
+        "{mode} {count} {report:?}"
+    );
+    assert_eq!(
+        report.uninstall_message == "cleanup cancelled",
+        mode == "read_stop"
+    );
+    if mode != "read_stop" {
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|e| e.contains("simulated I/O failure")),
+            "{report:?}"
+        );
+    }
+}
+#[cfg(windows)]
+#[test]
+fn receipt_authentication_observes_cancel_before_deletion() {
+    for mode in ["normal", "read_error", "read_error_stop", "read_stop"] {
+        backup_outcome(mode, 2);
+    }
+}
+#[cfg(windows)]
+#[test]
+fn a_later_item_cannot_hide_a_backup_failure_after_stop() {
+    backup_outcome("write_later_stop", 3);
+    for n in [1, 2, 3] {
+        for mode in ["write_error", "write_error_stop"] {
+            backup_outcome(mode, n);
+        }
+    }
+}

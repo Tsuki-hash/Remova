@@ -606,11 +606,17 @@ mod tests {
 /// caller can request cancellation after the last poll, before I/O returns.
 pub(crate) mod io_failure {
     use std::cell::RefCell;
-    type Fault = (&'static str, Box<dyn FnOnce()>);
+    type Fault = (&'static str, Box<dyn FnOnce() -> std::io::Result<()>>);
     thread_local! {
         static NEXT:RefCell<Option<Fault>>=const{RefCell::new(None)};
     }
     pub(crate) fn arm(stage: &'static str, action: impl FnOnce() + 'static) {
+        on(stage, move || {
+            action();
+            Err(std::io::Error::other("simulated I/O failure"))
+        });
+    }
+    pub(crate) fn on(stage: &'static str, action: impl FnOnce() -> std::io::Result<()> + 'static) {
         assert!(NEXT.replace(Some((stage, Box::new(action)))).is_none());
     }
     pub(crate) fn check(stage: &str) -> std::io::Result<()> {
@@ -619,8 +625,7 @@ pub(crate) mod io_failure {
                 .is_some_and(|(expected, _)| *expected == stage)
         }) {
             let (_, action) = NEXT.take().unwrap();
-            action();
-            return Err(std::io::Error::other("simulated I/O failure"));
+            return action();
         }
         Ok(())
     }

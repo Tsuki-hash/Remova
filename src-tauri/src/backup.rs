@@ -796,13 +796,30 @@ fn backup_batch(
     let (mut ok, mut fail) = (0, 0);
     let mut errors = vec![];
     for item in items {
-        if crate::executor::cleanup_cancelled() {
-            return Err("cleanup cancelled during backup".into());
-        }
-        if let Some(scan) = scan {
-            scan.check_registry(std::slice::from_ref(item))?;
-        }
-        match backup_item_with_map(item, private, &mut map, trees, live) {
+        let mut attempt = || -> Result<_, String> {
+            if crate::executor::cleanup_cancelled() {
+                return Err("cleanup cancelled during backup".into());
+            }
+            if let Some(scan) = scan {
+                scan.check_registry(std::slice::from_ref(item))?;
+            }
+            Ok(backup_item_with_map(item, private, &mut map, trees, live))
+        };
+        // Preserve independent failures even when a later item is stopped.
+        // Additional errors are useful, but can never make this stage publishable.
+        let result = if errors.is_empty() {
+            attempt()?
+        } else {
+            match crate::executor::observe_cancellation(attempt) {
+                (_, true) => break,
+                (Err(error), false) => {
+                    errors.push(error);
+                    break;
+                }
+                (Ok(result), false) => result,
+            }
+        };
+        match result {
             Ok(()) => ok += 1,
             Err(e) => {
                 fail += 1;
@@ -836,6 +853,8 @@ fn backup_item_with_map(
     trees: Option<&crate::protection::Trees>,
     live: &mut crate::protection::LiveOwnership<'_>,
 ) -> Result<(), String> {
+    #[cfg(test)]
+    crate::test_support::io_failure::check("backup item").map_err(|e| e.to_string())?;
     match item.kind {
         ItemKind::Path => Ok(()), // staged together before any per-item backup
         ItemKind::Registry => {
