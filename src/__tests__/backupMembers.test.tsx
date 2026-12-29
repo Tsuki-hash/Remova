@@ -309,3 +309,32 @@ it("keeps distinct receipts for replacements and unavailable sessions without bl
   expect(screen.queryByText(t().memberFresh)).toBeNull();
   expect(save).toHaveBeenCalledTimes(3);
 });
+
+for(const lang of ["zh","en"] as const) {
+  it.each(["cancel","expire","save"] as const)("keeps detached receipts from focusing an unrelated "+lang+" confirmation (%s)",async phase=>{
+    setLang(lang);
+    const pane=(version:string,expired=false)=><><RestorePanel {...props}
+      sessions={[{...session,expires_at_unix:expired?1:4102444800}]}
+      preview={{...data,review_version:version,member_version:version}}/><ConfirmHost/></>;
+    vi.spyOn(api,"listBackupMembers").mockResolvedValue({items:[file],next:null});
+    const copy=vi.spyOn(api,"retrieveBackupFile").mockResolvedValue({items:[{name:"item.txt",state:"saved"}],folder:"D:\\Private"});
+    const view=render(pane("first"));
+    fireEvent.click(screen.getByText(t().memberBrowse));
+    fireEvent.click(await screen.findByText(t().memberGet));
+    await act(async()=>settleConfirm(true));
+    const old=screen.getByText(t().copySaved).closest('[role="status"]');
+    view.rerender(pane("second"));
+    fireEvent.click(screen.getByText(t().memberBrowse));
+    const button=await screen.findByText(t().memberGet);
+    button.focus();
+    fireEvent.click(button);
+    expect(getConfirm()).toBeTruthy();
+    if(phase==="expire")await act(async()=>view.rerender(pane("second",true)));
+    else await act(async()=>settleConfirm(phase==="save"));
+    expect(getConfirm()).toBeFalsy();
+    expect(document.activeElement).not.toBe(old);
+    if(phase!=="save")expect(document.activeElement).toBe(phase==="expire"?screen.getByRole("radio"):button);
+    else expect(document.activeElement).toBe(screen.getAllByText(t().copySaved)[0]?.closest('[role="status"]'));
+    expect(copy).toHaveBeenCalledTimes(phase==="save"?2:1);
+  });
+}

@@ -66,7 +66,7 @@ export function RestorePanel({
   const panel = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const localCopy=useMemberCopy();
-  const {copying,setCopying,receipts,clear,record}=memberCopy ?? localCopy;
+  const {copying,setCopying,receipts,clear,record,claimFocus}=memberCopy ?? localCopy;
   const busy = restoreBusy || copying;
   const [actionFocus, setActionFocus] = useState<ActionFocus | null>(null);
   useLayoutEffect(() => {
@@ -242,7 +242,7 @@ export function RestorePanel({
           </div>
         ))}
       </div>}
-      {visibleReceipts.map(receipt=><MemberReceipt key={receipt.operation} outcome={receipt} busy={busy}
+      {visibleReceipts.map(receipt=><MemberReceipt key={receipt.operation} outcome={receipt} busy={busy} claimFocus={claimFocus}
         refresh={receipt===currentReceipt && !past && !loadError ? retryPreview : undefined}/>)}
       {selected && !loadError && <section aria-label={L.restorePreviewTitle} style={{ marginTop: 12, paddingTop: 10, borderTop: "1px solid var(--border)" }}>
         <strong>{L.restorePreviewTitle}</strong>

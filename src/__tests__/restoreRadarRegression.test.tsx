@@ -936,3 +936,20 @@ it.each(["zh","en"] as const)("requires a fresh list and confirmation after a ch
   expect(native.deleteBackupSession).toHaveBeenLastCalledWith(row.name,"unsealed","second");
   expect(native.restoreSessionByName).not.toHaveBeenCalled();
 });
+
+it.each(["zh","en"] as const)("keeps the changed-list refusal after the native write emits its revision in %s",async lang=>{
+  setLang(lang);
+  const row={name:"unfinished",review_version:"initial",size_kb:0,created_at:"",sealed:false,status:"unsealed"};
+  native.backupSessions.mockResolvedValueOnce([row]).mockResolvedValue([{...row,review_version:"replacement"}]);
+  native.deleteBackupSession.mockImplementationOnce(()=>watchPendingWrite("delete_backup_session",Promise.reject(new Error("restore:changed"))));
+  const {result}=renderVisibleRestore();
+  await act(async()=>{await result.current.loadRestore();});
+  await act(async()=>{await result.current.deleteSession(row.name);});
+  expect(result.current.restoreLoadError).toBe(t().restoreListChanged);
+  expect(result.current.sessions).toEqual([]);
+  expect(native.backupSessions).toHaveBeenCalledOnce();
+  await act(async()=>{await result.current.reloadRestore();});
+  expect(result.current.restoreLoadError).toBeNull();
+  expect(result.current.sessions[0]?.review_version).toBe("replacement");
+  expect(native.deleteBackupSession).toHaveBeenCalledOnce();
+});

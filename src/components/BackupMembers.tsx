@@ -26,12 +26,16 @@ function browsingMessage(error:unknown) {
   return t().restoreLoadFailed;
 }
 
-export function MemberReceipt({outcome,busy,refresh}:{outcome:CopyReceipt;busy:boolean;refresh? :()=>void}) {
+export function MemberReceipt({outcome,busy,refresh,claimFocus}:{
+  outcome:CopyReceipt;busy:boolean;refresh?:()=>void;claimFocus:(operation:string)=>boolean;
+}) {
   const L=t();
   const receipt=useRef<HTMLDivElement>(null);
   useLayoutEffect(()=>{
-    if(!busy && !getConfirm() && document.activeElement===document.body)receipt.current?.focus();
-  },[busy,outcome]);
+    if(!busy && claimFocus(outcome.operation) && !getConfirm() && document.activeElement===document.body){
+      receipt.current?.focus();
+    }
+  },[busy,outcome,claimFocus]);
   return <div style={{marginBlock:10}}>
     <div role="status" tabIndex={-1} ref={receipt}>
       <p>{outcome.saved ? L.copySaved : memberMessage(outcome.reason)}</p>

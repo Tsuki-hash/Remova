@@ -239,6 +239,9 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
         : restorePreview?.name === name ? restorePreview.review_version : null;
       const changedList=()=>{
         const message=()=>t().restoreListChanged;
+        // The rejected command also emits a pending-write revision. Retire
+        // it with this list so it cannot erase the refusal by reloading.
+        listScope.current=currentPendingScope(rules);
         setSessions([]);
         setRestorePick("");
         setRestoreLoadError(message);
