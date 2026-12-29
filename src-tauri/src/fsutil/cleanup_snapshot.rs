@@ -16,20 +16,20 @@ pub(crate) struct CleanupTreeIdentity(BTreeMap<PathBuf, ObjectIdentity>);
 
 pub(crate) fn remove_verified_backup_session(
     path: &Path,
-    verify: impl FnOnce() -> Result<(), String>,
+    verify: impl FnOnce(&DirPin) -> Result<(), String>,
 ) -> Result<(), String> {
     remove_verified_backup_session_with(path, verify, || {})
 }
 
 fn remove_verified_backup_session_with(
     path: &Path,
-    verify: impl FnOnce() -> Result<(), String>,
+    verify: impl FnOnce(&DirPin) -> Result<(), String>,
     before_reopen: impl FnOnce(),
 ) -> Result<(), String> {
     let pins = super::pin_local_scan_path(path).map_err(|error| error.to_string())?;
     let root = pins.last().ok_or("backup session has no root")?;
     let id = object_identity(root).map_err(|error| error.to_string())?;
-    verify()?;
+    verify(root)?;
     drop(pins);
     before_reopen();
     let tree =
@@ -43,7 +43,15 @@ fn remove_verified_backup_session_with(
 }
 
 pub(crate) fn remove_empty_backup_session(path: &Path) -> io::Result<()> {
+    remove_empty_backup_session_checked(path, |_| Ok(()))
+}
+
+pub(crate) fn remove_empty_backup_session_checked(
+    path: &Path,
+    verify: impl FnOnce(&DirPin) -> io::Result<()>,
+) -> io::Result<()> {
     let tree = PinnedLocalDeleteTree::with_entry_limit(path, 3)?;
+    verify(tree.root_pin())?;
     // Bind deletion to the observed shell. A late payload cannot enter the
     // captured handles or be removed as part of an empty-directory disposition.
     if tree.objects.iter().any(|(entry, is_dir, _)| {
@@ -220,7 +228,7 @@ mod tests {
         std::fs::write(alternate.join("new.bin"), b"new data").unwrap();
         let error = remove_verified_backup_session_with(
             &session,
-            || Ok(()),
+            |_| Ok(()),
             || {
                 std::fs::rename(&session, &original).unwrap();
                 std::fs::rename(&alternate, &session).unwrap();

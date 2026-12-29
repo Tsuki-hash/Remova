@@ -257,3 +257,200 @@ fn separate_cache_roots_can_change_ownership_without_changing_file_identity() {
     assert_eq!(fs::read(mine.join("entry")).unwrap(), b"cache");
     assert_eq!(fs::read(user.join("save.db")).unwrap(), b"save");
 }
+
+fn reviewed_session_replacement(delete: bool, same_content: bool) {
+    let _guard = crate::backup::lock_backup_env();
+    let root = TempDir::new("reviewed-vault");
+    crate::backup::apply_private_acl(&root).unwrap();
+    let vault = root.subdir("vault");
+    let original = root.subdir("vault/original");
+    let _vault = crate::test_support::EnvVar::set("REMOVA_BACKUP_DIR", &vault);
+    let _seals = path_seal::TestStore::new(root.join("seals"));
+    let mutations = crate::test_support::registry_mutations::Spy::new();
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let name = format!("{stamp}_sample");
+    let first = session(&vault, &name, false, false, 1);
+    let preview = preview_by_name(&name).unwrap();
+    assert_eq!(preview.files, 1);
+    let old = root.join("preserved");
+    fs::rename(&first, &old).unwrap();
+    let count = if same_content { 1 } else { 2 };
+    let other = session(&vault, &name, false, false, count);
+    assert_eq!(validate_session(&other, || false).unwrap().map.len(), count);
+    let apply = |review: &RestorePreview| {
+        if delete {
+            delete_reviewed(&name, SessionStatus::Verified, &review.review_version)
+        } else {
+            restore_reviewed(&name, &review.review_version).map(|_| ())
+        }
+    };
+    let writes = std::rc::Rc::new(std::cell::Cell::new(0));
+    let closed = writes.clone();
+    let result = fsutil::with_delete_observer(
+        move |_, removed| {
+            if removed {
+                closed.set(closed.get() + 1);
+            }
+        },
+        || apply(&preview),
+    );
+    println!(
+        "delete={delete} same_content={same_content} closed={} replacement_exists={} restored={}",
+        writes.get(),
+        other.is_dir(),
+        fs::read_dir(&original).unwrap().count()
+    );
+    assert!(result.is_err());
+    assert_eq!(writes.get(), 0);
+    assert_eq!(fs::read_dir(&original).unwrap().count(), 0);
+    assert_eq!(
+        fs::read(old.join("files/sample-000000.txt")).unwrap(),
+        b"item-0"
+    );
+    assert_eq!(
+        fs::read(other.join("files/sample-000000.txt")).unwrap(),
+        b"item-0"
+    );
+    assert!(mutations.calls().is_empty());
+    let fresh = preview_by_name(&name).unwrap();
+    assert_eq!(fresh.files, count);
+    apply(&fresh).unwrap();
+    assert_eq!(other.exists(), !delete);
+    assert_eq!(
+        fs::read_dir(&original).unwrap().count(),
+        if delete { 0 } else { count }
+    );
+    if !delete {
+        assert_eq!(
+            fs::read(original.join("sample-000000.txt")).unwrap(),
+            b"item-0"
+        );
+    }
+    assert!(mutations.calls().is_empty());
+}
+#[test]
+fn a_reviewed_restore_rejects_a_replaced_session() {
+    for same_content in [false, true] {
+        reviewed_session_replacement(false, same_content);
+    }
+}
+#[test]
+fn a_reviewed_deletion_rejects_a_replaced_session() {
+    for same_content in [false, true] {
+        reviewed_session_replacement(true, same_content);
+    }
+}
+
+#[test]
+fn reviewed_version_rejects_resealed_legacy_and_replaced_empty_sessions() {
+    let _guard = crate::backup::lock_backup_env();
+    let root = TempDir::new("reviewed-empty");
+    crate::backup::apply_private_acl(&root).unwrap();
+    let vault = root.subdir("vault");
+    let _vault = crate::test_support::EnvVar::set("REMOVA_BACKUP_DIR", &vault);
+    let _seals = path_seal::TestStore::new(root.join("seals"));
+    let mutations = crate::test_support::registry_mutations::Spy::new();
+    let name = "1700000000_empty";
+    let shell = root.subdir("vault/1700000000_empty");
+    let listed = || {
+        list_session_info()
+            .unwrap()
+            .into_iter()
+            .find(|r| r.name == name)
+            .unwrap()
+            .review_version
+            .unwrap()
+    };
+    let old = listed();
+    fs::rename(&shell, root.join("preserved")).unwrap();
+    fs::create_dir_all(shell.join("files")).unwrap();
+    assert_eq!(
+        delete_reviewed(name, SessionStatus::Unsealed, &old).unwrap_err(),
+        review::CHANGED
+    );
+    assert!(shell.join("files").is_dir());
+    let current = listed();
+    assert_ne!(current, old);
+    delete_reviewed(name, SessionStatus::Unsealed, &current).unwrap();
+    assert!(!shell.exists());
+    assert!(root.join("preserved").is_dir());
+    let name = "1700000000_path";
+    let dir = root.subdir("vault/1700000000_path");
+    let bytes = serde_json::to_vec(&crate::backup::PathSnapshot::default()).unwrap();
+    fs::write(dir.join("path.json"), &bytes).unwrap();
+    let digests = BTreeMap::from([("path.json".to_owned(), path_seal::map_digest(&bytes))]);
+    let reseal = || path_seal::write_seal(&dir, "", &BTreeMap::new(), &digests).unwrap();
+    reseal();
+    let old = preview_by_name(name).unwrap();
+    assert!(old.member_version.is_none());
+    reseal();
+    for version in ["", "invalid", &old.review_version] {
+        assert_eq!(
+            restore_reviewed(name, version).unwrap_err(),
+            review::CHANGED
+        );
+        assert_eq!(
+            delete_reviewed(name, SessionStatus::Verified, version).unwrap_err(),
+            review::CHANGED
+        );
+        assert_eq!(fs::read(dir.join("path.json")).unwrap(), bytes);
+    }
+    let fresh = preview_by_name(name).unwrap();
+    assert_ne!(fresh.review_version, old.review_version);
+    restore_reviewed(name, &fresh.review_version).unwrap();
+    delete_reviewed(name, SessionStatus::Verified, &fresh.review_version).unwrap();
+    assert!(!dir.exists());
+    assert!(mutations.calls().is_empty());
+}
+
+#[test]
+fn reviewed_operations_recheck_after_waiting_for_another_writer() {
+    let _guard = crate::backup::lock_backup_env();
+    let root = TempDir::new("reviewed-wait");
+    crate::backup::apply_private_acl(&root).unwrap();
+    let vault = root.subdir("vault");
+    let _vault = crate::test_support::EnvVar::set("REMOVA_BACKUP_DIR", &vault);
+    let _seals = path_seal::TestStore::new(root.join("seals"));
+    let mutations = crate::test_support::registry_mutations::Spy::new();
+    for delete in [true, false] {
+        let name = format!("1700000000_{delete}");
+        let dir = session(&vault, &name, false, true, 1);
+        let version = preview_by_name(&name).unwrap().review_version;
+        let locked = crate::executor::CLEANUP_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            let key = &name;
+            let pending = scope.spawn(move || {
+                crate::executor::FIRST_WAIT.set(Some(Box::new(move || tx.send(()).unwrap())));
+                if delete {
+                    delete_reviewed(key, SessionStatus::Verified, &version)
+                } else {
+                    restore_reviewed(key, &version).map(|_| ())
+                }
+            });
+            rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+            fs::rename(&dir, root.join(&name)).unwrap();
+            session(&vault, &name, false, true, 2);
+            drop(locked);
+            assert_eq!(pending.join().unwrap().unwrap_err(), review::CHANGED);
+        });
+        assert!(!vault.join("original").exists());
+        assert_eq!(
+            fs::read(dir.join("files/sample-000001.txt")).unwrap(),
+            b"item-1"
+        );
+        assert_eq!(
+            fs::read(root.join(&name).join("files/sample-000000.txt")).unwrap(),
+            b"item-0"
+        );
+        let fresh = preview_by_name(&name).unwrap();
+        delete_reviewed(&name, SessionStatus::Verified, &fresh.review_version).unwrap();
+        assert!(!dir.exists());
+    }
+    assert!(mutations.calls().is_empty());
+}

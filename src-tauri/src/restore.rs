@@ -15,6 +15,7 @@ mod retry;
 pub(crate) mod members;
 mod registry_budget;
 pub(crate) use registry_budget::RegistryRestoreBudget;
+mod review;
 #[cfg(all(windows, test))]
 mod samples;
 mod session_metadata;
@@ -156,12 +157,22 @@ fn restore_order(map: &std::collections::BTreeMap<String, String>) -> Vec<(&Stri
     ordered
 }
 
+#[cfg(test)]
 pub fn restore_session(session: &Path) -> Result<Vec<String>, String> {
     restore_with_before_copy(session, |_| {})
 }
 
+#[cfg(test)]
 fn restore_with_before_copy(
     session: &Path,
+    before_copy: impl FnMut(&Path),
+) -> Result<Vec<String>, String> {
+    restore_inner(session, None, before_copy)
+}
+
+fn restore_inner(
+    session: &Path,
+    reviewed: Option<&str>,
     mut before_copy: impl FnMut(&Path),
 ) -> Result<Vec<String>, String> {
     // Restore is a destructive transaction too: it must not interleave with a
@@ -179,6 +190,9 @@ fn restore_with_before_copy(
     if crate::executor::scoped_cleanup_cancelled().is_none() {
         crate::executor::begin_cleanup_control();
     }
+    // A confirmed request must pin the directory before validation. Keep
+    // the pins through every file, registry and PATH write.
+    let pins = crate::fsutil::pin_local_scan_path(session).map_err(|_| review::CHANGED)?;
     let RestoreInputs {
         seal,
         #[cfg(windows)]
@@ -187,10 +201,16 @@ fn restore_with_before_copy(
         path_snapshot,
         imports,
     } = validate_session(session, crate::executor::cleanup_cancelled)?;
-    // Keep the verified backup available throughout publication, including
-    // while a different process tries to prune this session.
-    #[cfg(windows)]
-    let _session_pins = crate::fsutil::pin_local_scan_path(session).map_err(|e| e.to_string())?;
+    let _seal_pin = reviewed
+        .map(|version| {
+            review::sealed(
+                session,
+                pins.last().ok_or(review::CHANGED)?,
+                &seal,
+                Some(version),
+            )
+        })
+        .transpose()?;
     #[cfg(windows)]
     let files_need_newer_windows = !map.is_empty() && !publish::automatic_file_restore_supported();
     #[cfg(not(windows))]
@@ -1075,6 +1095,11 @@ fn list_session_names_at(root: &Path) -> Result<Vec<String>, String> {
         .collect())
 }
 
+pub(crate) fn restore_reviewed(name: &str, version: &str) -> Result<Vec<String>, String> {
+    restore_inner(&session_path(name)?, Some(version), |_| {})
+}
+
+#[cfg(test)]
 pub fn restore_by_name(name: &str) -> Result<Vec<String>, String> {
     restore_session(&session_path(name)?)
 }
@@ -1092,7 +1117,12 @@ fn session_path(name: &str) -> Result<PathBuf, String> {
     {
         return Err("invalid session name".into());
     }
-    Ok(crate::backup::backup_root().join(name))
+    let root = crate::backup::backup_root();
+    let path = root.join(name);
+    if path.parent() != Some(root.as_path()) {
+        return Err("invalid session name".into());
+    }
+    Ok(path)
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -1105,6 +1135,7 @@ pub struct RestorePreviewEntry {
 
 #[derive(Debug, serde::Serialize)]
 pub struct RestorePreview {
+    pub review_version: String,
     pub member_version: Option<String>,
     pub member_notice: Option<String>,
     pub name: String,
@@ -1173,7 +1204,17 @@ fn preview_session_with_cancel(
     session: &Path,
     cancelled: impl Fn() -> bool,
 ) -> Result<PendingPreview, String> {
+    if cancelled() {
+        return Err(PREVIEW_CANCELLED.into());
+    }
+    let pins = crate::fsutil::pin_local_scan_path(session).map_err(|_| review::CHANGED)?;
     let inputs = validate_session(session, &cancelled)?;
+    let (review_version, _seal_pin) = review::sealed(
+        session,
+        pins.last().ok_or(review::CHANGED)?,
+        &inputs.seal,
+        None,
+    )?;
     #[cfg(windows)]
     let receipts = retry::Receipts::new(&inputs.seal);
     #[cfg(windows)]
@@ -1195,6 +1236,7 @@ fn preview_session_with_cancel(
         (None, None)
     };
     let mut preview = RestorePreview {
+        review_version,
         member_version: None,
         member_notice,
         name: name.into(),
@@ -1280,6 +1322,8 @@ fn preview_session_with_cancel(
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SessionInfo {
+    #[serde(default)]
+    pub review_version: Option<String>,
     pub name: String,
     /// A local directory listed under the backup root, for manual inspection.
     pub folder: String,
@@ -1369,7 +1413,13 @@ fn list_session_info_at(root: &Path) -> Result<Vec<SessionInfo>, String> {
             let status = session_status(p);
             let created_at = name.split('_').next().unwrap_or("").to_string();
             let expires_at_unix = session_expiry(p, &name, crate::constants::BACKUP_RETENTION_DAYS);
+            let review_version = if status == SessionStatus::Unsealed {
+                review::empty_listing(p)
+            } else {
+                None
+            };
             Some(SessionInfo {
+                review_version,
                 name: name.clone(),
                 folder: p.to_string_lossy().into_owned(),
                 size_kb: None,
@@ -1435,7 +1485,7 @@ pub fn prune_old_sessions_at(days: u64, now_override: Option<u64>) -> usize {
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         if session_expiry(&p, &name, days).is_some_and(|expiry| expiry < now)
-            && remove_confirmed_session(&p, None).is_ok()
+            && remove_confirmed_session(&p, None, None).is_ok()
         {
             removed += 1;
         }
@@ -1445,47 +1495,46 @@ pub fn prune_old_sessions_at(days: u64, now_override: Option<u64>) -> usize {
 
 /// Delete one backup session by name. Path-traversal guarded.
 /// Session names must match `^[0-9]{8}-[0-9]{6}` (`YYYYMMDD-HHMMSS…`).
+#[cfg(test)]
 pub fn delete_session_by_name(name: &str) -> Result<(), String> {
     delete_session_with_status(name, None)
 }
 
-pub fn delete_session_with_status(
+#[cfg(test)]
+fn delete_session_with_status(name: &str, expected: Option<SessionStatus>) -> Result<(), String> {
+    delete_inner(name, expected, None)
+}
+
+pub(crate) fn delete_reviewed(
+    name: &str,
+    status: SessionStatus,
+    version: &str,
+) -> Result<(), String> {
+    delete_inner(name, Some(status), Some(version))
+}
+
+fn delete_inner(
     name: &str,
     expected: Option<SessionStatus>,
+    reviewed: Option<&str>,
 ) -> Result<(), String> {
     // Serialize with restore: deleting a session mid-restore leaves a partial
     // restore with no source to retry from.
-    let _guard = crate::executor::CLEANUP_LOCK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    // Reject `.`, `..`, separators, and anything that is not a real session folder name
-    // (`YYYYMMDD-HHMMSS-…`). `backup_root().join(".")` is the backup root itself.
-    if name.is_empty()
-        || name == "."
-        || name == ".."
-        || name.contains("..")
-        || name.contains('/')
-        || name.contains('\\')
-        || name.contains(':')
-        || !is_session_name(name)
-    {
-        return Err("invalid session name".into());
-    }
-    let path = crate::backup::backup_root().join(name);
-    // Defense-in-depth: resolved folder must stay under backup_root and look like a session.
-    let root = crate::backup::backup_root();
-    if !path.starts_with(&root) || path == root {
-        return Err("invalid session name".into());
-    }
+    let _guard = crate::executor::wait_for_cleanup_lock(|| false).ok_or(review::CHANGED)?;
+    let path = session_path(name)?;
     if !path.is_dir() {
         return Err("session not found".into());
     }
-    remove_confirmed_session(&path, expected)
+    remove_confirmed_session(&path, expected, reviewed)
 }
 
 /// Applies to explicit removal and retention. A missing seal cannot authorize
 /// deleting any payload and a sealed session must pass its full preflight.
-fn remove_confirmed_session(path: &Path, expected: Option<SessionStatus>) -> Result<(), String> {
+fn remove_confirmed_session(
+    path: &Path,
+    expected: Option<SessionStatus>,
+    reviewed: Option<&str>,
+) -> Result<(), String> {
     // A pending 1641 makes any deletion unsafe, exactly as it does for a
     // restore. Both callers hold the write lock here, so this is the one gate
     // for a manual delete and for the retention sweep: a shutdown that lands
@@ -1495,13 +1544,27 @@ fn remove_confirmed_session(path: &Path, expected: Option<SessionStatus>) -> Res
     }
     match (session_status(path), expected) {
         (SessionStatus::Unsealed, None | Some(SessionStatus::Unsealed)) => {
-            crate::fsutil::remove_empty_backup_session(path).map_err(|error| error.to_string())
+            crate::fsutil::remove_empty_backup_session_checked(path, |root| {
+                if let Some(expected) = reviewed {
+                    if review::empty(path, root).as_deref() != Ok(expected)
+                        || session_status(path) != SessionStatus::Unsealed
+                    {
+                        return Err(std::io::Error::other(review::CHANGED));
+                    }
+                }
+                Ok(())
+            })
+            .map_err(|error| error.to_string())
         }
         (SessionStatus::PendingVerification, None | Some(SessionStatus::Verified)) => {
             #[cfg(windows)]
             let mut receipt_inputs = None;
-            crate::fsutil::remove_verified_backup_session(path, || {
+            let mut seal_pin = None;
+            crate::fsutil::remove_verified_backup_session(path, |root| {
                 let inputs = validate_session(path, || false)?;
+                if reviewed.is_some() {
+                    seal_pin = Some(review::sealed(path, root, &inputs.seal, reviewed)?);
+                }
                 #[cfg(windows)]
                 if inputs.path_snapshot.is_some()
                     || inputs.inventory.is_some() && !inputs.map.is_empty()

@@ -33,7 +33,7 @@ it("requests a new disk reading after all cache outcomes without assuming bytes 
     expect(changed).not.toHaveBeenCalled();
     await api.removeNpmGlobals([]);
     await api.manageYarnClassic({ kind: "discard" });
-    await api.deleteBackupSession("test");
+    await api.deleteBackupSession("test", "verified", "preview");
     await api.migrateCopy(1);
     expect(changed).toHaveBeenCalledTimes(4);
   } finally {

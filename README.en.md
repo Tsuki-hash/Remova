@@ -69,7 +69,7 @@ When 1.6.1 is available, users of the per-user EXE on 1.6.0 or earlier need one 
 ## Safety and privacy
 
 - **Review the scope.** Use **Check cleanup plan** for a preview. Services and scheduled tasks start unchecked. Removal also requires ownership, identity and permission checks.
-- **Save important data separately.** Standard cleanup backups are off by default and usually kept for seven days. Remova verifies backups before restoring them. You can recover only what was backed up successfully. A backup cannot undo the app’s own uninstall actions.
+- **Save important data separately.** Standard cleanup backups are off by default and usually kept for seven days. Remova verifies backups before restoring them. If a backup has changed, preview it again before restoring or deleting it. You can recover only what was backed up successfully. A backup cannot undo the app’s own uninstall actions.
 - **AI is optional.** Uninstall and cleanup work without a model. Choose **Use local filters** to filter offline. Online filtering sends your query and up to 40 visible app names only when you submit it.
 
 [Configuration and privacy (Chinese)](./CONFIGURATION.md) · [Report a security issue](./SECURITY.md)

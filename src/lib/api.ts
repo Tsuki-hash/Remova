@@ -145,6 +145,7 @@ export type AssociationScanProgress = {
 export type BackupMember = { id:string; relative:string; directory:boolean; bytes:number|null };
 export type MemberPage = { items:BackupMember[]; next:string|null };
 export type RestorePreview = {
+  review_version?: string;
   member_version?: string | null; member_notice?: string | null;
   name: string; files: number; registry: number; path_entries: number;
   path_scopes?: string[];
@@ -456,10 +457,10 @@ export const api = {
   previewRestore: (name: string, operationId: string) =>
     invoke<RestorePreview>("preview_restore_session", { name, operationId }),
   cancelRestorePreview: (operationId: string) => invoke<boolean>("cancel_restore_preview", { operationId }),
-  deleteBackupSession: (name: string, expectedStatus?: "verified" | "unsealed") =>
-    invoke("delete_backup_session", { name, expectedStatus }),
-  restoreSessionByName: (name: string, operationId?: string) =>
-    invoke<string[]>("restore_session_by_name", { name, operationId }),
+  deleteBackupSession: (name: string, expectedStatus: "verified" | "unsealed", reviewVersion: string) =>
+    invoke("delete_backup_session", { name, expectedStatus, reviewVersion }),
+  restoreSessionByName: (name: string, operationId: string, reviewVersion: string) =>
+    invoke<string[]>("restore_session_by_name", { name, operationId, reviewVersion }),
   cancelRestore: (operationId: string) => invoke<boolean>("cancel_restore", { operationId }),
   suggestIgnoreRules: (publisher: string, paths: string[]) =>
     invoke<IgnoreSuggestion[]>("suggest_ignore_rules", { publisher, paths }),

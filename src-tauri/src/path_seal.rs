@@ -30,7 +30,7 @@ pub(crate) use manifest::{
     FILE_MANIFEST_NAME,
 };
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PathMapSeal {
     /// Session folder name (`{unix}_{safe}`).
     pub session: String,

@@ -248,13 +248,13 @@ describe("api IPC contract", () => {
   it("sends the same operation ID on restore and cancel and binds deletion to its confirmed status", async () => {
     vi.mocked(invoke).mockResolvedValueOnce([]).mockResolvedValueOnce(true).mockResolvedValueOnce(undefined);
     const operationId = "restore-example";
-    await api.restoreSessionByName("session", operationId);
+    await api.restoreSessionByName("session", operationId, "preview");
     await expect(api.cancelRestore(operationId)).resolves.toBe(true);
-    await api.deleteBackupSession("unfinished", "unsealed");
+    await api.deleteBackupSession("unfinished", "unsealed", "shell");
     expect(vi.mocked(invoke).mock.calls.slice(-3)).toEqual([
-      ["restore_session_by_name", { name: "session", operationId }],
+      ["restore_session_by_name", { name: "session", operationId, reviewVersion: "preview" }],
       ["cancel_restore", { operationId }],
-      ["delete_backup_session", { name: "unfinished", expectedStatus: "unsealed" }],
+      ["delete_backup_session", { name: "unfinished", expectedStatus: "unsealed", reviewVersion: "shell" }],
     ]);
   });
 

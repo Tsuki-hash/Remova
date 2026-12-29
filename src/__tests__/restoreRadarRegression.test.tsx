@@ -21,7 +21,7 @@ afterEach(() => { cleanup(); setLang("zh"); });
 beforeEach(() => {
   vi.clearAllMocks();
   native.backupSessions.mockResolvedValue([{ name: "older-backup", size_kb: 1, created_at: "", sealed: true }]);
-  native.previewRestore.mockImplementation(async (name: string) => ({ name, files: 1, registry: 0, path_entries: 0, existing: 0, unavailable: 0, entries: [] }));
+  native.previewRestore.mockImplementation(async (name: string) => ({ name, review_version: "preview", files: 1, registry: 0, path_entries: 0, existing: 0, unavailable: 0, entries: [] }));
   native.listLocalDrives.mockResolvedValue([{ letter: "C", is_system: true, total_gb: 1, free_gb: 1 }]);
   native.listTopDirSizes.mockResolvedValue([{ path: "root", name: "root", size_kb: 1, capped: true, scanned: 12345 }]);
   native.openPath.mockResolvedValue(undefined);
@@ -128,7 +128,7 @@ it("names the selected backup and reports skipped or failed rows without a succe
   await act(async () => { await result.current.loadRestore(); });
   await act(async () => { await result.current.runRestore(); });
   expect(requestConfirm).toHaveBeenCalledWith(expect.objectContaining({ message: t().restorePlan("older-backup",1,0,0,false,false) }));
-  expect(native.restoreSessionByName).toHaveBeenCalledWith("older-backup", expect.any(String));
+  expect(native.restoreSessionByName).toHaveBeenCalledWith("older-backup", expect.any(String), "preview");
   expect(toast.success).not.toHaveBeenCalled();
   expect(toast.info).toHaveBeenCalledWith(t().restoreIncomplete);
   expect(result.current.restoreMsgs).toEqual([
@@ -328,7 +328,7 @@ it("updates the selected backup after deletion and preserves selection when anot
   await act(async () => { await result.current.loadRestore(); });
   native.backupSessions.mockResolvedValueOnce([newer]);
   await act(async () => { await result.current.deleteSession(older.name); });
-  expect(native.deleteBackupSession).toHaveBeenCalledWith(older.name, "verified");
+  expect(native.deleteBackupSession).toHaveBeenCalledWith(older.name, "verified", "preview");
   expect(result.current.restorePick).toBe(newer.name);
   await act(async () => { await result.current.deleteSession("another-backup"); });
   expect(result.current.restorePick).toBe(newer.name);
@@ -340,7 +340,7 @@ it("updates the selected backup after deletion and preserves selection when anot
 it("refreshes the preview after an interruption and confirms a resumable directory", async () => {
   const { result } = renderVisibleRestore();
   await act(async () => { await result.current.loadRestore(); });
-  const partial = { name: "older-backup", files: 1, registry: 0, path_entries: 0,
+  const partial = { name: "older-backup", review_version: "partial", files: 1, registry: 0, path_entries: 0,
     existing: 0, resumable: 1, unavailable: 0,
     entries: [{ target: "folder", status: "resumable" }] };
   native.restoreSessionByName.mockImplementationOnce(async () => {
@@ -432,7 +432,7 @@ it("discards an old backup preview after selection changes", async () => {
   expect(oldId).toBeTruthy();
   expect(native.cancelRestorePreview).toHaveBeenCalledWith(oldId);
   expect(native.previewRestore.mock.calls.at(-1)?.[1]).not.toBe(oldId);
-  await act(async () => { finish({ name: "older-backup", files: 999, entries: [] }); });
+  await act(async () => { finish({ name: "older-backup", review_version: "preview", files: 999, entries: [] }); });
   expect(result.current.restorePreview?.name).toBe("newer-backup");
   expect(result.current.previewLoading).toBe(false);
 });
@@ -471,7 +471,7 @@ it("retries only the preview after a preview failure", async () => {
   await act(async () => { result.current.retryPreview(); });
   expect(result.current.previewError).toBeTruthy();
   expect(result.current.restorePreview).toBeNull();
-  native.previewRestore.mockResolvedValueOnce({ name: "older-backup", files: 1, registry: 0, path_entries: 0, existing: 0, unavailable: 0, entries: [] });
+  native.previewRestore.mockResolvedValueOnce({ name: "older-backup", review_version: "preview", files: 1, registry: 0, path_entries: 0, existing: 0, unavailable: 0, entries: [] });
   await act(async () => { result.current.retryPreview(); });
   expect(result.current.previewError).toBeNull();
   expect(result.current.restorePreview?.name).toBe("older-backup");
@@ -481,7 +481,7 @@ it("retries only the preview after a preview failure", async () => {
 
 it("lists unfinished backups without offering them for restore", async () => {
   native.backupSessions.mockResolvedValueOnce([
-    { name: "aborted", size_kb: 1, created_at: "", sealed: false, status: "unsealed" },
+    { name: "aborted", review_version: "shell", size_kb: 1, created_at: "", sealed: false, status: "unsealed" },
     { name: "good", size_kb: 1, created_at: "", sealed: true },
   ]);
   const { result } = renderVisibleRestore();
@@ -492,7 +492,7 @@ it("lists unfinished backups without offering them for restore", async () => {
   expect(result.current.restorePick).toBe("good");
   native.backupSessions.mockResolvedValueOnce([]);
   await act(async () => { await result.current.deleteSession("aborted"); });
-  expect(native.deleteBackupSession).toHaveBeenCalledWith("aborted", "unsealed");
+  expect(native.deleteBackupSession).toHaveBeenCalledWith("aborted", "unsealed", "shell");
 });
 
 it.each(["zh", "en"] as const)("shows unavailable backup reasons and only proven actions in %s", lang => {
@@ -577,7 +577,7 @@ it.each(["zh","en"] as const)("confirms a rechecked restore in the current langu
   setLang(lang);
   const {result,rerender} = renderVisibleRestore();
   await act(async () => { await result.current.loadRestore(); });
-  const preview = { name:"older-backup", files:3, registry:1, path_entries:1, path_scopes:["Machine"],
+  const preview = { name:"older-backup", review_version:"preview", files:3, registry:1, path_entries:1, path_scopes:["Machine"],
     existing:1, resumable:1, unavailable:1, entries:[] };
   let resolve!: (value: typeof preview) => void;
   native.previewRestore.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
@@ -604,7 +604,7 @@ it.each(["zh","en"] as const)("uses current manual recovery instructions after r
   await act(async () => { await result.current.loadRestore(); });
   let release!: () => void;
   native.previewRestore.mockImplementationOnce(() => new Promise(done => { release = () => done({
-    name: "older-backup", files: 1, registry: 1, path_entries: 0, existing: 0, unavailable: 1,
+    name: "older-backup", review_version: "manual", files: 1, registry: 1, path_entries: 0, existing: 0, unavailable: 1,
     manual_file_restore: true, files_need_newer_windows: true, entries: [],
   }); }));
   vi.mocked(requestConfirm).mockResolvedValueOnce(false);
@@ -623,7 +623,7 @@ it.each(["zh","en"] as const)("offers only applicable restore details for non-fi
   setLang(lang);
   const props = { sessions: [{ name: "older-backup", size_kb: 1, created_at: "1700000000", sealed: true }],
     pick: "older-backup", setPick: vi.fn(), busy: false, msgs: [], onRun: vi.fn(), onDelete: vi.fn(), onClose: vi.fn() };
-  const empty = { name: "older-backup", files: 0, registry: 0, path_entries: 0, existing: 0, unavailable: 0, entries: [] };
+  const empty = { name: "older-backup", review_version: "preview", files: 0, registry: 0, path_entries: 0, existing: 0, unavailable: 0, entries: [] };
   for (const preview of [{...empty, registry: 1}, {...empty, path_entries: 1, path_scopes: ["Machine"]},
     {...empty, registry: 1, path_entries: 1, path_scopes: ["User"]}]) {
     const view = render(<RestorePanel {...props} preview={preview} />);
@@ -639,7 +639,7 @@ it.each(["zh","en"] as const)("offers only applicable restore details for non-fi
 it("refreshes conflict counts before confirmation and locks duplicate restore requests", async () => {
   const { result } = renderVisibleRestore();
   await act(async () => { await result.current.loadRestore(); });
-  native.previewRestore.mockResolvedValueOnce({ name: "older-backup", existing: 2, unavailable: 1, entries: [] });
+  native.previewRestore.mockResolvedValueOnce({ name: "older-backup", review_version: "newer", existing: 2, unavailable: 1, entries: [] });
   native.restoreSessionByName.mockResolvedValueOnce(["restored file"]);
   await act(async () => { await Promise.all([result.current.runRestore(), result.current.runRestore()]); });
   expect(requestConfirm).toHaveBeenCalledWith(expect.objectContaining({
@@ -654,7 +654,7 @@ it.each(["zh", "en"] as const)("preserves distinct restore paths and manual back
   const targets = [prefix + "App  Data\\x", prefix + "App Data\\x", prefix + "App   Data\\x"] as const;
   const props = { sessions: [{ name: "older-backup", size_kb: 1, created_at: "1700000000", sealed: true }],
     pick: "older-backup", setPick: vi.fn(), busy: false, msgs: [], onRun: vi.fn(), onDelete: vi.fn(), onClose: vi.fn() };
-  const preview = { name: "older-backup", files: 3, registry: 0, path_entries: 0, existing: 1, resumable: 1, unavailable: 0,
+  const preview = { name: "older-backup", review_version: "preview", files: 3, registry: 0, path_entries: 0, existing: 1, resumable: 1, unavailable: 0,
     entries: [{ target: targets[1], status: "available" as const }, { target: targets[2], status: "resumable" as const },
       { target: targets[0], status: "existing" as const }] };
   const view = render(<RestorePanel {...props} preview={preview} />);
@@ -699,7 +699,7 @@ it.each(["zh", "en"] as const)("preserves distinct restore paths and manual back
 it("shows restore target conflicts and missing entries while rejecting stale or failed previews", () => {
   const props = { sessions: [{ name: "older-backup", size_kb: 1, created_at: "1700000000", sealed: true }],
     pick: "older-backup", setPick: vi.fn(), busy: false, msgs: [], onRun: vi.fn(), onDelete: vi.fn(), onClose: vi.fn() };
-  const preview = { name: "older-backup", files: 201, registry: 1, path_entries: 2, existing: 1, resumable: 1, unavailable: 2,
+  const preview = { name: "older-backup", review_version: "preview", files: 201, registry: 1, path_entries: 2, existing: 1, resumable: 1, unavailable: 2,
     entries: [{ target: "available-file", status: "available" as const }, { target: "existing-file", status: "existing" as const },
       { target: "missing-file", status: "missing" as const }, { target: "blocked-file", status: "blocked" as const },
       { target: "interrupted-directory", status: "resumable" as const }] };
@@ -733,7 +733,7 @@ it("does not let an older preview erase a fresh validation failure for the same 
   await act(async () => { await result.current.loadRestore(); });
   native.previewRestore.mockRejectedValueOnce("seal:map_mismatch");
   await act(async () => { await result.current.runRestore(); });
-  await act(async () => { finish({ name: "older-backup", files: 999, entries: [] }); });
+  await act(async () => { finish({ name: "older-backup", review_version: "preview", files: 999, entries: [] }); });
   expect(result.current.restorePreview).toBeNull();
   expect(result.current.previewError).toBeTruthy();
   expect(result.current.previewLoading).toBe(false);
@@ -743,7 +743,7 @@ it("does not let an older preview erase a fresh validation failure for the same 
 it("explains manual file recovery and permits independently verified snapshots", () => {
   const props = { sessions: [{ name: "older-backup", size_kb: 1, created_at: "1700000000", sealed: true }],
     pick: "older-backup", setPick: vi.fn(), busy: false, msgs: [], onRun: vi.fn(), onDelete: vi.fn(), onClose: vi.fn() };
-  const preview = { name: "older-backup", files: 1, registry: 0, path_entries: 0,
+  const preview = { name: "older-backup", review_version: "preview", files: 1, registry: 0, path_entries: 0,
     existing: 0, unavailable: 1, manual_file_restore: true,
     entries: [{ target: "folder", status: "unverified" as const }] };
   const view = render(<RestorePanel {...props} preview={preview} />);
@@ -762,7 +762,7 @@ it.each(["zh", "en"] as const)("shows older-Windows recovery guidance and the ba
   render(<RestorePanel sessions={[{ name: "older-backup", folder, size_kb: null, created_at: "1700000000", sealed: true }]}
     pick="older-backup" setPick={vi.fn()} busy={false} msgs={[]} onRun={vi.fn()} onDelete={vi.fn()}
     onClose={vi.fn()} onOpenFolder={onOpenFolder}
-    preview={{ name: "older-backup", files: 1, registry: 0, path_entries: 0, existing: 0, unavailable: 1,
+    preview={{ name: "older-backup", review_version: "preview", files: 1, registry: 0, path_entries: 0, existing: 0, unavailable: 1,
       manual_file_restore: true, files_need_newer_windows: true,
       entries: [{ target: "C:\\Example\\my-file", status: "unverified", backup_entry: "files\\stored-file" }] }} />);
   expect(screen.getByText(L.restoreManualFilesOnWindows)).toBeTruthy();
@@ -774,7 +774,7 @@ it.each(["zh", "en"] as const)("shows older-Windows recovery guidance and the ba
 
 it.each(["zh","en"] as const)("identifies PATH scope before confirmation and keeps registry snapshots intact (%s)",async lang=>{
   setLang(lang);
-  const preview={name:"older-backup",files:0,registry:0,path_entries:1,path_scopes:["Machine"],existing:0,unavailable:0,entries:[]};
+  const preview={name:"older-backup",review_version:"preview",files:0,registry:0,path_entries:1,path_scopes:["Machine"],existing:0,unavailable:0,entries:[]};
   native.previewRestore.mockResolvedValue(preview);
   vi.mocked(requestConfirm).mockResolvedValueOnce(false);
   const {result}=renderVisibleRestore();
@@ -801,7 +801,7 @@ it.each(["zh","en"] as const)("identifies PATH scope before confirmation and kee
 });
 
 it("keeps manual recovery guidance in the result after restoring other settings", async () => {
-  native.previewRestore.mockResolvedValue({ name: "older-backup", files: 1, registry: 0, path_entries: 1,
+  native.previewRestore.mockResolvedValue({ name: "older-backup", review_version: "preview", files: 1, registry: 0, path_entries: 1,
     existing: 0, unavailable: 1, manual_file_restore: true, files_need_newer_windows: true, entries: [] });
   native.restoreSessionByName.mockResolvedValue([
     "automatic file restore requires newer Windows", "PATH scope already matches backup: user",
@@ -856,7 +856,7 @@ it.each(["zh","en"] as const)("separates manual files from automatic restore con
   const { result } = renderVisibleRestore();
   await act(async()=>{await result.current.loadRestore();});
   for (const windows of [false,true]) {
-    native.previewRestore.mockResolvedValueOnce({name:"older-backup",files:2,registry:1,path_entries:1,
+    native.previewRestore.mockResolvedValueOnce({name:"older-backup",review_version:"preview",files:2,registry:1,path_entries:1,
       path_scopes:["User"], existing:0, unavailable:2, manual_file_restore:true, files_need_newer_windows:windows,entries:[]});
     vi.mocked(requestConfirm).mockResolvedValueOnce(false);
     await act(async()=>{await result.current.runRestore();});
@@ -879,4 +879,36 @@ it("retranslates a retained restore read without choosing a different backup",as
   expect.soft(view.result.current.restoreLoadError).toBe(t().restoreSessionMissing);
   expect(view.result.current.restorePick).toBe("");
   expect(native.backupSessions).toHaveBeenCalledOnce();
+});
+
+it("binds each whole-session confirmation to the exact preview and never retries a stale write", async () => {
+  const name = "older-backup";
+  const initial = { name, review_version: "first", member_version: null, files: 0, registry: 1,
+    path_entries: 0, existing: 0, unavailable: 0, entries: [] };
+  native.previewRestore.mockResolvedValueOnce(initial).mockResolvedValue({ ...initial, review_version: "confirmed" });
+  native.restoreSessionByName.mockRejectedValueOnce("restore:changed");
+  const { result } = renderVisibleRestore();
+  await act(async () => { await result.current.loadRestore(); });
+  await act(async () => { await result.current.runRestore(); });
+  expect(native.restoreSessionByName).toHaveBeenCalledExactlyOnceWith(name, expect.any(String), "confirmed");
+  expect(toast.error).toHaveBeenCalledWith(t().memberStale);
+  native.deleteBackupSession.mockRejectedValueOnce("restore:changed");
+  await act(async () => { await result.current.deleteSession(name); });
+  expect(native.deleteBackupSession).toHaveBeenCalledExactlyOnceWith(name, "verified", "confirmed");
+  expect(result.current.sessions.some(item => item.name === name)).toBe(true);
+});
+
+it("refuses missing and mismatched whole-session confirmations before invoking a write", async () => {
+  const name = "older-backup";
+  native.previewRestore.mockResolvedValue({ name, files: 1, registry: 0, path_entries: 0, entries: [] });
+  const { result } = renderVisibleRestore();
+  await act(async () => { await result.current.loadRestore(); });
+  await act(async () => { await result.current.deleteSession(name); });
+  await act(async () => { await result.current.runRestore(); });
+  native.previewRestore.mockResolvedValueOnce({ name: "other", review_version: "other" });
+  await act(async () => { await result.current.runRestore(); });
+  expect(native.restoreSessionByName).not.toHaveBeenCalled();
+  expect(native.deleteBackupSession).not.toHaveBeenCalled();
+  expect(requestConfirm).not.toHaveBeenCalled();
+  expect(toast.error).toHaveBeenCalledWith(t().memberStale);
 });

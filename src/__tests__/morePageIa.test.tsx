@@ -420,7 +420,7 @@ it("focuses tool search after closing restore opened from another page", async (
 });
 
 const vaultSession = (name: string) => ({ name, size_kb: 2, created_at: "", sealed: true, status: "verified" as const });
-const vaultPreview = (name: string) => ({ name, files: 1, registry: 0, path_entries: 0, existing: 0, unavailable: 0, entries: [] });
+const vaultPreview = (name: string) => ({ name, review_version: "preview", files: 1, registry: 0, path_entries: 0, existing: 0, unavailable: 0, entries: [] });
 
 it.each(["settled", "pending"])("retires the history read on a direct catalog switch (%s)", async mode => {
   const {useAppCoreState} = await import("../hooks/useAppCoreState");
@@ -551,7 +551,7 @@ it.each(["neighbor", "empty", "failed", "moved"] as const)("returns keyboard foc
   fireEvent.click(opener);
   await screen.findByRole("dialog", { name: L.deleteSession });
   await act(async () => settleConfirm(true));
-  await waitFor(() => expect(api.deleteBackupSession).toHaveBeenCalledWith(name, "verified"));
+  await waitFor(() => expect(api.deleteBackupSession).toHaveBeenCalledWith(name, "verified", "preview"));
   const search = screen.getByLabelText(L.moreSearchTools);
   if (outcome === "moved") search.focus();
   await act(async () => finish());
@@ -566,7 +566,7 @@ it.each(["partial", "failure", "cancel", "cancel before writes"] as const)("keep
   const name = "backup-for-restore";
   const L = t();
   vi.mocked(api.backupSessions).mockResolvedValueOnce([{ name, size_kb: 2, created_at: "", sealed: true, status: "verified" }]);
-  vi.mocked(api.previewRestore).mockResolvedValue({ name, files: 2, registry: 0, path_entries: 0, existing: 0, unavailable: 0, entries: [] });
+  vi.mocked(api.previewRestore).mockResolvedValue({ name, review_version: "preview", files: 2, registry: 0, path_entries: 0, existing: 0, unavailable: 0, entries: [] });
   let finish!: () => void;
   vi.mocked(api.restoreSessionByName).mockImplementationOnce(() => new Promise((resolve, reject) => {
     finish = () => {

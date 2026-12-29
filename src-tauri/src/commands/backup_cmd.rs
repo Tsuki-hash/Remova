@@ -60,10 +60,11 @@ pub async fn list_backup_sessions() -> Result<Vec<restore::SessionInfo>, String>
 #[tauri::command]
 pub async fn delete_backup_session(
     name: String,
-    expected_status: Option<restore::SessionStatus>,
+    expected_status: restore::SessionStatus,
+    review_version: String,
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        restore::delete_session_with_status(&name, expected_status)
+        restore::delete_reviewed(&name, expected_status, &review_version)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -72,16 +73,17 @@ pub async fn delete_backup_session(
 #[tauri::command]
 pub async fn restore_session_by_name(
     name: String,
+    review_version: String,
     operation_id: Option<String>,
 ) -> Result<Vec<String>, String> {
     let operation = operation_id.map(RestoreOperation::register).transpose()?;
     tauri::async_runtime::spawn_blocking(move || {
         if let Some(operation) = operation {
             crate::executor::with_operation_cancellation(Arc::clone(&operation.0), || {
-                restore::restore_by_name(&name)
+                restore::restore_reviewed(&name, &review_version)
             })
         } else {
-            restore::restore_by_name(&name)
+            restore::restore_reviewed(&name, &review_version)
         }
     })
     .await

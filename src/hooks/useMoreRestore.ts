@@ -233,6 +233,12 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
       if (!session) return;
       const status = backupDeleteExpectation(session, restorePreview?.name === name);
       if (!status) return;
+      const review = status === "unsealed" ? session.review_version
+        : restorePreview?.name === name ? restorePreview.review_version : null;
+      if (!review) {
+        publishDiagnostic(onError, diagnostic("restore:changed"));
+        return;
+      }
       operation.current = true;
       setRestoreBusy(true);
       const L = t();
@@ -246,7 +252,7 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
           danger: true,
         });
         if (!ok) return;
-        await api.deleteBackupSession(name, status);
+        await api.deleteBackupSession(name, status, review);
         deleted = true;
         const remaining = sessions.filter(session => session.name !== name);
         setSessions(remaining);
@@ -295,6 +301,7 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
       let preview: RestorePreview;
       try {
         preview = await api.previewRestore(restorePick, pending.id);
+        if (preview.name !== restorePick || !preview.review_version) throw new Error("restore:changed");
       } catch (error) {
         if (pending.cancelled) return;
         // A failed pre-confirm preview owns its own surface (alert + retry);
@@ -341,7 +348,7 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
       activeRestore.current = { id, cancelling: false };
       setRestoreResult(null);
       setRunningRestore(restorePick);
-      const messages = await api.restoreSessionByName(restorePick, id);
+      const messages = await api.restoreSessionByName(restorePick, id, preview.review_version);
       const locale = t();
       setRestoreResult({ name: restorePick, messages });
       if (messages.length && messages.every(msg => describeRestoreResult(msg, locale).complete)) {

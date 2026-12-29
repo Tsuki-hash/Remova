@@ -40,8 +40,8 @@ pub(crate) use streams::reject_named_data_streams;
 mod cleanup_snapshot;
 #[cfg(windows)]
 pub(crate) use cleanup_snapshot::{
-    object_identity, remove_empty_backup_session, remove_verified_backup_session,
-    CleanupTreeIdentity,
+    object_identity, remove_empty_backup_session, remove_empty_backup_session_checked,
+    remove_verified_backup_session, CleanupTreeIdentity,
 };
 
 #[cfg(not(windows))]
@@ -52,9 +52,19 @@ pub(crate) fn remove_empty_backup_session(_: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(not(windows))]
+pub(crate) fn remove_empty_backup_session_checked(
+    _: &Path,
+    _: impl FnOnce(&DirPin) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    Err(std::io::Error::other(
+        "backup session removal requires Windows",
+    ))
+}
+
+#[cfg(not(windows))]
 pub(crate) fn remove_verified_backup_session(
     _: &Path,
-    _: impl FnOnce() -> Result<(), String>,
+    _: impl FnOnce(&DirPin) -> Result<(), String>,
 ) -> Result<(), String> {
     Err("backup session removal requires Windows".into())
 }

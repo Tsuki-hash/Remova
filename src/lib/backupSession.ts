@@ -3,6 +3,7 @@ export type BackupSessionStatus = "verified" | "pending_verification" | "unseale
 export type BackupSession = {
   name: string;
   folder?: string;
+  review_version?: string | null;
   size_kb: number | null;
   created_at: string;
   expires_at_unix?: number | null;
