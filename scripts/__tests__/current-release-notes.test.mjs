@@ -88,3 +88,28 @@ test("the first update-enabled version includes both transition instructions aft
   assert.match(notes, /同一渠道/);
   assert.match(notes, /same channel/i);
 });
+
+
+test("current recovery links work outside the repository and both languages explain verification",()=>{
+  const notes=readFileSync(join(root,"CHANGELOG.md"),"utf8").split("## ["+version+"]")[1]?.split("\n## ")[0];
+  assert.ok(notes);
+  assert.match(notes,/Windows installers are unsigned/i);
+  assert.match(notes,/Compare .*SHA-?256.*SHA256SUMS\.txt/i);
+  assert.match(notes,/EXE, MSI (?:or|and) ZIP/i);
+  const links=[...notes.matchAll(/\]\(([^)]+RECOVERY\.md|RECOVERY\.md)\)/g)];
+  assert.equal(links.length,2);
+  for(const [,href] of links)assert.equal(href,"https://github.com/Tsuki-hash/Remova/blob/v"+version+"/RECOVERY.md");
+  const series=version.split(".").slice(0,2).join(".")+".x";
+  assert.ok(readFileSync(join(root,"SECURITY.md"),"utf8").includes("| "+series+" | ✅ |"));
+});
+
+test("both storage guides distinguish per-folder backups and volume counters",()=>{
+  const read=name=>readFileSync(join(root,name),"utf8");
+  assert.match(read("CONFIGURATION.md"),/单应用.*逐目录.*保留/);
+  assert.match(read("USAGE.md"),/逐目录.*备份.*其他目录/);
+  assert.match(read("USAGE.en.md"),/per folder.*backup.*other folders/i);
+  assert.match(read("USAGE.md"),/用户级登记.*备份.*管理员/);
+  assert.match(read("USAGE.en.md"),/user registration.*backup.*administrator/i);
+  assert.match(read("USAGE.md"),/同一卷.*可用空间.*原估算/);
+  assert.match(read("USAGE.en.md"),/same volume.*free space.*original estimate/i);
+});

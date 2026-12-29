@@ -20,6 +20,10 @@ Get-FileHash -LiteralPath '.\Remova_1.6.1_x64-setup.exe' -Algorithm SHA256
 
 将输出的 Hash 与 `SHA256SUMS.txt` 中同名文件的摘要比对。一致后再运行安装程序或解压便携版。
 
+### Download and verification
+
+The Windows installers are unsigned. Windows may show an unknown publisher or SmartScreen warning. Download the EXE, MSI or ZIP and `SHA256SUMS.txt` from this release. Open PowerShell in the download folder and replace the example name above with your file name. Compare the SHA-256 from `Get-FileHash` with the entry for that exact file in `SHA256SUMS.txt`. Continue only if they match.
+
 ### 应用内更新
 
 使用 1.6.0 或更早的当前用户版？请先下载本页文件名以 `x64-setup.exe` 结尾的安装包，核对 SHA-256，再用原 Windows 账户以普通权限手动安装一次。
@@ -36,16 +40,16 @@ This build includes the update verification key. Remova checks for new versions 
 
 Continue to update the all-users MSI and portable ZIP editions manually. If you launched the per-user edition as administrator, reopen it normally to use in-app updates.
 
-更新中断时请先重开并核对版本。需要重装时，请下载同一渠道的安装包并校验，参阅 [恢复说明](RECOVERY.md)。
+更新中断时请先重开并核对版本。需要重装时，请下载同一渠道的安装包并校验，参阅 [恢复说明](https://github.com/Tsuki-hash/Remova/blob/v1.6.1/RECOVERY.md)。
 
-If an update is interrupted, reopen Remova and check the version. To reinstall, download and verify a package from the same channel. See [Recovery](RECOVERY.md).
+If an update is interrupted, reopen Remova and check the version. To reinstall, download and verify a package from the same channel. See [Recovery](https://github.com/Tsuki-hash/Remova/blob/v1.6.1/RECOVERY.md).
 
 ### 中文
 
 - 卸载前可选择另存 VS Code 或 Notepad++ 默认配置中的快捷键文件。导出后仍须重新确认卸载。副本由你保管。
 - 在「操作记录 → 还原备份」中可将一个已验证的文件取回到私有空目录，保留原位置已有的文件。整次还原仍可单独操作。
-- 在「清理空间 → 系统盘空间体检」点「核对占用」，按文件标识去重。处理的逻辑大小与实际释放量分开显示。遇到缺失证据时会标明未核实。
-- 软件详情新增「只清缓存」，支持 VS Code 和 Google Chrome 的部分专属缓存。默认不选缓存，备份默认开启。可按目录停止后续处理。
+- 在「清理空间 → 系统盘空间体检」点「核对占用」，按文件标识去重。已处理的逻辑大小与卷可用空间变化分开显示。缺少独立依据时，实际释放标为未核实。
+- 软件详情新增「只清缓存」，支持 VS Code 和 Google Chrome 的部分专属缓存。默认不选缓存，备份默认开启。按目录核验备份，失败的目录保留。可停止后续处理。
 - 「损坏的安装记录」与「MSI 一致性诊断」分别展示同一批登记的目录和来源证据。对唯一原记录单独确认操作。
 - 系统痕迹可对比打开方式、协议和 COM 的本地目标。冲突和未核实记录单列。
 
@@ -56,7 +60,7 @@ If an update is interrupted, reopen Remova and check the version. To reinstall, 
 
 - Save the default VS Code or Notepad++ shortcut file before uninstalling. You keep the copy and confirm the uninstall separately.
 - In **Activity → Restore backup**, retrieve a verified file into a private empty folder without replacing the current file. A full restore remains a separate action.
-- Select **Check disk usage** in the system drive overview to count each file once. Logical data processed and verified space freed are shown separately.
+- Select **Check disk usage** in the system drive overview to count each file once. Logical data processed and changes in free space are shown separately. Net space freed stays unverified without independent evidence.
 - **Clear cache only** in app details supports verified private caches for VS Code and Google Chrome. Caches start unselected with backup on. You can stop before the next folder.
 - **Broken install records** and **MSI consistency diagnostics** share folder and registration evidence. Actions require a separate confirmation for a unique original record.
 - Compare local Open with, protocol and COM targets in System traces. Conflicts and unverified entries appear separately.
