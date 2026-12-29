@@ -180,11 +180,9 @@ impl Work<'_> {
                 &|| if current() { Ok(()) } else { Err(STALE.into()) },
             );
             if ok != 1 || failed != 0 {
-                return Err(if executor::cleanup_cancelled() {
-                    "stopped"
-                } else {
-                    "backup"
-                });
+                // run() tracks cancellation observed by the failing stage.
+                // Reading a later stop here would erase an independent error.
+                return Err("backup");
             }
             let receipt = receipt.authenticate(&session).map_err(|_| "backup")?;
             *saved = Some(session);

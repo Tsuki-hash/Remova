@@ -4342,6 +4342,104 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn a_reviewed_lock_remains_diagnosable_after_the_backup() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let _owners = isolated_file_owners();
+        let _lock = crate::backup::lock_backup_env();
+        for backup_enabled in [false, true] {
+            for nested in [false, true] {
+                let fixture = crate::test_support::TempDir::new("ordinary-lock");
+                let _env =
+                    crate::test_support::EnvVar::set("REMOVA_BACKUP_DIR", fixture.join("Backup"));
+                let _store = crate::path_seal::TestStore::new(fixture.join("seals"));
+                let _history = crate::history::use_history_dir(&fixture.subdir("history"));
+                let install = fixture.subdir("FixtureApp");
+                let file = fixture.subdir("FixtureApp/temp/sub").join("index");
+                std::fs::write(&file, b"original").unwrap();
+                let root = if nested {
+                    install.join("temp")
+                } else {
+                    file.clone()
+                };
+                let path = root.to_str().unwrap();
+                let mut item = crate::scan_allow::test_item(path);
+                if !nested {
+                    item.kind = ItemKind::File;
+                }
+                let app = crate::apps::InstalledApp {
+                    name: "FixtureApp".into(),
+                    publisher: "FixtureVendor".into(),
+                    version: "1.0".into(),
+                    install_location: install.to_string_lossy().into_owned(),
+                    source: "HKLM64".into(),
+                    uninstall_string: String::new(),
+                    quiet_uninstall_string: String::new(),
+                    registry_key: String::new(),
+                    estimated_size_kb: 0,
+                    install_date: String::new(),
+                    display_icon: String::new(),
+                };
+                let opts = FullCleanupOptions {
+                    batch_stamp: None,
+                    vendor_review: None,
+                    dry_run: false,
+                    skip_official_uninstall: true,
+                    backup_enabled,
+                    restore_point: false,
+                    cleanup_source: None,
+                    scope_revision: None,
+                    uninstall_review: None,
+                };
+
+                let mut holder = None;
+                let report = run_full_cleanup_before_delete(
+                    &app,
+                    std::slice::from_ref(&item),
+                    &opts,
+                    || {
+                        holder = Some(
+                            std::fs::OpenOptions::new()
+                                .read(true)
+                                .share_mode(1)
+                                .open(&file)
+                                .unwrap(),
+                        );
+                    },
+                );
+                assert!(holder.is_some());
+                assert_eq!(
+                    (
+                        report.failed,
+                        report.deleted,
+                        report.skipped,
+                        report.delayed
+                    ),
+                    (1, 0, 0, 0),
+                    "{backup_enabled} {nested} {report:?}"
+                );
+                if backup_enabled {
+                    assert!(report.backup_verified);
+                }
+                let readers = crate::locks::diagnose_locked_path(path).unwrap();
+                assert!(
+                    readers.iter().any(|p| p.pid == std::process::id()),
+                    "{readers:?}"
+                );
+                drop(holder);
+                assert_eq!(std::fs::read(&file).unwrap(), b"original");
+                let retry = run_full_cleanup_before_delete(&app, &[item], &opts, || {});
+                assert_eq!(
+                    (retry.deleted, retry.failed, retry.delayed),
+                    (1, 0, 0),
+                    "{retry:?}"
+                );
+                assert!(!root.exists());
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn cleanup_with_backup_keeps_new_or_modified_objects() {
         let _owners = isolated_file_owners();
         let _backup_lock = crate::backup::lock_backup_env();

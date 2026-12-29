@@ -243,8 +243,10 @@ impl BackupReceipt {
             },
         )
         .map_err(|error| {
-            if removed.is_some() && matches!(error.raw_os_error(), Some(32 | 33)) {
-                FilesystemDeleteError::Io(error)
+            // A sharing failure while opening the verified tree is still
+            // diagnosable. It never authorizes a reboot-time deletion.
+            if matches!(error.raw_os_error(), Some(32 | 33)) {
+                FilesystemDeleteError::Inspection(error)
             } else {
                 unverified(error.to_string())
             }

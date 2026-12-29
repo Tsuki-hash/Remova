@@ -1018,3 +1018,55 @@ fn a_late_stop_preserves_an_independent_account_failure() {
         assert!(result.rows.iter().all(|r| r.removed == 0));
     });
 }
+
+#[test]
+fn a_stop_during_backup_must_not_erase_independent_scope_failures() {
+    for fail_at in [3, 4] {
+        for mode in ["stop", "error", "error_and_stop"] {
+            sample(false, |s| {
+                let request = decide(s, true, 2);
+                let task = Task::default();
+                let calls = std::cell::Cell::new(0);
+                let paths = request
+                    .rows
+                    .iter()
+                    .map(|row| row.path.clone())
+                    .collect::<Vec<_>>();
+                let result = execute(request, &task, || {
+                    calls.set(calls.get() + 1);
+                    if calls.get() == fail_at {
+                        if mode != "error" {
+                            assert!(task.stop());
+                        }
+                        if mode != "stop" {
+                            return Err("account unreadable".into());
+                        }
+                    }
+                    Ok(s.context.clone())
+                })
+                .unwrap();
+                assert!(calls.get() >= fail_at);
+                let first = &result.rows[0];
+                let failed = mode != "stop";
+                assert_eq!(
+                    first.status,
+                    if failed { "backup" } else { "stopped" },
+                    "{fail_at} {mode} {:?}",
+                    result.rows
+                );
+                assert_eq!(first.removed, 0);
+                assert!(paths[0].exists());
+                let history = crate::history::load_with_status(10).unwrap().entries;
+                assert_eq!(
+                    history.iter().map(|h| h.failed).sum::<u32>(),
+                    u32::from(failed)
+                );
+                if mode != "error" {
+                    assert_eq!(result.rows[1].status, "stopped");
+                    assert_eq!(result.rows[1].removed, 0);
+                    assert!(paths[1].exists());
+                }
+            });
+        }
+    }
+}
