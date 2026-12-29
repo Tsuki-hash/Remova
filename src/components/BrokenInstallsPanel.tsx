@@ -3,7 +3,9 @@ import { ToolPageHeader } from "./ToolPage";
 import { ToolEmpty } from "./MoreToolCard";
 import { confirmVendor } from "../lib/vendorReview";
 import { BackButton } from "./ui/BackButton";
-import { useEffect } from "react";
+import { useEffect, useState, useRef, useMemo, useLayoutEffect } from "react";
+import { InstallHealthResults, type HealthView } from "./InstallHealthResults";
+import type { InstallHealth } from "../lib/installHealth";
 import { panelWrites, usePanelWrites } from "../hooks/usePanelWrites";
 import { onVendorChange } from "../lib/pendingSources";
 import { panelSource, usePanelRead } from "../hooks/usePanelRead";
@@ -15,7 +17,7 @@ import { formatError } from "../lib/format";
 import { diagnostic, publishDiagnostic } from "../hooks/useDiagnostic";
 import { installIdentity } from "../lib/batchSelection";
 import { backendErrorText, uninstallNeedsRestart } from "../lib/backendText";
-import { needsAdminRights, offerElevatedRestart } from "../lib/elevate";
+import { isKnownNonElevated, needsAdminRights, offerElevatedRestart } from "../lib/elevate";
 import { notifyUninstall, observeVendor, uninstallFeedback } from "../lib/uninstallFeedback";
 import { toast } from "../lib/toast";
 import { requestConfirmEx } from "../lib/confirm";
@@ -34,7 +36,36 @@ const recordWrites = panelWrites<{
 const scanBroken = async () => normalizeScan(await api.brokenInstalls());
 // Opening a panel may join another initial read. Confirmation, explicit
 // reloads and post-write checks always have their own observation window.
-const brokenSource = panelSource(scanBroken);
+type Inventory=Awaited<ReturnType<typeof scanBroken>> & {health?:InstallHealth};
+const brokenSource = panelSource<Inventory>(scanBroken);
+const openPanels=new Set<()=>void>();
+function useInventory(unified:boolean){
+  const [early,setEarly]=useState<InstallHealth>();
+  const controller=useRef<AbortController|null>(null);
+  const source=useMemo(()=>unified?panelSource<Inventory>(async()=>{
+    controller.current?.abort();
+    const read=new AbortController();
+    controller.current=read;
+    try{
+      const health=await api.scanInstallHealth(read.signal,data=>{
+        if(controller.current===read&&!read.signal.aborted)setEarly(data);
+      });
+      return {...normalizeScan(health),health};
+    }finally{
+      if(controller.current===read)controller.current=null;
+    }
+  }):brokenSource,[unified]);
+  useLayoutEffect(()=>{
+    const refresh=()=>source.refresh();
+    openPanels.add(refresh);
+    return ()=>{
+      openPanels.delete(refresh);
+      controller.current?.abort();
+    };
+  },[source]);
+  return {source,early,setEarly};
+}
+const machine=(r:BrokenInstall)=>r.cleanup?.some(k=>/^HKLM/i.test(k.path));
 const recordKey = (row: BrokenInstall) => `${appKey(row.app)}\0${row.guid}`;
 const recordContext = ({app}: BrokenInstall) =>
   [app.version, app.publisher, formatInstallDate(app.install_date), app.source, app.registry_key].filter(Boolean).join(" · ");
@@ -57,20 +88,40 @@ export function BrokenInstallsPanel({
   onClose,
   onError,
   readInventory = api.listApps,
+  entry,
 }: {
+  entry?: HealthView;
   readInventory?: () => Promise<import("../types").InstalledAppsSnapshot | undefined>;
   onClose: () => void;
   onError: (msg: string, render?: () => string) => void;
 }) {
   const L = t();
   const writes = usePanelWrites(recordWrites, "broken");
+  const {source,early,setEarly}=useInventory(!!entry);
+  const [view,setView]=useState<HealthView>(entry??"broken");
+  const [chosen,choose]=useState<number>();
+  const from=useRef<HTMLButtonElement|null>(null);
+  const detail=useRef<HTMLDivElement|null>(null);
+  useLayoutEffect(()=>{if(chosen!==undefined)detail.current?.focus();},[chosen]);
+  const closeRecord=()=>{choose(undefined);from.current?.focus();};
   // Every newer inventory (including a vendor exit or a failed refresh)
   // retires preflight checks and dialogs. Dispatched results remain valid.
   const { result, setResult, setLoadError, failRead, loadError, mounted, reading, scan, afterWrite } =
-    usePanelRead(brokenSource, onError, {onStart:writes.retire});
+    usePanelRead(source,onError,{clearOnStart:!!entry,onStart:()=>{
+      writes.retire();setEarly(undefined);choose(undefined);
+    }});
+  const health=reading?early:result?.health;
+  const eligible=(r:BrokenInstall)=>!entry || (!!result?.health && chosen!==undefined && result.items[chosen]===r &&
+    result.health.products.some(p=>p.action===chosen && !p.conflict && !p.hidden));
+  const canRetry=(r:BrokenInstall)=>eligible(r) && !r.observing && (!entry ||
+    (chosen!==undefined && result?.health?.retry.includes(chosen)));
+  const refreshAfterWrite=(next?:(value:Inventory)=>void)=>{
+    if(!mounted.current){openPanels.forEach(refresh=>refresh());return;}
+    afterWrite(next);
+  };
   useEffect(() => onVendorChange(() => { void scan(); }), [scan]);
   const rows = result?.items;
-  const canRemove = (row: BrokenInstall) => !row.observing && !!row.cleanup?.length &&
+  const canRemove = (row: BrokenInstall) => eligible(row) && !row.observing && !!row.cleanup?.length &&
     result?.completeness.status === "complete" && !result.completeness.failed_roots.length;
   const running = writes.progress;
   // A new inventory can reuse both the registration key and product code.
@@ -81,6 +132,12 @@ export function BrokenInstallsPanel({
   const showIdentity = running && (!identified ||
     rows?.some(row => row !== identified && normalized(row.app.name) === normalized(running.row.app.name)));
   const busy = reading || writes.busy;
+  const restoreFocus=useRef<HTMLButtonElement|undefined>(undefined);
+  useLayoutEffect(()=>{
+    if(busy||!restoreFocus.current)return;
+    restoreFocus.current.focus();
+    restoreFocus.current=undefined;
+  },[busy]);
   const labelFor = (action: string, item: BrokenInstall) =>
     L.brokenInstallsActionFor(action, item.app.name, item.app.install_location, item.guid);
   const keyFor = (item: BrokenInstall) => normalized(labelFor("",item));
@@ -117,7 +174,7 @@ export function BrokenInstallsPanel({
   };
 
   const rerun = async (row: BrokenInstall, position?: number) => {
-    if (busy || row.observing || !rows) return;
+    if (busy || !canRetry(row) || !rows) return;
     // The rows on screen may predate a restore of the install directory, and
     // the MSI path runs with /qn — no Windows confirmation appears afterwards.
     // State the app and the silent start, then re-check the record itself.
@@ -140,7 +197,7 @@ export function BrokenInstallsPanel({
     try {
       const latest = await scanBroken();
       if (!current()) return;
-      setResult(latest);
+      if(!entry)setResult(latest);
       // A scan that cannot confirm the record no longer proves the directory is
       // missing, so the entry stays closed until a clean scan says otherwise.
       // The product code alone is not the record: another registration can
@@ -151,12 +208,13 @@ export function BrokenInstallsPanel({
       const complete = latest.completeness.status === "complete" && !latest.completeness.failed_roots.length;
       const inventory = complete && candidate && !candidate.observing ? await readInventory() : undefined;
       if (!current()) return;
-      if (!complete || !candidate || inventory?.completeness.status !== "complete" || inventory.completeness.failed_roots.length ||
+      if (!complete || !candidate || (entry && installIdentity(row.app)!==installIdentity(candidate.app)) || inventory?.completeness.status !== "complete" || inventory.completeness.failed_roots.length ||
           inventory.apps.filter(app => appKey(app) === appKey(candidate.app)).length !== 1 ||
           !inventory.apps.some(app => installIdentity(app) === installIdentity(candidate.app))) {
         results.show(labels => ({subject:row.app.name, message:labels.brokenInstallsRerunStale, error:true,
           detail:selectedDetails(row,labels,position)}));
         toast.info(t().brokenInstallsRerunStale);
+        if(entry)void scan();
         return;
       }
       const review = await confirmVendor(candidate.app, false, undefined, current, undefined, signal);
@@ -188,7 +246,7 @@ export function BrokenInstallsPanel({
       // must not replace a restart warning or turn it into an uninstall error.
       // The write is over. Only the current inventory request owns the
       // loading state, whichever order the two follow-up reads finish in.
-      afterWrite(next => {
+      refreshAfterWrite(next => {
         if (uninstallFeedback(result).kind === "error" && !result.reboot_initiated &&
             next.items.some(r => sameRecord(r,row)) && publish(true)) {
           toast.info(t().brokenInstallsStillBroken);
@@ -215,8 +273,20 @@ export function BrokenInstallsPanel({
     }
   };
 
-  const remove = async (row: BrokenInstall, position?: number) => {
+  const remove = async (row: BrokenInstall, position?: number, button?:HTMLButtonElement) => {
     if (busy || !canRemove(row)) return;
+    if(entry && machine(row)){
+      const checking=writes.begin();
+      if(!checking)return;
+      try{
+        if(await isKnownNonElevated()){
+          if(!checking.signal.aborted)await offerElevatedRestart(t().healthAdmin,checking.signal);
+          if(!checking.signal.aborted)restoreFocus.current=button;
+          return;
+        }
+        if(checking.signal.aborted)return;
+      }finally{checking.finish();}
+    }
     const operation = await prepare({
       title: L.brokenInstallsRemove,
       message: L.brokenInstallsRemoveConfirm(
@@ -251,7 +321,7 @@ export function BrokenInstallsPanel({
       } else {
         toast.success(t().brokenInstallsRemoveOk, { detail: report.backup_dir });
       }
-      afterWrite();
+      refreshAfterWrite();
     } catch (e) {
       // Match the raw refusal — formatError would already localize it away.
       const raw = typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
@@ -272,9 +342,9 @@ export function BrokenInstallsPanel({
   return (
     <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }}
       data-scan-state={busy ? "pending" : loadError ? "failed" : result?.completeness.status ?? "unknown"}>
-      <ToolPageHeader tool="broken" title={L.brokenInstallsTitle}
-        headline={L.introBroken}
-        hint={L.introBrokenHint} art="report"
+      <ToolPageHeader tool={entry??"broken"} title={entry==="msi"?L.msiTitle:L.brokenInstallsTitle}
+        headline={entry==="msi"?L.introMsi:L.introBroken}
+        hint={entry==="msi"?L.introMsiHint:L.introBrokenHint} art="report"
         back={<BackButton onClick={onClose} />}>
         <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
           <button style={{ ...css.btnGhost, height: 30 }} disabled={busy} onClick={() => void scan()}>
@@ -288,6 +358,9 @@ export function BrokenInstallsPanel({
         {progressDetails && <div style={css.exactTarget}>{progressDetails}</div>}
       </div>}
       <ActionResult source={results}/>
+      {entry && health && <InstallHealthResults data={health} busy={busy} view={view}
+        refresh={()=>void scan()} change={value=>{choose(undefined);setView(value);}}
+        review={(id,button)=>{from.current=button;choose(id);}}/>}
       {result && <ScanCompletenessNotice completeness={result.completeness} />}
       {loadError ? (
         <div role="alert" style={{ ...css.muted, padding: "10px 0", color: "var(--danger)" }}>
@@ -296,13 +369,14 @@ export function BrokenInstallsPanel({
             {L.manageReload}
           </button>
         </div>
-      ) : !rows ? (
+      ) : entry && health && chosen===undefined ? null : !rows ? (
         <div role="status" style={{ ...css.muted, padding: "10px 0" }}>{L.loadingGeneric}</div>
       ) : rows.length === 0 ? (
         result.completeness.status === "complete" && <ToolEmpty>{L.brokenInstallsEmpty}</ToolEmpty>
       ) : (
-        <div className="tool-results">
-          {rows.map((row,index) => (
+        <div className="tool-results" ref={detail} tabIndex={entry?-1:undefined}>
+          {entry && <BackButton onClick={closeRecord}/>}
+          {rows.map((row,index) => entry && chosen!==index?null:(
             <div
               key={recordKey(row)} className="tool-record"
             >
@@ -325,17 +399,19 @@ export function BrokenInstallsPanel({
                     says which record, for same-named products. */}
                 <button
                   style={{ ...css.btn, height: 28, fontSize: 12, opacity: busy ? 0.5 : 1 }}
-                  disabled={busy || row.observing}
+                  disabled={busy || !canRetry(row)}
                   aria-label={actionName(L.brokenInstallsRerun,row,index)}
                   onClick={() => void rerun(row,positionOf(row,index))}
                 >
                   {row === identified && running?.phase === "vendor" ? L.brokenInstallsRunning : L.brokenInstallsRerun}
                 </button>
+                {entry && canRemove(row) && machine(row) && <span style={css.muted}>{L.healthAdmin}</span>}
+                {entry && !canRemove(row) && !canRetry(row) && !row.observing && <span>{L.healthNoAccess}</span>}
                 <button
                   style={{ ...css.btnGhost, height: 28, color: "var(--danger-text)" }}
                   disabled={busy || !canRemove(row)}
                   aria-label={actionName(L.brokenInstallsRemove,row,index)}
-                  onClick={() => void remove(row,positionOf(row,index))}
+                  onClick={event => void remove(row,positionOf(row,index),event.currentTarget)}
                 >
                   {L.brokenInstallsRemove}
                 </button>

@@ -2397,6 +2397,7 @@ pub fn run() {
         // `close_app_cache`
         // `clean_app_cache`
         // `stop_app_cache`
+        // `scan_install_health`
         // `review_before_uninstall`
         // `prepare_batch`
         // `inspect_cleanup_request`
@@ -2540,6 +2541,7 @@ pub fn run() {
             executor::app_cache::close_app_cache,
             executor::app_cache::clean_app_cache,
             executor::app_cache::stop_app_cache,
+            msiconsistency::health::scan_install_health,
             protection::vendor::review_before_uninstall,
             executor::dispatch::prepare_batch,
             executor::dispatch::inspect_cleanup_request,

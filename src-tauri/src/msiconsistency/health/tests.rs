@@ -1,0 +1,198 @@
+use super::*;
+use crate::apps::{BrokenKey, BROKEN_INSTALL_MISSING_DIR};
+const A: &str = "{593674B6-8B0D-4E23-8413-6B0E0DA19552}";
+const B: &str = "{11111111-2222-3333-4444-555555555555}";
+
+fn app(code: &str, source: &str) -> InstalledApp {
+    InstalledApp {
+        name: "Same".into(),
+        publisher: "Publisher".into(),
+        source: source.into(),
+        registry_key: format!(r"{source}\Uninstall\{code}"),
+        version: "1".into(),
+        install_location: r"C:\Fixture\Missing".into(),
+        uninstall_string: format!("msiexec /X{code}"),
+        quiet_uninstall_string: String::new(),
+        install_date: String::new(),
+        estimated_size_kb: 0,
+        display_icon: String::new(),
+    }
+}
+fn broken(app: &InstalledApp) -> BrokenInstall {
+    BrokenInstall {
+        app: app.clone(),
+        guid: A.to_lowercase(),
+        reason: BROKEN_INSTALL_MISSING_DIR.into(),
+        cleanup: Some(vec![BrokenKey {
+            path: app.registry_key.clone(),
+            stamp: "284".into(),
+        }]),
+        observing: false,
+    }
+}
+fn view(codes: &[&str], ok: bool) -> Collected<String> {
+    Collected {
+        rows: codes.iter().map(|x| x.to_string()).collect(),
+        failures: if ok { vec![] } else { vec!["denied".into()] },
+    }
+}
+fn project(
+    rows: Vec<InstalledApp>,
+    inventory_ok: bool,
+    keys: Collected<String>,
+    db: Collected<String>,
+    items: &[BrokenInstall],
+) -> Vec<Product> {
+    let raw = Collected {
+        rows,
+        failures: if inventory_ok {
+            vec![]
+        } else {
+            vec!["HKCU".into()]
+        },
+    };
+    let facts = Facts::read(raw, Some(&Default::default()), |_| Some(false));
+    facts.join(&keys, &db, items)
+}
+
+#[test]
+fn case_normalization_keeps_missing_folder_and_independent_reasons_and_exact_action() {
+    let app = app(A, "HKLM64");
+    let items = vec![broken(&app)];
+    let out = project(vec![app], true, view(&[], true), view(&[A], true), &items);
+    assert_eq!(out.len(), 1);
+    let r = &out[0];
+    assert_eq!(r.code, A);
+    assert_eq!(r.sources, [Some(true), Some(false), Some(true)]);
+    assert_eq!(r.records[0].exists, Some(false));
+    assert_eq!(r.action, Some(0));
+    assert_eq!(
+        items[r.action.unwrap()].cleanup.as_ref().unwrap()[0].stamp,
+        "284"
+    );
+    assert_eq!(r.reasons, vec!["missing_location", "missing_key"]);
+}
+#[test]
+fn same_names_different_products_and_duplicate_contexts_never_inherit_an_action() {
+    let first = app(A, "HKLM64");
+    let items = vec![broken(&first)];
+    for other in ["HKCU", "HKLM32"] {
+        let out = project(
+            vec![first.clone(), app(A, other), app(B, "HKCU")],
+            true,
+            view(&[A], true),
+            view(&[A, B], true),
+            &items,
+        );
+        assert_eq!(out.len(), 2);
+        let row = out.iter().find(|r| r.code == A).unwrap();
+        assert_eq!(row.records.len(), 2);
+        assert!(row.conflict && row.action.is_none());
+        assert!(out.iter().all(|r| r.action.is_none()));
+        assert!(row.records.iter().any(|r| r.source == other));
+    }
+}
+#[test]
+fn partial_sources_keep_observations_but_never_prove_absence() {
+    for which in 0..3 {
+        let mut flags = [true; 3];
+        flags[which] = false;
+        let out = project(
+            vec![app(A, "HKCU")],
+            flags[0],
+            view(if which == 1 { &[A] } else { &[B] }, flags[1]),
+            view(if which == 2 { &[A] } else { &[B] }, flags[2]),
+            &[],
+        );
+        assert_eq!(
+            out.iter().find(|r| r.code == A).unwrap().sources[which],
+            Some(true)
+        );
+        assert_eq!(
+            out.iter().find(|r| r.code == B).unwrap().sources[which],
+            None
+        );
+        assert!(out.iter().all(|r| r.action.is_none()));
+    }
+    for only_key in [true, false] {
+        let mut key = view(&[], true);
+        let mut db = view(&[], true);
+        if only_key {
+            key.rows.push(A.into())
+        } else {
+            db.rows.push(A.into())
+        }
+        let out = project(vec![], true, key, db, &[]);
+        assert_eq!(
+            out[0].sources,
+            [Some(false), Some(only_key), Some(!only_key)]
+        );
+        assert!(out[0].action.is_none() && out[0].records.is_empty());
+    }
+}
+#[test]
+fn interruptions_keep_the_prefix_and_report_the_position_in_every_view() {
+    for at in [0, 1, 7, 89] {
+        let read = crate::regscan::diagnostic_read(100, |n| {
+            if n == at {
+                Err("denied")
+            } else {
+                Ok(Some(format!("key{n}")))
+            }
+        });
+        assert_eq!(read.items.len(), at as usize);
+        assert_eq!(read.stop.unwrap().at, at);
+        let read = super::super::database_read(|n| {
+            if n == at {
+                Err("denied")
+            } else {
+                Ok(Some(A.into()))
+            }
+        });
+        assert_eq!(read.items.len(), at as usize);
+        assert_eq!(read.stop.unwrap().at, at);
+    }
+}
+#[test]
+fn hidden_unresolved_and_maintenance_rows_do_not_grant_access() {
+    let mut row = app(A, "HKLM64");
+    row.uninstall_string = format!("msiexec /I{A}");
+    let mut other = app(B, "HKCU");
+    other.name.clear();
+    let raw = Collected::complete(vec![row, other]);
+    for rules in [None, Some(crate::ignore::IgnoreList::default())] {
+        let facts = Facts::read(raw.clone(), rules.as_ref(), |_| None);
+        let out = facts.join(&view(&[A, B], true), &view(&[A, B], true), &[]);
+        assert_eq!(out.len(), 2);
+        for product in out {
+            assert!(product.action.is_none());
+            assert_eq!(product.hidden, rules.is_none());
+            assert_eq!(product.records[0].exists, None);
+            if rules.is_none() {
+                assert!(product.records[0].key.is_empty() && product.records[0].name.is_empty());
+            }
+        }
+    }
+}
+
+#[test]
+fn missing_scope_details_never_prove_an_absent_record() {
+    use crate::scan_contract::ScanCompleteness;
+    let raw = super::super::uninstall_inventory((vec![], ScanCompleteness::partial(1, vec![])));
+    let facts = Facts::read(raw, None, |_| None);
+    let result = facts.join(&view(&[A], true), &view(&[], true), &[]);
+    assert_eq!(result[0].sources, [None, Some(true), Some(false)]);
+}
+#[test]
+fn duplicate_views_never_supply_a_stamp_or_action_to_a_different_app() {
+    let mut stale = app(A, "HKLM64");
+    stale.version = "2".into();
+    let out = project(
+        vec![app(A, "HKLM64")],
+        true,
+        view(&[A], true),
+        view(&[A], true),
+        &[broken(&stale)],
+    );
+    assert_eq!(out[0].action, None);
+}

@@ -11,6 +11,7 @@
 //! This module only diagnoses — deletion stays in the existing broken-install
 //! flow with its fresh scan, exact ProductCode match and Safety Vault backup.
 
+pub(crate) mod health;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -71,6 +72,7 @@ pub fn reconcile(
 
 /// A view may contain positive observations without proving absence of any
 /// other product. Completeness belongs to this invocation, never a global flag.
+#[derive(Clone)]
 struct Collected<T> {
     rows: Vec<T>,
     failures: Vec<String>,
@@ -84,18 +86,37 @@ impl<T> Collected<T> {
         }
     }
 
-    fn from_result(result: Result<Vec<T>, String>) -> Self {
-        match result {
+    fn known(&self) -> bool {
+        self.failures.is_empty()
+    }
+}
+
+impl From<Result<Vec<String>, String>> for Collected<String> {
+    fn from(r: Result<Vec<String>, String>) -> Self {
+        match r {
             Ok(rows) => Self::complete(rows),
             Err(e) => Self {
-                rows: Vec::new(),
+                rows: vec![],
                 failures: vec![e],
             },
         }
     }
-
-    fn known(&self) -> bool {
-        self.failures.is_empty()
+}
+impl From<Result<(Vec<String>, Vec<String>), String>> for Collected<String> {
+    fn from(r: Result<(Vec<String>, Vec<String>), String>) -> Self {
+        r.map(|(keys, _)| keys).into()
+    }
+}
+impl From<crate::regscan::Reading<String>> for Collected<String> {
+    fn from(r: crate::regscan::Reading<String>) -> Self {
+        Self {
+            rows: r.items,
+            failures: r
+                .stop
+                .map(|s| format!("{}:{}", s.reason, s.at))
+                .into_iter()
+                .collect(),
+        }
     }
 }
 
@@ -232,32 +253,29 @@ fn reconcile_views(
 /// Only the codes take part in the reconciliation: the name and location a
 /// diagnosis shows come from the uninstall record. Reading them here for every
 /// product cost two installer queries each and the answers were dropped.
+fn database_read(
+    mut next: impl FnMut(u32) -> Result<Option<String>, &'static str>,
+) -> crate::regscan::Reading<String> {
+    crate::regscan::diagnostic_read(100_000, |i| {
+        next(i)?
+            .map(|code| normalize_product_code(&code).ok_or("invalid"))
+            .transpose()
+    })
+}
 #[cfg(windows)]
-fn msi_db_products() -> Result<Vec<String>, String> {
+fn msi_db_products() -> crate::regscan::Reading<String> {
     use windows::Win32::System::ApplicationInstallationAndServicing::MsiEnumProductsW;
-    const ERROR_NO_MORE_ITEMS: u32 = 259;
-    let mut out = Vec::new();
-    unsafe {
-        for index in 0u32..100_000 {
-            if crate::scan_task::cancelled() {
-                return Err("scan:cancelled".into());
-            }
-            // The product-code buffer is 39 chars (braced GUID + NUL).
-            let mut buf = [0u16; 39];
-            let status = MsiEnumProductsW(index, windows::core::PWSTR(buf.as_mut_ptr()));
-            if status == ERROR_NO_MORE_ITEMS {
-                return Ok(out);
-            }
-            if status != 0 {
-                return Err(format!("MsiEnumProducts: {status}"));
-            }
-            let end = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
-            let code_raw = String::from_utf16_lossy(&buf[..end]);
-            let code = normalize_product_code(&code_raw).ok_or("invalid_product_code")?;
-            out.push(code);
+    database_read(|index| {
+        let mut buf = [0u16; 39];
+        let status = unsafe { MsiEnumProductsW(index, windows::core::PWSTR(buf.as_mut_ptr())) };
+        match status {
+            259 => Ok(None),
+            0 => String::from_utf16(&buf[..buf.iter().position(|c| *c == 0).unwrap_or(buf.len())])
+                .map(Some)
+                .map_err(|_| "invalid"),
+            _ => Err("denied"),
         }
-    }
-    Err("MsiEnumProducts: entry budget exceeded".into())
+    })
 }
 
 /// Only canonical 8-4-4-4-12 GUIDs, optionally enclosed in one brace pair.
@@ -285,8 +303,8 @@ pub(crate) fn normalize_product_code(raw: &str) -> Option<String> {
 
 /// Keep the native (subkeys, value names) tuple intact through the injectable
 /// boundary: value names are not packed ProductCodes.
-fn installer_key_codes(
-    mut snapshot: impl FnMut(&str) -> Result<(Vec<String>, Vec<String>), String>,
+fn installer_key_codes<S: Into<Collected<String>>>(
+    mut snapshot: impl FnMut(&str) -> S,
 ) -> Collected<String> {
     let mut view = Collected::complete(Vec::new());
     for alias in ["HKLM64", "HKLM32"] {
@@ -295,19 +313,17 @@ fn installer_key_codes(
             break;
         }
         let root = format!(r"{alias}\SOFTWARE\Classes\Installer\Products");
-        match snapshot(&root) {
-            Ok((keys, _values)) => {
-                for packed in keys {
-                    if crate::scan_task::cancelled() {
-                        break;
-                    }
-                    match unpack_product_code(&packed) {
-                        Some(guid) => view.rows.push(guid),
-                        None => view.failures.push(format!("{root}:invalid_packed_code")),
-                    }
-                }
+        let collected = snapshot(&root).into();
+        view.failures
+            .extend(collected.failures.iter().map(|e| format!("{root}:{e}")));
+        for packed in collected.rows {
+            if crate::scan_task::cancelled() {
+                break;
             }
-            Err(e) => view.failures.push(format!("{root}:{e}")),
+            match unpack_product_code(&packed) {
+                Some(guid) => view.rows.push(guid),
+                None => view.failures.push(format!("{root}:invalid_packed_code")),
+            }
         }
     }
     view
@@ -339,6 +355,23 @@ pub fn unpack_product_code(packed: &str) -> Option<String> {
     normalize_product_code(&guid)
 }
 
+fn registration_product(app: &crate::apps::InstalledApp) -> Result<Option<(String, bool)>, ()> {
+    let commands = [&app.uninstall_string, &app.quiet_uninstall_string];
+    if commands.iter().all(|c| c.trim().is_empty()) {
+        Ok(
+            crate::msi_target::code(app.registry_key.rsplit('\\').next().unwrap_or_default())
+                .map(|id| (id.to_ascii_uppercase(), true)),
+        )
+    } else if commands
+        .iter()
+        .any(|c| crate::msi_target::parse(c).is_some())
+    {
+        Ok(crate::msi_target::registered(app)?.map(|id| (id.to_ascii_uppercase(), false)))
+    } else {
+        Ok(None)
+    }
+}
+
 /// Adapt inventory rows at the same boundary used by production and fixtures.
 /// The caller supplies per-invocation completeness, not a cached/global flag.
 fn uninstall_records(
@@ -356,24 +389,13 @@ fn uninstall_records(
             // A maintenance command supplies identity, never permission to
             // remove. Vendor commands are not MSI evidence. A commandless
             // key needs independent confirmation from an Installer view.
-            let commands = [&app.uninstall_string, &app.quiet_uninstall_string];
-            let code = if commands.iter().all(|value| value.trim().is_empty()) {
-                crate::msi_target::code(app.registry_key.rsplit('\\').next().unwrap_or_default())
-                    .map(|id| id.to_ascii_uppercase())
-                    .filter(|id| corroborated(id))
-            } else if commands
-                .iter()
-                .any(|raw| crate::msi_target::parse(raw).is_some())
-            {
-                match crate::msi_target::registered(&app) {
-                    Ok(code) => code,
-                    Err(()) => {
-                        failures.push("invalid_uninstall_product_code".into());
-                        return None;
-                    }
+            let code = match registration_product(&app) {
+                Ok(Some((code, needs_proof))) if !needs_proof || corroborated(&code) => Some(code),
+                Err(()) => {
+                    failures.push("invalid_uninstall_product_code".into());
+                    None
                 }
-            } else {
-                None
+                _ => None,
             };
             code.map(|code| {
                 let code = code.to_ascii_uppercase();
@@ -413,11 +435,11 @@ fn collect_report(
     )
 }
 
-fn collect_scoped(
+fn collect_scoped<S: Into<Collected<String>>, D: Into<Collected<String>>>(
     rules: Option<&crate::ignore::IgnoreList>,
     inventory: impl FnOnce() -> Collected<crate::apps::InstalledApp>,
-    snapshot: impl FnMut(&str) -> Result<(Vec<String>, Vec<String>), String>,
-    database: impl FnOnce() -> Result<Vec<String>, String>,
+    snapshot: impl FnMut(&str) -> S,
+    database: impl FnOnce() -> D,
     exists: impl FnMut(&str) -> Option<bool>,
 ) -> MsiConsistencyReport {
     let mut report = MsiConsistencyReport {
@@ -443,7 +465,7 @@ fn collect_scoped(
     if stopped(&installer.failures) {
         return cancelled();
     }
-    let db = validate_codes(Collected::from_result(database()));
+    let db = validate_codes(database().into());
     if stopped(&db.failures) {
         return cancelled();
     }
@@ -507,6 +529,8 @@ fn uninstall_inventory(
         crate::scan_contract::ScanCompleteness,
     ),
 ) -> Collected<crate::apps::InstalledApp> {
+    let missing_coverage = completeness.status != crate::scan_contract::ScanStatus::Complete
+        && completeness.failed_roots.is_empty();
     // AppX packages do not supply MSI uninstall records.
     let mut failures: Vec<_> = completeness
         .failed_roots
@@ -515,6 +539,8 @@ fn uninstall_inventory(
         .collect();
     if completeness.status == crate::scan_contract::ScanStatus::Cancelled {
         failures.push("scan:cancelled".into());
+    } else if missing_coverage {
+        failures.push("inventory_completeness_unknown".into());
     }
     Collected { rows, failures }
 }
@@ -530,7 +556,7 @@ pub fn scan_msi_consistency() -> MsiConsistencyReport {
     let mut report = collect_scoped(
         crate::ignore::load_checked().ok().as_ref(),
         || uninstall_inventory(crate::apps::scan_install_registrations()),
-        crate::regscan::snapshot_names,
+        |root| crate::regscan::diagnostic_names(root, false, 10_000, || false),
         msi_db_products,
         |location| {
             if location.is_empty() || !crate::fsutil::is_local_drive_path(location) {

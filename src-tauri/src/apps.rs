@@ -516,6 +516,11 @@ pub(crate) fn registration_stamp(app: &InstalledApp) -> Option<u64> {
 
 /// Read the source rows before app-list filtering or product merging.
 pub(crate) fn scan_install_registrations() -> (Vec<InstalledApp>, ScanCompleteness) {
+    registrations_observed(|_, _| {})
+}
+pub(crate) fn registrations_observed(
+    mut failed: impl FnMut(&str, u32),
+) -> (Vec<InstalledApp>, ScanCompleteness) {
     #[cfg(test)]
     if let Some(registrations) = inventory_test_support::read() {
         return registrations;
@@ -547,7 +552,13 @@ pub(crate) fn scan_install_registrations() -> (Vec<InstalledApp>, ScanCompletene
             roots.into_iter().chain([(STORE_INVENTORY_ROOT, None)]),
             |source, out| {
                 if let Some((alias, hive, sub, access)) = source {
-                    collect_uninstall(hive, sub, access, alias, out).is_ok()
+                    let mut first = None;
+                    let complete =
+                        collect_observed(hive, sub, access, alias, out, &mut first).is_ok();
+                    if !complete {
+                        failed(alias, first.unwrap_or_default());
+                    }
+                    complete
                 } else {
                     let (apps, complete) = crate::storeapps::scan_store_apps_with_completeness();
                     out.extend(apps);
@@ -816,12 +827,23 @@ fn merge_app_fields(keep: &mut InstalledApp, other: &InstalledApp) {
 }
 
 #[cfg(windows)]
+#[cfg(test)]
 pub(crate) fn collect_uninstall(
     hive: HKEY,
     sub: &str,
     access: REG_SAM_FLAGS,
     alias: &str,
     out: &mut Vec<InstalledApp>,
+) -> Result<(), WIN32_ERROR> {
+    collect_observed(hive, sub, access, alias, out, &mut None)
+}
+fn collect_observed(
+    hive: HKEY,
+    sub: &str,
+    access: REG_SAM_FLAGS,
+    alias: &str,
+    out: &mut Vec<InstalledApp>,
+    first: &mut Option<u32>,
 ) -> Result<(), WIN32_ERROR> {
     unsafe {
         let mut root = HKEY::default();
@@ -865,24 +887,30 @@ pub(crate) fn collect_uninstall(
         }
 
         let result = collect_uninstall_entries(count, out, |i| {
-            let mut name_buf = vec![0u16; (max_sub as usize) + 2];
-            let mut name_len = name_buf.len() as u32;
-            let st = RegEnumKeyExW(
-                root,
-                i,
-                windows::core::PWSTR(name_buf.as_mut_ptr()),
-                &mut name_len,
-                None,
-                windows::core::PWSTR::null(),
-                None,
-                None,
-            );
-            if st != ERROR_SUCCESS {
-                return Err(st);
+            let result = (|| {
+                let mut name_buf = vec![0u16; (max_sub as usize) + 2];
+                let mut name_len = name_buf.len() as u32;
+                let st = RegEnumKeyExW(
+                    root,
+                    i,
+                    windows::core::PWSTR(name_buf.as_mut_ptr()),
+                    &mut name_len,
+                    None,
+                    windows::core::PWSTR::null(),
+                    None,
+                    None,
+                );
+                if st != ERROR_SUCCESS {
+                    return Err(st);
+                }
+                name_buf.truncate(name_len as usize);
+                let key_name = String::from_utf16_lossy(&name_buf);
+                read_uninstall_entry(hive, sub, access, alias, &key_name, max_val)
+            })();
+            if result.is_err() {
+                first.get_or_insert(i);
             }
-            name_buf.truncate(name_len as usize);
-            let key_name = String::from_utf16_lossy(&name_buf);
-            read_uninstall_entry(hive, sub, access, alias, &key_name, max_val)
+            result
         });
         let _ = RegCloseKey(root);
         result
@@ -1204,6 +1232,7 @@ pub(crate) fn looks_system_update(name: &str) -> bool {
 use crate::fsutil::{to_wide, wstring_from_reg_data};
 
 mod broken;
+pub(crate) use broken::broken_from_snapshot;
 #[cfg(test)]
 use broken::cleanup_broken_with;
 pub use broken::{cleanup_broken_install, scan_broken_installs};
@@ -1250,7 +1279,7 @@ fn broken_install_from(app: &InstalledApp) -> Option<BrokenInstall> {
     }
     // Only a confirmed "missing" proves the record is broken. An ACL/metadata
     // error is "cannot tell", never "deleted".
-    match std::path::Path::new(location).try_exists() {
+    match crate::fsutil::local_scan_exists(std::path::Path::new(location)) {
         Ok(false) => {}
         _ => return None,
     }
@@ -1265,7 +1294,7 @@ fn broken_install_from(app: &InstalledApp) -> Option<BrokenInstall> {
 
 /// Only fixed local drives are safe to judge by `exists()`: a UNC share or a
 /// currently detached USB drive would otherwise look like a deleted install.
-fn fixed_local_install_path(location: &str) -> bool {
+pub(crate) fn fixed_local_install_path(location: &str) -> bool {
     let bytes = location.as_bytes();
     if bytes.len() < 3 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b':' {
         return false;

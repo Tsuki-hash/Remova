@@ -5,6 +5,7 @@ import { currentLang } from "../i18n";
 import { trackNativeCall } from "./nativeActivity";
 import { watchPendingWrite } from "./pendingSources";
 import { notifyHistoryChanged } from "./historyRevision";
+import type { InstallHealth } from "./installHealth";
 import type { CachePreview, CacheReport } from "./appCaches";
 import type { BackupSession } from "./backupSession";
 import type {
@@ -313,6 +314,9 @@ export const api = {
   orphanScan: (scanId?: number, extended?: boolean) =>
     invoke<OrphanScanResult | CleanupItem[]>("scan_orphan_leftovers", { scanId, extended }),
   /** broken MSI install records (read-only). */
+  scanInstallHealth: (signal:AbortSignal,onInventory:(read:InstallHealth)=>void)=>
+    panelRead(signal,scanId=>invoke<InstallHealth>("scan_install_health",{scanId,
+      onInventory:new Channel<InstallHealth>(read=>{if(!signal.aborted && read.batch===scanId)onInventory(read);})},true)),
   brokenInstalls: () => invoke<BrokenInstallInventory>("scan_broken_installs"),
   /** export then remove a broken record (server re-verifies the record). */
   cleanupBrokenInstall: (record: BrokenInstall) =>

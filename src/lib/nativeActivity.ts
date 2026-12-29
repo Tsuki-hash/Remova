@@ -40,7 +40,7 @@ const READ_ONLY_COMMANDS = new Set([
   "estimate_cli_global_size",
   "list_startup_items",
   "scan_install_vectors",
-  "scan_msi_consistency",
+  "scan_msi_consistency", "scan_install_health",
   "scan_shell_assoc_orphans",
   "audit_toolchains",
   "find_project_consumers",

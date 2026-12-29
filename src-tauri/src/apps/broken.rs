@@ -7,9 +7,21 @@ const UNVERIFIED: &str = "broken:unverified";
 const BACKUP: &str = "broken:backup_changed";
 
 pub fn scan_broken_installs() -> crate::scan_contract::InventoryScan<BrokenInstall> {
-    use crate::scan_contract::InventoryScan;
     let (rows, completeness) = scan_install_registrations();
-    let Ok(rules) = crate::ignore::load_checked() else {
+    broken_from_snapshot(
+        &rows,
+        completeness,
+        crate::ignore::load_checked().ok().as_ref(),
+    )
+}
+
+pub(crate) fn broken_from_snapshot(
+    rows: &[InstalledApp],
+    completeness: ScanCompleteness,
+    rules: Option<&crate::ignore::IgnoreList>,
+) -> crate::scan_contract::InventoryScan<BrokenInstall> {
+    use crate::scan_contract::InventoryScan;
+    let Some(rules) = rules else {
         return InventoryScan {
             items: vec![],
             completeness: ScanCompleteness::failed("inventory:rules".into()),
@@ -19,12 +31,12 @@ pub fn scan_broken_installs() -> crate::scan_contract::InventoryScan<BrokenInsta
     // Keep hidden, unnamed and healthy rows for the ownership veto.
     let items = rows
         .iter()
-        .filter(|app| is_visible_registration(app, &rules))
+        .filter(|app| is_visible_registration(app, rules))
         .filter_map(broken_install_from)
         .map(|mut row| {
             row.observing = observing;
             if !observing {
-                row.cleanup = scope(&row, &rows, &completeness, &products).ok();
+                row.cleanup = scope(&row, rows, &completeness, &products).ok();
             }
             row
         })

@@ -32,7 +32,7 @@ import { DiskOverviewPanel } from "./DiskOverviewPanel";
 import { CliGlobalsPanel } from "./CliGlobalsPanel";
 import { MigratePanel } from "./MigratePanel";
 import { TracesPanel } from "./TracesPanel";
-import { MsiPanel, VectorsPanel } from "./AuditPanels";
+import { VectorsPanel } from "./AuditPanels";
 import { ToolchainPanel } from "./ToolchainPanel";
 import { Section } from "./MoreSection";
 import { useMoreHistory } from "../hooks/useMoreHistory";
@@ -636,8 +636,8 @@ export function MorePage({
           onError={onError}
         />
       )}
-      {openTool === "broken" && (
-        <BrokenInstallsPanel onClose={returnToRoot} onError={onError} readInventory={readInventory} />
+      {(openTool === "broken" || openTool==="msi") && (
+        <BrokenInstallsPanel key={openTool} entry={openTool} onClose={returnToRoot} onError={onError} readInventory={readInventory} />
       )}
       {openTool === "firewall" && (
         <FirewallRulesPanel onClose={returnToRoot} onError={onError} />
@@ -668,7 +668,6 @@ export function MorePage({
       )}
       {openTool === "traces" && <TracesPanel onClose={returnToRoot} />}
       {openTool === "vectors" && <VectorsPanel onClose={returnToRoot} />}
-      {openTool === "msi" && <MsiPanel onClose={returnToRoot} />}
       {openTool === "toolaudit" && <ToolchainPanel onClose={returnToRoot} />}
       {openTool === "diskradar" && (
         <DiskRadarPanel onClose={returnToRoot} onInspect={onInspectFolder} />
