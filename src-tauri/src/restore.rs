@@ -14,6 +14,8 @@ mod retry;
 
 mod registry_budget;
 pub(crate) use registry_budget::RegistryRestoreBudget;
+#[cfg(all(windows, test))]
+mod samples;
 mod session_metadata;
 
 struct RestoreInputs {
