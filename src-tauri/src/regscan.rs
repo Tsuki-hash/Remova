@@ -1,7 +1,9 @@
 //! Minimal registry helpers for scanner (read-only).
 
 mod diagnostic;
-pub(crate) use diagnostic::{diagnostic_names, diagnostic_read, Reading, Stop};
+pub(crate) use diagnostic::{
+    diagnostic_names, diagnostic_read, diagnostic_value, DiagnosticValue, Reading, Stop,
+};
 #[cfg(windows)]
 use windows::core::PCWSTR;
 #[cfg(windows)]

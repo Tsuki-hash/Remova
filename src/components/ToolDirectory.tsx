@@ -46,7 +46,7 @@ export function ToolDirectory({ space, drive, items, onShortcut, active, searchR
   const aliases: Partial<Record<ToolId, string>> = {
     inspector: L.windowIdentify, orphan: L.legacyLeftovers, diskoverview: L.moreSectionSpace,
     vectors: L.legacyVectors, firewall: L.legacyFirewall, cliglobals: L.cliTitle,
-    broken: L.moreSectionInstallHealth, inspect: L.toolboxFileTools, traces: L.moreSectionTraces,
+    broken: L.moreSectionInstallHealth, inspect: L.toolboxFileTools, traces: [L.moreSectionTraces,L.assocSearch].join(" "),
     settings: L.toolboxHelp, monitor: L.monitorInstallHint, ignore: L.ignoreAlias, diskradar: L.diskAlias,
   };
   const hints: Partial<Record<ToolId, string>> = {

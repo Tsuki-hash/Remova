@@ -638,3 +638,10 @@ it.each(["history", "other-page"] as const)("cancels a pending backup preview wh
   }
   await waitFor(() => expect(api.previewRestore).toHaveBeenCalledTimes(2));
 });
+
+
+it.each(["打开方式","协议","open with","open-with","protocol","COM"])("finds the read-only association tool by %s",term=>{
+  mountMore(false);
+  fireEvent.change(screen.getByLabelText(t().moreSearchTools),{target:{value:term}});
+  expect(screen.getByText(t().tracesTitle).closest("button")).toBeTruthy();
+});

@@ -519,6 +519,17 @@ pub(crate) fn scan_install_registrations() -> (Vec<InstalledApp>, ScanCompletene
     registrations_observed(|_, _| {})
 }
 pub(crate) fn registrations_observed(
+    failed: impl FnMut(&str, u32),
+) -> (Vec<InstalledApp>, ScanCompleteness) {
+    read_registrations(true, failed)
+}
+
+/// Shell diagnostics inspect desktop registrations without activating package APIs.
+pub(crate) fn desktop_registrations() -> (Vec<InstalledApp>, ScanCompleteness) {
+    read_registrations(false, |_, _| {})
+}
+fn read_registrations(
+    include_packages: bool,
     mut failed: impl FnMut(&str, u32),
 ) -> (Vec<InstalledApp>, ScanCompleteness) {
     #[cfg(test)]
@@ -549,7 +560,9 @@ pub(crate) fn registrations_observed(
         ];
         let roots = sources.map(|source| (source.0, Some(source)));
         collect_registrations(
-            roots.into_iter().chain([(STORE_INVENTORY_ROOT, None)]),
+            roots
+                .into_iter()
+                .chain(include_packages.then_some((STORE_INVENTORY_ROOT, None))),
             |source, out| {
                 if let Some((alias, hive, sub, access)) = source {
                     let mut first = None;

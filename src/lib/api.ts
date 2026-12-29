@@ -369,7 +369,10 @@ export const api = {
   installVectors: (signal?: AbortSignal) => panelRead(signal, scanId => invoke<ProductFamilyInventory>("scan_install_vectors", { scanId })),
   msiConsistency: (signal?: AbortSignal) => panelRead(signal, scanId => invoke<MsiConsistencyReport>("scan_msi_consistency", { scanId })),
   cliResidue: () => invoke<CliResidueReport>("scan_cli_residue"),
-  shellAssocOrphans: (signal?: AbortSignal) => panelRead(signal, scanId => invoke<ShellAssocScanResult>("scan_shell_assoc_orphans", { scanId })),
+  shellAssocOrphans: (signal?:AbortSignal,progress?:(data:ShellAssocScanResult)=>void) =>
+    panelRead(signal,scanId=>invoke<ShellAssocScanResult>("scan_shell_assoc_orphans",{
+      scanId,...(progress && {onInventory:new Channel<ShellAssocScanResult>(progress)}),
+    })),
   auditToolchains: (signal?: AbortSignal) => panelRead(signal, scanId => invoke<ToolchainAuditResult>("audit_toolchains", { scanId })),
   findProjectConsumers: (roots: string[], signal?: AbortSignal) =>
     panelRead(signal, scanId => invoke<ConsumerSearchResult>("find_project_consumers", { roots, scanId })),

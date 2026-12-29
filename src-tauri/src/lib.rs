@@ -1631,11 +1631,20 @@ async fn scan_cli_residue(scan_id: Option<u32>) -> Result<cliresidue::CliResidue
 /// scan task so the in-loop cancellation checks are live.
 #[tauri::command]
 async fn scan_shell_assoc_orphans(
+    webview: tauri::Webview,
     scan_id: Option<u32>,
+    on_inventory: Option<tauri::ipc::JavaScriptChannelId>,
 ) -> Result<shellassoc::ShellAssocScanResult, String> {
     let id = scan_id.map_or_else(scan_task::begin, Ok)?;
+    let on_inventory = on_inventory.map(|id| id.channel_on(webview));
     tauri::async_runtime::spawn_blocking(move || {
-        scan_task::run_scoped(id, "shellassoc", shellassoc::scan_shell_assoc_orphans)
+        scan_task::run_scoped(id, "shellassoc", || {
+            shellassoc::scan_shell_assoc_orphans(|report| {
+                if let Some(channel) = &on_inventory {
+                    let _ = channel.send(report);
+                }
+            })
+        })
     })
     .await
     .map_err(|e| e.to_string())?

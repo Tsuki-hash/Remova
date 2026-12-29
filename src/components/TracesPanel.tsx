@@ -1,3 +1,4 @@
+import { AssociationResults } from "./AssociationResults";
 import { ToolPageHeader } from "./ToolPage";
 import { BackButton } from "./ui/BackButton";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -12,21 +13,24 @@ import { usePanelRequest } from "../hooks/useRequestSeq";
 import { loadPortableCatalog, portableCatalogKey, savePortableCatalog } from "../lib/portableCatalog";
 import { ScanCompletenessNotice } from "./ScanCompletenessNotice";
 
-function useTraceSource<T>(read: (signal: AbortSignal) => Promise<T>) {
-  const [state, setState] = useState<{ result: T | null; loading: boolean; error?: Diagnostic }>({ result: null, loading: true });
+function useTraceSource<T>(read: (signal: AbortSignal,progress?:(result:T)=>void) => Promise<T>) {
+  const [state, setState] = useState<{ result: T | null; loading: boolean; cancelled?:boolean; error?: Diagnostic }>({ result: null, loading: true });
   const { next, isCurrent, invalidate } = usePanelRequest();
   const refresh = useCallback(async () => {
     const request = next();
     setState({ result: null, loading: true });
+    let finished=false;
     try {
-      const result = await read(request);
+      const result = await read(request,partial=>{
+        if(!finished && isCurrent(request))setState({result:partial,loading:true});
+      });
       if (isCurrent(request)) setState({ result, loading: false });
     } catch (error) {
       if (isCurrent(request)) setState({ result: null, loading: false, error: diagnostic(error) });
-    }
+    }finally{finished=true;}
   }, [read, next, isCurrent]);
   useEffect(() => { void refresh(); return invalidate; }, [refresh, invalidate]);
-  return { ...state, error: state.error?.(), refresh };
+  return { ...state, error: state.error?.(), refresh,cancel:()=>{invalidate();setState({result:null,loading:false,cancelled:true});} };
 }
 
 /**
@@ -96,6 +100,9 @@ export function TracesPanel({ onClose }: { onClose: () => void }) {
         </div>
       ))}
       {busy && <p role="status" style={css.muted}>{L.loadingGeneric}</p>}
+      {associations.loading && <button type="button" style={css.btnGhost} onClick={associations.cancel}>{L.cancelScan}</button>}
+      {associations.cancelled && <button type="button" style={css.btnGhost} onClick={()=>void associations.refresh()}>{L.assocRetry}</button>}
+      {shellAssoc?.counts && <AssociationResults result={shellAssoc} retry={()=>void associations.refresh()} pending={associations.loading}/>}
       {portable && (
         <>
           <div style={{ fontWeight: 600, marginTop: 12 }}>{L.tracesPortable}</div>

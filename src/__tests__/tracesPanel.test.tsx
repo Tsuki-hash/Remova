@@ -177,3 +177,44 @@ describe("TracesPanel", () => {
     expect(screen.queryByText(t().tracesPortableEmpty)).toBeNull();
   });
 });
+
+
+it.each(["zh","en"] as const)("compares conflict and unknown targets without reporting or launching an orphan (%s)", async language=>{
+  setLang(language);
+  const L=t();
+  for(const conflict of [true,false]){
+    const observations=["HKCU","HKLM32"].map((view,index)=>({view,key:view+"\\Software\\Classes\\edit",
+      target:index?"C:\\Other\\edit.exe":"C:\\Example\\edit.exe",reason:conflict?null:"denied",
+      exists:conflict?Boolean(index):null,alternate:null,referenced:false}));
+    const payload={orphans:[],omitted:0,completeness:{status:"complete",roots_scanned:13,failed_roots:[]},
+      counts:{missing:0,unknown:Number(!conflict),conflict:Number(conflict),used:0,present:0},sources:[],
+      details:[{entry:"edit",class:"url_protocol",status:conflict?"conflict":"unknown",origins:observations}]};
+    native.shellAssocOrphans.mockResolvedValueOnce(payload);
+    const panel=render(<TracesPanel onClose={vi.fn()}/>);
+    const button=await screen.findByRole("button",{name:L.assocCompare});
+    expect(screen.getByText(L.assocMissing+" 0")).toBeTruthy();
+    expect(screen.getByText((conflict?L.assocConflict:L.assocUnknown)+" 1")).toBeTruthy();
+    button.focus();fireEvent.click(button);
+    for(const row of observations){
+      expect(screen.getByText(row.target)).toBeTruthy();
+      expect(screen.getByLabelText(new RegExp(row.view))).toBeTruthy();
+    }
+    fireEvent.keyDown(document.activeElement!,{key:"Escape"});
+    expect(document.activeElement).toBe(button);
+    expect(native.openPath).not.toHaveBeenCalled();
+    panel.unmount();
+  }
+});
+it("cancels just the association check and keeps late updates out of the next view",async()=>{
+  let resolve!:(result:Awaited<ReturnType<typeof native.shellAssocOrphans>>)=>void;
+  native.shellAssocOrphans.mockImplementationOnce(()=>new Promise(finish=>{resolve=finish;}));
+  render(<TracesPanel onClose={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole("button",{name:t().cancelScan}));
+  expect((native.shellAssocOrphans.mock.calls as unknown[][])[0]?.[0]).toMatchObject({aborted:true});
+  fireEvent.click(await screen.findByRole("button",{name:t().assocRetry}));
+  await waitFor(()=>expect(native.shellAssocOrphans).toHaveBeenCalledTimes(2));
+  resolve({orphans:[{class:"url_protocol",key:"stale",exe_path:"stale.exe"}],omitted:0,completeness:{status:"complete",roots_scanned:1,failed_roots:[]}});
+  await waitFor(()=>expect(screen.getByText(t().tracesPortableEmpty)).toBeTruthy());
+  expect(native.portableCandidates).toHaveBeenCalledOnce();
+  expect(screen.queryByText("stale.exe")).toBeNull();
+});

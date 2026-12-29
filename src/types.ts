@@ -338,7 +338,16 @@ export type ShellAssocOrphan = {
   key: string;
   exe_path: string;
 };
+export type ShellAssocOrigin = {
+  view:string;key:string;target:string;alternate:string|null;reason:string|null;
+  exists:boolean|null;referenced:boolean;
+};
+type SourceGap = {at:number;reason:string};
 export type ShellAssocScanResult = {
+  counts?: {missing:number;conflict:number;unknown:number;present:number;used:number};
+  details?: {class:string;entry:string;status:string;origins:ShellAssocOrigin[]}[];
+  sources?: {kind:string;view:string;enumerated:number;enum_limit:number;targets:number;target_limit:number;
+    shown:number;omitted:number;display_limit:number;stop:SourceGap|null;errors:number;first_error:SourceGap|null}[];
   orphans: ShellAssocOrphan[];
   omitted: number;
   completeness: ScanCompleteness;

@@ -126,3 +126,98 @@ pub(crate) fn diagnostic_names(
     }
     result
 }
+
+#[derive(Clone)]
+pub(crate) struct DiagnosticValue {
+    pub(crate) text: String,
+    pub(crate) identity: Option<String>,
+}
+
+// Query the opened key, not just its requested alias. The internal NT key
+// name (which may include a SID) never crosses the IPC boundary.
+fn key_identity(key: HKEY) -> Option<String> {
+    use windows::Wdk::System::Registry::{KeyNameInformation, NtQueryKey};
+    use windows::Win32::Foundation::HANDLE;
+    let mut words = [0u32; 1024];
+    let mut bytes = 0;
+    let status = unsafe {
+        NtQueryKey(
+            HANDLE(key.0),
+            KeyNameInformation,
+            Some(words.as_mut_ptr().cast()),
+            std::mem::size_of_val(&words) as u32,
+            &mut bytes,
+        )
+    };
+    if status.is_err()
+        || bytes < 4
+        || words[0] == 0
+        || !words[0].is_multiple_of(2)
+        || words[0] > bytes - 4
+    {
+        return None;
+    }
+    let raw = unsafe {
+        std::slice::from_raw_parts(words[1..].as_ptr().cast::<u16>(), (words.len() - 1) * 2)
+    };
+    String::from_utf16(raw.get(..(words[0] / 2) as usize)?)
+        .ok()
+        .map(|s| s.to_lowercase())
+}
+
+pub(crate) fn diagnostic_value(
+    key: &str,
+    name: &str,
+) -> Result<Option<DiagnosticValue>, &'static str> {
+    use windows::Win32::System::Registry::{RegQueryValueExW, REG_VALUE_TYPE};
+    let name = crate::fsutil::to_wide_name(name).map_err(|_| "invalid")?;
+    let Some(root) = open(key)? else {
+        return Ok(None);
+    };
+    let result = (|| {
+        let mut text = vec![0u16; 512];
+        let mut size = (text.len() * 2) as u32;
+        let mut ty = REG_VALUE_TYPE(0);
+        let query = |data: &mut [u16], len: &mut u32, ty: &mut REG_VALUE_TYPE| unsafe {
+            RegQueryValueExW(
+                root,
+                PCWSTR(name.as_ptr()),
+                None,
+                Some(ty),
+                Some(data.as_mut_ptr().cast()),
+                Some(len),
+            )
+        };
+        let mut status = query(&mut text, &mut size, &mut ty);
+        if status == ERROR_MORE_DATA && size <= 65_536 {
+            text.resize((size as usize).div_ceil(2), 0);
+            status = query(&mut text, &mut size, &mut ty);
+        }
+        if status == ERROR_FILE_NOT_FOUND || status == ERROR_PATH_NOT_FOUND {
+            return Ok(None);
+        }
+        if status != ERROR_SUCCESS {
+            return Err(if status == ERROR_MORE_DATA {
+                "limit"
+            } else {
+                "denied"
+            });
+        }
+        if !matches!(ty, REG_SZ | REG_EXPAND_SZ) || !size.is_multiple_of(2) {
+            return Err("invalid");
+        }
+        let raw = text.get(..size as usize / 2).ok_or("invalid")?;
+        let raw = raw.strip_suffix(&[0]).unwrap_or(raw);
+        if raw.contains(&0) {
+            return Err("invalid");
+        }
+        Ok(Some(DiagnosticValue {
+            text: String::from_utf16(raw).map_err(|_| "invalid")?,
+            identity: key_identity(root),
+        }))
+    })();
+    unsafe {
+        let _ = RegCloseKey(root);
+    }
+    result
+}
