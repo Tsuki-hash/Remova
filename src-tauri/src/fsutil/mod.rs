@@ -893,6 +893,32 @@ fn relative_entries_with_limit<T>(
     stop: impl Fn() -> bool,
     entry_value: impl Fn(std::ffi::OsString, u32) -> T,
 ) -> std::io::Result<(Vec<T>, bool)> {
+    relative_entries_while(pin, limit, keep_prefix, stop, |_| true, entry_value)
+}
+
+/// The prefix and the caller's byte allowance are reserved before any
+/// recursive descent. A rejected name never enters the returned vector.
+#[cfg(windows)]
+pub(crate) fn read_meter_entries(
+    pin: &DirPin,
+    limit: usize,
+    stop: impl Fn() -> bool,
+    admit: impl FnMut(&std::ffi::OsStr) -> bool,
+) -> std::io::Result<DirectoryEntries> {
+    if is_reparse_metadata(&pin_metadata(pin)?) {
+        return Err(std::io::Error::other("directory became a reparse point"));
+    }
+    relative_entries_while(pin, limit, true, stop, admit, |name, attr| (name, attr))
+}
+
+fn relative_entries_while<T>(
+    pin: &DirPin,
+    limit: usize,
+    keep_prefix: bool,
+    stop: impl Fn() -> bool,
+    mut admit: impl FnMut(&std::ffi::OsStr) -> bool,
+    entry_value: impl Fn(std::ffi::OsString, u32) -> T,
+) -> std::io::Result<(Vec<T>, bool)> {
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStringExt;
@@ -951,6 +977,9 @@ fn relative_entries_with_limit<T>(
                     if entries.len() == limit {
                         return Err(std::io::Error::other("directory budget exceeded"));
                     }
+                    if !admit(&name) {
+                        return Ok((entries, true));
+                    }
                     entries.push(entry_value(name, entry.FileAttributes));
                 }
                 if entry.NextEntryOffset == 0 {
@@ -969,7 +998,7 @@ fn relative_entries_with_limit<T>(
     }
     #[cfg(not(windows))]
     {
-        let _ = (pin, limit, keep_prefix, stop, entry_value);
+        let _ = (pin, limit, keep_prefix, stop, admit, entry_value);
         Err(std::io::Error::other("Windows handle required"))
     }
 }

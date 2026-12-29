@@ -1,11 +1,13 @@
 import { t } from "../i18n";
 
+export type VolumeChange={drive:string;start:number;end:number;before:string;after:string};
 export type Processed = {
+  volume_changes?:VolumeChange[];
   logical_bytes:string; partial:boolean; net_bytes:string|null;
   evidence: {volume:string;start:number;end:number}|null;
 };
 export type MeterBatch={
-  id:string; volume:string; observed:number; visited:number; bytes:string;
+  id:string; volume:string; mount?:string|null; observed:number; visited:number; bytes:string;
   roots:{path:string;source:string;selectable:boolean}[];
   groups:{roots:number[];bytes:string}[];
   gaps:[number|null,string][];
@@ -23,13 +25,23 @@ export function selectedBytes(batch:MeterBatch,selection:ReadonlySet<number>){
   return batch.groups.reduce((sum,group)=>sum+(group.roots.some(i=>selection.has(i) && batch.roots[i]?.selectable)
     ? BigInt(group.bytes) : 0n),0n);
 }
+export function volumeLabel(changes?:VolumeChange[],markdown=false) {
+  const parts=changes?.flatMap(row=>{
+    if(!/^[A-Z]$/.test(row.drive) || !Number.isSafeInteger(row.start) || !Number.isSafeInteger(row.end)
+      || row.end<row.start || ![row.before,row.after].every(n=>/^\d{1,20}$/.test(n))) return [];
+    const delta=BigInt(row.after)-BigInt(row.before);
+    const size=(delta<0n?"−":delta>0n?"+":"")+byteLabel(delta<0n?-delta:delta,false);
+    return [row.drive+": "+size];
+  });
+  return parts?.length ? " · "+(markdown?"Volume free space change":t().volumeChange)+" "+parts.join(", ") : "";
+}
 export function processedLabel(p:Processed,markdown=false){
   const L=t();
   const label=(value:string,partial:boolean) => /^\d{1,39}$/.test(value) ? byteLabel(BigInt(value),partial) : L.reportSizeUnknown;
   const net=p.net_bytes!=null && !p.partial && p.evidence?.volume && p.evidence.end>p.evidence.start
     ? (markdown?"Net freed":L.meterNet)+" "+label(p.net_bytes,false)
     : markdown?"Net space freed not verified":L.netUnknown;
-  return (markdown?"Logical data processed":L.meterLogical)+" "+label(p.logical_bytes,p.partial)+" · "+net;
+  return (markdown?"Logical data processed":L.meterLogical)+" "+label(p.logical_bytes,p.partial)+" · "+net+volumeLabel(p.volume_changes,markdown);
 }
 
 type Snapshot={batch?:MeterBatch; selected:ReadonlySet<number>; last?:number; reading:boolean; writing:boolean; failed:boolean};
@@ -61,6 +73,11 @@ export const space={
       done=true;
       if(--writers===0){changes++;update({...state,writing:false});}
     };
+  },
+  invalidate(){
+    changes++;
+    reset();
+    update({...empty(),last:state.batch?.observed ?? state.last,writing:writers>0});
   },
   clear(this:void){reset();update({...empty(),writing:writers>0});},
   toggle(i:number){

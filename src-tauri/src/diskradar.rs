@@ -63,6 +63,10 @@ fn drive_root(letter: char) -> PathBuf {
 }
 
 fn disk_space_of(root: &str) -> Option<(f64, f64)> {
+    disk_bytes(root).map(|(total, free)| (total as f64 / 1e9, free as f64 / 1e9))
+}
+
+pub(crate) fn disk_bytes(root: &str) -> Option<(u64, u64)> {
     #[cfg(windows)]
     {
         use windows::core::PCWSTR;
@@ -83,7 +87,7 @@ fn disk_space_of(root: &str) -> Option<(f64, f64)> {
         if ok.is_err() {
             return None;
         }
-        Some((total as f64 / 1e9, free as f64 / 1e9))
+        Some((total, free))
     }
     #[cfg(not(windows))]
     {

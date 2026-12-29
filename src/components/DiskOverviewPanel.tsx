@@ -1,4 +1,4 @@
-import { space } from "../lib/spaceMeter";
+import { space,volumeLabel } from "../lib/spaceMeter";
 import { SpaceReview } from "./SpaceReview";
 import { ToolPageHeader } from "./ToolPage";
 import { BackButton } from "./ui/BackButton";
@@ -85,7 +85,7 @@ function parentPath(path: string): string {
 
 type OverviewTab = "overview" | "cleanup" | "components";
 
-const cacheWrites = panelWrites();
+const cacheWrites = panelWrites<{before:number}>();
 
 // A panel can close while its Windows reads are still running. Reopening
 // subscribes to the same reads, and later refreshes start fresh ones.
@@ -129,7 +129,11 @@ function useDiskScan<T>(scan: (() => Promise<T>) | null) {
   const disk = useSyncExternalStore(space.subscribe,space.revision);
   const reload = useCallback(async () => {
     if (!scan) return;
-    if (space.get().writing) {setState({data:null,pending:true,error:null});return;}
+    if (disk!==space.revision() || revision!==cacheWrites.revision()) return;
+    // The IPC can finish before the panel disposes its selection. Only the
+    // last notification may start a scan for that dispatch.
+    const dispatched=cacheWrites.snapshot().progress;
+    if (space.get().writing || (dispatched && dispatched.before!==disk)) {setState({data:null,pending:true,error:null});return;}
     const id = next();
     setState({ data: null, pending: true, error: null });
     try {
@@ -429,7 +433,7 @@ export function DiskOverviewPanel({
         confirmLabel: prompt.regenClean,
         danger: true,
       });
-      if (!ok || !stillReviewing(review) || !operation.dispatch()) return;
+      if (!ok || !stillReviewing(review) || !operation.dispatch({before:space.revision()})) return;
       // The writer consumes the scan even if the operation fails. Never
       // retry or transfer the old selection to a fresh scan.
       setRegenSel(new Set());
@@ -441,9 +445,9 @@ export function DiskOverviewPanel({
         });
       }
       if (report.reclaimed_kb === null) {
-        toast.info(outcome.regenReclaimedUnknown(report.cleaned.length));
+        toast.info(outcome.regenReclaimedUnknown(report.cleaned.length)+volumeLabel(report.volume_changes));
       } else if (report.cleaned.length) {
-        toast.success(outcome.regenDone(report.cleaned.length, formatSize(report.reclaimed_kb)));
+        toast.success(outcome.regenDone(report.cleaned.length, formatSize(report.reclaimed_kb))+volumeLabel(report.volume_changes));
       }
     } catch (e) {
       toast.error(backendErrorText(formatError(e)));

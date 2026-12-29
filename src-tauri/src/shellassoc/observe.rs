@@ -216,15 +216,22 @@ pub(super) fn read(
         "open_command"
     };
     let key = format!(r"{base}\shell\open\command");
-    let Some(command) = probe.value(&key, "")? else {
-        return Ok((class == "url_protocol").then(|| Candidate::unknown(class, &key, "ambiguous")));
-    };
-    let mut item = Candidate::resolve(class, &key, &command.text, true, command.identity);
-    if probe.value(&key, "DelegateExecute")?.is_some()
+    let command = probe.value(&key, "")?;
+    let indirect = probe.value(&key, "DelegateExecute")?.is_some()
         || probe
             .value(&format!(r"{base}\shell\open\ddeexec"), "")?
-            .is_some()
-    {
+            .is_some();
+    let Some(command) = command else {
+        return Ok(if indirect {
+            Some(Candidate::unknown(class, &key, "host"))
+        } else if class == "url_protocol" {
+            Some(Candidate::unknown(class, &key, "ambiguous"))
+        } else {
+            None
+        });
+    };
+    let mut item = Candidate::resolve(class, &key, &command.text, true, command.identity);
+    if indirect {
         item.reason = Some("host");
     }
     Ok(Some(item))

@@ -76,7 +76,7 @@ export function ScanActionsBar({
             {!scanning && plan.count > 0 && (
               <div className="scan-actions-estimate" title={L.cleanupPlanEstimate}>
                 <span>{L.colSelected} {plan.count}</span>
-                <strong>{L.conclusionSpace(formatSize(plan.knownKb))}</strong>
+                <strong>{plan.unknown && !plan.knownKb ? L.reportSizeUnknown : L.conclusionSpace(formatSize(plan.knownKb))}</strong>
               </div>
             )}
             <button

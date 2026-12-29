@@ -74,7 +74,7 @@ export function AssociationResults({result,retry,pending}:{result:ShellAssocScan
         const stop=s.stop??s.first_error;
         return <div key={i} style={{paddingBlock:3}}>
           {s.view} · {labels[s.kind]} · {L.healthSeen} {s.enumerated}/{s.enum_limit} · {L.assocTargets} {s.targets}/{s.target_limit}
-          {" · "}{L.assocShown} {s.shown} · {L.assocSkipped} {s.omitted}
+          {" · "}{L.assocShown} {s.shown}{!!s.merged && " · "+L.assocMerged+" "+s.merged} · {L.assocSkipped} {s.omitted}
           {stop && <> · {L.assocUnfinished} · {L.healthStopped} {stop.at} · {labels[stop.reason]??L.assocUnknown}</>}
         </div>;
       })}

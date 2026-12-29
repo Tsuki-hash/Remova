@@ -290,6 +290,9 @@ fn late_match_in_another_view_prevents_a_false_orphan_even_outside_its_display_p
         .find(|r| r.view == "HKLM32" && r.kind == "classes")
         .unwrap();
     assert_eq!((last.enumerated, last.targets), (121, 121));
+    assert_eq!(last.shown, 120);
+    assert_eq!(last.omitted, 0);
+    assert_eq!(serde_json::to_value(last).unwrap()["merged"], 1);
 }
 #[test]
 fn partial_progress_never_certifies_a_missing_target_or_uses_cached_results() {
@@ -344,5 +347,45 @@ fn long_class_views_keep_the_read_prefix_without_claiming_absence() {
             read.items.len(),
             read.stop.map(|s| s.at)
         )
+    }
+}
+
+#[test]
+fn a_delegate_or_dde_without_a_command_vetoes_a_missing_target_in_other_views() {
+    for (sub, name) in [(r"command", "DelegateExecute"), ("ddeexec", "")] {
+        for reverse in [false, true] {
+            let mut f = Fixture {
+                reverse,
+                ..Default::default()
+            };
+            let root = r"HKCU\Software\Classes";
+            f.add(root, "editor.file");
+            f.put(
+                &format!(r"{root}\editor.file\shell\open\command"),
+                "",
+                OLD,
+                "a",
+            );
+            let root = r"HKLM32\Software\Classes";
+            f.add(root, "editor.file");
+            f.put(
+                &format!(r"{root}\editor.file\shell\open\{sub}"),
+                name,
+                A,
+                "b",
+            );
+            let r = f.run();
+            assert_eq!(r.counts.missing, 0);
+            assert_eq!(r.counts.unknown, 1);
+            assert_eq!(r.details[0].origins.len(), 2);
+            assert!(r.details[0]
+                .origins
+                .iter()
+                .any(|o| o.reason == Some("host")));
+            assert_eq!(*f.seen.borrow(), [OLD]);
+            f.values
+                .remove(&(format!(r"{root}\editor.file\shell\open\{sub}"), name.into()));
+            assert_eq!(f.run().counts.missing, 1);
+        }
     }
 }

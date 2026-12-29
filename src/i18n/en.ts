@@ -201,6 +201,9 @@ export const dict: EnDict = {
     meterSources: "Folders and sources",
     meterOutside: "Outside this measurement",
     meterRefresh: "Disk contents changed. Check again.",
+    volumeChange: "Volume free space change",
+    assocMerged: "Shown with other entries",
+    assocStopped: "Stopped. Results are unverified.",
     meterPending: "A write is in progress. Check space afterwards.",
     meterFailure: "Could not finish measuring. Try again.",
     meterBudget: "Measurement limit reached",
@@ -599,8 +602,8 @@ export const dict: EnDict = {
       `This clears the contents of ${n} regenerable directories (about ${size}); the folders themselves are kept. No backup is created — this content rebuilds itself. Run elevated for system-level layouts; failures are listed honestly. Continue?`,
     regenCleanConfirmFloor: (n: number, floor: string | null) =>
       `This clears the contents of ${n} regenerable directories. ${floor ? `The scan measured at least ${floor}; this is not a reclaimable space estimate.` : "There is not enough scan data to estimate the size."} The folders themselves are kept. No backup is created. Run elevated for system-level layouts; failures are listed. Continue?`,
-    regenDone: (n: number, size: string) => `Cleaned ${n} layouts, freed about ${size}`,
-    regenReclaimedUnknown: (n: number) => `Fully cleaned ${n} directories. The space freed could not be estimated reliably.`,
+    regenDone: (n: number, size: string) => `Cleaned ${n} layouts. Logical size decreased by about ${size} · Net space freed not verified`,
+    regenReclaimedUnknown: (n: number) => `Fully cleaned ${n} directories · Net space freed not verified`,
     regenSkipped: (n: number) => `${n} skipped (locked or access denied)`,
     regenBlockServicing: "Cleanup paused while Windows servicing is active or unverified",
     cliTitle: "Global CLI packages",
@@ -1559,7 +1562,7 @@ export const dict: EnDict = {
     copilotActionAnalyze: "Deep analyze",
     conclusionSourceRule: "Local rules",
     conclusionSourceAi: "Smart reading",
-    conclusionSpace: (kb: string) => `About ${kb} can be freed`,
+    conclusionSpace: (kb: string) => `Known size ≈ ${kb}`,
     planUnknownSize: (n: number) => `${n} more item(s) could not be measured`,
     // the scan's total, next to the selected total — the biggest rows are
     // often unchecked, and the selected subtotal alone read as "found nothing".

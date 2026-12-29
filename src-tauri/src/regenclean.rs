@@ -104,6 +104,8 @@ pub struct RegenerableCleanupReport {
     pub skipped: Vec<RegenerableSkipped>,
     /// Estimated space change; unknown if an attempted layout was incomplete.
     pub reclaimed_kb: Option<i64>,
+    #[serde(default)]
+    pub(crate) volume_changes: Vec<crate::space_meter::VolumeChange>,
 }
 
 /// The exact regenerable layouts. Nothing outside this table is ever
@@ -455,6 +457,7 @@ fn delete_with_rules(
         }
         selected.push((path, *reason, pins));
     }
+    let volumes = crate::space_meter::Volumes::start(selected.iter().map(|(p, _, _)| p.as_path()));
     let mut report = RegenerableCleanupReport {
         reclaimed_kb: Some(0),
         ..Default::default()
@@ -488,6 +491,7 @@ fn delete_with_rules(
             }),
         }
     }
+    report.volume_changes = volumes.finish();
     Ok(report)
 }
 

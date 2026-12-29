@@ -178,3 +178,41 @@ fn a_shared_three_gibibytes_is_part_of_a_ten_gibibyte_total_in_any_order() {
         observations.reverse();
     }
 }
+
+#[test]
+fn the_enumerated_prefix_is_charged_before_descending() {
+    let tmp = TempDir::new("meter-nested");
+    for root in ["one", "two"] {
+        for branch in ["a", "b"] {
+            let dir = tmp.subdir(&format!("{root}/{branch}"));
+            fs::write(dir.join("item"), b"abc").unwrap();
+        }
+    }
+    for limit in 1..=9 {
+        ENUMERATED.set(0);
+        let report = measure(
+            vec![observed(&tmp.join("one"), 0), observed(&tmp.join("two"), 1)],
+            &tmp,
+            limit,
+            || false,
+        )
+        .unwrap();
+        assert_eq!(ENUMERATED.get(), report.visited, "limit={limit}");
+        assert!(report.visited <= limit);
+        if limit >= 8 {
+            assert_eq!(report.bytes, "12");
+            assert!(report.gaps.is_empty())
+        } else {
+            assert!(!report.gaps.is_empty());
+        }
+    }
+}
+#[test]
+fn the_batch_and_radar_observe_the_same_volume() {
+    let tmp = TempDir::new("meter-volume");
+    let drive = tmp.path().to_str().unwrap().chars().next().unwrap();
+    let r = measure(vec![observed(&tmp, 1)], &tmp, 100, || false).unwrap();
+    let value = serde_json::to_value(&r).unwrap();
+    let volume = crate::diskradar::volume_id(drive).unwrap();
+    assert_eq!(value["mount"].as_str(), Some(volume.as_str()));
+}

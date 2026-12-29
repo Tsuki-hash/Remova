@@ -62,14 +62,14 @@ fn history_csv(result: history::HistoryRead, rules: &crate::ignore::IgnoreList) 
     // Excel (the default Windows .csv handler) needs a UTF-8 BOM
     // or it decodes Chinese app names as ANSI.
     let mut out = String::from(
-        "\u{FEFF}app_name,deleted,failed,skipped,delayed,aborted,backup_dir,created_at,processed_logical_bytes,partial,net_released_bytes\n",
+        "\u{FEFF}app_name,deleted,failed,skipped,delayed,aborted,backup_dir,created_at,processed_logical_bytes,partial,net_released_bytes,volume_changes\n",
     );
     for e in result.entries {
         // No publisher or install path was recorded in legacy history.
         let hidden = crate::ignore::is_name_ignored(rules, &e.app_name);
         let hide_dir = hidden || crate::ignore::is_path_ignored(rules, &e.backup_dir);
         out.push_str(&format!(
-            "{},{},{},{},{},{},{},{},{},{},{}\n",
+            "{},{},{},{},{},{},{},{},{},{},{},{}\n",
             fsutil::csv_escape(if hidden { "<ignored>" } else { &e.app_name }),
             e.deleted,
             e.failed,
@@ -96,6 +96,12 @@ fn history_csv(result: history::HistoryRead, rules: &crate::ignore::IgnoreList) 
                 .filter(|p| p.evidence.is_some() && !p.partial)
                 .and_then(|p| p.net_bytes.as_ref()?.parse::<u64>().ok())
                 .map(|n| n.to_string())
+                .unwrap_or_default(),
+            e.processed
+                .as_ref()
+                .filter(|p| !p.volume_changes.is_empty())
+                .and_then(|p| serde_json::to_string(&p.volume_changes).ok())
+                .map(|v| fsutil::csv_escape(&v))
                 .unwrap_or_default()
         ));
     }
@@ -186,4 +192,24 @@ fn csv_omits_ignored_names_and_their_sessions_without_losing_counts() {
         assert!(!csv.contains(name) && !csv.contains("private-marker"));
         assert!(csv.contains("skipped_unreadable_rows,1"));
     }
+}
+
+#[test]
+fn volume_observations_remain_separate_from_net_attribution_in_csv() {
+    let row=history::HistoryEntry{
+        app_name:"example".into(),id:"sample".into(),deleted:1,failed:0,skipped:0,
+        delayed:0,aborted:false,dry_run:false,backup_dir:String::new(),created_at:"today".into(),
+        processed:Some(serde_json::from_value(serde_json::json!({"logical_bytes":"41","partial":false,"net_bytes":null,"evidence":null,
+        "volume_changes":[{"drive":"D","start":100,"end":102,"before":"300","after":"250"}]})).unwrap()),
+    };
+    let csv = history_csv(
+        history::HistoryRead {
+            entries: vec![row],
+            corrupt_rows: 0,
+        },
+        &Default::default(),
+    );
+    assert!(csv.contains("net_released_bytes,volume_changes"));
+    assert!(csv.contains("today,41,false,,"));
+    assert!(csv.contains("300") && csv.contains("250"));
 }

@@ -210,6 +210,7 @@ impl Work<'_> {
         let mut removed = vec![];
         let mut saved = None;
         let plan = &self.request.plan;
+        let before = crate::space_meter::Volumes::start([self.row.path.as_path()]);
         let result = match self.task.begin() {
             Some(flag) => {
                 executor::with_cleanup_request(flag, || self.process(&mut saved, &mut removed))
@@ -230,7 +231,8 @@ impl Work<'_> {
             .map(|(_, len)| u128::from(len))
             .sum();
         let processed =
-            crate::space_meter::Processed::new(logical, matches!(status, "partial" | "unknown"));
+            crate::space_meter::Processed::new(logical, matches!(status, "partial" | "unknown"))
+                .observed(before);
         let stopped = status == "stopped";
         let history_saved = (stopped && saved.is_none())
             || crate::history::append_measured(

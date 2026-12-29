@@ -1,3 +1,4 @@
+import { space } from "./spaceMeter";
 import { useMemo, useSyncExternalStore } from "react";
 import type { IgnoreLists } from "./api";
 import { getHistoryRevision, subscribeHistoryRevision } from "./historyRevision";
@@ -29,6 +30,7 @@ export function onVendorChange(read: () => void) {
   return () => { vendorChanges.delete(read); };
 }
 export function vendorChanged() {
+  space.invalidate();
   refreshPending();
   vendorChanges.forEach(read => read());
 }

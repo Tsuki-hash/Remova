@@ -14,6 +14,11 @@ use std::{
 
 #[cfg(test)]
 mod tests;
+mod volumes;
+use volumes::drive;
+pub(crate) use volumes::{VolumeChange, Volumes};
+#[cfg(test)]
+thread_local! { static ENUMERATED:std::cell::Cell<usize>=const{std::cell::Cell::new(0)}; }
 
 type Id = (u64, [u8; 16]);
 const CAP: usize = 256;
@@ -86,6 +91,7 @@ struct Group {
 pub(crate) struct Batch {
     id: String,
     volume: String,
+    mount: Option<String>,
     observed: u64,
     roots: Vec<Root>,
     groups: Vec<Group>,
@@ -138,16 +144,28 @@ impl Walk<'_> {
         if !self.seen.insert(id) {
             return Ok(());
         }
-        if depth > 8 || *left == 0 || self.remaining == 0 {
+        if depth > 8 || *left == 0 || self.remaining == 0 || self.budget == 0 {
             self.gap(&owners, "budget");
             return Ok(());
         }
-        let Ok((entries, capped)) =
-            fsutil::read_pinned_directory_entries(dir, (*left).min(self.remaining), self.stop)
-        else {
+        let limit = (*left).min(self.remaining);
+        let entries = fsutil::read_meter_entries(dir, limit, self.stop, |name| {
+            let cost = name.len() + owners.len() * std::mem::size_of::<usize>();
+            if cost > self.budget {
+                self.budget = 0;
+                return false;
+            }
+            self.budget -= cost;
+            *left -= 1;
+            self.remaining -= 1;
+            true
+        });
+        let Ok((entries, capped)) = entries else {
             self.gap(&owners, "unreadable");
             return Ok(());
         };
+        #[cfg(test)]
+        ENUMERATED.set(ENUMERATED.get() + entries.len());
         if capped {
             self.gap(&owners, "budget");
         }
@@ -155,14 +173,6 @@ impl Walk<'_> {
             if (self.stop)() {
                 return Err("scan:cancelled".into());
             }
-            let cost = name.len() + owners.len() * std::mem::size_of::<usize>();
-            if *left == 0 || self.remaining == 0 || self.budget < cost {
-                self.gap(&owners, "budget");
-                break;
-            }
-            *left -= 1;
-            self.remaining -= 1;
-            self.budget -= cost;
             if attrs & 0x400 != 0 {
                 self.gap(&owners, "link");
                 continue;
@@ -228,6 +238,7 @@ fn measure_scoped(
     let volume = fsutil::object_identity(system_pins.last().ok_or("space:volume")?)
         .map_err(|_| "space:volume")?
         .0;
+    let mount = drive(system).and_then(crate::diskradar::volume_id);
     let started = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| "space:time")?
@@ -324,6 +335,8 @@ fn measure_scoped(
     Ok(Batch {
         id: crate::inventory::token()?,
         volume: format!("{volume:016X}"),
+        mount: mount
+            .filter(|id| drive(system).and_then(crate::diskradar::volume_id).as_ref() == Some(id)),
         observed: started,
         roots,
         bytes,
@@ -405,6 +418,8 @@ pub(crate) async fn measure_space(scan_id: u32) -> Result<Batch, String> {
 pub(crate) struct Processed {
     pub(crate) logical_bytes: String,
     pub(crate) partial: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) volume_changes: Vec<VolumeChange>,
     pub(crate) net_bytes: Option<String>,
     pub(crate) evidence: Option<Attribution>,
 }
@@ -435,9 +450,14 @@ impl Processed {
         Self {
             logical_bytes: bytes.to_string(),
             partial,
+            volume_changes: Vec::new(),
             net_bytes: None,
             evidence: None,
         }
+    }
+    pub(crate) fn observed(mut self, before: Volumes) -> Self {
+        self.volume_changes = before.finish();
+        self
     }
     fn attribute(&mut self, proof: &Evidence) {
         self.net_bytes = None;
@@ -494,8 +514,7 @@ pub(crate) fn processed(
         }
     }
     let bytes = files.values().flatten().map(|&n| u128::from(n)).sum();
-    // A real cleanup has no exclusive volume observation. Never synthesize
-    // an attribution from the free-space meter or from the row's estimate.
+    // The shared volume counter is never exclusive attribution.
     from_observation(bytes, partial, None)
 }
 fn from_observation(bytes: u128, partial: bool, proof: Option<&Evidence>) -> Processed {

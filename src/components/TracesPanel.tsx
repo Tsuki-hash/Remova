@@ -1,3 +1,4 @@
+import { onVendorChange } from "../lib/pendingSources";
 import { AssociationResults } from "./AssociationResults";
 import { ToolPageHeader } from "./ToolPage";
 import { BackButton } from "./ui/BackButton";
@@ -30,7 +31,7 @@ function useTraceSource<T>(read: (signal: AbortSignal,progress?:(result:T)=>void
     }finally{finished=true;}
   }, [read, next, isCurrent]);
   useEffect(() => { void refresh(); return invalidate; }, [refresh, invalidate]);
-  return { ...state, error: state.error?.(), refresh,cancel:()=>{invalidate();setState({result:null,loading:false,cancelled:true});} };
+  return { ...state, error: state.error?.(), refresh,cancel:()=>{invalidate();setState(previous=>({...previous,loading:false,cancelled:true}));} };
 }
 
 /**
@@ -44,6 +45,8 @@ export function TracesPanel({ onClose }: { onClose: () => void }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const candidates = useTraceSource(api.portableCandidates);
   const associations = useTraceSource(api.shellAssocOrphans);
+  const refreshAssociations=associations.refresh;
+  useEffect(()=>onVendorChange(()=>{void refreshAssociations();}),[refreshAssociations]);
   const { result: portable } = candidates;
   const { result: shellAssoc } = associations;
   const [catalog, setCatalog] = useState(loadPortableCatalog);
@@ -71,7 +74,7 @@ export function TracesPanel({ onClose }: { onClose: () => void }) {
     <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }} aria-label={L.tracesTitle}
       data-scan-state={busy ? "pending" : candidates.error || associations.error ? "failed"
         : shellAssoc?.completeness.status === "failed" ? "failed"
-        : portable?.incomplete || portable?.omitted || shellAssoc?.omitted ? "partial" : shellAssoc?.completeness.status ?? "unknown"}>
+        : associations.cancelled || portable?.incomplete || portable?.omitted || shellAssoc?.omitted ? "partial" : shellAssoc?.completeness.status ?? "unknown"}>
       <ToolPageHeader tool="traces" title={L.tracesTitle} titleRef={heading}
         headline={L.introTraces}
         hint={L.introTracesHint} art="cache"
@@ -100,9 +103,12 @@ export function TracesPanel({ onClose }: { onClose: () => void }) {
         </div>
       ))}
       {busy && <p role="status" style={css.muted}>{L.loadingGeneric}</p>}
-      {associations.loading && <button type="button" style={css.btnGhost} onClick={associations.cancel}>{L.cancelScan}</button>}
-      {associations.cancelled && <button type="button" style={css.btnGhost} onClick={()=>void associations.refresh()}>{L.assocRetry}</button>}
-      {shellAssoc?.counts && <AssociationResults result={shellAssoc} retry={()=>void associations.refresh()} pending={associations.loading}/>}
+      {(associations.loading || associations.cancelled) &&
+        <button type="button" style={css.btnGhost} onClick={associations.loading ? associations.cancel : ()=>void associations.refresh()}>
+          {associations.loading ? L.cancelScan : L.assocRetry}
+        </button>}
+      {associations.cancelled && <span role="status" style={css.muted}>{L.assocStopped}</span>}
+      {shellAssoc?.counts && <AssociationResults result={shellAssoc} retry={()=>void associations.refresh()} pending={associations.loading || !!associations.cancelled}/>}
       {portable && (
         <>
           <div style={{ fontWeight: 600, marginTop: 12 }}>{L.tracesPortable}</div>

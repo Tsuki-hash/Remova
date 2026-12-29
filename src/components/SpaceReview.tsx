@@ -6,7 +6,7 @@ import {cssStyles as css} from "../styles";
 
 const pathKey=(raw:string)=>raw.replaceAll("/","\\").replace(/\\+$/,"").toLowerCase();
 
-export function SpaceReview({start=false,path,drive}:{start?:boolean;path?:string;drive?:string}){
+export function SpaceReview({start=false,path,drive,mount}:{start?:boolean;path?:string;drive?:string;mount?:string|null}){
   const L=t();
   const {batch,selected,reading,writing,failed,last}=useSyncExternalStore(space.subscribe,space.get);
   if(!start && !batch)return null;
@@ -17,7 +17,7 @@ export function SpaceReview({start=false,path,drive}:{start?:boolean;path?:strin
   const partial=!!batch?.gaps.length;
   const status=writing?L.meterPending:reading?L.loadingGeneric:failed?L.meterFailure:last?L.meterRefresh:null;
   const focus=batch?.roots.flatMap((row,i)=>path!==undefined && pathKey(row.path)===pathKey(path)?[i]:[]);
-  const different=drive && batch && !batch.roots.some(row=>row.path[0]?.toUpperCase()===drive.toUpperCase());
+  const different=drive!==undefined && (!mount || !batch?.mount || mount!==batch.mount);
   const summary=batch && (path===undefined ? BigInt(batch.bytes) : batch.groups.reduce((sum,g)=>
     sum+(g.roots.some(i=>focus?.includes(i))?BigInt(g.bytes):0n),0n));
   return <section style={{marginBlock:10,fontSize:13}} aria-label={L.meterSummary}>

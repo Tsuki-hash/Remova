@@ -218,3 +218,35 @@ it("cancels just the association check and keeps late updates out of the next vi
   expect(native.portableCandidates).toHaveBeenCalledOnce();
   expect(screen.queryByText("stale.exe")).toBeNull();
 });
+
+
+it.each(["stop","vendor"] as const)("retains partial scope only for an explicit stop and rejects a late terminal result after %s",async action=>{
+  const {act}=await import("@testing-library/react");
+  const {vendorChanged}=await import("../lib/pendingSources");
+  let finish!:(result:Awaited<ReturnType<typeof native.shellAssocOrphans>>)=>void;
+  native.shellAssocOrphans.mockImplementationOnce(()=>new Promise(done=>{finish=done;}));
+  const L=t();
+  const view=render(<TracesPanel onClose={vi.fn()}/>);
+  const stop=await screen.findByRole("button",{name:L.cancelScan});
+  const [signal,progress]=native.shellAssocOrphans.mock.calls[0] as unknown as [AbortSignal,(v:unknown)=>void];
+  const first={orphans:[],omitted:1,completeness:{status:"partial",roots_scanned:1,failed_roots:["late"]},
+    counts:{missing:0,unknown:2,conflict:1,used:0,present:0},sources:[],
+    details:[{entry:"unique-evidence",class:"open_command",status:"unknown",origins:[]}]};
+  act(()=>progress(first));
+  expect(screen.getByText(L.assocUnknown+" 2")).toBeTruthy();
+  if(action==="stop"){
+    stop.focus();fireEvent.click(stop);
+    expect(screen.getByText(L.assocUnknown+" 2")).toBeTruthy();
+    const retry=screen.getByRole("button",{name:L.assocRetry});
+    expect(document.activeElement).toBe(retry);
+    fireEvent.click(screen.getByRole("button",{name:L.assocCompare}));
+    expect(view.container.textContent).toContain("unique-evidence");
+    fireEvent.click(retry);
+  }else{act(()=>vendorChanged());}
+  expect(signal.aborted).toBe(true);
+  await waitFor(()=>expect(native.shellAssocOrphans).toHaveBeenCalledTimes(2));
+  await act(async()=>finish({orphans:[{class:"open_command",key:"late",exe_path:"late.exe"}],omitted:0,completeness:{status:"complete",roots_scanned:1,failed_roots:[]}}));
+  expect(view.container.textContent).not.toContain("late.exe");
+  expect(view.container.textContent).not.toContain("unique-evidence");
+  expect(native.portableCandidates).toHaveBeenCalledOnce();
+});

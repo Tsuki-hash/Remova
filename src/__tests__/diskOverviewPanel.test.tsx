@@ -842,3 +842,31 @@ it("refreshes the reopened cache view without accepting a pre-write scan",async(
   expect(screen.queryByRole("checkbox",{name:/C:\\Windows\\Temp/})).toBeNull();
   expect(api.deleteRegenerableLayouts).toHaveBeenCalledTimes(1);
 });
+
+
+it.each(["overview","standalone","radar"] as const)("refreshes each live %s reader exactly once across both write notifications",async mode=>{
+  const {space}=await import("../lib/spaceMeter");
+  for(const success of [true,false]){
+    mockLoads();
+    const path="C:\\Windows\\Temp";
+    let finish!:()=>void,complete!:()=>void;
+    vi.mocked(api.deleteRegenerableLayouts).mockImplementationOnce(async()=>{
+      finish=space.write();
+      await new Promise<void>(resolve=>{complete=resolve;});
+      if(!success) throw new Error("copy:changed");
+      return {cleaned:[path],skipped:[],reclaimed_kb:10};
+    });
+    const view=render(<DiskOverviewPanel onClose={vi.fn()} initialCleanup={mode==="standalone"} focusCachePath={mode==="radar"?path:undefined}/>);
+    if(mode==="overview")fireEvent.click(screen.getByRole("tab",{name:t().diskOverviewTabCleanup}));
+    fireEvent.click(await screen.findByRole("checkbox",{name:/C:\\Windows\\Temp/}));
+    const watchers=mode==="overview"?[api.regenerableLayouts,api.listLocalDrives,api.junctionLedger,api.spaceTriage]:[api.regenerableLayouts];
+    const count=()=>watchers.map(w=>vi.mocked(w).mock.calls.length);
+    const before=count();
+    fireEvent.click(screen.getByRole("button",{name:t().regenClean}));
+    await waitFor(()=>expect(complete).toBeTypeOf("function"));
+    await act(async()=>finish());
+    await act(async()=>complete());
+    expect(count()).toEqual(before.map(n=>n+1));
+    view.unmount();vi.clearAllMocks();
+  }
+});

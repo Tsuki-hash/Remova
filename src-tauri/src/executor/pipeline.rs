@@ -1356,6 +1356,7 @@ fn run_full_cleanup_with_preflight(
         }
     }
 
+    let before = crate::space_meter::Volumes::start(plan.trees.keys().map(Path::new));
     let (backup_dir, receipt, restore_point_ok, restore_point_msg) =
         match try_backup_phase(app, &plan, opts, scan) {
             BackupOutcome::Ready {
@@ -1695,7 +1696,7 @@ fn run_full_cleanup_with_preflight(
         failed: del.failed,
         skipped: del.skipped,
         delayed: del.delayed,
-        processed: Some(crate::space_meter::processed(&plan.trees, &del.details)),
+        processed: Some(crate::space_meter::processed(&plan.trees, &del.details).observed(before)),
         size_incomplete,
         reclaimed_kb,
         kept_kb,

@@ -82,6 +82,7 @@ struct Source {
     targets: u32,
     target_limit: u32,
     shown: u32,
+    merged: u32,
     omitted: u32,
     display_limit: usize,
     stop: Option<Stop>,
@@ -184,6 +185,7 @@ impl Inventory {
             targets: 0,
             target_limit: TARGET_LIMIT,
             shown: 0,
+            merged: 0,
             omitted: 0,
             display_limit: RESULT_CAP,
             stop: names.stop,
@@ -357,11 +359,14 @@ impl Inventory {
                 if show {
                     *count += 1;
                 }
-                for r in &observations {
-                    if show {
-                        report.sources[r.source].shown += 1
+                for (index, r) in observations.iter().enumerate() {
+                    let source = &mut report.sources[r.source];
+                    if !show {
+                        source.omitted += 1;
+                    } else if index == 0 {
+                        source.shown += 1;
                     } else {
-                        report.sources[r.source].omitted += 1
+                        source.merged += 1;
                     }
                 }
                 if status == "missing" {

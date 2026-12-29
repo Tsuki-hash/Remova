@@ -1,3 +1,4 @@
+import { space } from "./spaceMeter";
 import { t } from "../i18n";
 import { api } from "./api";
 import { vendorChanged } from "./pendingSources";
@@ -49,6 +50,10 @@ export function observedReport(original: FullCleanupReport, exit: OfficialUninst
 export function observeVendor(app: InstalledApp, id: number | undefined,
   deliver: (result: OfficialUninstallResult) => void, unavailable?: () => void) {
   if (id === undefined) return;
+  // A timed-out vendor is still mutating files. Its own observation
+  // releases only this reservation, including on a lost terminal reply.
+  const end=space.write();
+  const finish=()=>{vendorChanged();end();};
   const target = {...app};
   let delay = 750;
   let failures = 0;
@@ -60,16 +65,16 @@ export function observeVendor(app: InstalledApp, id: number | undefined,
     } catch (error) {
       const code = error instanceof Error ? error.message : error;
       if (code === "batch:expired" || ++failures >= 3) {
+        finish();
         unavailable?.();
-        vendorChanged();
         toast.info(t().batchUnclear);
         return;
       }
     }
     if (observation) {
-      if (observation.operation_id !== id) { unavailable?.(); vendorChanged(); return; }
+      if (observation.operation_id !== id) { finish(); unavailable?.(); return; }
       if (observation.late) {
-        vendorChanged();
+        finish();
         notifyUninstall(observation.late);
         deliver(observation.late);
         return;

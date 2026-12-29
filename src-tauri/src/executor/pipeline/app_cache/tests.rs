@@ -136,6 +136,16 @@ fn both_products_keep_unselected_roots_and_personal_files() {
                     execute(selection, &Task::default(), || Ok(s.context.clone())).unwrap();
                 assert_eq!(result.rows[0].status, "done", "{:?}", result.rows);
                 println!("cache control chrome={chrome} backup={backup} closed={} verified={} logical={}",result.rows[0].removed,result.rows[0].verified,result.rows[0].processed.logical_bytes);
+                let processed = serde_json::to_value(&result.rows[0].processed).unwrap();
+                let change = &processed["volume_changes"][0];
+                assert!(change["before"]
+                    .as_str()
+                    .is_some_and(|v| v.parse::<u64>().is_ok()));
+                assert!(change["after"]
+                    .as_str()
+                    .is_some_and(|v| v.parse::<u64>().is_ok()));
+                assert!(change["end"].as_u64().unwrap() >= change["start"].as_u64().unwrap());
+                assert!(processed["net_bytes"].is_null());
                 assert_eq!(result.rows[0].removed, 3);
                 assert_eq!(result.rows[0].backup.is_some(), backup);
                 assert!(!target.exists());

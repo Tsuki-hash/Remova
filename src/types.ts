@@ -207,6 +207,7 @@ export type RegenerableCleanupReport = {
   cleaned: string[];
   skipped: RegenerableSkipped[];
   reclaimed_kb: number | null;
+  volume_changes?: import("./lib/spaceMeter").VolumeChange[];
 };
 
 /** global CLI package inventory (read-only; npm/pnpm/yarn). */
@@ -347,7 +348,7 @@ export type ShellAssocScanResult = {
   counts?: {missing:number;conflict:number;unknown:number;present:number;used:number};
   details?: {class:string;entry:string;status:string;origins:ShellAssocOrigin[]}[];
   sources?: {kind:string;view:string;enumerated:number;enum_limit:number;targets:number;target_limit:number;
-    shown:number;omitted:number;display_limit:number;stop:SourceGap|null;errors:number;first_error:SourceGap|null}[];
+    shown:number;merged?:number;omitted:number;display_limit:number;stop:SourceGap|null;errors:number;first_error:SourceGap|null}[];
   orphans: ShellAssocOrphan[];
   omitted: number;
   completeness: ScanCompleteness;

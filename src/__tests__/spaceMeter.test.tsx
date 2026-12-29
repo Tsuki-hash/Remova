@@ -73,3 +73,81 @@ it("an ignored descendant is reported without offering its parent as a selection
   expect(screen.queryByRole("checkbox")).toBeNull();
   expect(selectedBytes(scoped,new Set([1]))).toBe(0n);
 });
+
+
+it("does not reuse a measurement for an excluded drive, an unknown mount or a remount",async()=>{
+  const batch={...sample,mount:"volume-c",roots:[...sample.roots,{path:"D:\\Cache",source:"tools",selectable:false}],gaps:[[3,"volume"]] as [number,string][]};
+  await space.read(async()=>batch);
+  const panel=(drive:string,mount:string|null)=><SpaceReview drive={drive} mount={mount}/>;
+  const view=render(panel("C","volume-c"));
+  expect(view.container.textContent).toContain("10 GiB");
+  for(const [drive,mount] of [["D","volume-d"],["C",null],["C","new-c"]] as const){
+    view.rerender(panel(drive,mount));
+    expect(view.container.textContent).not.toContain("10 GiB");
+    expect(view.container.textContent).toContain(t().meterOutside);
+  }
+});
+it("renders signed free-byte changes separately from attribution and preserves them for audit",()=>{
+  for (const [after,delta] of [["800","−200 B"],["1050","+50 B"],["1000","0 B"]] as const) {
+    const p={logical_bytes:"2",partial:false,net_bytes:null,evidence:null,volume_changes:[{drive:"D",start:1,end:2,before:"1000",after}]};
+    const report={item_details:[],errors:[],processed:p} as unknown as FullCleanupReport;
+    expect(processedLabel(p)).toContain(t().netUnknown);
+    expect(processedLabel(p)).toContain(delta);
+    expect(processedLabel(p,true)).toContain(delta);
+    expect(buildAuditJson(report,0,null).report.processed).toEqual(p);
+  }
+});
+it("a vendor transition cancels an obsolete scan and retires the previous batch",async()=>{
+  const {vendorChanged}=await import("../lib/pendingSources");
+  await space.read(async()=>sample);
+  vendorChanged();
+  expect(space.get().batch).toBeUndefined();
+  let finish!:(data:MeterBatch)=>void;
+  let signal!:AbortSignal;
+  const pending=space.read(s=>{signal=s;return new Promise(done=>{finish=done;});});
+  vendorChanged();
+  expect(signal.aborted).toBe(true);
+  finish(sample);
+  await pending;
+  expect(space.get().batch).toBeUndefined();
+});
+it("describes estimates without promising reclaimable space in either language",async()=>{
+  const {setLang}=await import("../i18n");
+  try{
+    for(const lang of ["zh","en"] as const) {
+      setLang(lang);
+      expect(t().conclusionSpace("5 KiB")).not.toMatch(/释放|freed/i);
+      expect(t().regenDone(2,"5 KiB")).toContain(t().netUnknown);
+      expect(t().regenReclaimedUnknown(1)).toContain(t().netUnknown);
+    }
+  } finally {setLang("zh");}
+});
+
+
+it("keeps overlapping vendor observations independent until late success or lost authority",async()=>{
+  const {observeVendor}=await import("../lib/uninstallFeedback");
+  const {toast}=await import("../lib/toast");
+  type Reply=Awaited<ReturnType<typeof api.inspectCleanupRequest>>;
+  const ops=new Map<number,(reply:Reply)=>void>();
+  const watcher=vi.spyOn(api,"inspectCleanupRequest").mockImplementation(id=>new Promise(done=>{ops.set(id,done);}));
+  const result=vi.fn();
+  const unknown=vi.fn();
+  const app={name:"fixture"} as Parameters<typeof observeVendor>[0];
+  try{
+    observeVendor(app,17,result);
+    observeVendor(app,18,result,unknown);
+    expect(space.get().writing).toBe(true);
+    const read=vi.fn(async()=>sample);
+    await space.read(read);
+    expect(read).not.toHaveBeenCalled();
+    ops.get(17)!({operation_id:17,report:null,late:{ok:true,had_command:true,message:"done"}});
+    await vi.waitFor(()=>expect(result).toHaveBeenCalledOnce());
+    expect(space.get().writing).toBe(true);
+    ops.get(18)!({operation_id:19,report:null,late:null});
+    await vi.waitFor(()=>expect(unknown).toHaveBeenCalledOnce());
+    expect(space.get().writing).toBe(false);
+    await space.read(read);
+    expect(read).toHaveBeenCalledOnce();
+    expect(watcher).toHaveBeenCalledTimes(2);
+  } finally {toast.clear();}
+});

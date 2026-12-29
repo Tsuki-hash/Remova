@@ -223,7 +223,7 @@ export function DiskRadarPanel({
           </button>
         </div>
       </ToolPageHeader>
-      <SpaceReview drive={drive}/>
+      <SpaceReview drive={drive} mount={!busy && scope?.driveLetter===drive ? scope.volume : null}/>
       {scanError && <p role="alert" className="folder-reference-incomplete">{scanError}</p>}
       {openError && <p role="alert" className="folder-reference-incomplete" style={css.exactTarget}>{openError}</p>}
       <ScanProgressBar
