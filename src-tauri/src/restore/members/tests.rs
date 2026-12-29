@@ -376,3 +376,92 @@ fn a_single_member_and_session_changes_serialize_in_both_orders() {
         }
     }
 }
+
+mod publication;
+
+#[test]
+fn a_matching_basename_in_another_folder_never_substitutes_for_the_selection() {
+    for legacy in [true, false] {
+        fixture(true, legacy, 1, |root, dir, id, _| {
+            let list = lookup(id).unwrap();
+            let page = list.page(None, None, || false).unwrap();
+            assert_eq!(page.items.len(), 2);
+            let original = root
+                .subdir("vault/original/right")
+                .join("sample-000000.txt");
+            fs::write(&original, b"new").unwrap();
+            for branch in page.items {
+                let child = list.page(Some(&branch.id), None, || false).unwrap();
+                let row = &child.items[0];
+                let leaf = "sample-000000.txt";
+                let expected: &[u8] = match row.relative.as_str() {
+                    "left/sample-000000.txt" => b"item-0",
+                    "right/sample-000000.txt" => b"other",
+                    other => panic!("unexpected member {other}"),
+                };
+                let output = root.subdir(&format!("copy-{}", branch.relative));
+                let folder =
+                    Destination::capture(output.clone(), safe_copy::account().unwrap()).unwrap();
+                let op = Operation::begin("member", id).unwrap();
+                let result = retrieve(&list, &row.id, &folder, &op).unwrap();
+                assert_eq!(result.items[0].state, safe_copy::State::Saved);
+                assert_eq!(fs::read_dir(&output).unwrap().count(), 1);
+                assert_eq!(fs::read(output.join(leaf)).unwrap(), expected);
+                assert_eq!(fs::read(&original).unwrap(), b"new");
+                let inputs = crate::restore::validate_session(dir, || false).unwrap();
+                assert_eq!(fingerprint(&inputs.seal).unwrap(), list.stamp.seal);
+                println!(
+                    "legacy={legacy} selected={} output=1 original=new seal=unchanged",
+                    row.relative
+                );
+            }
+        });
+    }
+}
+
+#[test]
+fn manual_only_and_out_of_retention_previews_never_issue_a_member_grant() {
+    use crate::restore::{preview_session, publish, samples};
+    let root = TempDir::new("ineligible-member");
+    let _store = path_seal::TestStore::new(root.subdir("seals"));
+    let store = root.subdir("vault");
+    let old = root.subdir("vault/1700000000_old");
+    fs::create_dir(old.join("files")).unwrap();
+    let map = BTreeMap::from([(
+        "file".to_owned(),
+        root.join("original").display().to_string(),
+    )]);
+    fs::write(old.join("files/file"), b"old").unwrap();
+    fs::write(
+        old.join("files/path_map.json"),
+        serde_json::to_vec(&map).unwrap(),
+    )
+    .unwrap();
+    path_seal::write_seal(&old, "", &map, &Default::default()).unwrap();
+    let preview = preview_session("1700000000_old", &old).unwrap();
+    assert!(preview.manual_file_restore && !preview.files_need_newer_windows);
+    assert!(preview.member_version.is_none());
+    assert_eq!(preview.unavailable, 1);
+    assert!(!root.join("original").exists());
+    let name = format!("{}_test", now().unwrap());
+    let session = samples::session(&store, &name, false, false, 1);
+    let manual =
+        publish::with_file_support_failure(publish::FileSupportFailure::LegacyWindows, || {
+            preview_session(&name, &session).unwrap()
+        });
+    assert!(manual.manual_file_restore && manual.files_need_newer_windows);
+    assert!(manual.member_version.is_none());
+    for (prefix, reason) in [("1", "member:expired"), ("18446744073709551615", MANUAL)] {
+        let name = format!("{prefix}_test");
+        let session = samples::session(&store, &name, false, false, 1);
+        let preview = preview_session(&name, &session).unwrap();
+        assert_eq!(preview.member_notice.as_deref(), Some(reason));
+        assert!(preview.member_version.is_none());
+        assert_eq!(
+            fs::read(session.join("files/sample-000000.txt")).unwrap(),
+            b"item-0"
+        );
+    }
+    assert!(!store.join("original").exists());
+    assert_eq!(fs::read_dir(&store).unwrap().count(), 4);
+}

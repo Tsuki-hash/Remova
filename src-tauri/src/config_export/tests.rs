@@ -62,11 +62,11 @@ fn only_default_files_from_an_unambiguous_registered_editor_are_available() {
         let normal = [current.clone(), other.clone()];
         fs::write(dir.join("credentials.db"), b"never read").unwrap();
         fs::write(root.join(name), b"decoy").unwrap();
-        assert!(invoke(&normal).is_err());
+        assert_eq!(invoke(&normal).unwrap_err(), ABSENT);
         fs::write(&source, b"shortcuts").unwrap();
         let initial = invoke(&normal).unwrap();
         assert_eq!(initial.file, source);
-        assert!(invoke(&[current.clone(), sibling]).is_err());
+        assert_eq!(invoke(&[current.clone(), sibling]).unwrap_err(), AMBIGUOUS);
         assert!(invoke(std::slice::from_ref(&other)).is_err());
         fs::write(&source, b"changed and longer").unwrap();
         assert_ne!(initial, invoke(&normal).unwrap());
@@ -76,7 +76,7 @@ fn only_default_files_from_an_unambiguous_registered_editor_are_available() {
             "doLocalConf.xml"
         });
         fs::write(&portable, b"portable").unwrap();
-        assert!(invoke(&normal).is_err());
+        assert_eq!(invoke(&normal).unwrap_err(), UNSUPPORTED);
         fs::remove_file(portable).unwrap();
         fs::create_dir_all(dir.join(if code {
             "profiles/other"
@@ -84,7 +84,11 @@ fn only_default_files_from_an_unambiguous_registered_editor_are_available() {
             "cloud/other"
         }))
         .unwrap();
-        assert!(invoke(&normal).is_err());
+        assert_eq!(invoke(&normal).unwrap_err(), AMBIGUOUS);
+        assert_eq!(fs::read(root.join(name)).unwrap(), b"decoy");
+        assert_eq!(fs::read(dir.join("credentials.db")).unwrap(), b"never read");
+        assert_eq!(fs::read(&source).unwrap(), b"changed and longer");
+        println!("file={name} missing={ABSENT} duplicate={AMBIGUOUS} portable={UNSUPPORTED} redirected={AMBIGUOUS} decoy=unchanged");
     }
 }
 

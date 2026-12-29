@@ -55,3 +55,24 @@ it("drops a late member page when the session version changes",async()=>{
   expect(screen.queryByText("stale.txt")).toBeNull();
   expect(list.mock.calls[0]![3].aborted).toBe(true);
 });
+
+it("a missing save reply requires a new preview and never dispatches a second write",async()=>{
+  const L=t();
+  const list=vi.spyOn(api,"listBackupMembers").mockResolvedValue({items:[
+    {id:"one",relative:"one.txt",directory:false,bytes:6}
+  ],next:null});
+  const retrieve=vi.spyOn(api,"retrieveBackupFile").mockRejectedValue(new Error("reply lost"));
+  const refresh=vi.fn();
+  const restore=vi.fn();
+  render(<><RestorePanel {...props} onRun={restore} onRetryPreview={refresh}/><ConfirmHost/></>);
+  fireEvent.click(screen.getByText(L.memberBrowse));
+  fireEvent.click(await screen.findByText(L.memberGet));
+  await act(async()=>settleConfirm(true));
+  expect(await screen.findByText(L.copyUnknown)).toBeTruthy();
+  expect(screen.queryByText(L.memberGet)).toBeNull();
+  fireEvent.click(screen.getByText(L.memberFresh));
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(list).toHaveBeenCalledOnce();
+  expect(retrieve).toHaveBeenCalledOnce();
+  expect(restore).not.toHaveBeenCalled();
+});

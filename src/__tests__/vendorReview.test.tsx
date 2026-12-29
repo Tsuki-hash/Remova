@@ -195,3 +195,39 @@ it.each(["zh", "en"] as const)("saving shortcuts cannot grant a vendor launch in
     preview.mockRestore(); copy.mockRestore(); release.mockRestore(); uninstall.mockRestore();
   }
 });
+
+it.each(["lost","failed","switched"] as const)("never replays the old vendor approval after a %s copy",async scenario=>{
+  const L=t();
+  const read=vi.fn().mockResolvedValueOnce({...review,exportable:true})
+    .mockResolvedValueOnce({...review,id:"fresh",exportable:true});
+  let active=true;
+  const preview=vi.spyOn(api,"previewConfigExport").mockResolvedValue({id:"grant",name:"keybindings.json",bytes:34});
+  const copy=vi.spyOn(api,"exportConfig").mockImplementation(async()=>{
+    if(scenario==="lost")throw new Error("reply lost");
+    if(scenario==="switched")active=false;
+    return {folder:"D:\\Example",items:[{name:"keybindings.json",state:"failed",reason:"copy:source"}]};
+  });
+  const close=vi.spyOn(api,"closeConfigExport").mockResolvedValue(undefined);
+  const uninstall=vi.spyOn(api,"officialUninstall");
+  render(<ConfirmHost/>);
+  try {
+    let pending!:Promise<string|undefined>;
+    await act(async()=>{pending=confirmVendor(app,false,read,()=>active);});
+    await act(async()=>fireEvent.click(screen.getByText(L.exportFirst)));
+    fireEvent.click(screen.getByRole("checkbox"));
+    await act(async()=>fireEvent.click(screen.getByText(L.copyChoose)));
+    if(scenario!=="switched"){
+      expect(screen.getByText(scenario==="lost"?L.copyUnknown:L.copyFailed)).toBeTruthy();
+      await act(async()=>fireEvent.click(screen.getByText(L.configAbandon)));
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(screen.getByText(L.reviewVendorWarning)).toBeTruthy();
+      fireEvent.keyDown(document,{key:"Escape"});
+    }
+    expect(await pending).toBeUndefined();
+    expect(close).toHaveBeenCalledExactlyOnceWith("grant");
+    expect(copy).toHaveBeenCalledOnce();
+    expect(uninstall).not.toHaveBeenCalled();
+  } finally {
+    close.mockRestore();copy.mockRestore();preview.mockRestore();uninstall.mockRestore();
+  }
+});

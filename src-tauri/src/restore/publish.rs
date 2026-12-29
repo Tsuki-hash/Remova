@@ -280,7 +280,20 @@ fn disposition_result(status: NTSTATUS) -> io::Result<()> {
 pub(crate) fn keep_published_entry(file: &File) -> io::Result<()> {
     // Remove the on-close flag only after the exclusive handle has renamed
     // the fully prepared object. A process exit before this point is safe to retry.
-    set_delete_on_close(file, FILE_DISPOSITION_ON_CLOSE)
+    #[cfg(test)]
+    match TEST_FILE_SUPPORT_FAILURE.get() {
+        Some(FileSupportFailure::ExitBeforeKeep) => std::process::exit(23),
+        Some(FileSupportFailure::KeepUnsupported) => {
+            return disposition_result(STATUS_INVALID_INFO_CLASS)
+        }
+        _ => {}
+    }
+    set_delete_on_close(file, FILE_DISPOSITION_ON_CLOSE)?;
+    #[cfg(test)]
+    if TEST_FILE_SUPPORT_FAILURE.get() == Some(FileSupportFailure::ExitAfterKeep) {
+        std::process::exit(24);
+    }
+    Ok(())
 }
 
 /// Probe the actual volume with the staged handle still set to delete on close.
@@ -319,6 +332,9 @@ fn set_delete_on_close(
 pub(crate) enum FileSupportFailure {
     LegacyWindows,
     DispositionUnsupported,
+    ExitBeforeKeep,
+    KeepUnsupported,
+    ExitAfterKeep,
 }
 
 #[cfg(test)]

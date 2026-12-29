@@ -150,7 +150,7 @@ fn each_retained_file_is_verified_before_the_next_copy() {
         let other = Source::inspect(second, "another.txt".into(), None).unwrap();
         let report = save(
             &dest,
-            &[first, other],
+            &[first, other.clone()],
             &[],
             || {
                 if add_other
@@ -175,6 +175,25 @@ fn each_retained_file_is_verified_before_the_next_copy() {
             b"private keys fixture"
         );
         assert!(Destination::capture(dest.path.clone(), dest.sid.clone()).is_err());
+        if add_other {
+            assert_eq!(fs::read(dest.path.join("foreign")).unwrap(), b"other");
+            assert!(!dest.path.join(&other.name).exists());
+            let fresh = Destination::capture(root.subdir("retry"), dest.sid.clone()).unwrap();
+            let retry = save(
+                &fresh,
+                std::slice::from_ref(&other),
+                &[],
+                || Ok(()),
+                || false,
+            );
+            assert_eq!(retry.items[0].state, State::Saved);
+            assert_eq!(fs::read_dir(&fresh.path).unwrap().count(), 1);
+            assert_eq!(fs::read(fresh.path.join(&other.name)).unwrap(), b"second");
+            assert_eq!(fs::read_dir(&dest.path).unwrap().count(), 2);
+            assert_eq!(fs::read(dest.path.join("foreign")).unwrap(), b"other");
+        } else {
+            assert_eq!(fs::read(dest.path.join(&other.name)).unwrap(), b"second");
+        }
     }
 }
 
@@ -232,4 +251,63 @@ fn large_stream_cancel_leaves_no_candidate_or_handle() {
         saving.elapsed().as_millis(),
         count.get()
     );
+}
+
+#[test]
+fn unreadable_and_same_length_changes_never_publish_the_selection() {
+    use std::os::windows::fs::OpenOptionsExt;
+    for race in ["lock", "replace", "scope", "account"] {
+        let (root, mut dest, src) = setup();
+        let original = fs::read(&src.path).unwrap();
+        let mut blocked = vec![];
+        let mut holder = None;
+        match race {
+            "lock" => {
+                holder = Some(
+                    fs::OpenOptions::new()
+                        .read(true)
+                        .share_mode(0)
+                        .open(&src.path)
+                        .unwrap(),
+                )
+            }
+            "replace" => fs::write(&src.path, vec![0u8; original.len()]).unwrap(),
+            "scope" => blocked.push(root.join("Documents")),
+            "account" => dest.sid.push('2'),
+            _ => unreachable!(),
+        }
+        let checks = Cell::new(0);
+        let result = save(
+            &dest,
+            std::slice::from_ref(&src),
+            &blocked,
+            || {
+                checks.set(checks.get() + 1);
+                Ok(())
+            },
+            || false,
+        );
+        drop(holder);
+        let expected = match race {
+            "lock" => SOURCE,
+            "replace" => CHANGED,
+            "scope" => "copy:scope",
+            _ => ACCOUNT,
+        };
+        assert_eq!(result.items[0].state, State::Failed, "{race}");
+        assert_eq!(result.items[0].reason.as_deref(), Some(expected), "{race}");
+        assert_eq!(fs::read_dir(&dest.path).unwrap().count(), 0);
+        assert_eq!(
+            fs::read(&src.path).unwrap(),
+            if race == "replace" {
+                vec![0; original.len()]
+            } else {
+                original
+            }
+        );
+        println!(
+            "source {race} reason={expected} checks={} final=0 staging=0",
+            checks.get()
+        );
+    }
 }
