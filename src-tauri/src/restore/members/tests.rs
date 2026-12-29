@@ -133,21 +133,49 @@ fn expiry_is_exclusive_and_waiting_can_be_cancelled_without_affecting_restore() 
     assert!(within(Some(100), 100).is_err());
     assert!(within(Some(100), 101).is_err());
     assert!(within(None, 99).is_err());
-    let operation = Operation::begin("member", "wait-on-vault").unwrap();
-    let lock = crate::executor::CLEANUP_LOCK.lock().unwrap();
-    std::thread::scope(|scope| {
-        let t = scope
-            .spawn(|| operation.locked(|| -> Result<(), String> { panic!("unexpected write") }));
-        assert!(!crate::commands::backup_cmd::cancel_restore(
-            "wait-on-vault".into()
-        ));
-        assert!(safe_copy::cancel_copy(
-            "member".into(),
-            "wait-on-vault".into()
-        ));
-        assert!(t.join().unwrap().is_err());
+    fixture(false, false, 1, |root, dir, id, _| {
+        let list = lookup(id).unwrap();
+        let page = list.page(None, None, || false).unwrap();
+        let dest = root.subdir("cancelled");
+        let target = Destination::capture(dest.clone(), safe_copy::account().unwrap()).unwrap();
+        let operation = Operation::begin("member", "wait-on-vault").unwrap();
+        let lock = executor::CLEANUP_LOCK.lock().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            let t = scope.spawn(move || {
+                executor::FIRST_WAIT.set(Some(Box::new(move || tx.send(()).unwrap())));
+                let result = retrieve(&list, &page.items[0].id, &target, &operation);
+                assert_eq!(safe_copy::probe::counts(), [0; 4]);
+                result
+            });
+            let waiting = rx.recv_timeout(Duration::from_secs(5));
+            if waiting.is_err() {
+                drop(lock);
+                panic!("did not wait for the real lock");
+            }
+            assert!(!crate::commands::backup_cmd::cancel_restore(
+                "wait-on-vault".into()
+            ));
+            assert!(!safe_copy::cancel_copy(
+                "config".into(),
+                "wait-on-vault".into()
+            ));
+            assert!(safe_copy::cancel_copy(
+                "member".into(),
+                "wait-on-vault".into()
+            ));
+            assert_eq!(t.join().unwrap().unwrap_err(), "copy:cancel");
+            drop(lock);
+        });
+        assert_eq!(fs::read_dir(&dest).unwrap().count(), 0);
+        assert_eq!(
+            fs::read(dir.join("files/sample-000000.txt")).unwrap(),
+            b"item-0"
+        );
+        assert!(lookup(id).unwrap().check().is_ok());
+        assert!(executor::wait_for_cleanup_lock(|| false).is_some());
+        println!("member wait=WouldBlock cancelled=member only staging=0 written=0 retained=0 seal=unchanged lock=reacquired");
     });
-    drop(lock);
 }
 
 #[test]
@@ -179,20 +207,25 @@ fn waiting_across_the_deadline_never_creates_a_file() {
         let target = Destination::capture(dest.clone(), safe_copy::account().unwrap()).unwrap();
         let guard = executor::CLEANUP_LOCK.lock().unwrap();
         let (send, receive) = std::sync::mpsc::channel();
-        let barrier = std::sync::Barrier::new(2);
+
         std::thread::scope(|scope| {
             let thread = scope.spawn(|| {
                 TEST_CLOCK.set(Some(list.expires - 1));
                 list.live().unwrap();
-                send.send(()).unwrap();
-                barrier.wait();
-                TEST_CLOCK.set(Some(list.expires));
+                let expires = list.expires;
+                executor::FIRST_WAIT.set(Some(Box::new(move || {
+                    TEST_CLOCK.set(Some(expires));
+                    send.send(()).unwrap();
+                })));
                 retrieve(&list, &page.items[0].id, &target, &op)
             });
-            receive.recv().unwrap();
-            barrier.wait();
+            let waiting = receive.recv_timeout(Duration::from_secs(5));
             drop(guard);
+            waiting.unwrap();
             assert_eq!(thread.join().unwrap().unwrap_err(), "member:expired");
+            assert!(list.check().is_ok());
+            assert!(executor::wait_for_cleanup_lock(|| false).is_some());
+            println!("member wait=WouldBlock time=deadline-1->deadline result=expired retained=0 seal=unchanged lock=reacquired");
         });
         assert_eq!(fs::read_dir(&dest).unwrap().count(), 0);
     });
@@ -280,7 +313,9 @@ fn a_completed_export_blocks_reusing_its_directory_for_a_member() {
         assert_eq!(first.items[0].state, safe_copy::State::Saved);
         assert!(Destination::capture(folder.clone(), safe_copy::account().unwrap()).is_err());
         let op = Operation::begin("member", id).unwrap();
+        safe_copy::probe::reset();
         let result = retrieve(&list, &page.items[0].id, &destination, &op).unwrap();
+        assert_eq!(safe_copy::probe::counts(), [0; 4]);
         assert_eq!(result.items[0].state, safe_copy::State::Failed);
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
         assert_eq!(
@@ -464,4 +499,164 @@ fn manual_only_and_out_of_retention_previews_never_issue_a_member_grant() {
     }
     assert!(!store.join("original").exists());
     assert_eq!(fs::read_dir(&store).unwrap().count(), 4);
+}
+
+#[test]
+fn shell_change_revokes_browsing_before_issuance_and_after_building_a_page() {
+    fixture(false, false, 1, |_, dir, id, name| {
+        let list = lookup(id).unwrap();
+        let user = safe_copy::account().unwrap();
+        for shell in [None, Some("other".to_string())] {
+            safe_copy::probe::SHELL.set(shell.clone());
+            assert!(super::super::preview_session(name, dir)
+                .unwrap()
+                .member_version
+                .is_none());
+            assert!(list.page(None, None, || false).is_err());
+            safe_copy::probe::SHELL.set(Some(user.clone()));
+            assert!(list
+                .page(None, None, || {
+                    safe_copy::probe::SHELL.set(shell.clone());
+                    false
+                })
+                .is_err());
+            safe_copy::probe::SHELL.set(Some(user.clone()));
+            assert_eq!(list.page(None, None, || false).unwrap().items.len(), 1);
+        }
+    });
+}
+
+#[test]
+fn cancelled_preview_does_not_evict_active_neighbors() {
+    fixture(true, false, 3, |_, dir, id, name| {
+        let other = super::super::preview_session(name, dir)
+            .unwrap()
+            .member_version
+            .unwrap();
+        let ticks = std::cell::Cell::new(0usize);
+        let count = || {
+            ticks.set(ticks.get() + 1);
+            false
+        };
+        let control = super::super::preview_session_with_cancel(name, dir, count).unwrap();
+        let last = ticks.get();
+        assert!(last > 2);
+        drop(control);
+        let a = super::super::preview_session(name, dir)
+            .unwrap()
+            .member_version
+            .unwrap();
+        let b = super::super::preview_session(name, dir)
+            .unwrap()
+            .member_version
+            .unwrap();
+        for at in [1, last / 2, last - 1, last] {
+            ticks.set(0);
+            let result = super::super::preview_session_with_cancel(name, dir, || {
+                ticks.set(ticks.get() + 1);
+                ticks.get() >= at
+            });
+            assert!(result.is_err(), "{at}/{last}");
+            assert!(lookup(&a).is_ok() && lookup(&b).is_ok(), "{at}/{last}");
+        }
+        close_backup_members(a);
+        close_backup_members(b);
+        close_backup_members(other);
+        close_backup_members(id.into());
+    });
+}
+
+#[test]
+fn identically_named_top_level_entries_show_their_distinguishing_parent() {
+    let _env = crate::backup::lock_backup_env();
+    let root = TempDir::new("mapped-member");
+    crate::backup::apply_private_acl(&root).unwrap();
+    let store = root.subdir("vault");
+    let _backup = crate::test_support::EnvVar::set("REMOVA_BACKUP_DIR", &store);
+    let _store = crate::path_seal::TestStore::new(root.join("seals"));
+    for legacy in [true, false] {
+        let name = format!("{}_mapped{legacy}", now().unwrap());
+        let dir = store.join(&name);
+        let mut map = BTreeMap::new();
+        let mut entries = BTreeMap::new();
+        let mut files = BTreeMap::new();
+        for (side, bytes) in [("left", b"this"), ("right", b"that")] {
+            let source = dir.join("files").join(side);
+            fs::create_dir_all(&source).unwrap();
+            fs::write(source.join("item.txt"), bytes).unwrap();
+            let target = root.subdir(&format!("{side}/Settings/Config"));
+            map.insert(side.to_owned(), target.display().to_string());
+            let key = format!("files/{side}/item.txt");
+            let digest = path_seal::publication_file_digest(&source.join("item.txt")).unwrap();
+            entries.insert(format!("files/{side}"), None);
+            entries.insert(key.clone(), Some(digest.clone()));
+            files.insert(key, digest);
+        }
+        fs::write(
+            dir.join("files/path_map.json"),
+            serde_json::to_vec(&map).unwrap(),
+        )
+        .unwrap();
+        if legacy {
+            path_seal::write_seal_with_files(&dir, "", &map, &Default::default(), Some(files))
+                .unwrap();
+        } else {
+            let digest = path_seal::write_file_manifest(&dir, &entries).unwrap();
+            path_seal::write_seal_with_manifest(&dir, &map, &Default::default(), digest).unwrap();
+        }
+        let id = super::super::preview_session(&name, &dir)
+            .unwrap()
+            .member_version
+            .unwrap();
+        let list = lookup(&id).unwrap();
+        let roots = list.page(None, None, || false).unwrap();
+        assert_eq!(
+            roots
+                .items
+                .iter()
+                .map(|r| r.relative.as_str())
+                .collect::<Vec<_>>(),
+            ["left/Settings/Config", "right/Settings/Config"]
+        );
+        for branch in roots.items {
+            let member = list
+                .page(Some(&branch.id), None, || false)
+                .unwrap()
+                .items
+                .remove(0);
+            let op = Operation::begin("member", &id).unwrap();
+            for target in map.values() {
+                let folder =
+                    Destination::capture(PathBuf::from(target), safe_copy::account().unwrap())
+                        .unwrap();
+                safe_copy::probe::reset();
+                let result = retrieve(&list, &member.id, &folder, &op).unwrap();
+                assert_eq!(result.items[0].reason.as_deref(), Some("copy:scope"));
+                assert_eq!(safe_copy::probe::counts(), [0; 4]);
+                assert_eq!(fs::read_dir(target).unwrap().count(), 0);
+                assert!(list.check().is_ok());
+                println!(
+                    "original mapping legacy={legacy} selected={} other={} events={:?}",
+                    member.relative,
+                    !target.replace('\\', "/").ends_with(&branch.relative),
+                    safe_copy::probe::counts()
+                );
+            }
+            let output = root.subdir(&format!("chosen-{legacy}/{}", branch.relative));
+            let dest = Destination::capture(output.clone(), safe_copy::account().unwrap()).unwrap();
+            safe_copy::probe::reset();
+            let result = retrieve(&list, &member.id, &dest, &op).unwrap();
+            assert_eq!(result.items[0].state, safe_copy::State::Saved);
+            assert_eq!(safe_copy::probe::counts(), [1, 4, 1, 1]);
+            assert_eq!(
+                fs::read(output.join("item.txt")).unwrap(),
+                if branch.relative.starts_with("left/") {
+                    b"this"
+                } else {
+                    b"that"
+                }
+            );
+        }
+        close_backup_members(id);
+    }
 }

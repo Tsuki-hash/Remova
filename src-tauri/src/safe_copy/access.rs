@@ -76,9 +76,5 @@ pub(super) fn readers(
     if private && !grants.contains(user) {
         return Err(PRIVATE.into());
     }
-    // The source was opened for read with this process token.
-    if !private {
-        grants.insert(user.into());
-    }
     Ok(grants)
 }

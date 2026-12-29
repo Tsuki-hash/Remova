@@ -114,7 +114,7 @@ struct Node {
     digest: Option<String>,
     children: Vec<usize>,
 }
-struct Index {
+pub(super) struct Index {
     id: String,
     name: String,
     session: PathBuf,
@@ -167,7 +167,7 @@ pub(super) fn index(
     name: &str,
     inputs: &RestoreInputs,
     stop: impl Fn() -> bool,
-) -> Result<String, Error> {
+) -> Result<Index, Error> {
     let expiry = expires(dir, name);
     within(expiry, now()?)?;
     let held = hold(dir)?;
@@ -178,7 +178,7 @@ pub(super) fn index(
         id: inventory::token()?,
         name: name.into(),
         session: dir.into(),
-        sid: safe_copy::account()?,
+        sid: safe_copy::interactive_account()?,
         stamp: held.stamp,
         expires: expiry.ok_or(MANUAL)?,
         created: Instant::now(),
@@ -187,10 +187,16 @@ pub(super) fn index(
         claimed: AtomicBool::new(false),
     };
     result.build(inputs, &stop)?;
-    let id = result.id.clone();
+
     if stop() {
         return Err(STALE.into());
     }
+    Ok(result)
+}
+
+pub(super) fn publish(result: Index) -> Result<String, Error> {
+    result.live()?;
+    let id = result.id.clone();
     let mut indexes = INDEXES.lock().map_err(|_| STALE)?;
     while indexes.len() >= MAX_ACTIVE {
         indexes.pop_front();
@@ -245,13 +251,45 @@ impl Index {
             }
             names.insert(key.clone(), name.into());
         }
-        let mut counts = HashMap::new();
-        for name in names.values() {
-            *counts.entry(name.to_lowercase()).or_insert(0usize) += 1;
-        }
-        for (n, name) in names.values_mut().enumerate() {
-            if counts[&name.to_lowercase()] > 1 {
-                *name = format!("#{}/{name}", n + 1);
+        // Add just enough of the approved parent chain to distinguish equal
+        // names. Display labels never select a payload or change its basename.
+        let mut parents = inputs
+            .map
+            .iter()
+            .map(|(k, v)| (k.as_str(), Path::new(v).parent()))
+            .collect::<BTreeMap<_, _>>();
+        loop {
+            if stop() {
+                return Err(STALE.into());
+            }
+            let mut counts = HashMap::new();
+            for name in names.values() {
+                *counts.entry(name.to_lowercase()).or_insert(0usize) += 1;
+            }
+            if counts.len() == names.len() {
+                break;
+            }
+            let mut progressed = false;
+            for (key, name) in &mut names {
+                if counts[&name.to_lowercase()] < 2 {
+                    continue;
+                }
+                let parent = parents.get_mut(key.as_str()).ok_or(MANUAL)?;
+                if let Some(path) = *parent {
+                    let part = path
+                        .file_name()
+                        .unwrap_or(path.as_os_str())
+                        .to_str()
+                        .ok_or(MANUAL)?
+                        .trim_end_matches(['\\', '/']);
+                    budget = budget.checked_sub(part.len() + 1).ok_or(LIMIT)?;
+                    *name = format!("{part}/{name}");
+                    *parent = path.parent();
+                    progressed = true;
+                }
+            }
+            if !progressed {
+                return Err(MANUAL.into());
             }
         }
         let mut add = |key: &str, digest: Option<&str>| -> Result<(), Error> {
@@ -345,7 +383,7 @@ impl Index {
         within(Some(self.expires), now()?)?;
         if self.created.elapsed() >= TTL
             || Some(self.expires) != expires(&self.session, &self.name)
-            || safe_copy::account()? != self.sid
+            || safe_copy::interactive_account()? != self.sid
             || super::session_path(&self.name)? != self.session
         {
             return Err(STALE.into());

@@ -82,7 +82,7 @@ export async function exportFirst(app:InstalledApp,grant:ConfigGrant,current:()=
       if (!choice.ok || !choice.checked) return true;
       report=await runCopy("config",name,op=>api.exportConfig(id,name,op),signal);
       const item=report.items[0];
-      message=item?.state==="saved" ? L.copyExported : item?.state==="skipped" ? L.copySkipped :
+      message=item?.state==="saved" ? L.copyExported : item?.state==="skipped" ? (item.reason ? copyMessage(item.reason) : L.copySkipped) :
         item?.state==="unverified" ? L.copyUnknown : copyMessage(item?.reason);
     } catch(error) {
       message=preview ? copyMessage(error) : (copyMessage(error)===L.copyUnknown ? L.copyStale : copyMessage(error));

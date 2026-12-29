@@ -196,7 +196,7 @@ it.each(["zh", "en"] as const)("saving shortcuts cannot grant a vendor launch in
   }
 });
 
-it.each(["lost","failed","switched"] as const)("never replays the old vendor approval after a %s copy",async scenario=>{
+it.each(["lost","failed","switched","cancelled"] as const)("never replays the old vendor approval after a %s copy",async scenario=>{
   const L=t();
   const read=vi.fn().mockResolvedValueOnce({...review,exportable:true})
     .mockResolvedValueOnce({...review,id:"fresh",exportable:true});
@@ -205,6 +205,7 @@ it.each(["lost","failed","switched"] as const)("never replays the old vendor app
   const copy=vi.spyOn(api,"exportConfig").mockImplementation(async()=>{
     if(scenario==="lost")throw new Error("reply lost");
     if(scenario==="switched")active=false;
+    if(scenario==="cancelled")return {folder:"",items:[{name:"keybindings.json",state:"skipped",reason:"copy:cancel"}]};
     return {folder:"D:\\Example",items:[{name:"keybindings.json",state:"failed",reason:"copy:source"}]};
   });
   const close=vi.spyOn(api,"closeConfigExport").mockResolvedValue(undefined);
@@ -217,7 +218,7 @@ it.each(["lost","failed","switched"] as const)("never replays the old vendor app
     fireEvent.click(screen.getByRole("checkbox"));
     await act(async()=>fireEvent.click(screen.getByText(L.copyChoose)));
     if(scenario!=="switched"){
-      expect(screen.getByText(scenario==="lost"?L.copyUnknown:L.copyFailed)).toBeTruthy();
+      expect(screen.getByText(scenario==="lost"?L.copyUnknown:scenario==="cancelled"?L.copyCancelled:L.copyFailed)).toBeTruthy();
       await act(async()=>fireEvent.click(screen.getByText(L.configAbandon)));
       expect(read).toHaveBeenCalledTimes(2);
       expect(screen.getByText(L.reviewVendorWarning)).toBeTruthy();

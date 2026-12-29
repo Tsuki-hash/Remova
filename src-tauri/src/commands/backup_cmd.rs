@@ -163,12 +163,25 @@ pub async fn preview_restore_session(
     if operation.0.load(Ordering::Acquire) {
         return Err(restore::PREVIEW_CANCELLED.into());
     }
-    tauri::async_runtime::spawn_blocking(move || {
+    let cancelled = Arc::clone(&operation.0);
+    let pending = tauri::async_runtime::spawn_blocking(move || {
         let _slot = slot;
-        restore::preview_by_name_with_cancel(&name, &operation.0)
+        restore::prepare_preview(&name, &cancelled)
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    // Serialize acceptance with cancellation and replacement. A worker that
+    // lost its receiver never publishes a member grant.
+    let mut current = ACTIVE_PREVIEW.lock().unwrap_or_else(|e| e.into_inner());
+    if operation.0.load(Ordering::Acquire)
+        || !current
+            .as_ref()
+            .is_some_and(|v| Arc::ptr_eq(&v.cancelled, &operation.0))
+    {
+        return Err(restore::PREVIEW_CANCELLED.into());
+    }
+    *current = None;
+    Ok(pending.deliver())
 }
 
 #[cfg(test)]

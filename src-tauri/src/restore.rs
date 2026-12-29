@@ -1126,22 +1126,38 @@ pub struct RestorePreview {
 /// Never create destination directories or stage/import registry data here.
 pub(crate) const PREVIEW_CANCELLED: &str = "backup preview cancelled";
 
+pub(crate) struct PendingPreview(RestorePreview, Option<members::Index>);
+
+impl PendingPreview {
+    pub(crate) fn deliver(mut self) -> RestorePreview {
+        if let Some(index) = self.1 {
+            match members::publish(index) {
+                Ok(version) => self.0.member_version = Some(version),
+                Err(reason) => self.0.member_notice = Some(reason),
+            }
+        }
+        self.0
+    }
+}
+
+pub(crate) fn prepare_preview(
+    name: &str,
+    cancelled: &std::sync::atomic::AtomicBool,
+) -> Result<PendingPreview, String> {
+    let stop = || cancelled.load(std::sync::atomic::Ordering::Acquire);
+    if stop() {
+        return Err(PREVIEW_CANCELLED.into());
+    }
+    preview_session_with_cancel(name, &session_path(name)?, stop)
+}
+
+#[cfg(test)]
 pub(crate) fn preview_by_name_with_cancel(
     name: &str,
     cancelled: &std::sync::atomic::AtomicBool,
 ) -> Result<RestorePreview, String> {
-    use std::sync::atomic::Ordering::Acquire;
-    let is_cancelled = || cancelled.load(Acquire);
-    if is_cancelled() {
-        return Err(PREVIEW_CANCELLED.into());
-    }
-    let result = preview_session_with_cancel(name, &session_path(name)?, is_cancelled);
-    if is_cancelled() {
-        return Err(PREVIEW_CANCELLED.into());
-    }
-    result
+    prepare_preview(name, cancelled).map(PendingPreview::deliver)
 }
-
 #[cfg(test)]
 fn preview_by_name(name: &str) -> Result<RestorePreview, String> {
     preview_by_name_with_cancel(name, &Default::default())
@@ -1149,14 +1165,14 @@ fn preview_by_name(name: &str) -> Result<RestorePreview, String> {
 
 #[cfg(test)]
 fn preview_session(name: &str, session: &Path) -> Result<RestorePreview, String> {
-    preview_session_with_cancel(name, session, || false)
+    preview_session_with_cancel(name, session, || false).map(PendingPreview::deliver)
 }
 
 fn preview_session_with_cancel(
     name: &str,
     session: &Path,
     cancelled: impl Fn() -> bool,
-) -> Result<RestorePreview, String> {
+) -> Result<PendingPreview, String> {
     let inputs = validate_session(session, &cancelled)?;
     #[cfg(windows)]
     let receipts = retry::Receipts::new(&inputs.seal);
@@ -1170,7 +1186,7 @@ fn preview_session_with_cancel(
         !inputs.map.is_empty() && (files_need_newer_windows || inputs.inventory.is_none());
     #[cfg(not(windows))]
     let manual_file_restore = false;
-    let (member_version, member_notice) = if !manual_file_restore && !inputs.map.is_empty() {
+    let (index, member_notice) = if !manual_file_restore && !inputs.map.is_empty() {
         match members::index(session, name, &inputs, &cancelled) {
             Ok(id) => (Some(id), None),
             Err(reason) => (None, Some(reason)),
@@ -1179,7 +1195,7 @@ fn preview_session_with_cancel(
         (None, None)
     };
     let mut preview = RestorePreview {
-        member_version,
+        member_version: None,
         member_notice,
         name: name.into(),
         size_kb: crate::dirsize::walk_size_kb_unbudgeted_with_cancel(session, &cancelled),
@@ -1256,7 +1272,10 @@ fn preview_session_with_cancel(
             });
         }
     }
-    Ok(preview)
+    if cancelled() {
+        return Err(PREVIEW_CANCELLED.into());
+    }
+    Ok(PendingPreview(preview, index))
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

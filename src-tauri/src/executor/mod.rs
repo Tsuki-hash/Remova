@@ -88,6 +88,11 @@ fn cleanup_stop_requested() -> bool {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static FIRST_WAIT: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const {std::cell::RefCell::new(None)};
+}
+
 pub(crate) fn wait_for_cleanup_lock(
     cancelled: impl Fn() -> bool,
 ) -> Option<std::sync::MutexGuard<'static, ()>> {
@@ -97,6 +102,10 @@ pub(crate) fn wait_for_cleanup_lock(
             Ok(guard) => return Some(guard),
             Err(TryLockError::Poisoned(error)) => return Some(error.into_inner()),
             Err(TryLockError::WouldBlock) => {
+                #[cfg(test)]
+                if let Some(action) = FIRST_WAIT.take() {
+                    action();
+                }
                 std::thread::sleep(std::time::Duration::from_millis(25));
             }
         }

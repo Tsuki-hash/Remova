@@ -39,7 +39,12 @@ fn a_changed_source_replaced_destination_or_late_conflict_never_overwrites() {
             }
             Ok(())
         };
+        probe::reset();
         let report = save(&dest, &[source], &[], check, || race == "cancel");
+        if matches!(race, "folder" | "cancel") {
+            assert_eq!(probe::counts(), [0; 4]);
+            println!("denied {race} events={:?}", probe::counts());
+        }
         let saved = report.items[0].state == State::Saved;
         assert_eq!(saved, race == "normal", "{race}: {report:?}");
         assert_eq!(
@@ -89,6 +94,7 @@ fn preflight_rejects_protected_locations_original_mappings_and_ambiguous_names()
         calls.set(calls.get() + 1);
         Ok(())
     };
+    probe::reset();
     for blocked in [
         dest.path.clone(),
         dest.path.join("keybindings.json"),
@@ -104,6 +110,8 @@ fn preflight_rejects_protected_locations_original_mappings_and_ambiguous_names()
     let result = save(&dest, &[src, duplicate], &[], guard, || false);
     assert!(result.items.iter().all(|i| i.state != State::Saved));
     assert_eq!(calls.get(), 0);
+    assert_eq!(probe::counts(), [0; 4]);
+    println!("scope denials events={:?}", probe::counts());
     assert_eq!(fs::read_dir(&dest.path).unwrap().count(), 0);
 }
 
@@ -276,6 +284,7 @@ fn unreadable_and_same_length_changes_never_publish_the_selection() {
             "account" => dest.sid.push('2'),
             _ => unreachable!(),
         }
+        probe::reset();
         let checks = Cell::new(0);
         let result = save(
             &dest,
@@ -302,12 +311,119 @@ fn unreadable_and_same_length_changes_never_publish_the_selection() {
             if race == "replace" {
                 vec![0; original.len()]
             } else {
-                original
+                original.clone()
             }
         );
+        let events = probe::counts();
+        if race == "replace" {
+            assert_eq!(events, [1, original.len(), 0, 0]);
+        } else {
+            assert_eq!(events, [0; 4]);
+        }
         println!(
-            "source {race} reason={expected} checks={} final=0 staging=0",
+            "source {race} reason={expected} checks={} final=0 events={events:?}",
             checks.get()
         );
+    }
+}
+
+#[test]
+fn readback_cancellation_is_not_a_changed_source() {
+    let (_root, dest, src) = setup();
+    let count = Cell::new(0);
+    let report = save(
+        &dest,
+        std::slice::from_ref(&src),
+        &[],
+        || Ok(()),
+        || {
+            count.set(count.get() + 1);
+            count.get() >= 4
+        },
+    );
+    assert_eq!(report.items[0].reason.as_deref(), Some(CANCEL));
+    assert_eq!(report.items[0].state, State::Skipped);
+    assert_eq!(fs::read_dir(&dest.path).unwrap().count(), 0);
+    assert_eq!(fs::read(src.path).unwrap(), b"private keys fixture");
+}
+
+#[test]
+fn a_read_handle_does_not_prove_a_grant_to_another_user() {
+    let (_root, dest, src) = setup();
+    let source = src.open().unwrap();
+    let absent = "S-1-5-21-111111111-222222222-333333333-1444";
+    let readers = access::readers(&source, absent, false).unwrap();
+    assert!(readers.contains(&dest.sid));
+    assert!(!readers.contains(absent));
+}
+
+#[test]
+fn a_source_grant_removed_during_copy_is_never_reported_as_verified() {
+    for phase in [
+        probe::CREATED,
+        probe::BYTES,
+        probe::RENAMED,
+        probe::KEPT,
+        99,
+    ] {
+        let (_root, dest, src) = setup();
+        let path = src.path.clone();
+        let before = access::readers(&src.open().unwrap(), &dest.sid, false).unwrap();
+        assert!(before.contains("S-1-5-32-544"));
+        probe::reset();
+        let mut changed = false;
+        probe::ACTION.set(Some(Box::new(move |point| {
+            if phase == point && !changed {
+                changed = true;
+                for args in [&["/inheritance:d"][..], &["/remove:g", "*S-1-5-32-544"][..]] {
+                    let result = std::process::Command::new(crate::regops::sys_tool("icacls.exe"))
+                        .arg(&path)
+                        .args(args)
+                        .output()
+                        .unwrap();
+                    assert!(result.status.success());
+                }
+            }
+        })));
+        let report = save(&dest, std::slice::from_ref(&src), &[], || Ok(()), || false);
+        probe::ACTION.set(None);
+        let after = access::readers(&src.open().unwrap(), &dest.sid, false).unwrap();
+        assert_eq!(after.contains("S-1-5-32-544"), phase == 99);
+        let result = &report.items[0];
+        let totals = probe::counts();
+        println!(
+            "ACL phase={phase} counts={totals:?} state={:?}",
+            result.state
+        );
+        assert_eq!(
+            result.state,
+            match phase {
+                99 => State::Saved,
+                probe::KEPT => State::Unverified,
+                _ => State::Failed,
+            }
+        );
+        let retained = usize::from(phase >= probe::KEPT);
+        assert_eq!(
+            totals,
+            [
+                1,
+                if phase == probe::CREATED {
+                    0
+                } else {
+                    src.len as usize
+                },
+                usize::from(phase >= probe::RENAMED),
+                retained
+            ]
+        );
+        assert_eq!(fs::read_dir(&dest.path).unwrap().count(), retained);
+        assert_eq!(fs::read(&src.path).unwrap(), b"private keys fixture");
+        if retained == 1 {
+            assert_eq!(
+                fs::read(dest.path.join(src.name)).unwrap(),
+                fs::read(src.path).unwrap()
+            );
+        }
     }
 }

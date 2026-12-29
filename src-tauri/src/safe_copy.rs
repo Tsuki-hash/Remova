@@ -4,6 +4,49 @@ mod access;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+pub(crate) mod probe {
+    use std::cell::RefCell;
+    use std::io::Write;
+    pub const CREATED: usize = 0;
+    pub const BYTES: usize = 1;
+    pub const RENAMED: usize = 2;
+    pub const KEPT: usize = 3;
+    type Action = Box<dyn FnMut(usize)>;
+    thread_local! {
+        static EVENTS:RefCell<[usize;4]>= const{ RefCell::new([0;4]) };
+        pub(super) static ACTION:RefCell<Option<Action>>=const{RefCell::new(None)};
+        pub(crate) static SHELL:RefCell<Option<String>>=RefCell::new(super::account().ok());
+    }
+    pub(crate) fn reset() {
+        EVENTS.set([0; 4]);
+    }
+    pub(crate) fn counts() -> [usize; 4] {
+        EVENTS.with_borrow(|v| *v)
+    }
+    pub(super) fn record(key: usize, n: usize) {
+        EVENTS.with_borrow_mut(|e| e[key] += n);
+        ACTION.with_borrow_mut(|a| {
+            if let Some(run) = a {
+                run(key)
+            }
+        });
+    }
+    pub(super) struct Sink<'a>(pub(super) &'a std::fs::File);
+    impl Write for Sink<'_> {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            let n = self.0.write(buf)?;
+            if n > 0 {
+                record(BYTES, n);
+            }
+            Ok(n)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.0.flush()
+        }
+    }
+}
+
 use crate::{
     fsutil::{self, DirPin},
     path_seal,
@@ -34,7 +77,11 @@ pub(crate) fn account() -> Result<String, Error> {
 
 pub(crate) fn interactive_account() -> Result<String, Error> {
     let sid = account()?;
-    if sysops::shell_user_sid().as_ref() != Some(&sid) {
+    #[cfg(test)]
+    let shell = probe::SHELL.with_borrow(Clone::clone);
+    #[cfg(not(test))]
+    let shell = sysops::shell_user_sid();
+    if shell.as_ref() != Some(&sid) {
         return Err(ACCOUNT.into());
     }
     Ok(sid)
@@ -332,17 +379,28 @@ pub(crate) fn save(
             }
             let mut file = publish::create_temporary_file(&dir, temp_name.as_ref(), READ_CONTROL.0)
                 .map_err(|_| FOLDER)?;
+            #[cfg(test)]
+            probe::record(probe::CREATED, 1);
             let id = fsutil::object_identity(&file).map_err(|_| FOLDER)?;
             let validate_access = |file: &File| -> Result<(), Error> {
                 plain(file)?;
-                if !access::readers(file, &dest.sid, true)?.is_subset(&source_readers) {
+                // The file ID does not cover its security descriptor. Retain
+                // neither a new reader nor a grant revoked during the copy.
+                let output = access::readers(file, &dest.sid, true)?;
+                if !output.is_subset(&source_readers)
+                    || !output.is_subset(&access::readers(&source, &dest.sid, false)?)
+                {
                     return Err(PRIVATE.into());
                 }
                 Ok(())
             };
             validate_access(&file)?;
             publish::check_temporary_publication(&file).map_err(|_| UNSUPPORTED)?;
-            let digest = path_seal::stream_digest(&source, &file, &stop).map_err(|_| {
+            #[cfg(test)]
+            let sink = probe::Sink(&file);
+            #[cfg(not(test))]
+            let sink = &file;
+            let digest = path_seal::stream_digest(&source, sink, &stop).map_err(|_| {
                 if stop() {
                     CANCEL
                 } else {
@@ -353,8 +411,13 @@ pub(crate) fn save(
             file.rewind().map_err(|_| "copy:write")?;
             if digest != src.digest
                 || file.metadata().map_err(|_| CHANGED)?.len() != src.len
-                || path_seal::stream_digest(&file, io::sink(), &stop).map_err(|_| CHANGED)?
-                    != src.digest
+                || path_seal::stream_digest(&file, io::sink(), &stop).map_err(|_| {
+                    if stop() {
+                        CANCEL
+                    } else {
+                        CHANGED
+                    }
+                })? != src.digest
             {
                 return Err(CHANGED.into());
             }
@@ -367,13 +430,19 @@ pub(crate) fn save(
             if stop() {
                 return Err(CANCEL.into());
             }
+            validate_access(&file)?;
             publish::commit_file(&file, src.name.as_ref()).map_err(|_| FOLDER)?;
+            #[cfg(test)]
+            probe::record(probe::RENAMED, 1);
             dest.check(&dir, &kept, Some(&src.name))?;
             if stop() {
                 return Err(CANCEL.into());
             }
+            validate_access(&file)?;
             publish::keep_published_entry(&file).map_err(|_| UNSUPPORTED)?;
             published = true;
+            #[cfg(test)]
+            probe::record(probe::KEPT, 1);
             drop(file);
             let retained = Source {
                 path: target,

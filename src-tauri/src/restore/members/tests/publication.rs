@@ -61,6 +61,7 @@ fn child(root: &Path) {
             .unwrap()
         }
     };
+    safe_copy::probe::reset();
     let report = match point.as_str() {
         "rename" => with_file_support_failure(FileSupportFailure::ExitBeforeKeep, save),
         "reject" => with_file_support_failure(FileSupportFailure::KeepUnsupported, save),
@@ -79,7 +80,10 @@ fn child(root: &Path) {
     };
     assert_eq!(report.items.len(), 1);
     let item = &report.items[0];
+    let events = safe_copy::probe::counts();
+    println!("child {kind} {point} events={events:?}");
     if point == "public" {
+        assert_eq!(events, [0; 4]);
         assert_eq!(item.state, safe_copy::State::Failed);
         assert_eq!(item.reason.as_deref(), Some("copy:private"));
     } else if point == "reject" {
@@ -87,6 +91,10 @@ fn child(root: &Path) {
         assert_eq!(item.reason.as_deref(), Some("copy:unsupported"));
     } else {
         assert!(point == "lost" || point == "success");
+        assert_eq!(
+            events,
+            [1, if kind == "config" { TEXT.len() } else { 6 }, 1, 1]
+        );
         assert_eq!(item.state, safe_copy::State::Saved, "{item:?}");
     }
     if point == "lost" {
@@ -146,7 +154,7 @@ fn copies_survive_only_after_keep_and_never_consume_the_session() {
                     fsutil::object_identity(&File::open(source).unwrap()).unwrap(),
                     source_id
                 );
-                println!("{kind} point={point} child={code} final={count} staging=0 digest={start} source=unchanged seal=unchanged");
+                println!("{kind} point={point} child={code} final={count} directory_entries={count} digest={start} source=unchanged seal=unchanged");
             });
         }
     }
