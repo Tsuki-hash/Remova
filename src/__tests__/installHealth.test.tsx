@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import {afterEach,expect,it,vi} from "vitest";
-import {act,cleanup,fireEvent,render,screen} from "@testing-library/react";
+import {act,cleanup,fireEvent,render,screen,within} from "@testing-library/react";
 import {api} from "../lib/api";
 import {BrokenInstallsPanel} from "../components/BrokenInstallsPanel";
-import {t} from "../i18n";
+import {t,setLang} from "../i18n";
 import * as confirm from "../lib/confirm";
 import type {InstallHealth} from "../lib/installHealth";
 import type {InstalledApp} from "../types";
@@ -16,7 +16,7 @@ const sample:InstallHealth={batch:21,items:[{app,guid,reason:"broken_install_mis
     records:[{name:app.name,key,source:"HKCU",location:app.install_location,exists:false}]}],
   sources:[{name:"msi_db",view:"",observed:1,stop:{at:1,reason:"denied"}}],
   completeness:{status:"complete",roots_scanned:4,failed_roots:[]},rules_unavailable:false,pending:false,retry:[]};
-afterEach(()=>{cleanup();vi.restoreAllMocks();});
+afterEach(()=>{cleanup();vi.restoreAllMocks();setLang("zh");});
 function mount(entry:"msi"|"broken",data=sample){
   const read=vi.spyOn(api,"scanInstallHealth").mockResolvedValue(data);
   const remove=vi.spyOn(api,"cleanupBrokenInstall").mockResolvedValue({removed:[key],failed:[],backup_dir:"fixture"});
@@ -127,3 +127,58 @@ it.each(["broken","msi"] as const)("separates the vault prerequisite from machin
   expect(remove).not.toHaveBeenCalled();
   expect(vendor).not.toHaveBeenCalled();
 });
+
+for(const lang of ["zh","en"] as const){
+  it("distinguishes a filtered view from an empty inventory in "+lang,async()=>{
+    setLang(lang);
+    const data=structuredClone(sample);
+    const product=data.products[0]!;
+    product.records[0]!.exists=true;
+    product.action=null;
+    product.sources=[true,true,null];
+    product.reasons=[];
+    data.items=[];
+    const L=t();
+    const {read}=mount("broken",data);
+    await screen.findByText(new RegExp(L.healthPending+" 1"));
+    expect(screen.queryByText(L.msiEmptyIncomplete)).toBeNull();
+    expect(screen.getByText(L.healthNoMissing)).toBeTruthy();
+    await press(L.msiTitle);
+    expect(screen.getByText("Editor")).toBeTruthy();
+    read.mockResolvedValueOnce({...data,products:[]});
+    await press(L.manageReload);
+    expect(screen.getByText(L.msiEmptyIncomplete)).toBeTruthy();
+  });
+  for(const entry of ["broken","msi"] as const)it.each(["inventory:unavailable","inventory:rules","scan:cancelled","before"] as const)(
+    "keeps only same-batch read-only evidence for "+entry+" in "+lang+" after %s",async reason=>{
+      setLang(lang);
+      const L=t();
+      const {read,remove,vendor}=mount(entry);
+      await screen.findByText(L.healthMissingKey);
+      let fail!:()=>void;
+      let late!:(data:InstallHealth)=>void;
+      read.mockImplementationOnce((_signal,publish)=>new Promise((_,reject)=>{
+        fail=()=>reject(new Error(reason));late=publish;
+        if(reason!=="before")publish({...sample,batch:23,pending:true});
+      }));
+      await press(L.manageReload);
+      if(reason!=="before")expect(screen.getByText("Editor")).toBeTruthy();
+      await act(async()=>fail());
+      const alert=await screen.findByRole("alert");
+      expect(!!screen.queryByText("Editor")).toBe(reason==="inventory:unavailable");
+      expect(screen.queryByRole("button",{name:L.healthReview})).toBeNull();
+      expect(screen.queryByText(new RegExp(L.loadingGeneric))).toBeNull();
+      const reload=within(alert).getByRole("button",{name:L.manageReload});
+      let finish!:()=>void;
+      read.mockImplementationOnce(()=>new Promise(resolve=>{finish=()=>resolve({...sample,batch:24,products:[],items:[]});}));
+      reload.focus();
+      await act(async()=>fireEvent.click(reload));
+      expect(document.activeElement?.tagName).toBe("H2");
+      await act(async()=>late({...sample,pending:true}));
+      expect(screen.queryByText("Editor")).toBeNull();
+      await act(async()=>finish());
+      expect(document.activeElement?.tagName).toBe("H2");
+      expect(screen.queryByText("Editor")).toBeNull();
+      expect(remove).not.toHaveBeenCalled();expect(vendor).not.toHaveBeenCalled();
+    });
+}

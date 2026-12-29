@@ -259,6 +259,7 @@ export const dict = {
     healthLocationUnknown: "目录未核实",
     healthConfirmed: "异常产品",
     healthPending: "待核实记录",
+    healthNoMissing: "未发现可确认的安装目录缺失项。其他记录可在 MSI 诊断中查看。",
     healthPartial: "部分来源未查完",
     healthStopped: "中断位置",
     healthSeen: "已读取",

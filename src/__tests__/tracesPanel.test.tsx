@@ -288,3 +288,29 @@ it.each(["zh","en"] as const)("accounts for shared legacy results separately fro
   expect(view.container.textContent).toContain(L.assocConflict+" 1/120");
   expect(view.container.textContent).toContain(language==="zh"?"用户级失效项共用上限 120/120":"Shared missing entries 120/120");
 });
+
+for(const lang of ["zh","en"] as const)it.each(["partial","cancelled"])("keeps focus while retrying a %s association scan in "+lang,async mode=>{
+  const {act}=await import("@testing-library/react");
+  setLang(lang);
+  const L=t();
+  const initial={orphans:[],omitted:1,completeness:{status:"partial" as const,roots_scanned:1,failed_roots:["one"]},
+    counts:{missing:0,unknown:1,conflict:0,used:0,present:0},sources:[],details:[]};
+  if(mode==="partial")native.shellAssocOrphans.mockResolvedValueOnce(initial);
+  else native.shellAssocOrphans.mockImplementationOnce(()=>new Promise(()=>{}));
+  let finish!:()=>void;
+  native.shellAssocOrphans.mockImplementationOnce(()=>new Promise(resolve=>{finish=()=>resolve({
+    orphans:[],omitted:0,completeness:{status:"complete",roots_scanned:1,failed_roots:[]}});}));
+  render(<TracesPanel onClose={vi.fn()}/>);
+  if(mode==="cancelled"){
+    const stop=await screen.findByRole("button",{name:L.cancelScan});
+    const publish=(native.shellAssocOrphans.mock.calls[0] as unknown as [unknown,(v:unknown)=>void])[1];
+    act(()=>publish(initial));stop.focus();fireEvent.click(stop);
+  }
+  const retry=await screen.findByRole("button",{name:L.assocRetry});
+  retry.focus();fireEvent.click(retry);
+  expect(document.activeElement?.tagName).toBe("H2");
+  await act(async()=>finish());
+  expect(document.activeElement?.tagName).toBe("H2");
+  expect(native.shellAssocOrphans).toHaveBeenCalledTimes(2);
+  expect(native.portableCandidates).toHaveBeenCalledOnce();
+});

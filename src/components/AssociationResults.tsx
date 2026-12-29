@@ -5,7 +5,7 @@ import type {ShellAssocScanResult} from "../types";
 
 const PAGE=36;
 const priority:Record<string,number>={conflict:0,unknown:1,missing:2,used:3,present:4};
-export function AssociationResults({result,retry,pending}:{result:ShellAssocScanResult;retry:()=>void;pending:boolean}){
+export function AssociationResults({result,retry,pending}:{result:ShellAssocScanResult;retry:React.MouseEventHandler<HTMLButtonElement>;pending:boolean}){
   const L=t();
   const [expanded,setExpanded]=useState(false);
   const [page,setPage]=useState(0);

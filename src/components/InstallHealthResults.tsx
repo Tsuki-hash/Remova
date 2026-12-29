@@ -5,9 +5,9 @@ import type {InstallHealth} from "../lib/installHealth";
 
 export type HealthView="msi"|"broken";
 const PAGE=100;
-export function InstallHealthResults({data,view,change,review,refresh,busy}:{
+export function InstallHealthResults({data,view,change,review,refresh,busy,interruptedRead=false}:{
   data:InstallHealth;view:HealthView;change:(v:HealthView)=>void;
-  review:(id:number,from:HTMLButtonElement)=>void;refresh:()=>void;busy:boolean;
+  review:(id:number,from:HTMLButtonElement)=>void;refresh:React.MouseEventHandler<HTMLButtonElement>;busy:boolean;interruptedRead?:boolean;
 }){
   const L=t();
   const [page,setPage]=useState(0);
@@ -31,7 +31,7 @@ export function InstallHealthResults({data,view,change,review,refresh,busy}:{
     </nav>
     <p role="status">
       {L.healthConfirmed} {count} · {L.healthPending} {incomplete}
-      {data.pending?" · "+L.loadingGeneric:interrupted?" · "+L.healthPartial:""}
+      {interruptedRead?" · "+L.healthPartial:data.pending?" · "+L.loadingGeneric:interrupted?" · "+L.healthPartial:""}
     </p>
     {data.rules_unavailable && <div role="alert">{L.inventoryRules}</div>}
     <details className="remova-tool-disclosure">
@@ -40,20 +40,22 @@ export function InstallHealthResults({data,view,change,review,refresh,busy}:{
         {s.stop && <> · {s.stop.reason==="invalid"?L.healthInvalid:s.stop.reason==="denied"?L.healthDenied:L.healthPartial}
           {" · "}{L.healthStopped} {s.stop.at}</>}
       </div>)}
-      {interrupted && <button type="button" style={css.btnGhost} disabled={busy} onClick={refresh}>{L.healthRetry}</button>}
+      {interrupted && !interruptedRead && <button type="button" style={css.btnGhost} disabled={busy} onClick={refresh}>{L.healthRetry}</button>}
     </details>
     {pages>1 && <nav style={css.toolbar} aria-label={L.msiTitle}>
       <button type="button" style={css.btnGhost} disabled={!current} onClick={()=>setPage(current-1)}>{L.vectorsPreviousPage}</button>
       <span role="status">{L.vectorsPage(current+1,pages)}</span>
       <button type="button" style={css.btnGhost} disabled={current+1>=pages} onClick={()=>setPage(current+1)}>{L.vectorsNextPage}</button>
     </nav>}
-    {!products.length && !data.pending && <p style={css.muted}>{interrupted||data.rules_unavailable||data.completeness.status!=="complete"?
+    {!products.length && !data.pending && <p style={css.muted}>{
+      view==="broken" && data.products.length ? L.healthNoMissing :
+      interrupted||data.rules_unavailable||data.completeness.status!=="complete"?
       L.msiEmptyIncomplete:view==="msi"?L.msiEmpty:L.brokenInstallsEmpty}</p>}
     <div role="list" aria-label={L.healthSummary} style={{maxHeight:"55vh",overflow:"auto",marginBlock:8}} tabIndex={0}>
       {products.slice(current*PAGE,(current+1)*PAGE).map(p=>{
         const id=p.action;
         const original=id===null?undefined:data.items[id];
-        const canReview=original&&!p.conflict&&!p.hidden&&!data.pending;
+        const canReview=original&&!p.conflict&&!p.hidden&&!data.pending&&!interruptedRead;
         return <article role="listitem" className="tool-record" key={p.code}>
           <div className="tool-record-text">
             <strong style={css.exactText}>{p.hidden?(data.rules_unavailable?L.hiddenName:L.backendAppIgnored):

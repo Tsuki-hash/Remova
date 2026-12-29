@@ -271,6 +271,7 @@ export const dict: EnDict = {
     healthLocationUnknown: "Folder unverified",
     healthConfirmed: "Products with issues",
     healthPending: "Records to verify",
+    healthNoMissing: "No missing install folders were confirmed. Check the MSI view for other records.",
     healthPartial: "Some sources are incomplete",
     healthStopped: "Stopped at",
     healthSeen: "Read",

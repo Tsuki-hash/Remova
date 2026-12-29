@@ -49,6 +49,10 @@ export function TracesPanel({ onClose }: { onClose: () => void }) {
   const candidates = useTraceSource(api.portableCandidates);
   const associations = useTraceSource(api.shellAssocOrphans);
   const refreshAssociations=associations.refresh;
+  const retryAssociations=(event:React.MouseEvent<HTMLButtonElement>)=>{
+    if(document.activeElement===event.currentTarget)heading.current?.focus();
+    void refreshAssociations();
+  };
   useEffect(()=>onVendorChange(()=>{void refreshAssociations();}),[refreshAssociations]);
   const { result: portable } = candidates;
   const { result: shellAssoc } = associations;
@@ -107,11 +111,11 @@ export function TracesPanel({ onClose }: { onClose: () => void }) {
       ))}
       {busy && <p role="status" style={css.muted}>{L.loadingGeneric}</p>}
       {(associations.loading || associations.cancelled) &&
-        <button type="button" style={css.btnGhost} onClick={associations.loading ? associations.cancel : ()=>void associations.refresh()}>
+        <button type="button" style={css.btnGhost} onClick={associations.loading ? associations.cancel : retryAssociations}>
           {associations.loading ? L.cancelScan : L.assocRetry}
         </button>}
       {associations.cancelled && <span role="status" style={css.muted}>{L.assocStopped}</span>}
-      {shellAssoc?.counts && <AssociationResults result={shellAssoc} retry={()=>void associations.refresh()} pending={associations.loading || !!associations.cancelled || !!associations.error}/>}
+      {shellAssoc?.counts && <AssociationResults result={shellAssoc} retry={retryAssociations} pending={associations.loading || !!associations.cancelled || !!associations.error}/>}
       {portable && (
         <>
           <div style={{ fontWeight: 600, marginTop: 12 }}>{L.tracesPortable}</div>

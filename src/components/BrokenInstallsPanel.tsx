@@ -46,11 +46,24 @@ function useInventory(unified:boolean){
     controller.current?.abort();
     const read=new AbortController();
     controller.current=read;
+    setEarly(undefined);
+    const current=()=>controller.current===read && !read.signal.aborted;
     try{
       const health=await api.scanInstallHealth(read.signal,data=>{
-        if(controller.current===read&&!read.signal.aborted)setEarly(data);
+        if(current())setEarly({...data,pending:true,items:[],retry:[],
+          products:data.products.map(p=>({...p,action:null}))});
       });
+      if(current())setEarly(undefined);
       return {...normalizeScan(health),health};
+    }catch(error){
+      const reason=String(error).replace(/^Error: /,"");
+      // Only the still-current worker's partial evidence can survive
+      // transport failure. Losing visibility invalidates even its names.
+      if(current() && (reason==="inventory:rules" || reason.startsWith("scan:") ||
+          reason==="inventory:stale" || reason==="inventory:expired" || reason==="AbortError")){
+        setEarly(undefined);
+      }
+      throw error;
     }finally{
       if(controller.current===read)controller.current=null;
     }
@@ -102,6 +115,7 @@ export function BrokenInstallsPanel({
   const [chosen,choose]=useState<number>();
   const from=useRef<HTMLButtonElement|null>(null);
   const detail=useRef<HTMLDivElement|null>(null);
+  const heading=useRef<HTMLHeadingElement>(null);
   useLayoutEffect(()=>{
     if(chosen!==undefined)detail.current?.focus();
     else if(from.current){
@@ -120,7 +134,11 @@ export function BrokenInstallsPanel({
     usePanelRead(source,onError,{clearOnStart:!!entry,onStart:()=>{
       writes.retire();setEarly(undefined);choose(undefined);
     }});
-  const health=reading?early:result?.health;
+  const health=reading || loadError ? early : result?.health;
+  const retryRead=(event:React.MouseEvent<HTMLButtonElement>)=>{
+    if(document.activeElement===event.currentTarget)heading.current?.focus();
+    void scan();
+  };
   const eligible=(r:BrokenInstall)=>!entry || (!!result?.health && chosen!==undefined && result.items[chosen]===r &&
     result.health.products.some(p=>p.action===chosen && !p.conflict && !p.hidden));
   const canRetry=(r:BrokenInstall)=>eligible(r) && !r.observing && (!entry ||
@@ -353,7 +371,7 @@ export function BrokenInstallsPanel({
   return (
     <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }}
       data-scan-state={busy ? "pending" : loadError ? "failed" : result?.completeness.status ?? "unknown"}>
-      <ToolPageHeader tool={entry??"broken"} title={showMsi?L.msiTitle:L.brokenInstallsTitle}
+      <ToolPageHeader tool={entry??"broken"} titleRef={heading} title={showMsi?L.msiTitle:L.brokenInstallsTitle}
         headline={showMsi?L.introMsi:L.introBroken}
         hint={showMsi?L.introMsiHint:L.introBrokenHint} art="report"
         back={<BackButton onClick={chosen===undefined?onClose:closeRecord} />}>
@@ -370,13 +388,13 @@ export function BrokenInstallsPanel({
       </div>}
       <ActionResult source={results}/>
       {entry && health && <div hidden={chosen!==undefined}><InstallHealthResults data={health} busy={busy} view={view}
-        refresh={()=>void scan()} change={value=>{closeRecord();setView(value);}}
+        interruptedRead={!!loadError} refresh={retryRead} change={value=>{closeRecord();setView(value);}}
         review={(id,button)=>{writes.retire();from.current=button;choose(id);}}/></div>}
       {result && <ScanCompletenessNotice completeness={result.completeness} />}
       {loadError ? (
         <div role="alert" style={{ ...css.muted, padding: "10px 0", color: "var(--danger)" }}>
           {loadError}{" "}
-          <button style={{ ...css.btnGhost, height: 26 }} onClick={() => void scan()}>
+          <button style={{ ...css.btnGhost, height: 26 }} onClick={retryRead}>
             {L.manageReload}
           </button>
         </div>
