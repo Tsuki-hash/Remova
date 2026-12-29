@@ -2407,6 +2407,8 @@ pub fn run() {
         // `clean_app_cache`
         // `stop_app_cache`
         // `scan_install_health`
+        // `download_verified_update`
+        // `install_verified_update`
         // `review_before_uninstall`
         // `prepare_batch`
         // `inspect_cleanup_request`
@@ -2551,6 +2553,8 @@ pub fn run() {
             executor::app_cache::clean_app_cache,
             executor::app_cache::stop_app_cache,
             msiconsistency::health::scan_install_health,
+            commands::update::handoff::download_verified_update,
+            commands::update::handoff::install_verified_update,
             protection::vendor::review_before_uninstall,
             executor::dispatch::prepare_batch,
             executor::dispatch::inspect_cleanup_request,

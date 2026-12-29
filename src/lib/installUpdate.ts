@@ -27,10 +27,13 @@ export async function installUpdate(
   }))) return;
   // Recheck after the asynchronous confirmation, then hold both task slots.
   if (busyRef.current || isMonitoring()) throw new Error(UPDATE_BUSY);
+  if (!(await api.onlineUpdateSupported())) throw new Error("update:manual_only_env");
+  if (busyRef.current || isMonitoring()) throw new Error(UPDATE_BUSY);
   const release = acquireUpdateSlot();
   if (!release) throw new Error(UPDATE_BUSY);
   busyRef.current = true;
   let update: Awaited<ReturnType<typeof check>> = null;
+  let verified: Awaited<ReturnType<typeof api.downloadVerifiedUpdate>> | undefined;
   try {
     onProgress({ phase: "checking" });
     update = await check({ target: "windows-x86_64-nsis", timeout: 30000 });
@@ -39,18 +42,19 @@ export async function installUpdate(
       throw new Error("update:version_changed");
     }
     let downloaded = 0;
-    let total: number | undefined;
+    if (isMonitoring()) throw new Error(UPDATE_BUSY);
     onProgress({ phase: "downloading" });
-    // download() verifies the updater signature before install() is allowed.
-    await update.download((event) => {
-      if (event.event === "Started") total = event.data.contentLength;
-      if (event.event === "Progress") downloaded += event.data.chunkLength;
+    verified = await api.downloadVerifiedUpdate(update.rid, update.version, (length, total) => {
+      downloaded += length;
       onProgress({ phase: "downloading", percent: total ? Math.min(100, Math.floor(downloaded * 100 / total)) : undefined });
-    }, { timeout: 600000 });
+    });
+    if (!(await api.onlineUpdateSupported())) throw new Error("update:manual_only_env");
+    if (isMonitoring()) throw new Error(UPDATE_BUSY);
     onProgress({ phase: "installing" });
-    // On Windows the plugin launches the installer and exits the application.
-    await update.install();
+    // The native command consumes its own signed payload exactly once.
+    await verified.install();
   } finally {
+    await verified?.close().catch(() => {});
     await update?.close().catch(() => {});
     busyRef.current = false;
     release();

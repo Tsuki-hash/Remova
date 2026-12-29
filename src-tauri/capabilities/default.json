@@ -3,7 +3,7 @@
   "description": "Main window: list, cleanup, and custom chrome controls",
   "windows": ["main"],
   "permissions": [
-    "updater:default",
+    "updater:allow-check",
     "core:resources:allow-close",
     "core:default",
     "core:window:allow-close",

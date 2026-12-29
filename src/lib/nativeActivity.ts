@@ -108,7 +108,8 @@ export async function trackNativeCall<T>(
   // plan is a probe. Unclassified calls retain full write protection.
   const guarded = command === "migrate_plan" ? readOnly : !!command && GUARDED_READS.has(command);
   const writing = !guarded && !readOnly && (!command || !READ_ONLY_COMMANDS.has(command));
-  if ((updating || exiting) && (writing || guarded)) throw new Error(UPDATE_BUSY);
+  const transfer = command === "download_verified_update" || command === "install_verified_update";
+  if (transfer ? (!updating || exiting) : ((updating || exiting) && (writing || guarded))) throw new Error(UPDATE_BUSY);
   active++;
   if (writing) {
     writes++;

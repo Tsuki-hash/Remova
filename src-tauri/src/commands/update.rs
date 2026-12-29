@@ -45,13 +45,19 @@ fn update_support_decision(
 /// Never run an NSIS updater for MSI, portable, development, or elevated launches.
 #[tauri::command]
 pub fn online_update_supported(app: tauri::AppHandle) -> bool {
-    let pubkey = app
-        .config()
-        .plugins
-        .0
-        .get("updater")
-        .and_then(|v| v.get("pubkey"))
-        .and_then(|v| v.as_str());
+    if !matches!(
+        tauri::utils::platform::bundle_type(),
+        Some(tauri::utils::config::BundleType::Nsis)
+    ) {
+        return false;
+    }
+    let Some(config) = app.config().plugins.0.get("updater") else {
+        return false;
+    };
+    if config["requireSignedVersion"] != true {
+        return false;
+    }
+    let pubkey = config["pubkey"].as_str();
     let elevated = crate::is_elevated().unwrap_or(true);
     let exe_dir = std::env::current_exe()
         .ok()
@@ -217,7 +223,10 @@ pub async fn check_github_latest() -> Result<Option<LatestReleaseInfo>, String> 
         let mut download_url = None;
         let mut has_signed_assets = false;
         // MSI and portable users choose the matching package on the release page.
-        let nsis = std::env::current_exe()
+        let nsis = matches!(
+            tauri::utils::platform::bundle_type(),
+            Some(tauri::utils::config::BundleType::Nsis)
+        ) && std::env::current_exe()
             .ok()
             .and_then(|p| p.parent().map(is_nsis_install))
             .unwrap_or(false);
@@ -237,6 +246,8 @@ pub async fn check_github_latest() -> Result<Option<LatestReleaseInfo>, String> 
     .await
     .map_err(|_| "update:task_failed".to_string())?
 }
+
+pub mod handoff;
 
 #[cfg(test)]
 mod tests {
@@ -362,4 +373,21 @@ mod tests {
         // All conditions met.
         assert!(update_support_decision(Some("key"), false, Some(&dir)));
     }
+}
+
+#[test]
+fn the_webview_has_no_unchecked_install_or_download_command() {
+    let acl: serde_json::Value =
+        serde_json::from_str(include_str!("../../capabilities/default.json")).unwrap();
+    let permissions = acl["permissions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|p| p.as_str())
+        .filter(|p| p.starts_with("updater:"))
+        .collect::<Vec<_>>();
+    assert_eq!(permissions, ["updater:allow-check"]);
+    let config: serde_json::Value =
+        serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
+    assert_eq!(config["plugins"]["updater"]["requireSignedVersion"], true);
 }

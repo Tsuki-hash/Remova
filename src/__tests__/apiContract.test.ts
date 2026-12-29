@@ -47,6 +47,8 @@ const COMMAND_KEYS = [
   "cleanAppCache",
   "stopAppCache",
   "scanInstallHealth",
+  "downloadVerifiedUpdate",
+  "installVerifiedUpdate",
   "reviewBeforeUninstall",
   "officialUninstall",
   "activeReportHistoryId",

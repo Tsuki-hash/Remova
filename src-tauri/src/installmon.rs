@@ -414,6 +414,15 @@ pub enum MonitorStatus {
     Unavailable,
 }
 
+/// Hold the same reservation as begin_session until the installer takes over.
+pub(crate) fn while_idle<T>(work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    let session = SESSION.try_lock().map_err(|_| "update:busy")?;
+    if session.is_some() {
+        return Err("update:busy".into());
+    }
+    work()
+}
+
 pub fn status() -> Result<MonitorStatus, String> {
     let active = SESSION.lock().map_err(|_| "scan:state")?;
     if active.is_some() {

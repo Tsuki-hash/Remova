@@ -1,5 +1,5 @@
 /** Thin typed wrappers around Tauri invoke — single frontend data layer. */
-import { Channel, invoke as tauriInvoke } from "@tauri-apps/api/core";
+import { Channel, Resource, invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { space, type MeterBatch } from "./spaceMeter";
 import { currentLang } from "../i18n";
 import { trackNativeCall } from "./nativeActivity";
@@ -244,6 +244,17 @@ export const api = {
   matchPrevious: (comparisonId: string, rowId: number, scanId: number) =>
     invoke<PreviousMatch>("match_previous_install", { comparisonId, rowId, scanId }, true),
   closeInventory: (comparisonId: string) => invoke<void>("close_inventory", { comparisonId }, true),
+  downloadVerifiedUpdate: async (rid: number, version: string, progress: (bytes: number, total?: number) => void) => {
+    const channel = new Channel<[number, number | null]>();
+    channel.onmessage = ([bytes, total]) => progress(bytes, total ?? undefined);
+    const token = await invoke<number>("download_verified_update", { rid, version, progress: channel });
+    const payload = new Resource(token);
+    return {
+      install: () => api.installVerifiedUpdate(token),
+      close: () => payload.close(),
+    };
+  },
+  installVerifiedUpdate: (rid: number) => invoke<void>("install_verified_update", { rid }),
   onlineUpdateSupported: () => invoke<boolean>("online_update_supported"),
   setTrayLanguage: (lang: string) => invoke<void>("set_tray_language", { lang }),
   beginCleanupOperation: () => invoke<number>("begin_cleanup_operation"),

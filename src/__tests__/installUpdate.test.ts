@@ -6,17 +6,29 @@ import { api } from "../lib/api";
 import { requestConfirm } from "../lib/confirm";
 
 vi.mock("@tauri-apps/plugin-updater", () => ({ check: vi.fn() }));
-vi.mock("../lib/api", () => ({ api: { onlineUpdateSupported: vi.fn() } }));
+vi.mock("../lib/api", () => ({ api: { onlineUpdateSupported: vi.fn(), downloadVerifiedUpdate: vi.fn() } }));
 vi.mock("../lib/confirm", () => ({ requestConfirm: vi.fn() }));
 
 const info = { version: "1.3.1", url: "https://github.com/Tsuki-hash/Remova/releases", installInApp: true };
-const update = { version: "1.3.1", download: vi.fn(), install: vi.fn(), close: vi.fn() };
+const update = { rid: 7, version: "1.3.1", download: vi.fn(), install: vi.fn(), close: vi.fn() };
 
+const releasePayload=vi.fn();
 beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(api.onlineUpdateSupported).mockResolvedValue(true);
   vi.mocked(requestConfirm).mockResolvedValue(true);
   vi.mocked(check).mockResolvedValue(update as unknown as Awaited<ReturnType<typeof check>>);
+  vi.mocked(api.downloadVerifiedUpdate).mockImplementation(async (rid, version, progress) => {
+    expect(rid).toBe(7);
+    expect(version).toBeTruthy();
+    let total: number | undefined;
+    await update.download((event: { event: string; data: { contentLength?: number; chunkLength?: number } }) => {
+      if(event.event==="Started") total=event.data.contentLength;
+      if(event.event==="Progress") progress(event.data.chunkLength ?? 0,total);
+    });
+    return { install: update.install, close: releasePayload };
+  });
+  releasePayload.mockResolvedValue(undefined);
   update.download.mockResolvedValue(undefined);
   update.install.mockResolvedValue(undefined);
   update.close.mockResolvedValue(undefined);
@@ -33,6 +45,8 @@ describe("safe online update", () => {
     await installUpdate(info, busy, () => false, vi.fn());
     expect(check).toHaveBeenCalledWith({ target: "windows-x86_64-nsis", timeout: 30000 });
     expect(update.install).toHaveBeenCalledOnce();
+    expect(api.downloadVerifiedUpdate).toHaveBeenCalledWith(7, "1.3.1", expect.any(Function));
+    expect(releasePayload).toHaveBeenCalledOnce();
     expect(update.close).toHaveBeenCalledOnce();
     expect(busy.current).toBe(false);
     expect(await trackNativeCall(async () => "available")).toBe("available");
@@ -149,4 +163,27 @@ describe("safe online update", () => {
     expect(progress).toHaveBeenLastCalledWith(null);
     expect(await trackNativeCall(async () => true)).toBe(true);
   });
+});
+
+
+it.each(["confirmation","download"] as const)("does not hand off if the install channel changes during %s",async phase=>{
+  let eligible=true;
+  vi.mocked(api.onlineUpdateSupported).mockImplementation(async()=>eligible);
+  if(phase==="confirmation") vi.mocked(requestConfirm).mockImplementation(async()=>{eligible=false;return true;});
+  else update.download.mockImplementation(async()=>{eligible=false;});
+  const busy={current:false};
+  await expect(installUpdate(info,busy,()=>false,vi.fn())).rejects.toThrow("update:manual_only_env");
+  expect(update.download).toHaveBeenCalledTimes(phase==="confirmation"?0:1);
+  expect(releasePayload).toHaveBeenCalledTimes(phase==="confirmation"?0:1);
+  expect(update.install).not.toHaveBeenCalled();
+  expect(busy.current).toBe(false);
+  expect(await trackNativeCall(async()=>true)).toBe(true);
+});
+
+it("refuses a monitoring session started before installer handoff",async()=>{
+  let watching=false;
+  update.download.mockImplementation(async()=>{watching=true;});
+  await expect(installUpdate(info,{current:false},()=>watching,vi.fn())).rejects.toThrow("update:busy");
+  expect(update.install).not.toHaveBeenCalled();
+  expect(update.close).toHaveBeenCalledOnce();
 });
