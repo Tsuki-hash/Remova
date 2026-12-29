@@ -585,6 +585,30 @@ impl InstallLocation {
     }
 }
 
+/// A single read-only scan can visit thousands of files. Resolve configured
+/// aliases once per observation. Never reuse this snapshot to authorize a write.
+pub(crate) struct IgnoredPaths(Vec<MatchKey>);
+
+impl IgnoredPaths {
+    pub(crate) fn snapshot(list: &IgnoreList) -> Self {
+        Self(
+            list.paths
+                .iter()
+                .flat_map(|rule| match_keys(rule))
+                .collect(),
+        )
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(crate) fn contains(&self, path: &str) -> bool {
+        !self.is_empty()
+            && match_keys(path).any(|key| self.0.iter().any(|prefix| prefix.covers(&key)))
+    }
+}
+
 pub fn is_path_ignored(list: &IgnoreList, path: &str) -> bool {
     if list.paths.is_empty() || path.trim().is_empty() {
         return false;

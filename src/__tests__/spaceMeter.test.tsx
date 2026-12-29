@@ -63,3 +63,13 @@ it("server groups are a logical union and old estimates and unavailable net valu
   expect(buildAuditJson(report,0,null).report.processed).toEqual(report.processed);
   expect(processedLabel({...report.processed,net_bytes:"10"})).toContain(t().netUnknown);
 });
+
+it("an ignored descendant is reported without offering its parent as a selection",async()=>{
+  const scoped:MeterBatch={...sample,gaps:[[1,"ignored"]],roots:sample.roots.map(row=>({...row,selectable:false}))};
+  await space.read(async()=>scoped);
+  render(<SpaceReview start/>);
+  fireEvent.click(screen.getByText(new RegExp(t().meterSources)));
+  expect(screen.getByText(new RegExp(t().meterIgnored))).toBeTruthy();
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(selectedBytes(scoped,new Set([1]))).toBe(0n);
+});

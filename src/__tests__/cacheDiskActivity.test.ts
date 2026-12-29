@@ -30,3 +30,32 @@ it.each([true,false])("expires disk estimates before cache dispatch even if the 
   expect(space.get().batch?.id).toBe("new");
   expect(fresh).toHaveBeenCalledOnce();
 });
+
+it.each([
+  ["ignore",()=>api.applyIgnoreSuggestions([], {publishers:[],names:[]})],
+  ["visibility",()=>api.unignorePath("C:\\Example")],
+  ["installation baseline",()=>api.updateBaseline("new",false)],
+  ["startup",()=>api.setStartupEnabled("example",false)],
+  ["process release",()=>api.endLockingProcess(11,"example","target")],
+  ["history",()=>api.deleteHistory(["old"])],
+  ["service",()=>api.setServiceRunning("fixture",false)],
+  ["monitor",()=>api.endInstallMonitor()],
+] as const)("invalidates active measurements before %s can change the visible scope",async(_,write)=>{
+  const old:MeterBatch={id:"old",volume:"C:",observed:86,bytes:"2",visited:1,roots:[],groups:[],gaps:[]};
+  await space.read(async()=>old);
+  call.mockResolvedValueOnce(undefined);
+  const pending=write();
+  const atDispatch=space.get();
+  await pending;
+  expect(atDispatch.writing).toBe(true);
+  expect(atDispatch.batch).toBeUndefined();
+  expect(space.get().batch).toBeUndefined();
+  expect(space.get().last).toBe(86);
+});
+it("read-only membership and status checks do not retire a measurement",async()=>{
+  await space.read(async()=>({id:"same",volume:"C:",observed:5,bytes:"0",visited:0,roots:[],groups:[],gaps:[]}));
+  await api.manageYarnClassic({kind:"status"});
+  await api.loadIgnore();
+  await api.history();
+  expect(space.get().batch?.id).toBe("same");
+});

@@ -128,3 +128,53 @@ fn a_logical_total_is_not_physical_space_saved() {
         assert!(r.net_bytes.is_none());
     }
 }
+
+#[test]
+fn nested_ignored_files_never_reenter_through_parent_or_alias_roots() {
+    let tmp = TempDir::new("measurement-ignore");
+    let parent = tmp.subdir("Fixture");
+    let hidden = tmp.subdir("Fixture/Private");
+    let visible = tmp.subdir("Fixture/Private2");
+    fs::write(hidden.join("file"), b"secret").unwrap();
+    fs::write(visible.join("file"), b"ok").unwrap();
+    let mut rules = crate::ignore::IgnoreList::default();
+    rules.paths.push(hidden.display().to_string());
+    let root_list = || {
+        vec![
+            observed(&parent, 1),
+            observed(&visible, 0),
+            observed(&hidden, 2),
+        ]
+    };
+    let batch = measure_scoped(root_list(), &tmp, 20_000, || false, &rules).unwrap();
+    assert_eq!(batch.bytes, "2");
+    assert_eq!(batch.roots.len(), 2);
+    assert!(!batch.roots[0].selectable);
+    assert!(batch.gaps.contains(&(Some(0), "ignored")));
+    assert!(!batch.gaps.iter().any(|(i, _)| *i == Some(1)));
+    let all = measure(root_list(), &tmp, 20_000, || false).unwrap();
+    assert_eq!(all.bytes, "8");
+    assert!(all.gaps.is_empty());
+}
+
+#[test]
+fn a_shared_three_gibibytes_is_part_of_a_ten_gibibyte_total_in_any_order() {
+    let mut observations = [
+        ((1, [7; 16]), 7u64 << 30, 0),
+        ((1, [3; 16]), 3u64 << 30, 0),
+        ((1, [3; 16]), 3u64 << 30, 1),
+        ((1, [3; 16]), 3u64 << 30, 2),
+    ];
+    for _ in 0..2 {
+        let mut book = Book::default();
+        for (id, len, root) in observations {
+            book.record(id, len, &[root]);
+        }
+        assert_eq!(book.total(), 10 << 30);
+        let groups = book.groups();
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[1].roots, [0, 1, 2]);
+        assert_eq!(groups[1].bytes, "3221225472");
+        observations.reverse();
+    }
+}

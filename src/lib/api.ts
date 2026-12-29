@@ -174,13 +174,20 @@ export type PendingUninstallReviewStatus = "awaiting_restart" | "installed" | "r
 type BrokenInstallInventory = InventoryScan<BrokenInstall> | BrokenInstall[];
 type ProductFamilyInventory = (InventoryScan<ProductFamily> & {rules_unavailable?: boolean}) | ProductFamily[];
 
-// Failed or interrupted writes may still have changed free space. Invalidate
-// the measurement, never add an estimate. Full cleanup also has a dry-run mode
-// so that command checks the returned report separately.
+// A write may change the visible scope, unlock files or start a process even
+// when its reply is lost. Retire the observation at dispatch. Read-only modes
+// (including a cleanup dry run) leave the observation intact.
 const mayChangeDisk = new Set([
   "run_official_uninstall", "restore_session_by_name", "delete_backup_session", "export_config", "retrieve_backup_file",
   "delete_regenerable_layouts", "remove_npm_globals", "manage_yarn_classic",
-  "migrate_copy", "migrate_cutover", "migrate_finish", "migrate_rollback",
+  "migrate_plan", "migrate_copy", "migrate_cutover", "migrate_finish", "migrate_rollback",
+  "apply_ignore_suggestions", "ignore_publisher", "ignore_app_name",
+  "unignore_publisher", "unignore_app_name", "unignore_path", "update_install_baseline",
+  "delete_cleanup_history", "clear_cleanup_history", "reset_corrupt_uninstall_reviews",
+  "dismiss_pending_uninstall_review", "clear_corrupt_reboot_gate", "save_ai_config",
+  "set_window_startup_enabled", "set_startup_enabled", "end_locking_process",
+  "set_service_start_disabled", "set_service_running", "set_task_enabled",
+  "begin_install_monitor", "end_install_monitor", "discard_install_monitor_recovery",
   "delete_firewall_rules", "cleanup_broken_install", "clean_app_cache",
 ]);
 

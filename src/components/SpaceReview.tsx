@@ -13,7 +13,7 @@ export function SpaceReview({start=false,path,drive}:{start?:boolean;path?:strin
   const time=(value:number)=>new Date(value*1000).toLocaleString();
   const sources:Record<string,string>={radar:L.diskRadarTitle,overview:L.diskOverviewTitle,cache:L.spaceRegen,tools:L.spaceCacheHint};
   const reason:Record<string,string>={budget:L.meterBudget,unreadable:L.meterUnavailable,link:L.meterLink,
-    volume:L.meterVolume,changed:L.meterChanged,sources:L.meterIncomplete};
+    volume:L.meterVolume,changed:L.meterChanged,sources:L.meterIncomplete,ignored:L.meterIgnored};
   const partial=!!batch?.gaps.length;
   const status=writing?L.meterPending:reading?L.loadingGeneric:failed?L.meterFailure:last?L.meterRefresh:null;
   const focus=batch?.roots.flatMap((row,i)=>path!==undefined && pathKey(row.path)===pathKey(path)?[i]:[]);

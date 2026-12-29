@@ -305,6 +305,7 @@ export const dict: EnDict = {
     assocMachine32: "Machine, 32-bit",
     assocTargetMissing: "Target file missing",
     cacheUncertain: "No cleanup result received. Check the history and files before scanning again.",
+    meterIgnored: "Ignored paths excluded",
     reviewVendorTitle: "Review before uninstalling",
     reviewVendorTarget: "Uninstall this copy",
     reviewVendorOther: "Keep these other installations",

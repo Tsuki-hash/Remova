@@ -103,6 +103,7 @@ struct Walk<'a> {
     remaining: usize,
     budget: usize,
     stop: &'a dyn Fn() -> bool,
+    ignored: crate::ignore::IgnoredPaths,
 }
 
 impl Walk<'_> {
@@ -112,6 +113,7 @@ impl Walk<'_> {
     fn visit(
         &mut self,
         dir: &DirPin,
+        path: Option<&Path>,
         parents: &[usize],
         depth: usize,
         left: &mut usize,
@@ -165,6 +167,19 @@ impl Walk<'_> {
                 self.gap(&owners, "link");
                 continue;
             }
+            // A visible ancestor must not bring an ignored subtree back into
+            // the union. Use the path for rule matching only, never to open it.
+            let child_path = path.map(|p| p.join(&name));
+            if let Some(path) = &child_path {
+                let Some(text) = path.to_str() else {
+                    self.gap(&owners, "unreadable");
+                    continue;
+                };
+                if self.ignored.contains(text) {
+                    self.gap(&owners, "ignored");
+                    continue;
+                }
+            }
             let Ok(child) = fsutil::inspect_child(dir, &name, attrs & 0x10 != 0) else {
                 self.gap(&owners, "unreadable");
                 continue;
@@ -174,7 +189,7 @@ impl Walk<'_> {
                 continue;
             };
             if meta.is_dir() {
-                self.visit(&child, &owners, depth + 1, left)?;
+                self.visit(&child, child_path.as_deref(), &owners, depth + 1, left)?;
             } else if meta.is_file() {
                 match fsutil::object_identity(&child) {
                     Ok(file) if file.0 == self.volume => {
@@ -190,12 +205,24 @@ impl Walk<'_> {
     }
 }
 
+#[cfg(test)]
 fn measure(
-    mut roots: Vec<Root>,
+    roots: Vec<Root>,
     system: &Path,
     limit: usize,
     stop: impl Fn() -> bool,
 ) -> Result<Batch, String> {
+    measure_scoped(roots, system, limit, stop, &Default::default())
+}
+fn measure_scoped(
+    mut roots: Vec<Root>,
+    system: &Path,
+    limit: usize,
+    stop: impl Fn() -> bool,
+    rules: &crate::ignore::IgnoreList,
+) -> Result<Batch, String> {
+    let ignored = crate::ignore::IgnoredPaths::snapshot(rules);
+    roots.retain(|row| row.path.to_str().is_some_and(|s| !ignored.contains(s)));
     let _slot = dirsize::acquire_walk_slot_background().ok_or("scan:cancelled")?;
     let system_pins = fsutil::pin_local_scan_path(system).map_err(|_| "space:volume")?;
     let volume = fsutil::object_identity(system_pins.last().ok_or("space:volume")?)
@@ -214,6 +241,7 @@ fn measure(
         remaining: limit,
         budget: PATH_BUDGET,
         stop: &stop,
+        ignored,
     };
     if roots.len() > CAP {
         roots.truncate(CAP);
@@ -277,7 +305,8 @@ fn measure(
             }
         } else {
             let mut left = dirsize::MAX_WALK_ENTRIES as usize;
-            walk.visit(leaf, &owners, 0, &mut left)?;
+            let path = (!walk.ignored.is_empty()).then_some(root.path.as_path());
+            walk.visit(leaf, path, &owners, 0, &mut left)?;
         }
     }
     if stop() {
@@ -285,6 +314,11 @@ fn measure(
     }
     if walk.book.changed {
         walk.gaps.insert((None, "changed"));
+    }
+    for (i, root) in roots.iter_mut().enumerate() {
+        if walk.gaps.contains(&(Some(i), "ignored")) {
+            root.selectable = false;
+        }
     }
     let bytes = walk.book.total().to_string();
     Ok(Batch {
@@ -347,16 +381,12 @@ pub(crate) async fn measure_space(scan_id: u32) -> Result<Batch, String> {
                     .into_iter()
                     .map(|path| Root::new(path, "radar", false)),
             );
-            rows.retain(|row| {
-                row.path
-                    .to_str()
-                    .is_some_and(|s| !crate::ignore::should_skip_leftover_path(&rules, s))
-            });
-            let mut batch = measure(
+            let mut batch = measure_scoped(
                 rows,
                 &base.windows,
                 dirsize::SIZE_WALK_ENTRY_BUDGET as usize,
                 scan_task::cancelled,
+                &rules,
             )?;
             if crate::inventory::visibility()?.1 != stamp {
                 return Err("inventory:rules".into());
