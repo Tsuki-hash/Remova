@@ -1070,3 +1070,61 @@ fn a_stop_during_backup_must_not_erase_independent_scope_failures() {
         }
     }
 }
+
+#[test]
+fn a_cancelled_cache_waiter_cannot_retire_another_cleanups_lock_diagnosis() {
+    use std::os::windows::fs::OpenOptionsExt;
+    for backup in [false, true] {
+        sample(true, |s| {
+            let request = decide(s, backup, 1);
+            let root = request.rows[0].path.clone();
+            let index = root.join("index");
+            let holder = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(1)
+                .open(&index)
+                .unwrap();
+            let target = root.to_str().unwrap();
+            let first = execute(request, &Task::default(), || Ok(s.context.clone())).unwrap();
+            assert_eq!(first.rows[0].status, "locked");
+            let diagnose = || {
+                crate::locks::diagnose_locked_path(target)
+                    .unwrap()
+                    .iter()
+                    .any(|p| p.pid == std::process::id())
+            };
+            assert!(diagnose());
+            let next = decide(s, backup, 2);
+            let entries = crate::history::load_with_status(10).unwrap().entries.len();
+            let task = Arc::new(Task::default());
+            let stop = task.clone();
+            let held = executor::CLEANUP_LOCK
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            executor::FIRST_WAIT.set(Some(Box::new(move || assert!(stop.stop()))));
+            let second =
+                execute(next, &task, || panic!("must not start a cancelled request")).unwrap();
+            drop(held);
+            assert!(executor::FIRST_WAIT.take().is_none());
+            assert_eq!(second.rows.len(), 2);
+            assert!(second
+                .rows
+                .iter()
+                .all(|row| row.status == "stopped" && row.removed == 0 && row.backup.is_none()));
+            assert_eq!(
+                crate::history::load_with_status(10).unwrap().entries.len(),
+                entries
+            );
+            assert!(diagnose());
+            drop(holder);
+            assert_eq!(fs::read(&index).unwrap(), b"index");
+            let third = execute(decide(s, backup, 1), &Task::default(), || {
+                Ok(s.context.clone())
+            })
+            .unwrap();
+            assert_eq!(third.rows[0].status, "done");
+            assert!(!index.exists());
+            assert!(!diagnose());
+        });
+    }
+}

@@ -64,6 +64,20 @@ pub(super) struct Outcome {
     pub(super) processed: crate::space_meter::Processed,
     history_saved: bool,
 }
+impl Outcome {
+    fn not_started(path: PathBuf) -> Self {
+        Self {
+            path,
+            status: "stopped",
+            removed: 0,
+            verified: false,
+            backup: None,
+            processed: crate::space_meter::Processed::new(0, false),
+            history_saved: true,
+        }
+    }
+}
+
 #[derive(Serialize)]
 pub(crate) struct Report {
     pub(super) rows: Vec<Outcome>,
@@ -233,7 +247,7 @@ impl Work<'_> {
                     (result, Some(before))
                 }
             }
-            None => (Err("stopped"), None),
+            None => return Outcome::not_started(self.row.path.clone()),
         };
         let path = self.row.path.clone();
         let name = path.to_str().unwrap_or_default();
@@ -283,7 +297,19 @@ pub(super) fn execute(
     task: &Task,
     context: impl Fn() -> Result<Context, String>,
 ) -> Result<Report, String> {
-    let _guard = executor::wait_for_cleanup_lock(|| task.stopped());
+    // A cancelled waiter never owns the cleanup or the previous report's
+    // lock diagnostics, even when a stop races acquisition of the lock.
+    let Some(guard) =
+        executor::wait_for_cleanup_lock(|| task.stopped()).filter(|_| !task.stopped())
+    else {
+        return Ok(Report {
+            rows: request
+                .rows
+                .into_iter()
+                .map(|row| Outcome::not_started(row.path))
+                .collect(),
+        });
+    };
     if executor::reboot::any_pending()
         || executor::dispatch::waiting()
         || crate::config_export::paused()
@@ -295,6 +321,7 @@ pub(super) fn execute(
     }
     let mut files = std::collections::HashMap::new();
     crate::locks::remember_failed_lock_roots(
+        &guard,
         &request.plan.app.install_location,
         &[],
         Default::default(),
@@ -331,6 +358,11 @@ pub(super) fn execute(
         .filter(|row| row.status == "locked")
         .filter_map(|row| Some((row.path.to_str()?.to_owned(), true)))
         .collect::<Vec<_>>();
-    crate::locks::remember_failed_lock_roots(&request.plan.app.install_location, &locks, files);
+    crate::locks::remember_failed_lock_roots(
+        &guard,
+        &request.plan.app.install_location,
+        &locks,
+        files,
+    );
     Ok(Report { rows })
 }

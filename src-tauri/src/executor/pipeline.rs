@@ -1202,7 +1202,7 @@ fn run_full_cleanup_with_preflight(
     ) -> super::OfficialUninstallResult,
 ) -> FullCleanupReport {
     let cancelled = || super::scoped_cleanup_cancelled() == Some(true);
-    let Some(_guard) = super::wait_for_cleanup_lock(cancelled).filter(|_| !cancelled()) else {
+    let Some(guard) = super::wait_for_cleanup_lock(cancelled).filter(|_| !cancelled()) else {
         return ignore_read_abort(app, opts.dry_run, "cleanup cancelled".into());
     };
     super::begin_cleanup_control();
@@ -1336,7 +1336,12 @@ fn run_full_cleanup_with_preflight(
 
     // A new cleanup replaces the lock-end authorization; stale failed paths
     // must never remain valid across reports.
-    crate::locks::remember_failed_lock_roots(&app.install_location, &[], Default::default());
+    crate::locks::remember_failed_lock_roots(
+        &guard,
+        &app.install_location,
+        &[],
+        Default::default(),
+    );
     let owned_selected: Vec<CleanupItem> = selected.iter().map(|it| (*it).clone()).collect();
     // The single gate decision, shared by the backup phase and the delete phase.
     let mut plan = plan_cleanup_items(
@@ -1662,7 +1667,12 @@ fn run_full_cleanup_with_preflight(
         })
         .map(|d| (d.path.clone(), d.kind == "dir"))
         .collect();
-    crate::locks::remember_failed_lock_roots(&app.install_location, &failed_lock_paths, files);
+    crate::locks::remember_failed_lock_roots(
+        &guard,
+        &app.install_location,
+        &failed_lock_paths,
+        files,
+    );
     // Only invalidate what this cleanup actually touched. Clearing every
     // registry enumeration after each app made a 30-app batch re-walk ~33k
     // subkeys per app (+72% analyze time) even when it deleted no registry row.

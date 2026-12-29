@@ -139,7 +139,9 @@ fn fill_failed_lock_roots(map: &mut HashMap<String, String>, root: &str, paths: 
     }
 }
 
+// Only a writer that acquired the cleanup lock can retire the last report.
 pub(crate) fn remember_failed_lock_roots(
+    _guard: &std::sync::MutexGuard<'_, ()>,
     root: &str,
     paths: &[(String, bool)],
     mut files: HashMap<String, FailedFile>,
