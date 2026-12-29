@@ -2972,14 +2972,34 @@ mod tests {
         assert_eq!(std::fs::read(&file).unwrap(), b"new installation");
     }
 
+    #[test]
+    fn unrelated_unreadable_host_inventory_does_not_determine_command_parser_coverage() {
+        let _host = crate::apps::inventory_test_support::use_source(|| {
+            (
+                vec![],
+                crate::scan_contract::ScanCompleteness::partial(1, vec!["HKCU".into()]),
+            )
+        });
+        exercise_unusable_command();
+        assert_eq!(
+            crate::apps::scan_install_registrations().1.status,
+            crate::scan_contract::ScanStatus::Partial
+        );
+    }
+
     /// end to end: an uninstall string that exists but cannot be parsed
     /// must abort the whole run — deleting leftovers of an app that is still
     /// registered would leave it un-uninstallable from Programs & Features.
     #[test]
     fn unusable_uninstall_command_aborts_before_any_delete() {
-        let root = crate::test_support::TempDir::new("had_cmd");
+        exercise_unusable_command();
+    }
+    fn exercise_unusable_command() {
+        let _owners = isolated_file_owners();
         #[cfg(windows)]
         let _backup_lock = crate::backup::lock_backup_env();
+        let root = crate::test_support::TempDir::new("had_cmd");
+        let _history = crate::history::use_history_dir(&root.subdir("history"));
         #[cfg(windows)]
         let _env = crate::test_support::EnvVar::set("REMOVA_BACKUP_DIR", root.join("Backup"));
         #[cfg(windows)]
@@ -2995,7 +3015,7 @@ mod tests {
             publisher: "Vendor".into(),
             version: "1.0".into(),
             install_location: dir.to_string_lossy().into_owned(),
-            uninstall_string: r#""C:\Program Files\App\unins.exe"#.into(),
+            uninstall_string: format!("\"{}", dir.join("missing vendor tool.exe").display()),
             quiet_uninstall_string: String::new(),
             source: "HKLM64".into(),
             registry_key: String::new(),
@@ -3023,24 +3043,43 @@ mod tests {
             size_capped: false,
             bucket: None,
         };
-        let report = run_full_cleanup(
-            &app,
-            &[item],
-            &FullCleanupOptions {
-                batch_stamp: None,
-                vendor_review: None,
-                dry_run: false,
-                skip_official_uninstall: false,
-                backup_enabled: cfg!(windows),
-                restore_point: false,
-                cleanup_source: None,
-                scope_revision: None,
-                uninstall_review: None,
-            },
+        assert!(
+            crate::executor::build_uninstall_command(&app.uninstall_string, "", false).is_none()
         );
+        let report = crate::ignore::with_test_ignore_path(root.join("ignore.json"), || {
+            crate::fsutil::with_delete_observer(
+                |_, _| panic!("no file disposition is allowed"),
+                || {
+                    run_full_cleanup(
+                        &app,
+                        &[item],
+                        &FullCleanupOptions {
+                            batch_stamp: None,
+                            vendor_review: None,
+                            dry_run: false,
+                            skip_official_uninstall: false,
+                            backup_enabled: cfg!(windows),
+                            restore_point: false,
+                            cleanup_source: None,
+                            scope_revision: None,
+                            uninstall_review: None,
+                        },
+                    )
+                },
+            )
+        });
         assert!(report.aborted, "{:?}", report.item_details);
         assert_eq!(report.deleted, 0);
-        assert_eq!(report.backup_verified, cfg!(windows));
+        assert_eq!(report.backup_verified, cfg!(windows), "{report:?}");
+        assert_eq!(report.delayed, 0);
+        assert_eq!(std::fs::read(&kept).unwrap(), b"payload");
+        #[cfg(windows)]
+        assert!(
+            crate::path_seal::verified_seal(std::path::Path::new(&report.backup_dir))
+                .unwrap()
+                .file_manifest_digest
+                .is_some()
+        );
         assert!(
             report
                 .uninstall_message
