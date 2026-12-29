@@ -609,3 +609,59 @@ fn save_fixture_owns_its_protected_paths_for_the_entire_copy() {
         b"private keys fixture"
     );
 }
+
+#[test]
+fn late_stop_does_not_relabel_copy_io_failures_as_cancellation() {
+    for kind in ["config", "member"] {
+        for late in [false, true] {
+            let (_root, dest, src) = setup();
+            let id = "copy-independent-error";
+            let operation = Operation::begin(kind, id).unwrap();
+            probe::reset();
+            probe::FAIL_WRITE.set(Some(Box::new(move || {
+                if late {
+                    assert!(cancel_copy(kind.into(), id.into()));
+                }
+            })));
+            let result = save(
+                &dest,
+                std::slice::from_ref(&src),
+                &[],
+                || Ok(()),
+                || operation.stopped(),
+            );
+            assert_eq!(operation.stopped(), late);
+            assert_eq!(probe::counts(), [1, 0, 0, 0]);
+            assert_eq!(fs::read_dir(&dest.path).unwrap().count(), 0);
+            assert_eq!(fs::read(src.path).unwrap(), b"private keys fixture");
+            assert_eq!(
+                result.items[0].reason.as_deref(),
+                Some("copy:write"),
+                "{kind} {late}"
+            );
+            assert_eq!(result.items[0].state, State::Failed);
+        }
+    }
+}
+
+#[test]
+fn readback_failure_is_not_replaced_by_a_late_stop() {
+    struct FailedRead<'a>(&'a Cell<bool>);
+    impl io::Read for FailedRead<'_> {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            self.0.set(true);
+            Err(io::Error::other("read failed"))
+        }
+    }
+    let stopped = Cell::new(false);
+    assert_eq!(
+        copy_digest(FailedRead(&stopped), io::sink(), || stopped.get(), CHANGED).unwrap_err(),
+        CHANGED
+    );
+    assert!(stopped.get());
+    assert_eq!(
+        copy_digest(io::empty(), io::sink(), || stopped.get(), CHANGED).unwrap_err(),
+        CANCEL
+    );
+    assert!(copy_digest(io::empty(), io::sink(), || false, CHANGED).is_ok());
+}

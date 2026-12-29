@@ -14,6 +14,7 @@ pub(crate) mod probe {
     pub const KEPT: usize = 3;
     type Action = Box<dyn FnMut(usize)>;
     thread_local! {
+        pub(super) static FAIL_WRITE:RefCell<Option<Box<dyn FnOnce()>>>=const{RefCell::new(None)};
         static EVENTS:RefCell<[usize;4]>= const{ RefCell::new([0;4]) };
         pub(crate) static ACTION:RefCell<Option<Action>>=const{RefCell::new(None)};
         pub(crate) static SHELL:RefCell<Option<String>>=RefCell::new(super::account().ok());
@@ -35,6 +36,10 @@ pub(crate) mod probe {
     pub(super) struct Sink<'a>(pub(super) &'a std::fs::File);
     impl Write for Sink<'_> {
         fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            if let Some(fail) = FAIL_WRITE.take() {
+                fail();
+                return Err(std::io::Error::from_raw_os_error(112));
+            }
             let n = self.0.write(buf)?;
             if n > 0 {
                 record(BYTES, n);
@@ -374,6 +379,23 @@ fn preflight(dest: &Destination, sources: &[Source], excluded: &[PathBuf]) -> Re
         .map_err(|_| "copy:scope".into())
 }
 
+// Only the stop observed inside this stream can explain its failure.
+// A separate read or write error must survive a later cancellation request.
+fn copy_digest(
+    input: impl io::Read,
+    output: impl io::Write,
+    stop: impl Fn() -> bool,
+    failure: &'static str,
+) -> Result<String, Error> {
+    let interrupted = std::cell::Cell::new(false);
+    path_seal::stream_digest(input, output, || {
+        let cancelled = stop();
+        interrupted.set(cancelled);
+        cancelled
+    })
+    .map_err(|_| if interrupted.get() { CANCEL } else { failure }.into())
+}
+
 #[cfg(test)]
 pub(crate) fn save(
     dest: &Destination,
@@ -446,24 +468,12 @@ pub(crate) fn save_checked(
             let sink = probe::Sink(&file);
             #[cfg(not(test))]
             let sink = &file;
-            let digest = path_seal::stream_digest(&source, sink, &stop).map_err(|_| {
-                if stop() {
-                    CANCEL
-                } else {
-                    "copy:write"
-                }
-            })?;
+            let digest = copy_digest(&source, sink, &stop, "copy:write")?;
             file.sync_all().map_err(|_| "copy:write")?;
             file.rewind().map_err(|_| "copy:write")?;
             if digest != src.digest
                 || file.metadata().map_err(|_| CHANGED)?.len() != src.len
-                || path_seal::stream_digest(&file, io::sink(), &stop).map_err(|_| {
-                    if stop() {
-                        CANCEL
-                    } else {
-                        CHANGED
-                    }
-                })? != src.digest
+                || copy_digest(&file, io::sink(), &stop, CHANGED)? != src.digest
             {
                 return Err(CHANGED.into());
             }
