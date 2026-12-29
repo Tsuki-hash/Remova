@@ -752,6 +752,9 @@ fn push_item(
     if !crate::fsutil::dir_has_payload(&path, EMPTY_PROBE_ENTRIES, EMPTY_PROBE_DEPTH) {
         return PushOutcome::EmptyShell;
     }
+    if crate::scan_task::cancelled() || crate::executor::scoped_cleanup_cancelled() == Some(true) {
+        return PushOutcome::Dropped;
+    }
     // A fixed root and a shared-root child can resolve to the same directory
     // (redirected XDG/Yarn bases). Keep one row so backup/delete run once.
     if !scanned.insert(p.clone()) {

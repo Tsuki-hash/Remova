@@ -3548,29 +3548,57 @@ pub fn wstring_from_reg_data(data: &[u8]) -> String {
 /// only when it contains a regular file, directly or in a descendant subtree —
 /// empty subdirectories are still an empty shell.
 ///
-/// Bounded: `max_entries` caps entries visited per directory and `max_depth`
-/// caps descent, so a pathological tree cannot stall a scan. The answer is
-/// conservative in the safe direction: an unreadable level, a truncated level,
-/// and queued subtrees beyond the depth cap all answer `true` (keep the row)
-/// rather than silently discarding a real cache.
+/// Keep uncertain rows for the normal ownership and deletion checks. Bound
+/// the entire tree as well as each directory, including queued empty shells.
 pub fn dir_has_payload(root: &Path, max_entries: usize, max_depth: usize) -> bool {
-    let mut level: Vec<PathBuf> = vec![root.to_path_buf()];
+    payload_with_budget(
+        root,
+        max_entries,
+        max_depth,
+        crate::dirsize::SIZE_WALK_ENTRY_BUDGET as usize,
+    )
+}
+
+fn payload_with_budget(
+    root: &Path,
+    max_entries: usize,
+    max_depth: usize,
+    mut remaining: usize,
+) -> bool {
+    let stopped = || {
+        crate::scan_task::cancelled() || crate::executor::scoped_cleanup_cancelled() == Some(true)
+    };
+    let mut level = vec![root.to_path_buf()];
     for _ in 0..=max_depth {
-        let mut next: Vec<PathBuf> = Vec::new();
+        let mut next = Vec::new();
         for dir in level {
-            let Ok(rd) = std::fs::read_dir(&dir) else {
-                // Unreadable: do not claim emptiness we cannot prove.
+            if stopped() {
+                return true;
+            }
+            let Ok(mut rd) = std::fs::read_dir(&dir) else {
                 return true;
             };
-            for (seen, entry) in rd.flatten().enumerate() {
-                if seen >= max_entries {
-                    // Truncated level: assume there may be payload below.
+            #[cfg(test)]
+            crate::scan_task::enumeration_probe::observed("directory");
+            for seen in 0.. {
+                if stopped() {
                     return true;
                 }
-                let Ok(meta) = entry.metadata() else {
-                    continue;
+                let Some(entry) = rd.next() else {
+                    break;
                 };
-                // A reparse child is a link, not payload of this directory.
+                #[cfg(test)]
+                crate::scan_task::enumeration_probe::observed("payload");
+                if stopped() || seen >= max_entries || remaining == 0 {
+                    return true;
+                }
+                remaining -= 1;
+                let Ok(entry) = entry else {
+                    return true;
+                };
+                let Ok(meta) = entry.metadata() else {
+                    return true;
+                };
                 if is_reparse_metadata(&meta) {
                     continue;
                 }
@@ -3582,13 +3610,10 @@ pub fn dir_has_payload(root: &Path, max_entries: usize, max_depth: usize) -> boo
             }
         }
         if next.is_empty() {
-            // Every queued subtree was read and held no file.
             return false;
         }
         level = next;
     }
-    // Depth cap reached with subtrees still unexplored: assume there may be
-    // payload below rather than silently discarding a real cache.
     true
 }
 

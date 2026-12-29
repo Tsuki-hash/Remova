@@ -1224,3 +1224,39 @@ fn interrupted_copy_never_publishes_a_partial_file() {
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 }
+
+#[test]
+fn payload_tree_respects_accepted_stop_between_all_reads() {
+    use crate::scan_task::enumeration_probe::measure;
+    let root = crate::test_support::TempDir::new("empty-subtrees");
+    for a in 0..6 {
+        for b in 0..6 {
+            for c in 0..6 {
+                root.subdir(&format!("{a}/{b}/{c}"));
+            }
+        }
+    }
+    for phase in ["directory", "payload"] {
+        for stop in [1, 77, 258, 0] {
+            measure(phase, stop, || {
+                let payload = dir_has_payload(root.path(), 512, 4);
+                if stop == 0 {
+                    assert!(!payload);
+                }
+            });
+        }
+    }
+}
+
+#[test]
+fn empty_descendants_share_one_probe_budget() {
+    let root = crate::test_support::TempDir::new("payload-budget");
+    for index in 0..3 {
+        root.subdir(&format!("{index}/nested"));
+    }
+    assert!(payload_with_budget(root.path(), 512, 4, 5));
+    assert!(!payload_with_budget(root.path(), 512, 4, 6));
+    assert!(!payload_with_budget(root.path(), 512, 4, 7));
+    std::fs::write(root.join("0/nested/data"), b"x").unwrap();
+    assert!(payload_with_budget(root.path(), 512, 4, 7));
+}

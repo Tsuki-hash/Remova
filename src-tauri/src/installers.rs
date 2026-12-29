@@ -485,10 +485,8 @@ fn scan_updater_dirs_from(
     let before = candidates.len();
     let candidates: Vec<PathBuf> = candidates
         .into_iter()
-        .filter(|cand| {
-            crate::scan_task::checkpoint("caches", out.len())
-                && crate::fsutil::dir_has_payload(cand, EMPTY_PROBE_ENTRIES, EMPTY_PROBE_DEPTH)
-        })
+        .take_while(|_| crate::scan_task::checkpoint("caches", out.len()))
+        .filter(|cand| crate::fsutil::dir_has_payload(cand, EMPTY_PROBE_ENTRIES, EMPTY_PROBE_DEPTH))
         .collect();
     let empty_shells = before.saturating_sub(candidates.len());
     if empty_shells > 0 {

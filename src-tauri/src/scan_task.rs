@@ -933,3 +933,40 @@ mod tests {
         assert_eq!(read_workers(3, 1), 3.min(many));
     }
 }
+
+#[cfg(test)]
+pub(crate) mod enumeration_probe {
+    use std::cell::Cell;
+    thread_local! {
+        static PLAN:Cell<Option<(u32,&'static str,usize)>>=const{Cell::new(None)};
+        static COUNT:Cell<usize>=const{Cell::new(0)};
+    }
+    pub(crate) fn observed(stage: &str) {
+        if let Some((id, expected, limit)) = PLAN.get() {
+            if stage == expected {
+                let seen = COUNT.get() + 1;
+                COUNT.set(seen);
+                if seen == limit {
+                    assert!(super::cancel(id).unwrap());
+                }
+            }
+        }
+    }
+    pub(crate) fn measure(stage: &'static str, limit: usize, run: impl FnOnce()) {
+        let id = super::begin().unwrap();
+        COUNT.set(0);
+        PLAN.set(Some((id, stage, limit)));
+        let result = super::run(id, run);
+        PLAN.set(None);
+        let count = COUNT.get();
+        println!("stage={stage} stop={limit} observed={count}");
+        assert!(super::progress(id).is_none());
+        if limit == 0 {
+            result.unwrap();
+            assert!(count > 0);
+        } else {
+            assert_eq!(result.unwrap_err(), "scan:cancelled");
+            assert_eq!(count, limit);
+        }
+    }
+}

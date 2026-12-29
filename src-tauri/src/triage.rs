@@ -157,6 +157,9 @@ fn push_entry(
     // The fixed layout list and the anchor enumeration describe overlapping
     // directories (Package Cache, Temp, CrashDumps, D3DSCache appear in both),
     // so every path is listed once. Windows paths are case-insensitive.
+    if crate::scan_task::cancelled() {
+        return true;
+    }
     let Some((class, reason)) = classify(path, roots) else {
         return false;
     };
@@ -223,7 +226,16 @@ fn collect_entries(roots: &TriageRoots, visit_cap: usize, measure: bool) -> Tria
         roots.local_app_data.join("D3DSCache"),
     ];
     let mut seen: HashSet<String> = HashSet::new();
+    let stopped = crate::scan_task::cancelled;
+    let interrupted = || TriageScanResult {
+        entries: vec![],
+        truncated: true,
+        anchor_budget_exhausted: false,
+    };
     for path in fixed {
+        if stopped() {
+            return interrupted();
+        }
         if path.as_os_str().is_empty() {
             continue;
         }
@@ -235,6 +247,9 @@ fn collect_entries(roots: &TriageRoots, visit_cap: usize, measure: bool) -> Tria
     let drive_root = roots.windows.parent().map(Path::to_path_buf);
     if let Some(drive) = drive_root {
         for name in ["hiberfil.sys", "pagefile.sys", "swapfile.sys"] {
+            if stopped() {
+                return interrupted();
+            }
             let p = drive.join(name);
             if p.try_exists().unwrap_or(false) {
                 push_entry(&mut entries, &mut seen, &p, roots, measure);
@@ -257,9 +272,8 @@ fn collect_entries(roots: &TriageRoots, visit_cap: usize, measure: bool) -> Tria
         if anchor.as_os_str().is_empty() {
             continue;
         }
-        if !measure && crate::scan_task::cancelled() {
-            anchor_budget_exhausted = true;
-            break;
+        if stopped() {
+            return interrupted();
         }
         let _pins = if !measure {
             match crate::fsutil::pin_local_scan_path(anchor) {
@@ -272,13 +286,27 @@ fn collect_entries(roots: &TriageRoots, visit_cap: usize, measure: bool) -> Tria
         } else {
             None
         };
-        let Ok(read) = std::fs::read_dir(anchor) else {
+        if stopped() {
+            return interrupted();
+        }
+        let Ok(mut read) = std::fs::read_dir(anchor) else {
             if !measure {
                 truncated = true;
             }
             continue;
         };
-        for item in read {
+        loop {
+            if stopped() {
+                return interrupted();
+            }
+            let Some(item) = read.next() else {
+                break;
+            };
+            #[cfg(test)]
+            crate::scan_task::enumeration_probe::observed("anchor");
+            if stopped() {
+                return interrupted();
+            }
             // One lookahead distinguishes an exact fit from unexamined entries.
             if visited == visit_cap {
                 anchor_budget_exhausted = true;
@@ -300,6 +328,9 @@ fn collect_entries(roots: &TriageRoots, visit_cap: usize, measure: bool) -> Tria
                 break 'anchors;
             }
         }
+    }
+    if stopped() {
+        return interrupted();
     }
     entries.sort_by_key(|e| std::cmp::Reverse(e.size_kb.unwrap_or(0)));
     TriageScanResult {
@@ -446,6 +477,34 @@ mod tests {
         let capped = scan_space_triage_in(&r, ANCHOR_VISIT_CAP);
         assert_eq!(capped.entries, exact.entries);
         assert!(capped.truncated);
+    }
+
+    #[test]
+    fn loose_file_scan_stops_inside_the_current_anchor() {
+        let temp = crate::test_support::TempDir::new("anchor-stop");
+        let apps = temp.subdir("Apps");
+        let r = TriageRoots {
+            windows: temp.join("Windows"),
+            program_files: apps.clone(),
+            program_files_x86: None,
+            program_data: temp.subdir("Data"),
+            local_app_data: temp.subdir("Local"),
+            roaming_app_data: temp.subdir("Roaming"),
+            user_profile: temp.subdir("User"),
+        };
+        for n in 0..65 {
+            std::fs::write(apps.join(format!("file-{n}")), b"x").unwrap();
+        }
+        for size in [false, true] {
+            for stop in [1, 29, 65, 0] {
+                crate::scan_task::enumeration_probe::measure("anchor", stop, || {
+                    let result = collect_entries(&r, 65, size);
+                    if stop == 0 {
+                        assert!(!result.anchor_budget_exhausted);
+                    }
+                });
+            }
+        }
     }
 
     #[test]
