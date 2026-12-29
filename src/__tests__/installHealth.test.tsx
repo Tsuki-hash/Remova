@@ -203,7 +203,7 @@ for (const entry of ["msi","broken"] as const) {
           });
         vendor.mockResolvedValue({had_command:true,ok:true,message:"done"});
         await press(t().healthReview);
-        const retry=screen.getByText(t().brokenInstallsRerun) as HTMLButtonElement;
+        const retry=screen.getByText<HTMLButtonElement>(t().brokenInstallsRerun);
         expect(retry.disabled).toBe(change==="unbound");
         await act(async()=>fireEvent.click(retry));
         expect(legacy).toHaveBeenCalledTimes(change==="unbound"?0:1);
