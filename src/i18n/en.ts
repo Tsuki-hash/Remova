@@ -245,6 +245,7 @@ export const dict: EnDict = {
     cacheNoBackup: "No backup. Remova cannot restore these caches after removal.",
     cacheBackupFailed: "Kept because the backup could not be verified",
     cacheStop: "Stop cleanup",
+    cacheStopUnknown: "Stop request unconfirmed. Cleanup may still be running. You can try stopping it again.",
     cacheStopping: "Finishing the current item before stopping",
     cacheFinishing: "Finishing the last item",
     cachePartial: "Partially cleared",

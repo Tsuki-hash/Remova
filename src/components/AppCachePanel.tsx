@@ -37,6 +37,22 @@ export function AppCachePanel({app,disabled=false}:{app:InstalledApp;disabled?:b
     release(scope.current);
   },[]);
   const busy=running||phase!=="ready"||disabled;
+  const stopStatus=useRef<HTMLSpanElement>(null);
+  const stopOwner=useRef<string|null>(null);
+  // A previous panel may have submitted the cleanup. The mounted panel
+  // owns the focus transition only if its own stop control was focused.
+  useLayoutEffect(()=>{
+    if(stopOwner.current!==owner || phase==="running")return;
+    const target=job ? stopStatus.current : trigger.current;
+    const doc=target?.ownerDocument;
+    if(!doc || getConfirm() || doc.activeElement!==doc.body || doc.querySelector('[aria-modal="true"]')){
+      stopOwner.current=null;
+      return;
+    }
+    if(!job && busy)return;
+    target.focus();
+    if(!job)stopOwner.current=null;
+  },[phase,owner,job,busy]);
   const errorText:Record<string,string>={
     "cache:uncertain":L.cacheUncertain,"cache:stale":L.cacheChanged,"cache:busy":L.cacheBusy,"cache:elevated":L.cacheStandard,
     "cache:shared":L.cacheShared,"cache:unsupported":L.cacheUnsupported,
@@ -132,8 +148,12 @@ export function AppCachePanel({app,disabled=false}:{app:InstalledApp;disabled?:b
       </>}
     </div>}
     {job && running && <div style={{marginTop:6}}>{phase==="running"?
-      <button type="button" style={css.btnGhost} onClick={()=>void cacheActivity.stop(owner)}>{L.cacheStop}</button>:
-      <span role="status">{phase==="stopping"?L.cacheStopping:L.cacheFinishing}</span>}</div>}
+      <>
+        <button type="button" style={css.btnGhost} onFocus={()=>{stopOwner.current=owner;}}
+          onClick={()=>void cacheActivity.stop(owner)}>{L.cacheStop}</button>
+        {job.stopFailed && <div role="alert">{L.cacheStopUnknown}</div>}
+      </>:
+      <span role="status" ref={stopStatus} tabIndex={-1}>{phase==="stopping"?L.cacheStopping:L.cacheFinishing}</span>}</div>}
     {report && !preview && <div role="status">
       {report.rows.map(row=><div key={row.path} style={{marginTop:8}}>
         <strong>{errorText[row.status]??L.cacheUnknown}</strong>

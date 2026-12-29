@@ -195,3 +195,64 @@ for (const lang of ["zh","en"] as const){
     expect(clean).toHaveBeenCalledOnce();
   });
 }
+
+for(const lang of ["zh","en"] as const){
+  it.each(["cache:unknown","cache:transport","cache:stale","cache:busy"] as const)("distinguishes the "+lang+" write outcome for %s",async reason=>{
+    setLang(lang);
+    const {scan,clean}=mount();
+    const L=t();
+    scan.mockRejectedValueOnce("cache:unknown");
+    await press(L.cacheOnlyAction);
+    expect(screen.getByRole("alert").textContent).toBe(L.cacheUnknown);
+    await press(L.cacheRescan);
+    clean.mockRejectedValueOnce(reason);
+    fireEvent.click(screen.getAllByRole("checkbox")[0]!);
+    await press(L.cacheReview);
+    expect(screen.getByRole("alert").textContent).toBe(
+      reason==="cache:busy"?L.cacheBusy:reason==="cache:stale"?L.cacheChanged:L.cacheUncertain);
+    expect(clean).toHaveBeenCalledOnce();
+  });
+  it.each(["accepted","finishing","late","elsewhere","dialog"] as const)("keeps ownership of an interrupted stop on return (%s) in "+lang,async mode=>{
+    setLang(lang);
+    const {view,clean}=mount();
+    const L=t();
+    let finish!:()=>void;
+    let answer!:()=>void;
+    clean.mockImplementationOnce(()=>new Promise(resolve=>{finish=()=>resolve({rows:[]});}));
+    const stop=vi.spyOn(api,"stopAppCache").mockRejectedValueOnce(new Error("lost"))
+      .mockImplementationOnce(()=>new Promise((resolve,reject)=>{answer=()=>mode==="late"?reject(new Error("lost")):resolve(mode!=="finishing");}));
+    await press(L.cacheOnlyAction);
+    fireEvent.click(screen.getAllByRole("checkbox")[0]!);
+    await press(L.cacheReview);
+    view.unmount();
+    const other=render(<AppCachePanel app={{...app,version:"new"}}/>);
+    expect(screen.queryByText(L.cacheStop)).toBeNull();
+    other.unmount();
+    render(<AppCachePanel app={app}/>);
+    const button=screen.getByRole("button",{name:L.cacheStop});
+    button.focus();
+    await press(L.cacheStop);
+    const alert=screen.queryByRole("alert")?.textContent;
+    await press(L.cacheStop);
+    await press(L.cacheStop);
+    const next=render(<button>Details</button>);
+    const details=next.getByText("Details");
+    if(mode==="elsewhere")details.focus();
+    if(mode==="dialog")render(<div role="dialog" aria-modal="true"/>);
+    if(mode!=="late")await act(async()=>answer());
+    const during=document.activeElement;
+    await act(async()=>finish());
+    if(mode==="late")await act(async()=>answer());
+    await act(async()=>new Promise<void>(resolve=>requestAnimationFrame(()=>resolve())));
+    expect(alert).toBeTruthy();
+    expect(alert).toBe(t().cacheStopUnknown);
+    expect(stop).toHaveBeenCalledTimes(2);
+    expect(clean).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("alert")).toBeNull();
+    if(mode==="elsewhere")expect(document.activeElement).toBe(details);
+    else if(mode!=="dialog"){
+      if(mode!=="late")expect(during).not.toBe(document.body);
+      expect(document.activeElement).toBe(screen.getByRole("button",{name:L.cacheRescan}));
+    }
+  });
+}
