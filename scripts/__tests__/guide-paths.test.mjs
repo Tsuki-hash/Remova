@@ -45,6 +45,10 @@ test("the current changelog names the actual navigation in both languages", () =
   for (const path of ["清理空间 → 卸载残留", "Free up space → Leftovers", "全部工具 → 修复安装", "All tools → Repair installs"]) {
     assert.ok(current.includes(path), path);
   }
+  assert.match(current,/全部工具 → 系统.*损坏的安装记录.*MSI 一致性诊断/);
+  assert.match(current,/All tools → System.*Broken install records.*MSI consistency diagnostics/);
+  assert.match(current,/重启保护.*异常.*全部工具 → 修复安装/);
+  assert.match(current,/restart protection.*All tools → Repair installs/i);
   assert.doesNotMatch(current, /「孤儿残留」|\*\*Orphans\*\*|Toolbox rechecks|工具箱会重新读取/);
 });
 

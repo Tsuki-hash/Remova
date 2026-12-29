@@ -53,7 +53,7 @@ If an update is interrupted, reopen Remova and check the version. To reinstall, 
 - 「损坏的安装记录」与「MSI 一致性诊断」分别展示同一批登记的目录和来源证据。对唯一原记录单独确认操作。
 - 系统痕迹可对比打开方式、协议和 COM 的本地目标。冲突和未核实记录单列。
 
-- 在「清理空间 → 卸载残留」核对清理范围，在「全部工具 → 修复安装」查看安装问题。
+- 在「清理空间 → 卸载残留」核对清理范围，在「全部工具 → 系统」查看「损坏的安装记录」和「MSI 一致性诊断」。重启保护出现异常时，按「全部工具 → 修复安装」的提示处理。
 - 普通分析和卸载后首次扫描可能预选符合条件的低风险项。强制清理、报告复扫和专项缓存清理初始为空选。
 
 ### English
@@ -65,7 +65,7 @@ If an update is interrupted, reopen Remova and check the version. To reinstall, 
 - **Broken install records** and **MSI consistency diagnostics** share folder and registration evidence. Actions require a separate confirmation for a unique original record.
 - Compare local Open with, protocol and COM targets in System traces. Conflicts and unverified entries appear separately.
 
-- Review cleanup targets under **Free up space → Leftovers** and installation issues under **All tools → Repair installs**.
+- Review cleanup targets under **Free up space → Leftovers**. Open **All tools → System** for **Broken install records** and **MSI consistency diagnostics**. If restart protection reports a problem, follow the instructions under **All tools → Repair installs**.
 - Regular analysis and the first scan after uninstall may preselect eligible low-risk items. Direct cleanup, report rescans and cache cleanup start with no selection.
 
 ## [1.6.0] - 2026-12-27
