@@ -153,6 +153,7 @@ fn cache_layouts(
 
 #[cfg(windows)]
 fn registered_profile_root(key: &str, value: &str, system_drive: &str) -> Option<PathBuf> {
+    ensure_active().ok()?;
     let raw = crate::regscan::read_string(key, value)?;
     // Expand only the drive derived from the actual Windows directory.
     let path = match raw.split_once('\\') {
@@ -169,6 +170,7 @@ fn registered_profile_root(key: &str, value: &str, system_drive: &str) -> Option
 
 #[cfg(windows)]
 fn confirmed_known_folder(id: &windows::core::GUID, registered: PathBuf) -> Option<PathBuf> {
+    ensure_active().ok()?;
     let resolved = crate::sysops::lookup_known_folder(id)?;
     let key = |path: &Path| path.to_string_lossy().trim_end_matches('\\').to_lowercase();
     // Shell expansion can consult the process environment (e.g. USERPROFILE).
@@ -176,7 +178,16 @@ fn confirmed_known_folder(id: &windows::core::GUID, registered: PathBuf) -> Opti
     (key(&registered) == key(&resolved)).then_some(registered)
 }
 
+fn ensure_active() -> Result<(), String> {
+    if crate::scan_task::cancelled() {
+        Err("scan:cancelled".into())
+    } else {
+        Ok(())
+    }
+}
+
 fn system_layouts() -> Result<LayoutSet, String> {
+    ensure_active()?;
     #[cfg(test)]
     if let Some((layouts, _)) = test_layouts::current() {
         return Ok(LayoutSet {
@@ -203,6 +214,7 @@ fn system_layouts() -> Result<LayoutSet, String> {
         let system_drive = windows.get(..2).ok_or_else(unavailable)?;
         let program_data = registered_profile_root(PROFILE_LIST, "ProgramData", system_drive)
             .and_then(|root| confirmed_known_folder(&FOLDERID_ProgramData, root));
+        ensure_active()?;
         let local_app_data = crate::sysops::current_user_sid()
             .and_then(|sid| {
                 registered_profile_root(
@@ -231,6 +243,9 @@ fn servicing_busy_from(
     mut next: impl FnMut() -> Result<Option<String>, ()>,
 ) -> bool {
     for _ in 0..65_536 {
+        if crate::scan_task::cancelled() {
+            return true;
+        }
         let verdict = next();
         if std::time::Instant::now() >= deadline {
             return true;
@@ -346,7 +361,9 @@ fn cached_busy_core(
         }
     }
     if live() {
-        *cache = Some(now + BUSY_TTL);
+        if !crate::scan_task::cancelled() {
+            *cache = Some(now + BUSY_TTL);
+        }
         true
     } else {
         *cache = None;
@@ -383,7 +400,16 @@ fn scan_with(layouts: &LayoutSet, busy: bool, measure: bool) -> RegenerableScanR
     let mut unverified = layouts.unverified;
     let mut observed = ObservedRoots::new();
     for (path, reason) in &layouts.paths {
-        let pins = match crate::fsutil::pin_local_scan_path(path) {
+        if crate::scan_task::cancelled() {
+            break;
+        }
+        let pins = crate::fsutil::pin_local_scan_path(path);
+        #[cfg(test)]
+        test_layouts::record_read();
+        if crate::scan_task::cancelled() {
+            break;
+        }
+        let pins = match pins {
             Ok(pins) => pins,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(_) => {
@@ -540,8 +566,10 @@ pub fn scan_regenerable(
     target: Option<&str>,
     probe: bool,
 ) -> Result<RegenerableScanResult, String> {
+    ensure_active()?;
     let (_, stamp) = crate::inventory::visibility()?;
     let mut layouts = system_layouts()?;
+    ensure_active()?;
     // Keep the requested chain pinned while measuring the fixed layout. The
     // reported path always originates in the fixed layout table, not the caller.
     let _target_pins = if let Some(target) = target {
@@ -558,12 +586,15 @@ pub fn scan_regenerable(
     } else {
         None
     };
+    ensure_active()?;
     let busy = layouts
         .paths
         .iter()
         .any(|(_, reason)| *reason == "cbs_temp")
         && servicing_busy_cached();
+    ensure_active()?;
     let mut result = scan_with(&layouts, busy, !probe);
+    ensure_active()?;
     if !probe && !result.observed.is_empty() {
         result.rules_stamp = CacheScan::remember(stamp, std::mem::take(&mut result.observed))?;
     }
@@ -645,6 +676,19 @@ mod test_layouts {
         static LAYOUTS: std::cell::RefCell<Option<Layouts>> = const { std::cell::RefCell::new(None) };
     }
 
+    thread_local! {
+        pub(super) static READS:std::cell::Cell<(u32,usize,usize)>=const{std::cell::Cell::new((0,0,0))};
+    }
+    pub(super) fn record_read() {
+        let (id, limit, n) = READS.get();
+        if id != 0 {
+            READS.set((id, limit, n + 1));
+            if n + 1 == limit {
+                assert!(crate::scan_task::cancel(id).unwrap());
+            }
+        }
+    }
+
     pub fn add_dump_root(root: &crate::test_support::TempDir) {
         LAYOUTS.with(|slot| {
             slot.borrow_mut()
@@ -687,6 +731,38 @@ mod test_layouts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancelled_measurement_does_not_read_the_next_layout_or_publish() {
+        let root = crate::test_support::TempDir::new("cancel-measure");
+        let _fixture = test_layouts::Fixture::new(&root);
+        root.subdir("CrashDumps");
+        test_layouts::add_dump_root(&root);
+        crate::ignore::with_test_ignore_path(root.join("rules"), || {
+            for probe in [true, false] {
+                for limit in [0, 1, 2, 3] {
+                    let id = crate::scan_task::begin().unwrap();
+                    test_layouts::READS.set((id, limit, 0));
+                    let result = crate::scan_task::run(id, || {
+                        if limit == 0 {
+                            assert!(crate::scan_task::cancel(id).unwrap());
+                        }
+                        let report = scan_regenerable(None, probe);
+                        if limit < 3 {
+                            assert_eq!(report.err().as_deref(), Some("scan:cancelled"));
+                        } else {
+                            assert_eq!(report.unwrap().items.len(), 2);
+                        }
+                    });
+                    let reads = test_layouts::READS.replace((0, 0, 0)).2;
+                    println!("probe={probe} limit={limit} reads={reads}");
+                    assert_eq!(reads, limit.min(2));
+                    assert_eq!(result.is_err(), limit < 3);
+                    assert!(crate::scan_task::progress(id).is_none());
+                }
+            }
+        });
+    }
 
     #[test]
     fn admission_is_exact_and_case_insensitive() {
@@ -749,6 +825,29 @@ mod tests {
         assert!(report.cleaned.is_empty());
         assert_eq!(report.skipped[0].message, "servicing_busy");
         assert!(cbs.join("pending.xml").exists(), "nothing was deleted");
+    }
+
+    #[test]
+    fn a_cancelled_service_check_neither_enumerates_more_nor_caches_a_busy_verdict() {
+        let mut count = 0;
+        let mut cache = None;
+        let id = crate::scan_task::begin().unwrap();
+        let now = std::time::Instant::now();
+        let result = crate::scan_task::run(id, || {
+            cached_busy_core(&mut cache, now, || {
+                servicing_busy_from(now + std::time::Duration::from_secs(2), || {
+                    count += 1;
+                    if count == 1 {
+                        assert!(crate::scan_task::cancel(id).unwrap());
+                    }
+                    Ok(Some("fixture.exe".into()))
+                })
+            })
+        });
+        assert_eq!(result.unwrap_err(), "scan:cancelled");
+        assert_eq!(count, 1);
+        assert!(cache.is_none());
+        assert!(!cached_busy_core(&mut cache, now, || false));
     }
 
     #[test]

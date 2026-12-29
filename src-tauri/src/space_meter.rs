@@ -368,7 +368,13 @@ pub(crate) async fn measure_space(scan_id: u32) -> Result<Batch, String> {
                 user_profile: folder(&FOLDERID_Profile)?,
             };
             let (rules, stamp) = crate::inventory::visibility()?;
+            if scan_task::cancelled() {
+                return Err("scan:cancelled".into());
+            }
             let catalog = crate::triage::catalog(&base);
+            if scan_task::cancelled() {
+                return Err("scan:cancelled".into());
+            }
             let mut partial = catalog.truncated || catalog.anchor_budget_exhausted;
             let mut rows = Vec::new();
             if let Ok(layouts) = crate::regenclean::scan_regenerable(None, true) {
@@ -401,6 +407,9 @@ pub(crate) async fn measure_space(scan_id: u32) -> Result<Batch, String> {
                     .into_iter()
                     .map(|v| Root::new(v.path.into(), "overview", false)),
             );
+            if scan_task::cancelled() {
+                return Err("scan:cancelled".into());
+            }
             rows.extend(
                 crate::diskradar::system_drive_roots()
                     .into_iter()

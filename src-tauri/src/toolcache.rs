@@ -541,7 +541,7 @@ fn shared_cache_roots(degraded: &mut Vec<String>) -> Vec<PathBuf> {
         // XDG_CACHE_HOME still names a real root.
         None => env.xdg_cache_home.into_iter().collect(),
     };
-    out.retain(|p| p.is_dir());
+    out.retain(|p| !crate::scan_task::cancelled() && p.is_dir());
     out
 }
 
@@ -549,6 +549,42 @@ fn shared_cache_roots(degraded: &mut Vec<String>) -> Vec<PathBuf> {
 /// An IDE home also holds settings and user-installed plugins, so this is an
 /// allow-list: anything not named here is left alone on purpose.
 const JETBRAINS_SAFE_SUBDIRS: &[&str] = &["caches", "compile-server", "log", "tmp"];
+
+#[cfg(test)]
+thread_local! {
+    static LEAF_READS:std::cell::Cell<(u32,usize,usize)>=const {std::cell::Cell::new((0,0,0))};
+}
+
+fn cache_subdirectory(path: &Path) -> bool {
+    let found = path.is_dir();
+    #[cfg(test)]
+    {
+        let (id, limit, n) = LEAF_READS.get();
+        if id != 0 {
+            LEAF_READS.set((id, limit, n + 1));
+            if n + 1 == limit {
+                assert!(crate::scan_task::cancel(id).unwrap());
+            }
+        }
+    }
+    found
+}
+
+// Both the displayed rows and omitted rows must stop between metadata reads.
+fn ide_cache_dirs(home: &Path, mut found: impl FnMut(PathBuf)) -> Option<usize> {
+    let mut count = 0;
+    for name in JETBRAINS_SAFE_SUBDIRS {
+        if crate::scan_task::cancelled() {
+            return None;
+        }
+        let sub = home.join(name);
+        if cache_subdirectory(&sub) {
+            count += 1;
+            found(sub);
+        }
+    }
+    (!crate::scan_task::cancelled()).then_some(count)
+}
 
 /// One level below a shared cache root.
 ///
@@ -568,7 +604,10 @@ fn scan_shared_cache_children(
     report: &mut ScanGaps,
 ) -> usize {
     let mut empty_shells = 0usize;
-    let Ok(rd) = std::fs::read_dir(root) else {
+    if crate::scan_task::cancelled() {
+        return 0;
+    }
+    let Ok(mut rd) = std::fs::read_dir(root) else {
         // A root that exists but cannot be read is not an empty root: saying
         // nothing would read as "this machine has no tool caches here".
         report.degrade(crate::scanner::unreadable_root_code(root));
@@ -579,7 +618,14 @@ fn scan_shared_cache_children(
     let mut children: Vec<PathBuf> = Vec::new();
     // Bounded collection: a pathological shared root must not buffer an
     // unbounded child list just to report a lower-bound size.
-    for (visited, entry) in rd.flatten().enumerate() {
+    let mut read_failed = false;
+    for visited in 0.. {
+        if crate::scan_task::cancelled() {
+            return empty_shells;
+        }
+        let Some(entry) = rd.next() else {
+            break;
+        };
         if visited >= TOOL_CACHE_ENTRY_BUDGET {
             report.omit(1);
             break;
@@ -587,6 +633,13 @@ fn scan_shared_cache_children(
         if !crate::scan_task::checkpoint("files", children.len()) {
             return empty_shells;
         }
+        let Ok(entry) = entry else {
+            if !read_failed {
+                report.degrade(crate::scanner::unreadable_root_code(root));
+                read_failed = true;
+            }
+            continue;
+        };
         let path = entry.path();
         // PERF-C: one buffered metadata read answers both the directory and the
         // reparse-bit questions instead of two extra syscalls per child.
@@ -598,26 +651,23 @@ fn scan_shared_cache_children(
         }
         children.push(path);
     }
+    if crate::scan_task::cancelled() {
+        return empty_shells;
+    }
     let children = crate::fsutil::order_candidates(children);
     // `omitted` is rows, not children. A JetBrains child expands into its
     // cache subdirectories, so a dropped child can hide more than one row.
     let dropped = children.len().saturating_sub(TOOL_CACHE_CHILD_CAP);
     if dropped > 0 {
-        let rows = if jetbrains_home {
-            children
-                .iter()
-                .skip(TOOL_CACHE_CHILD_CAP)
-                .map(|p| {
-                    let n = JETBRAINS_SAFE_SUBDIRS
-                        .iter()
-                        .filter(|sub| p.join(sub).is_dir())
-                        .count();
-                    n.max(1)
-                })
-                .sum()
-        } else {
-            dropped
-        };
+        let mut rows = dropped;
+        if jetbrains_home {
+            for home in &children[TOOL_CACHE_CHILD_CAP..] {
+                let Some(n) = ide_cache_dirs(home, |_| {}) else {
+                    return empty_shells;
+                };
+                rows += n.saturating_sub(1);
+            }
+        }
         report.omit(rows);
     }
     for path in children.into_iter().take(TOOL_CACHE_CHILD_CAP) {
@@ -632,15 +682,10 @@ fn scan_shared_cache_children(
         // other shared root the child is reported whole and unconfirmed, so a
         // directory that merely contains a `caches`/`tmp` subdirectory can never
         // become a preselected delete target.
-        let safe: Vec<PathBuf> = if jetbrains_home {
-            JETBRAINS_SAFE_SUBDIRS
-                .iter()
-                .map(|sub| path.join(sub))
-                .filter(|sub| sub.is_dir())
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let mut safe = Vec::new();
+        if jetbrains_home && ide_cache_dirs(&path, |sub| safe.push(sub)).is_none() {
+            return empty_shells;
+        }
         if safe.is_empty() {
             if push_item(out, scanned, path, ToolDomain::Dev, &name, false)
                 == PushOutcome::EmptyShell
@@ -1250,6 +1295,41 @@ mod tests {
 
     /// `omitted` is measured in rows. Three dropped JetBrains homes, each
     /// expanding into two cache rows, hide six rows — not three children.
+    #[test]
+    fn stop_ends_shared_cache_leaf_reads_before_the_next_probe() {
+        let root = unique_temp("shared-stop");
+        for i in 0..TOOL_CACHE_CHILD_CAP + 3 {
+            let home = root.join(format!("IDE-{i:03}"));
+            for name in ["caches", "tmp"] {
+                std::fs::create_dir_all(home.join(name)).unwrap();
+            }
+        }
+        let total = (TOOL_CACHE_CHILD_CAP + 3) * JETBRAINS_SAFE_SUBDIRS.len();
+        for stop in [1, 7, 13, 15, total, 0] {
+            let id = crate::scan_task::begin().unwrap();
+            LEAF_READS.set((id, stop, 0));
+            let mut gaps = ScanGaps::default();
+            let mut out = vec![];
+            let result = crate::scan_task::run(id, || {
+                scan_shared_cache_children(&root, true, &mut out, &mut HashSet::new(), &mut gaps)
+            });
+            let n = LEAF_READS.replace((0, 0, 0)).2;
+            assert!(crate::scan_task::progress(id).is_none());
+            println!("requested at {stop}, reads {n}, total {total}");
+            if stop == 0 {
+                result.unwrap();
+                assert_eq!(gaps.omitted, 6);
+                assert_eq!(n, total);
+            } else {
+                assert_eq!(result.unwrap_err(), "scan:cancelled");
+                assert_eq!(n, stop);
+                if stop <= 15 {
+                    assert!(out.is_empty());
+                }
+            }
+        }
+    }
+
     #[test]
     fn dropped_jetbrains_children_are_counted_as_expanded_rows() {
         let root = unique_temp("ordered-rows");
