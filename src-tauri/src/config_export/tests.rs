@@ -185,3 +185,42 @@ fn display_icon_and_uninstaller_agreement_protects_missing_install_location() {
         .verify(root.subdir("independent").to_str().unwrap())
         .is_ok());
 }
+
+#[test]
+fn quiet_and_parameterized_uninstallers_veto_shared_locations_without_granting_export() {
+    let root = TempDir::new("paired-root");
+    let mut row = app(&root, false);
+    let base = root.subdir("Other Vendor/App, One");
+    let sub = base.join("settings");
+    let sibling = root.subdir("Other Vendor/App, One Backup");
+    fs::create_dir(&sub).unwrap();
+    row.display_icon = format!(r#""{}",-1"#, base.join("notepad++.exe").display());
+    row.install_location.clear();
+    let exe = base.join("uninstall.exe");
+    let quoted = format!(r#""{}" /S"#, exe.display());
+    let unrelated = format!(r#""{}" /remove"#, sibling.join("uninstall.exe").display());
+    for (normal, quiet, blocked) in [
+        (quoted.as_str(), "", true),
+        ("", quoted.as_str(), true),
+        (unrelated.as_str(), quoted.as_str(), true),
+        (quoted.as_str(), unrelated.as_str(), true),
+        (unrelated.as_str(), "", false),
+        (
+            "msiexec.exe /x {11111111-1111-1111-1111-111111111111}",
+            "",
+            false,
+        ),
+        ("", "", false),
+    ] {
+        row.uninstall_string = normal.to_owned();
+        row.quiet_uninstall_string = quiet.to_owned();
+        let owners = crate::protection::Owners::from_rows(std::slice::from_ref(&row), None, true);
+        assert_eq!(
+            owners.verify(sub.to_str().unwrap()).is_err(),
+            blocked,
+            "{normal} {quiet}"
+        );
+        assert!(owners.verify(sibling.to_str().unwrap()).is_ok());
+        assert!(crate::inventory::paired_install_root(&row, Some("notepad++.exe")).is_none());
+    }
+}

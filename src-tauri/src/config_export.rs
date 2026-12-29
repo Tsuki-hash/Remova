@@ -318,16 +318,19 @@ pub(crate) async fn export_config(
         };
         let dest = Destination::pick(owner, &binding.sid)?;
         operation.locked(|| {
-            let check = || {
-                if executor::reboot::any_pending()
-                    || live(&app)? != binding
-                    || !PAUSE.lock().map_err(|_| STALE)?.as_ref().is_some_and(|p| {
-                        p.id == preview_id && p.since.elapsed() < Duration::from_secs(300)
-                    })
-                {
+            let active = || {
+                if !PAUSE.lock().map_err(|_| STALE)?.as_ref().is_some_and(|p| {
+                    p.id == preview_id && p.since.elapsed() < Duration::from_secs(300)
+                }) {
                     return Err(STALE.into());
                 }
                 Ok(())
+            };
+            let check = || {
+                if executor::reboot::any_pending() || live(&app)? != binding {
+                    return Err(STALE.into());
+                }
+                active()
             };
             check()?;
             let info = &binding.selected;
@@ -335,11 +338,12 @@ pub(crate) async fn export_config(
             if !src.matches(info.file_id, info.len) {
                 return Err(STALE.into());
             }
-            Ok(safe_copy::save(
+            Ok(safe_copy::save_checked(
                 &dest,
                 &[src],
                 &[info.install.clone(), info.profile.clone()],
                 check,
+                active,
                 || operation.stopped(),
             ))
         })

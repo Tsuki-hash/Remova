@@ -156,12 +156,16 @@ fn each_retained_file_is_verified_before_the_next_copy() {
         let second = root.join("another.txt");
         fs::write(&second, b"second").unwrap();
         let other = Source::inspect(second, "another.txt".into(), None).unwrap();
+        probe::reset();
         let report = save(
             &dest,
             &[first, other.clone()],
             &[],
             || {
+                // A rename can still be rolled back. Introduce the foreign
+                // entry between files, after the first retention has committed.
                 if add_other
+                    && probe::counts()[probe::KEPT] == 1
                     && dest.path.join("keybindings.json").exists()
                     && !dest.path.join("foreign").exists()
                 {
@@ -462,5 +466,79 @@ fn withdrawing_the_grant_after_rename_prevents_retention() {
             if late { State::Saved } else { State::Failed }
         );
         assert_eq!(fs::read(src.path).unwrap(), b"private keys fixture");
+    }
+}
+
+#[test]
+fn final_authorization_cannot_hide_a_reader_or_destination_change() {
+    for phase in [probe::BYTES, probe::RENAMED] {
+        for change in ["source", "folder", "foreign", "unchanged"] {
+            let (_root, dest, source) = setup();
+            let extra = dest.path.join("unrelated.txt");
+            let touched = Cell::new(false);
+            probe::reset();
+            let report = save(
+                &dest,
+                std::slice::from_ref(&source),
+                &[],
+                || {
+                    if probe::counts()[phase] != 0 && !touched.replace(true) {
+                        let adjust = |path: &Path, args: &[&str]| {
+                            let output =
+                                std::process::Command::new(crate::regops::sys_tool("icacls.exe"))
+                                    .arg(path)
+                                    .args(args)
+                                    .output()
+                                    .unwrap();
+                            assert!(output.status.success());
+                        };
+                        match change {
+                            "source" => {
+                                adjust(&source.path, &["/inheritance:d"]);
+                                adjust(&source.path, &["/remove:g", "*S-1-5-32-544"]);
+                                let grants =
+                                    access::readers(&source.open().unwrap(), &dest.sid, false)
+                                        .unwrap();
+                                assert!(!grants.contains("S-1-5-32-544"));
+                            }
+                            "folder" => adjust(&dest.path, &["/grant", "*S-1-5-32-545:(RX)"]),
+                            "foreign" => fs::write(&extra, b"unrelated").unwrap(),
+                            _ => {}
+                        }
+                    }
+                    Ok(())
+                },
+                || false,
+            );
+            let expected = change == "unchanged";
+            assert!(touched.get());
+            assert_eq!(
+                probe::counts(),
+                [
+                    1,
+                    source.len as usize,
+                    usize::from(phase == probe::RENAMED || expected),
+                    usize::from(expected)
+                ],
+                "{change} {report:?}"
+            );
+            assert_eq!(
+                report.items[0].state,
+                if expected {
+                    State::Saved
+                } else {
+                    State::Failed
+                }
+            );
+            assert_eq!(fs::read(&source.path).unwrap(), b"private keys fixture");
+            assert_eq!(dest.path.join(&source.name).exists(), expected);
+            if change == "foreign" {
+                assert_eq!(fs::read(&extra).unwrap(), b"unrelated");
+            }
+            assert_eq!(
+                fs::read_dir(&dest.path).unwrap().count(),
+                usize::from(expected || change == "foreign")
+            );
+        }
     }
 }

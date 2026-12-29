@@ -68,15 +68,33 @@ pub(crate) fn paired_install_root(
         || parent.parent().is_none()
         || !leaf.to_ascii_lowercase().ends_with(".exe")
         || required_image.is_some_and(|exe| !exe.eq_ignore_ascii_case(leaf))
-        || !row
-            .uninstall_string
-            .trim()
-            .trim_matches('"')
-            .eq_ignore_ascii_case(parent.join("uninstall.exe").to_str()?)
     {
         return None;
     }
-    Some(parent.to_owned())
+    let executable = parent.join("uninstall.exe");
+    let expected = executable.to_str()?;
+    let exact = |command: &str| {
+        command
+            .trim()
+            .trim_matches('"')
+            .eq_ignore_ascii_case(expected)
+    };
+    // Granting access to a profile requires the original exact match.
+    // A competing installation can veto access through either command.
+    let paired = if required_image.is_some() {
+        exact(&row.uninstall_string)
+    } else {
+        [&row.uninstall_string, &row.quiet_uninstall_string]
+            .into_iter()
+            .any(|command| {
+                exact(command)
+                    || crate::msi_target::split(command).is_some_and(|args| {
+                        args.first()
+                            .is_some_and(|exe| exe.eq_ignore_ascii_case(expected))
+                    })
+            })
+    };
+    paired.then(|| parent.to_owned())
 }
 
 pub(crate) fn overlaps(a: &str, b: &str) -> bool {

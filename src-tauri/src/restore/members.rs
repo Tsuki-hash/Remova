@@ -379,10 +379,16 @@ impl Index {
         Ok(())
     }
 
-    fn live(&self) -> Result<(), Error> {
+    fn deadline(&self) -> Result<(), Error> {
         within(Some(self.expires), now()?)?;
-        if self.created.elapsed() >= TTL
-            || Some(self.expires) != expires(&self.session, &self.name)
+        if self.created.elapsed() >= TTL {
+            return Err(STALE.into());
+        }
+        Ok(())
+    }
+    fn live(&self) -> Result<(), Error> {
+        self.deadline()?;
+        if Some(self.expires) != expires(&self.session, &self.name)
             || safe_copy::interactive_account()? != self.sid
             || super::session_path(&self.name)? != self.session
         {
@@ -533,7 +539,7 @@ fn retrieve(
         let source =
             safe_copy::Source::inspect(list.session.join(&node.key), name.into(), Some(digest))?;
         let blocked = inputs.map.values().map(PathBuf::from).collect::<Vec<_>>();
-        Ok(safe_copy::save(
+        Ok(safe_copy::save_checked(
             dest,
             &[source],
             &blocked,
@@ -543,6 +549,7 @@ fn retrieve(
                 }
                 list.live()
             },
+            || list.deadline(),
             || op.stopped(),
         ))
     })

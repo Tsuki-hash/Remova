@@ -340,11 +340,23 @@ fn preflight(dest: &Destination, sources: &[Source], excluded: &[PathBuf]) -> Re
         .map_err(|_| "copy:scope".into())
 }
 
+#[cfg(test)]
 pub(crate) fn save(
     dest: &Destination,
     sources: &[Source],
     excluded: &[PathBuf],
     verify: impl Fn() -> Result<(), Error>,
+    stop: impl Fn() -> bool,
+) -> Report {
+    save_checked(dest, sources, excluded, verify, || Ok(()), stop)
+}
+
+pub(crate) fn save_checked(
+    dest: &Destination,
+    sources: &[Source],
+    excluded: &[PathBuf],
+    verify: impl Fn() -> Result<(), Error>,
+    expires: impl Fn() -> Result<(), Error>,
     stop: impl Fn() -> bool,
 ) -> Report {
     let mut report = Report {
@@ -425,25 +437,29 @@ pub(crate) fn save(
             validate_access(&file)?;
             let _current = src.open()?;
             preflight(dest, sources, excluded)?;
-            dest.check(&dir, &kept, Some(temp_name))?;
-            verify()?;
-            if stop() {
-                return Err(CANCEL.into());
-            }
-            validate_access(&file)?;
+            // Re-authorization may perform slow inventory reads. After it
+            // returns, recheck the live directory and grants on the held
+            // objects. Only the short deadline and stop checks may follow.
+            let authorize = |name: &str| -> Result<(), Error> {
+                if stop() {
+                    return Err(CANCEL.into());
+                }
+                verify()?;
+                dest.check(&dir, &kept, Some(name))?;
+                plain(&source)?;
+                validate_access(&file)?;
+                expires()?;
+                if stop() {
+                    return Err(CANCEL.into());
+                }
+                Ok(())
+            };
+            authorize(temp_name)?;
             publish::commit_file(&file, src.name.as_ref()).map_err(|_| FOLDER)?;
             #[cfg(test)]
             probe::record(probe::RENAMED, 1);
-            dest.check(&dir, &kept, Some(&src.name))?;
-            if stop() {
-                return Err(CANCEL.into());
-            }
-            validate_access(&file)?;
             // The renamed entry is still delete-on-close until this last step.
-            verify()?;
-            if stop() {
-                return Err(CANCEL.into());
-            }
+            authorize(&src.name)?;
             publish::keep_published_entry(&file).map_err(|_| UNSUPPORTED)?;
             published = true;
             #[cfg(test)]

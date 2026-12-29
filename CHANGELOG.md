@@ -46,7 +46,7 @@ If an update is interrupted, reopen Remova and check the version. To reinstall, 
 
 ### 中文
 
-- 卸载前可选择另存 VS Code 或 Notepad++ 默认配置中的快捷键文件。导出后仍须重新确认卸载。副本由你保管。
+- 卸载前可选择另存 VS Code 或 Notepad++ 默认配置中的快捷键文件。另存和取回前会复核读权限和目标目录。导出后仍须重新确认卸载。副本由你保管。
 - 在「操作记录 → 还原备份」中可将一个已验证的文件取回到私有空目录，保留原位置已有的文件。整次还原仍可单独操作。若同名备份已被替换，需重新预览后才可还原或删除。
 - 在「清理空间 → 系统盘空间体检」点「核对占用」，按文件标识去重。已处理的逻辑大小与卷可用空间变化分开显示。缺少独立依据时，实际释放标为未核实。
 - 软件详情新增「只清缓存」，支持 VS Code 和 Google Chrome 的部分专属缓存。默认不选缓存，备份默认开启。按目录核验备份，失败的目录保留。可停止后续处理。
@@ -58,7 +58,7 @@ If an update is interrupted, reopen Remova and check the version. To reinstall, 
 
 ### English
 
-- Save the default VS Code or Notepad++ shortcut file before uninstalling. You keep the copy and confirm the uninstall separately.
+- Save the default VS Code or Notepad++ shortcut file before uninstalling. Remova rechecks read permissions and the destination folder before keeping an export or a retrieved file. You keep the copy and confirm the uninstall separately.
 - In **Activity → Restore backup**, retrieve a verified file into a private empty folder without replacing the current file. A full restore remains a separate action. If a backup is replaced under the same name, preview the replacement before restoring or deleting it.
 - Select **Check disk usage** in the system drive overview to count each file once. Logical data processed and changes in free space are shown separately. Net space freed stays unverified without independent evidence.
 - **Clear cache only** in app details supports verified private caches for VS Code and Google Chrome. Caches start unselected with backup on. You can stop before the next folder.
