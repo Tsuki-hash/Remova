@@ -186,6 +186,7 @@ export const dict: EnDict = {
     memberNote: "Only the selected file will be copied. Its original location and the full restore stay unchanged.",
     memberExpired: "Retention has ended. Save a complete copy before restarting, as this backup may be removed.",
     memberManual: "Check the backup manually. A verified file inventory or expiry date is unavailable.",
+    restoreListChanged: "This unfinished backup changed. Reload the list and check it again.",
     memberStale: "The backup changed or this preview expired. Preview it again.",
     memberLimit: "The file list exceeds the limit. Review the backup manually.",
     memberFresh: "Preview again",

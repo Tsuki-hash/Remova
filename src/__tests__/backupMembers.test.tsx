@@ -277,3 +277,35 @@ it("a real backup-list refresh after a late vendor exit cannot discard a submitt
   expect(stop).not.toHaveBeenCalled();
   expect(save).toHaveBeenCalledOnce();
 });
+
+it("keeps distinct receipts for replacements and unavailable sessions without blocking a fresh preview",async()=>{
+  const first={...data,review_version:"first"};
+  const second={...data,review_version:"new",member_version:"second"};
+  const other={...data,name:"1900000001_Editor",review_version:"other",member_version:"third"};
+  const sessions=[session,{...session,name:other.name}];
+  const pane=(preview:typeof data,available=true)=><><RestorePanel {...props}
+    pick={available?preview.name:""} sessions={available?sessions:[]} preview={available?preview:null}/><ConfirmHost/></>;
+  vi.spyOn(api,"listBackupMembers").mockResolvedValue({items:[file],next:null});
+  const save=vi.spyOn(api,"retrieveBackupFile").mockResolvedValue({items:[{name:"item.txt",state:"unverified"}],folder:"D:\\Private"});
+  const take=async()=>{
+    fireEvent.click(screen.getByText(t().memberBrowse));
+    fireEvent.click(await screen.findByText(t().memberGet));
+    await act(async()=>settleConfirm(true));
+  };
+  const view=render(pane(first));
+  await take();
+  expect(screen.getByText(t().copyUnknown)).toBeTruthy();
+  view.rerender(pane(second));
+  expect(screen.queryByText(t().memberFresh)).toBeNull();
+  expect(screen.getByText(t().copyUnknown)).toBeTruthy();
+  await take();
+  expect(screen.getAllByText(t().copyOpen)).toHaveLength(2);
+  expect(screen.getAllByText(t().memberFresh)).toHaveLength(1);
+  view.rerender(pane(other));
+  await take();
+  view.rerender(pane(other,false));
+  expect(screen.getAllByText(t().copyUnknown)).toHaveLength(3);
+  expect(screen.getAllByText(t().copyOpen)).toHaveLength(3);
+  expect(screen.queryByText(t().memberFresh)).toBeNull();
+  expect(save).toHaveBeenCalledTimes(3);
+});

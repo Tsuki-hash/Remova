@@ -67,19 +67,6 @@ export function RestorePanel({
   const title = useRef<HTMLHeadingElement>(null);
   const localCopy=useMemberCopy();
   const {copying,setCopying,receipts,clear,record}=memberCopy ?? localCopy;
-  const currentReceipt=receipts.find(item=>item.label===pick);
-  // A failed or empty list cannot establish a new session for an old
-  // receipt. Keep its original label and never attach its retry to a new pick.
-  const receipt=currentReceipt ?? receipts.find(item=>!sessions.some(s=>s.name===item.label));
-  const retryPreview=(event?:React.MouseEvent<HTMLButtonElement>)=>{
-    if(getConfirm())return;
-    const active=document.activeElement;
-    if(active===document.body || active===event?.currentTarget){
-      title.current?.focus();
-    }
-    clear(pick);
-    (onRetryPreview ?? onReload)?.();
-  };
   const busy = restoreBusy || copying;
   const [actionFocus, setActionFocus] = useState<ActionFocus | null>(null);
   useLayoutEffect(() => {
@@ -133,6 +120,21 @@ export function RestorePanel({
   const locale = currentLang() === "zh" ? "zh-CN" : "en-US";
   const selected = sessions.some(session => session.name === pick && canPreviewBackup(session));
   const selectedPreview = selected && preview?.name === pick ? preview : null;
+  // The list name alone cannot identify a replaced session. Only the
+  // matching preview can own a retry or replace the browsing controls.
+  const currentReceipt=selectedPreview ? receipts.find(item=>item.label===pick &&
+    (item.review ?? item.version)===(selectedPreview.review_version ?? selectedPreview.member_version)) : undefined;
+  const selectable=new Set(sessions.filter(canPreviewBackup).map(session=>session.name));
+  const visibleReceipts=receipts.filter(item=>item.label===pick || !selectable.has(item.label));
+  const retry=(event:React.MouseEvent<HTMLButtonElement>|undefined,list:boolean)=>{
+    if(getConfirm())return;
+    const active=document.activeElement;
+    if(active===document.body || active===event?.currentTarget)title.current?.focus();
+    if(list){onReload?.();return;}
+    if(currentReceipt)clear(currentReceipt.operation);
+    (onRetryPreview ?? onReload)?.();
+  };
+  const retryPreview=(event?:React.MouseEvent<HTMLButtonElement>)=>retry(event,false);
   const canRestore = !busy && !loading && !loadError && !previewLoading && !previewError && !!selectedPreview
     && (!selectedPreview.manual_file_restore || selectedPreview.registry > 0 || selectedPreview.path_entries > 0);
   const availability = {
@@ -169,7 +171,7 @@ export function RestorePanel({
       {loadError && (
         <div role="alert">
           <span>{L.restoreLoadFailed}: {loadError}</span>
-          <button style={css.btnGhost} disabled={busy} onClick={onReload}>{L.manageReload}</button>
+          <button style={css.btnGhost} disabled={busy} onClick={event=>retry(event,true)}>{L.manageReload}</button>
         </div>
       )}
       {loading ? <div role="status" style={css.muted}>{L.loadingGeneric}</div>
@@ -240,8 +242,8 @@ export function RestorePanel({
           </div>
         ))}
       </div>}
-      {receipt && <MemberReceipt key={receipt.version+receipt.operation} outcome={receipt} busy={busy}
-        refresh={!currentReceipt || past || !selected ? undefined : retryPreview}/>}
+      {visibleReceipts.map(receipt=><MemberReceipt key={receipt.operation} outcome={receipt} busy={busy}
+        refresh={receipt===currentReceipt && !past && !loadError ? retryPreview : undefined}/>)}
       {selected && !loadError && <section aria-label={L.restorePreviewTitle} style={{ marginTop: 12, paddingTop: 10, borderTop: "1px solid var(--border)" }}>
         <strong>{L.restorePreviewTitle}</strong>
         {previewLoading ? <p role="status" style={css.muted}>{L.loadingGeneric}</p>
@@ -260,7 +262,7 @@ export function RestorePanel({
             <p style={{ ...css.muted, fontSize: 12, lineHeight: 1.5, margin: "6px 0" }}>{L.restorePreviewHint}</p>
             {!currentReceipt && selectedPreview.member_version && !selectedPreview.manual_file_restore &&
               <BackupMembers key={selectedPreview.member_version} version={selectedPreview.member_version}
-                label={selectedPreview.name} expired={past} onReceipt={record}
+                label={selectedPreview.name} expired={past} onReceipt={receipt=>record({...receipt,review:selectedPreview.review_version})}
                 focusSession={()=> (panel.current?.querySelector<HTMLInputElement>("input:checked") ?? title.current)?.focus()}
                 busy={busy} setCopying={setCopying} refresh={retryPreview}/>}
             {selectedPreview.member_notice && selectedPreview.member_notice !== "member:expired" &&

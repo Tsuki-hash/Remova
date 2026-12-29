@@ -5,7 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { api, type IgnoreLists } from "../lib/api";
 import { currentPendingScope, usePendingScope } from "../lib/pendingSources";
 import { readBackups } from "../lib/activityReads";
-import { formatError } from "../lib/format";
+import { diagnosticReason, formatError } from "../lib/format";
 import { requestConfirm } from "../lib/confirm";
 import { toast } from "../lib/toast";
 import { t, type Strings } from "../i18n";
@@ -237,8 +237,16 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
       if (!status) return;
       const review = status === "unsealed" ? session.review_version
         : restorePreview?.name === name ? restorePreview.review_version : null;
+      const changedList=()=>{
+        const message=()=>t().restoreListChanged;
+        setSessions([]);
+        setRestorePick("");
+        setRestoreLoadError(message);
+        reportRead(message);
+      };
       if (!review) {
-        publishDiagnostic(onError, diagnostic("restore:changed"));
+        if(status==="unsealed")changedList();
+        else publishDiagnostic(onError, diagnostic("restore:changed"));
         return;
       }
       operation.current = true;
@@ -276,7 +284,9 @@ export function useMoreRestore(onError: (msg: string) => void, rules?: IgnoreLis
         });
       } catch (e) {
         const error = diagnostic(e);
-        if (deleted) {
+        if (!deleted && status==="unsealed" && diagnosticReason(e)==="restore:changed"){
+          changedList();
+        } else if (deleted) {
           // Preserve the reload action for this inventory, even if another
           // page now owns the global message. A failed write still surfaces.
           setRestoreLoadError(error);

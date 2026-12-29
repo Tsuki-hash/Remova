@@ -912,3 +912,27 @@ it("refuses missing and mismatched whole-session confirmations before invoking a
   expect(requestConfirm).not.toHaveBeenCalled();
   expect(toast.error).toHaveBeenCalledWith(t().memberStale);
 });
+
+it.each(["zh","en"] as const)("requires a fresh list and confirmation after a changed unfinished backup in %s",async lang=>{
+  setLang(lang);
+  const row={ name:"aborted",review_version:"first",size_kb:0,created_at:"",sealed:false,status:"unsealed" };
+  native.backupSessions.mockResolvedValueOnce([row]).mockRejectedValueOnce("scan:busy").mockResolvedValueOnce([{...row,review_version:"second"}]);
+  native.deleteBackupSession.mockRejectedValueOnce(new Error("restore:changed"));
+  const {result}=renderVisibleRestore();
+  await act(async()=>{await result.current.loadRestore();});
+  await act(async()=>{await result.current.deleteSession(row.name);});
+  expect(result.current.restoreLoadError).toBeTruthy();
+  expect(result.current.restoreLoadError).toBe(t().restoreListChanged);
+  expect(result.current.restoreLoadError).not.toContain(t().memberStale);
+  await act(async()=>{await result.current.reloadRestore();});
+  expect(result.current.restoreLoadError).toBeTruthy();
+  await act(async()=>{await result.current.reloadRestore();});
+  expect(result.current.restoreLoadError).toBeNull();
+  vi.mocked(requestConfirm).mockResolvedValueOnce(false);
+  await act(async()=>{await result.current.deleteSession(row.name);});
+  expect(native.deleteBackupSession).toHaveBeenCalledTimes(1);
+  await act(async()=>{await result.current.deleteSession(row.name);});
+  expect(native.deleteBackupSession).toHaveBeenCalledTimes(2);
+  expect(native.deleteBackupSession).toHaveBeenLastCalledWith(row.name,"unsealed","second");
+  expect(native.restoreSessionByName).not.toHaveBeenCalled();
+});

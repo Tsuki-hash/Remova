@@ -174,6 +174,7 @@ export const dict = {
     memberNote: "只另存所选文件。原位置和整次还原都不受影响。",
     memberExpired: "已过保留期，重启可能清除此备份。请先保留整份副本。",
     memberManual: "缺少可信文件清单或保留时间，请手动核对。",
+    restoreListChanged: "这条未完成的备份已变化，请重新加载列表后核对。",
     memberStale: "备份已变化或预览已过期，请重新预览。",
     memberLimit: "成员索引超过上限，请手动核对。",
     memberFresh: "重新预览",

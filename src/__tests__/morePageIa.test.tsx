@@ -720,3 +720,52 @@ for(const lang of ["zh","en"] as const){
     expect(api.retrieveBackupFile).toHaveBeenCalledTimes(phase==="saved"?1:0);
   });
 }
+
+for (const lang of ["zh","en"] as const) {
+  it.each(["missing_metadata","invalid","requires_admin","unknown"] as const)("keeps detached copy receipts when a backup becomes %s in "+lang,async status=>{
+    setLang(lang);
+    const {vendorChanged}=await import("../lib/pendingSources");
+    const {list}=memberFixture();
+    const L=t();
+    let finish!:()=>void;
+    const copy=vi.mocked(api.retrieveBackupFile).mockImplementationOnce(()=>new Promise((resolve,reject)=>{
+      finish=()=>status==="unknown"?reject(new Error("lost")):
+        resolve({folder:"D:\\Result",items:[{name:"a.txt",state:status==="invalid"?"saved":"unverified"}]});
+    }));
+    fireEvent.click(await screen.findByText(L.memberBrowse));
+    fireEvent.click(await screen.findByText(L.memberGet));
+    await act(async()=>settleConfirm(true));
+    list.mockResolvedValueOnce([{...vaultSession("1900000000_Editor"),status}]);
+    await act(async()=>vendorChanged());
+    await waitFor(()=>expect(list).toHaveBeenCalledTimes(2));
+    await act(async()=>finish());
+    expect(screen.getByText(status==="invalid"?L.copySaved:L.copyUnknown)).toBeTruthy();
+    expect(screen.getByText("settings/a.txt")).toBeTruthy();
+    expect(screen.getByText("1900000000_Editor")).toBeTruthy();
+    expect(screen.queryByText(L.memberFresh)).toBeNull();
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(screen.queryAllByText(L.copyOpen)).toHaveLength(status==="unknown"?0:1);
+    expect(copy).toHaveBeenCalledOnce();
+    expect(api.restoreSessionByName).not.toHaveBeenCalled();
+  });
+  it.each(["recovered","failed","moved"] as const)("keeps the list retry focus in "+lang+" (%s)",async mode=>{
+    setLang(lang);
+    vi.mocked(api.backupSessions).mockRejectedValueOnce("scan:busy");
+    const {list}=memberFixture();
+    const L=t();
+    const reload=await screen.findByRole("button",{name:L.manageReload});
+    let finish!:()=>void;
+    list.mockImplementationOnce(()=>new Promise((resolve,reject)=>{
+      finish=()=>mode==="failed"?reject(new Error("scan:busy")):resolve([vaultSession("1900000000_Editor")]);
+    }));
+    reload.focus();fireEvent.click(reload);
+    const next=screen.getByRole("button",{name:L.batchHistory});
+    const focused=document.activeElement;
+    if(mode==="moved")next.focus();
+    await act(async()=>finish());
+    expect(focused?.tagName).toBe("H2");
+    expect(document.activeElement).toBe(mode==="moved"?next:focused);
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(api.retrieveBackupFile).not.toHaveBeenCalled();
+  });
+}
