@@ -291,7 +291,19 @@ pub(crate) fn removal_product(app: &InstalledApp) -> Result<Option<String>, ()> 
     registered(app)
 }
 
+#[cfg(test)]
+pub(crate) mod lookup_probe {
+    thread_local! {
+      pub(crate) static NEXT:std::cell::Cell<Option<u32>>=const{std::cell::Cell::new(None)};
+      pub(crate) static CALLS:std::cell::Cell<Option<usize>>=const{std::cell::Cell::new(None)};
+    }
+}
 fn unique_context(id: &str, app: &InstalledApp) -> bool {
+    #[cfg(test)]
+    if let Some(n) = lookup_probe::CALLS.get() {
+        lookup_probe::CALLS.set(Some(n + 1));
+        return true;
+    }
     context_matches(id, app, false)
 }
 
@@ -323,7 +335,13 @@ fn context_matches(id: &str, app: &InstalledApp, record_only: bool) -> bool {
             None,
         )
     };
+    if crate::scan_task::cancelled() {
+        return false;
+    }
     let first_result = query(0, &mut found, &mut scope);
+    if crate::scan_task::cancelled() {
+        return false;
+    }
     if record_only && first_result == windows::Win32::Foundation::ERROR_NO_MORE_ITEMS.0 {
         return true;
     }
@@ -334,7 +352,10 @@ fn context_matches(id: &str, app: &InstalledApp, record_only: bool) -> bool {
     if !String::from_utf16_lossy(&found[..38]).eq_ignore_ascii_case(id) {
         return false;
     }
-    if query(1, &mut found, &mut scope) != windows::Win32::Foundation::ERROR_NO_MORE_ITEMS.0 {
+    if crate::scan_task::cancelled()
+        || query(1, &mut found, &mut scope) != windows::Win32::Foundation::ERROR_NO_MORE_ITEMS.0
+        || crate::scan_task::cancelled()
+    {
         return false;
     }
     let matches = match app.source.as_str() {
@@ -359,6 +380,9 @@ fn context_matches(id: &str, app: &InstalledApp, record_only: bool) -> bool {
     // A vendor-named key is not an independent product identity. Require
     // Installer's own location and a compatible version in this context.
     let property = |name| {
+        if crate::scan_task::cancelled() {
+            return Err(());
+        }
         let mut buf = [0u16; 4096];
         let mut n = buf.len() as u32;
         let result = unsafe {
@@ -371,6 +395,9 @@ fn context_matches(id: &str, app: &InstalledApp, record_only: bool) -> bool {
                 Some(&mut n),
             )
         };
+        if crate::scan_task::cancelled() {
+            return Err(());
+        }
         property_text(result, n, &buf)
     };
     if record_only {
@@ -735,6 +762,9 @@ fn verify_vendor(app: &InstalledApp, rows: Option<&[InstalledApp]>) -> Result<()
 /// The confirmed registration binds both original fields. Re-resolve the same
 /// pair under the launch lock, including the actual Installer scope.
 pub(crate) fn verify(app: &InstalledApp, rows: Option<&[InstalledApp]>) -> Result<(), ()> {
+    if crate::scan_task::cancelled() {
+        return Err(());
+    }
     let id = match registered(app) {
         Ok(Some(id)) => id,
         Ok(None) => return verify_vendor(app, rows),
@@ -753,21 +783,20 @@ pub(crate) fn verify(app: &InstalledApp, rows: Option<&[InstalledApp]>) -> Resul
         fresh = raw;
         &fresh
     };
-    if !rows
-        .iter()
-        .any(|row| crate::protection::same_registration(app, row))
-        || rows.iter().any(|row| {
-            if crate::protection::same_registration(app, row)
-                || crate::inventory::duplicate_views(app, row)
-            {
-                return false;
-            }
-            claims_product(row, &id)
-        })
-    {
-        return Err(());
+    let mut found = false;
+    for row in rows {
+        if crate::scan_task::cancelled() {
+            return Err(());
+        }
+        if crate::protection::same_registration(app, row) {
+            found = true;
+        } else if !crate::inventory::duplicate_views(app, row) && claims_product(row, &id) {
+            return Err(());
+        }
     }
-    unique_context(&id, app).then_some(()).ok_or(())
+    (found && !crate::scan_task::cancelled() && unique_context(&id, app))
+        .then_some(())
+        .ok_or(())
 }
 
 /// Consult both actions even on a row which cannot itself be launched.
@@ -783,6 +812,10 @@ pub(crate) fn product_claims(row: &InstalledApp) -> impl Iterator<Item = String>
 }
 
 pub(crate) fn claims_product(row: &InstalledApp, id: &str) -> bool {
+    #[cfg(test)]
+    if let Some(task) = lookup_probe::NEXT.take() {
+        assert!(crate::scan_task::cancel(task).unwrap());
+    }
     product_claims(row).any(|code| code.eq_ignore_ascii_case(id))
 }
 /// `CommandLineToArgvW`-compatible splitting: honours doubled quotes (`""` → one

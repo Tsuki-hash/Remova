@@ -287,3 +287,18 @@ fn cancelled_health_pass_does_not_begin_another_eligibility_lookup() {
     assert!(result.is_err());
     assert!(!observed.get());
 }
+
+#[test]
+fn retry_stops_before_context_queries_when_a_peer_read_is_cancelled() {
+    use crate::msi_target::lookup_probe::{CALLS, NEXT};
+    let item = app(A, "HKLM64");
+    let two = vec![item.clone(), app(B, "HKCU"), app(B, "HKLM32")];
+    for cancel in [true, false] {
+        let task = crate::scan_task::begin().unwrap();
+        NEXT.set(cancel.then_some(task));
+        CALLS.set(Some(0));
+        let result = crate::scan_task::run(task, || crate::msi_target::verify(&item, Some(&two)));
+        assert_eq!(CALLS.take(), Some(usize::from(!cancel)));
+        assert_eq!(result.is_ok_and(|r| r.is_ok()), !cancel);
+    }
+}

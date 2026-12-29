@@ -336,10 +336,15 @@ fn check(scan_id: u32, mut publish: impl FnMut(Health)) -> Result<Health, String
             report.retry.push(i)
         }
     }
+    if crate::scan_task::cancelled() {
+        return Err("scan:cancelled".into());
+    }
     if crate::ignore::load_checked().ok() != rules {
         return Err("inventory:rules".into());
     }
-    crate::icon::remember_additional_icon_apps(report.items.iter().map(|r| r.app.clone()));
+    crate::scan_task::publish(|| {
+        crate::icon::remember_additional_icon_apps(report.items.iter().map(|r| r.app.clone()));
+    });
     Ok(report)
 }
 
