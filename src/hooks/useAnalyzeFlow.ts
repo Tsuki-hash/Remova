@@ -10,7 +10,7 @@ import { diagnostic, publishDiagnostic } from "./useDiagnostic";
 import { vendorChanged } from "../lib/pendingSources";
 import { notifyUninstall, observeVendor } from "../lib/uninstallFeedback";
 import { uninstallNeedsRestart } from "../lib/backendText";
-import { requestConfirm, requestConfirmEx } from "../lib/confirm";
+import { getConfirmChecked, requestConfirm, requestConfirmEx } from "../lib/confirm";
 import { toast } from "../lib/toast";
 import { defaultSelectable } from "../lib/decision";
 import { appKey, scanMatchesApp } from "../lib/appKey";
@@ -244,7 +244,7 @@ export function useAnalyzeFlow({
           const strings = t();
           if (!review.id) throw new Error(strings.reviewIdentity);
           let exporting = false;
-          const options = vendorOptions(app, review, false, undefined, () => { exporting = true; });
+          const options = vendorOptions(app, review, false, undefined, () => { if (deep) checked=getConfirmChecked(); exporting = true; });
           const choice = deep ? await requestConfirmEx({
             ...options, checkbox: { label: strings.uninstallRescanAfter, defaultChecked: checked },
           }) : { ok: await requestConfirm(options), checked };

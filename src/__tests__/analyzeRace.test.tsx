@@ -20,6 +20,7 @@ vi.mock("../lib/api", () => ({
     associationScanProgress: vi.fn(async () => null) },
 }));
 vi.mock("../lib/confirm", () => ({
+  getConfirmChecked: vi.fn(),
   requestConfirmEx: vi.fn(async () => ({ ok: true, checked: true })),
   requestConfirm: vi.fn(async () => true),
 }));
@@ -282,6 +283,40 @@ describe("useAnalyzeFlow request sequencing", () => {
     expect(captured.selected?.name).toBe("New");
     expect(captured.scan).toBeNull();
     expect(captured.selectedPaths.size).toBe(0);
+  });
+
+  it.each([true,false])("keeps a changed rescan choice through export without saving it early (default %s)",async initial=>{
+    const confirm=await import("../lib/confirm");
+    const vendor=await import("../lib/vendorReview");
+    const copy=await import("../lib/saveCopy");
+    const prefs=await import("../lib/rescanPref");
+    const before=prefs.loadRescanAfterUninstall();
+    prefs.saveRescanAfterUninstall(initial);
+    const choose=vi.mocked(confirm.requestConfirmEx);
+    vi.mocked(confirm.getConfirmChecked).mockReturnValue(!initial);
+    let exportAction!:()=>void;
+    const review=vi.spyOn(vendor,"vendorOptions").mockImplementation((_app,_review,_backup,_count,action)=>{
+      exportAction=action!;
+      return {title:"review"};
+    });
+    const save=vi.spyOn(copy,"exportFirst").mockResolvedValue(true);
+    const defaults:(boolean|undefined)[]=[];
+    choose.mockImplementationOnce(async options=>{
+      defaults.push(options.checkbox?.defaultChecked);
+      exportAction();
+      return {ok:false,checked:false};
+    }).mockImplementationOnce(async options=>{
+      defaults.push(options.checkbox?.defaultChecked);
+      return {ok:false,checked:false};
+    });
+    try {
+      const { result }=renderHook(()=>useAnalyzeFlow({goNav:()=>{},flow:flow as never,refreshApps:async()=>{},busyRef:{current:false}}));
+      await act(async()=>{await result.current.startUninstall(app("AppA"));});
+      expect(defaults).toEqual([initial,!initial]);
+      expect(prefs.loadRescanAfterUninstall()).toBe(initial);
+      expect(save).toHaveBeenCalledOnce();
+      expect(officialMock).not.toHaveBeenCalled();
+    }finally{review.mockRestore();save.mockRestore();prefs.saveRescanAfterUninstall(before);}
   });
 
   it("rescans after a normal official uninstall when the preference is on", async () => {
