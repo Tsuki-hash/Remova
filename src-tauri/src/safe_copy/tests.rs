@@ -3,14 +3,42 @@ use crate::test_support::TempDir;
 use std::cell::Cell;
 use std::fs;
 
-fn setup() -> (TempDir, Destination, Source) {
+// Both the process-wide backup root and pending scan paths participate
+// in each preflight. Keep them stable through the last ACL verification.
+struct Fixture {
+    _vault: crate::test_support::EnvVar,
+    root: TempDir,
+    _scans: std::sync::MutexGuard<'static, ()>,
+    _env: crate::test_support::EnvLock,
+}
+
+impl std::ops::Deref for Fixture {
+    type Target = TempDir;
+    fn deref(&self) -> &TempDir {
+        &self.root
+    }
+}
+
+fn setup() -> (Fixture, Destination, Source) {
+    let env = crate::backup::lock_backup_env();
+    let scans = crate::scan_allow::test_lock();
     let root = TempDir::new("save");
     crate::backup::apply_private_acl(&root).unwrap();
     let path = root.subdir("Code/User").join("keybindings.json");
     fs::write(&path, b"private keys fixture").unwrap();
     let copy = Source::inspect(path, "keybindings.json".into(), None).unwrap();
     let folder = Destination::capture(root.subdir("Documents/empty"), account().unwrap()).unwrap();
-    (root, folder, copy)
+    let vault = crate::test_support::EnvVar::set("REMOVA_BACKUP_DIR", root.subdir("vault"));
+    (
+        Fixture {
+            root,
+            _vault: vault,
+            _env: env,
+            _scans: scans,
+        },
+        folder,
+        copy,
+    )
 }
 
 #[test]
@@ -511,7 +539,11 @@ fn final_authorization_cannot_hide_a_reader_or_destination_change() {
                 || false,
             );
             let expected = change == "unchanged";
-            assert!(touched.get());
+            assert!(
+                touched.get(),
+                "phase={phase} change={change} events={:?} result={report:?}",
+                probe::counts()
+            );
             assert_eq!(
                 probe::counts(),
                 [
@@ -541,4 +573,39 @@ fn final_authorization_cannot_hide_a_reader_or_destination_change() {
             );
         }
     }
+}
+
+#[test]
+fn save_fixture_owns_its_protected_paths_for_the_entire_copy() {
+    let (root, dest, source) = setup();
+    let vault = crate::backup::backup_root();
+    assert!(
+        vault.starts_with(root.path()),
+        "the active backup scope is outside this fixture"
+    );
+    let protected = Destination::capture(root.subdir("vault/export"), dest.sid.clone()).unwrap();
+    probe::reset();
+    let report = save(
+        &protected,
+        std::slice::from_ref(&source),
+        &[],
+        || Ok(()),
+        || false,
+    );
+    assert_eq!(report.items[0].reason.as_deref(), Some("copy:scope"));
+    assert_eq!(probe::counts(), [0; 4]);
+    assert!(fs::read_dir(protected.path).unwrap().next().is_none());
+    let report = save(
+        &dest,
+        std::slice::from_ref(&source),
+        &[],
+        || Ok(()),
+        || false,
+    );
+    assert_eq!(report.items[0].state, State::Saved);
+    assert_eq!(probe::counts(), [1, source.len as usize, 1, 1]);
+    assert_eq!(
+        fs::read(dest.path.join(source.name)).unwrap(),
+        b"private keys fixture"
+    );
 }
