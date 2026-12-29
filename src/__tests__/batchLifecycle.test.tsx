@@ -427,3 +427,36 @@ it.each([0,1])("pauses an initial batch before any dispatch to export row %i", a
     expect([...result!.stamps.values()]).toEqual(["c","d"]);
   } finally {check.mockRestore();preview.mockRestore();close.mockRestore();}
 });
+
+
+it.each([false,true])("waits for the original pending vendor before a new space reading, separate=%s",async separate=>{
+  const {space}=await import("../lib/spaceMeter");
+  if(!separate)first="vendor:timeout";
+  const {props,panel}=state();
+  let initial!:Promise<void>;
+  await act(async()=>{initial=props().ops.batchCleanup();});
+  await approve();
+  await act(async()=>initial);
+  const view=render(panel());
+  if(separate){
+    fireEvent.click(screen.getAllByText(t().batchSeparate)[0]!);
+    await approve();
+    view.rerender(panel());
+  }
+  const row=props().ops.batchResults[0]!;
+  expect(row.status).toBe("unknown");
+  const read=vi.fn(async()=>({id:"after",volume:"fixture",bytes:"42",observed:42,visited:1,groups:[],roots:[],gaps:[]}));
+  await space.read(read);
+  expect(read).not.toHaveBeenCalled();
+  await act(async()=>props().ops.batchActions.check(row));
+  await space.read(read);
+  expect(read).not.toHaveBeenCalled();
+  delayedCheck=Promise.resolve();
+  await act(async()=>props().ops.batchActions.check(row));
+  expect(props().ops.batchResults[0]?.status).toBe("ok");
+  await space.read(read);
+  expect(read).toHaveBeenCalledOnce();
+  expect(calls.filter(x=>x.startsWith("full"))).toHaveLength(1);
+  expect(calls.filter(x=>x.startsWith("single"))).toHaveLength(Number(separate));
+  space.clear();
+});

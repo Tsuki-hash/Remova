@@ -1,5 +1,5 @@
 import { AppStack } from "./AppStack";
-import { BackupMembers, memberMessage } from "./BackupMembers";
+import { BackupMembers, memberMessage, MemberReceipt, type CopyReceipt } from "./BackupMembers";
 import { ToolTitle, ToolEmpty } from "./MoreToolCard";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BackButton } from "./ui/BackButton";
@@ -62,6 +62,8 @@ export function RestorePanel({
   const panel = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const [copying, setCopying] = useState(false);
+  const [receipt,setReceipt]=useState<CopyReceipt>();
+  const currentReceipt=receipt?.label===pick ? receipt : undefined;
   const busy = restoreBusy || copying;
   const [actionFocus, setActionFocus] = useState<ActionFocus | null>(null);
   useLayoutEffect(() => {
@@ -192,7 +194,7 @@ export function RestorePanel({
                     name="restore-session"
                     checked={pick === s.name}
                     disabled={busy}
-                    onChange={() => setPick(s.name)}
+                    onChange={() => {setReceipt(undefined); setPick(s.name);}}
                   />
                   {details}
                 </label> : <div className="remova-restore-row-main"><ToolGlyph name="folder" size={18} />{details}</div>}
@@ -222,6 +224,8 @@ export function RestorePanel({
           </div>
         ))}
       </div>}
+      {currentReceipt && <MemberReceipt key={currentReceipt.version+currentReceipt.operation} outcome={currentReceipt} busy={busy}
+        refresh={past || !selected ? undefined : ()=>{setReceipt(undefined);(onRetryPreview ?? onReload)?.();}}/>}
       {selected && !loadError && <section aria-label={L.restorePreviewTitle} style={{ marginTop: 12, paddingTop: 10, borderTop: "1px solid var(--border)" }}>
         <strong>{L.restorePreviewTitle}</strong>
         {previewLoading ? <p role="status" style={css.muted}>{L.loadingGeneric}</p>
@@ -238,9 +242,9 @@ export function RestorePanel({
               </p>
               : selectedPreview.unavailable > 0 && <p style={{ color: "var(--warn-ink)", margin: "6px 0" }}>{L.restoreUnavailable(selectedPreview.unavailable)}</p>}
             <p style={{ ...css.muted, fontSize: 12, lineHeight: 1.5, margin: "6px 0" }}>{L.restorePreviewHint}</p>
-            {selectedPreview.member_version && !selectedPreview.manual_file_restore &&
+            {!currentReceipt && selectedPreview.member_version && !selectedPreview.manual_file_restore &&
               <BackupMembers key={selectedPreview.member_version} version={selectedPreview.member_version}
-                label={selectedPreview.name} expired={past}
+                label={selectedPreview.name} expired={past} onReceipt={setReceipt}
                 focusSession={()=> (panel.current?.querySelector<HTMLInputElement>("input:checked") ?? title.current)?.focus()}
                 busy={busy} setCopying={setCopying} refresh={onRetryPreview ?? onReload}/>}
             {selectedPreview.member_notice && selectedPreview.member_notice !== "member:expired" &&

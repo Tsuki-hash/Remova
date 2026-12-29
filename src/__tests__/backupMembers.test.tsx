@@ -174,3 +174,106 @@ it("does not attach a receipt to a different backup with the same display label"
   expect(screen.queryByText(t().copySaved)).toBeNull();
   expect(save).toHaveBeenCalledOnce();
 });
+
+
+it.each(["zh","en"] as const)("keeps directory errors distinct from save receipts and respects moved focus in %s",async lang=>{
+  setLang(lang);
+  const L=t();
+  const list=vi.spyOn(api,"listBackupMembers");
+  const save=vi.spyOn(api,"retrieveBackupFile");
+  for(const error of ["scan:busy","member:stale","scan:unknown",null]){
+    let finish!:()=>void;
+    list.mockImplementationOnce(()=>new Promise((resolve,reject)=>{
+      finish=()=>error?reject(new Error(error)):resolve({items:[file],next:null});
+    }));
+    const view=render(<RestorePanel {...props}/>);
+    const anchor=screen.getByText(L.memberBrowse);
+    anchor.focus();
+    fireEvent.click(anchor);
+    const radio=screen.getByRole("radio");
+    if(!error)radio.focus();
+    await act(async()=>finish());
+    expect(screen.queryByText(L.copyUnknown)).toBeNull();
+    if(error){
+      const receipt=screen.getByText(error==="scan:busy"?L.taskBusy:error==="member:stale"?L.memberStale:L.restoreLoadFailed);
+      expect(document.activeElement?.contains(receipt)).toBe(true);
+    }else{
+      expect(document.activeElement).toBe(radio);
+    }
+    view.unmount();
+  }
+  expect(save).not.toHaveBeenCalled();
+});
+
+it.each(["before","during","after","lost"] as const)("refresh %s publication retires browsing without losing submitted receipts",async point=>{
+  const L=t();
+  vi.spyOn(api,"listBackupMembers").mockResolvedValue({items:[file],next:null});
+  const stop=vi.spyOn(api,"cancelCopy").mockResolvedValue(false);
+  let finish!:()=>void;
+  const save=vi.spyOn(api,"retrieveBackupFile").mockImplementation(()=>new Promise((resolve,reject)=>{
+    finish=()=>point==="lost"?reject(new Error("response lost")):resolve({folder:"D:\\Fixture",items:[{name:"item.txt",state:"saved"}]});
+  }));
+  const panel=(refreshing=false,version="a")=><><RestorePanel {...props} sessions={refreshing?[]:[session]}
+    pick={refreshing?"":session.name} loading={refreshing} preview={refreshing?null:{...data,member_version:version}}/><ConfirmHost/></>;
+  const view=render(panel());
+  fireEvent.click(screen.getByText(L.memberBrowse));
+  fireEvent.click(await screen.findByText(L.memberGet));
+  if(point!=="before")await act(async()=>settleConfirm(true));
+  if(point==="after")await act(async()=>finish());
+  await act(async()=>view.rerender(panel(true)));
+  await act(async()=>view.rerender(panel(false,"b")));
+  if(point==="during"||point==="lost")await act(async()=>finish());
+  expect(stop).not.toHaveBeenCalled();
+  expect(save).toHaveBeenCalledTimes(point==="before"?0:1);
+  if(point==="before"){
+    expect(getConfirm()).toBeFalsy();
+    expect(screen.getByText(L.memberBrowse)).toBeTruthy();
+  }else{
+    expect(screen.getByText(point==="lost"?L.copyUnknown:L.copySaved)).toBeTruthy();
+    expect(screen.getByText(file.relative)).toBeTruthy();
+    if(point!=="lost")expect(screen.getByText(L.copyOpen)).toBeTruthy();
+    expect(screen.queryByText(L.memberGet)).toBeNull();
+  }
+});
+
+
+it("a real backup-list refresh after a late vendor exit cannot discard a submitted copy",async()=>{
+  const {useMoreRestore}=await import("../hooks/useMoreRestore");
+  const {vendorChanged}=await import("../lib/pendingSources");
+  const L=t();
+  let finish!:()=>void;
+  const save=vi.spyOn(api,"retrieveBackupFile").mockImplementation(()=>new Promise(resolve=>{
+    finish=()=>resolve({folder:"D:\\Private",items:[{name:"item.txt",state:"saved"}]});
+  }));
+  const stop=vi.spyOn(api,"cancelCopy").mockResolvedValue(false);
+  const list=vi.spyOn(api,"backupSessions").mockResolvedValue([session]);
+  const preview=vi.spyOn(api,"previewRestore").mockResolvedValueOnce(data).mockResolvedValue({...data,member_version:"next"});
+  vi.spyOn(api,"listBackupMembers").mockResolvedValue({items:[file],next:null});
+  const close=vi.spyOn(api,"closeBackupMembers").mockResolvedValue(undefined);
+  let open!:()=>Promise<void>;
+  const onError=vi.fn();
+  function LivePanel(){
+    const restore=useMoreRestore(onError);
+    open=async()=>{restore.setPreviewVisible(true);await restore.loadRestore(session.name);};
+    return <RestorePanel {...props} pick={restore.restorePick} sessions={restore.sessions} loading={restore.restoreLoading}
+      busy={restore.restoreBusy} preview={restore.restorePreview} previewLoading={restore.previewLoading}
+      onRetryPreview={restore.retryPreview} onRun={restore.runRestore}/>;
+  }
+  render(<><LivePanel/><ConfirmHost/></>);
+  await act(async()=>open());
+  fireEvent.click(await screen.findByText(L.memberBrowse));
+  fireEvent.click(await screen.findByText(L.memberGet));
+  await act(async()=>settleConfirm(true));
+  expect(save).toHaveBeenCalledOnce();
+  await act(async()=>vendorChanged());
+  await waitFor(()=>expect(preview).toHaveBeenCalledTimes(2));
+  expect(close).toHaveBeenCalledWith(data.member_version);
+  await act(async()=>finish());
+  expect(await screen.findByText(L.copySaved)).toBeTruthy();
+  await act(async()=>vendorChanged());
+  expect(list).toHaveBeenCalledTimes(3);
+  expect(screen.getByText(L.copySaved)).toBeTruthy();
+  expect(screen.getByText(L.copyOpen)).toBeTruthy();
+  expect(stop).not.toHaveBeenCalled();
+  expect(save).toHaveBeenCalledOnce();
+});

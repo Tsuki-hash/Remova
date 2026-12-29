@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { api, type BackupMember, type MemberPage } from "../lib/api";
 import { getConfirm, requestConfirm } from "../lib/confirm";
 import { copyMessage, openCopyFolder, runCopy } from "../lib/saveCopy";
@@ -6,7 +6,7 @@ import { cssStyles as css } from "../styles";
 import { t } from "../i18n";
 
 export function memberMessage(error:unknown) {
-  switch (String(error)) {
+  switch (String(error).replace(/^Error: /,"")) {
     case "member:expired": return t().memberExpired;
     case "member:stale": return t().memberStale;
     case "member:manual": return t().memberManual;
@@ -16,15 +16,39 @@ export function memberMessage(error:unknown) {
 }
 
 type Position = { parent?:string; cursor?:string; title?:string };
-type Outcome = { saved?:boolean; reason?:unknown; file?:string; folder?:string };
-type Props = { expired?:boolean; focusSession?:()=>void; version:string; label:string; busy:boolean; setCopying:(value:boolean)=>void; refresh?:()=>void };
+export type CopyReceipt = { label:string; version:string; operation:string; saved?:boolean; reason?:unknown; file:string; folder?:string };
 
-export function BackupMembers({version,label,busy,setCopying,refresh,expired=false,focusSession}:Props) {
+function browsingMessage(error:unknown) {
+  const code=String(error).replace(/^Error: /,"");
+  if(code==="scan:busy"||code==="update:busy") return t().taskBusy;
+  if(["member:expired","member:stale","member:manual","member:limit","copy:account"].includes(code)) return memberMessage(code);
+  return t().restoreLoadFailed;
+}
+
+export function MemberReceipt({outcome,busy,refresh}:{outcome:CopyReceipt;busy:boolean;refresh? :()=>void}) {
+  const L=t();
+  const receipt=useRef<HTMLDivElement>(null);
+  useLayoutEffect(()=>{
+    if(!busy && !getConfirm() && document.activeElement===document.body)receipt.current?.focus();
+  },[busy,outcome]);
+  return <div style={{marginBlock:10}}>
+    <div role="status" tabIndex={-1} ref={receipt}>
+      <p>{outcome.saved ? L.copySaved : memberMessage(outcome.reason)}</p>
+      <div style={css.exactTarget}><bdi>{outcome.label}</bdi> · <bdi>{outcome.file}</bdi></div>
+    </div>
+    {outcome.folder && <button type="button" style={css.btnGhost} disabled={busy}
+      onClick={openCopyFolder(outcome.folder).run}>{L.copyOpen}</button>}
+    {refresh && <button type="button" style={css.btnGhost} disabled={busy} onClick={refresh}>{L.memberFresh}</button>}
+  </div>;
+}
+type Props = { onReceipt:(value:CopyReceipt)=>void; expired?:boolean; focusSession?:()=>void; version:string; label:string; busy:boolean; setCopying:(value:boolean)=>void; refresh?:()=>void };
+
+export function BackupMembers({version,label,busy,setCopying,refresh,expired=false,focusSession,onReceipt}:Props) {
   const L=t();
   const [page,setPage]=useState<MemberPage>();
   const [trail,setTrail]=useState<Position[]>([]);
   const [loading,setLoading]=useState(false);
-  const [outcome,setOutcome]=useState<Outcome>();
+  const [outcome,setOutcome]=useState<{reason:unknown}>();
   const current=useRef<AbortController|null>(null);
   const anchor=useRef<HTMLButtonElement>(null);
   const receipt=useRef<HTMLDivElement>(null);
@@ -37,14 +61,18 @@ export function BackupMembers({version,label,busy,setCopying,refresh,expired=fal
   },[expired]);
   useLayoutEffect(()=>{
     const button=resume.current;
-    if (!button || busy || getConfirm()) return;
+    if (!button || busy || loading || getConfirm()) return;
     resume.current=null;
     if (document.activeElement!==document.body && document.activeElement!==button) return;
     if (receipt.current) receipt.current.focus();
     else if (button.isConnected && !button.disabled) button.focus();
     else focusSession?.();
-  },[busy,outcome,expired,focusSession]);
-  useEffect(()=>()=>{current.current?.abort();},[]);
+  },[busy,loading,outcome,expired,focusSession]);
+  useLayoutEffect(()=>()=>{
+    // An obsolete preview retires reads and confirmations. A submitted
+    // write delivers its own receipt, even when a new preview replaces it.
+    if(!submitted.current)current.current?.abort();
+  },[]);
 
   async function load(steps:Position[]) {
     if (expired || busy || getConfirm()) return;
@@ -64,7 +92,7 @@ export function BackupMembers({version,label,busy,setCopying,refresh,expired=fal
     } finally {
       if (!control.signal.aborted) {
         setLoading(false);
-        anchor.current?.focus();
+        resume.current=anchor.current;
       }
     }
   }
@@ -74,18 +102,19 @@ export function BackupMembers({version,label,busy,setCopying,refresh,expired=fal
     const owner=new AbortController();
     current.current=owner;
     setCopying(true);
+    let operation="";
     try {
       const ok=await requestConfirm({title:L.memberGet,signal:owner.signal,confirmLabel:L.copyChoose,
         message:[label,item.relative,item.bytes.toLocaleString()+" B",L.memberNote,L.memberDigest].join("\n")});
       if (!ok || owner.signal.aborted) return;
       submitted.current=true;
-      const report=await runCopy("member",item.relative,id=>api.retrieveBackupFile(version,item.id,id),owner.signal);
+      const report=await runCopy("member",item.relative,id=>{operation=id;return api.retrieveBackupFile(version,item.id,id);},owner.signal);
       if (owner.signal.aborted) return;
       const result=report.items[0];
-      setOutcome({saved:result?.state==="saved",reason:result?.state==="unverified" ? undefined : result?.reason,
+      onReceipt({label,version,operation,saved:result?.state==="saved",reason:result?.state==="unverified" ? undefined : result?.reason,
         file:item.relative,folder:report.folder});
     } catch(error) {
-      if (!owner.signal.aborted) setOutcome({reason:error,file:item.relative});
+      if (!owner.signal.aborted) onReceipt({label,version,operation,reason:error,file:item.relative});
     } finally {
       submitted.current=false;
       resume.current=opener;
@@ -97,11 +126,8 @@ export function BackupMembers({version,label,busy,setCopying,refresh,expired=fal
   return <section aria-label={L.memberBrowse} style={{marginBlock:10}}>
     {outcome ? <div>
       <div role="status" tabIndex={-1} ref={receipt}>
-        <p>{outcome.saved ? L.copySaved : memberMessage(outcome.reason)}</p>
-        {outcome.file && <div style={css.exactTarget}><bdi>{label}</bdi> · <bdi>{outcome.file}</bdi></div>}
+        <p>{browsingMessage(outcome.reason)}</p>
       </div>
-      {outcome.folder && <button type="button" style={css.btnGhost} disabled={busy}
-        onClick={openCopyFolder(outcome.folder).run}>{L.copyOpen}</button>}
       {!expired && <button type="button" style={css.btnGhost} disabled={busy} onClick={refresh}>{L.memberFresh}</button>}
     </div> : <>
       <button ref={anchor} type="button" style={css.btnGhost} disabled={busy} aria-expanded={!!page}

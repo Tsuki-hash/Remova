@@ -27,7 +27,10 @@ function useTraceSource<T>(read: (signal: AbortSignal,progress?:(result:T)=>void
       });
       if (isCurrent(request)) setState({ result, loading: false });
     } catch (error) {
-      if (isCurrent(request)) setState({ result: null, loading: false, error: diagnostic(error) });
+      if (isCurrent(request)) {
+        const reason=diagnostic(error);
+        setState(previous=>({...previous, loading:false, error:reason}));
+      }
     }finally{finished=true;}
   }, [read, next, isCurrent]);
   useEffect(() => { void refresh(); return invalidate; }, [refresh, invalidate]);
@@ -108,7 +111,7 @@ export function TracesPanel({ onClose }: { onClose: () => void }) {
           {associations.loading ? L.cancelScan : L.assocRetry}
         </button>}
       {associations.cancelled && <span role="status" style={css.muted}>{L.assocStopped}</span>}
-      {shellAssoc?.counts && <AssociationResults result={shellAssoc} retry={()=>void associations.refresh()} pending={associations.loading || !!associations.cancelled}/>}
+      {shellAssoc?.counts && <AssociationResults result={shellAssoc} retry={()=>void associations.refresh()} pending={associations.loading || !!associations.cancelled || !!associations.error}/>}
       {portable && (
         <>
           <div style={{ fontWeight: 600, marginTop: 12 }}>{L.tracesPortable}</div>

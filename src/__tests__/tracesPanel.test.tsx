@@ -250,3 +250,26 @@ it.each(["stop","vendor"] as const)("retains partial scope only for an explicit 
   expect(view.container.textContent).not.toContain("unique-evidence");
   expect(native.portableCandidates).toHaveBeenCalledOnce();
 });
+
+
+it.each(["scan:cancelled","scan:busy","lost"] as const)("keeps partial facts after terminal error %s and offers a single retry",async reason=>{
+  const {act}=await import("@testing-library/react");
+  let fail!:(v:string)=>void;
+  native.shellAssocOrphans.mockImplementationOnce(()=>new Promise((_done,reject)=>{fail=reject;}));
+  const L=t();
+  render(<TracesPanel onClose={vi.fn()}/>);
+  await screen.findByRole("button",{name:L.cancelScan});
+  const [,progress]=native.shellAssocOrphans.mock.calls[0] as unknown as [AbortSignal,(v:unknown)=>void];
+  act(()=>progress({orphans:[],omitted:0,completeness:{status:"partial",roots_scanned:2,failed_roots:["late"]},
+    counts:{missing:0,unknown:2,conflict:1,used:0,present:0},sources:[],details:[]}));
+  await act(async()=>fail(reason));
+  expect(screen.getByText(L.assocUnknown+" 2")).toBeTruthy();
+  expect(screen.getByText(L.assocConflict+" 1")).toBeTruthy();
+  expect(screen.getByText(L.assocUnfinished)).toBeTruthy();
+  const retry=screen.getByRole("button",{name:L.manageReload+" · "+L.shellAssocFailed});
+  expect(screen.queryByRole("button",{name:L.assocRetry})).toBeNull();
+  await act(async()=>fireEvent.click(retry));
+  expect(screen.queryByText(L.assocUnknown+" 2")).toBeNull();
+  expect(native.shellAssocOrphans).toHaveBeenCalledTimes(2);
+  expect(native.portableCandidates).toHaveBeenCalledOnce();
+});

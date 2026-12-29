@@ -1,3 +1,4 @@
+import { space } from "../lib/spaceMeter";
 import { vendorChanged } from "../lib/pendingSources";
 import { observeVendor, observedReport } from "../lib/uninstallFeedback";
 import { beginReview, retainObservedReview } from "../lib/resultReview";
@@ -164,6 +165,26 @@ export function useCleanupHandlers({
   const currentId = useRef<number>(0);
   const currentBatch = sessions[0];
   const activeSessions = useRef(sessions);
+  // Batch rows are observed on demand. An unresolved original operation
+  // keeps its own reservation even if the active batch or page changes.
+  const vendorReads=useRef(new Map<number,()=>void>());
+  const expiredReads=useRef(new Set<number>());
+  useLayoutEffect(()=>{
+    const releases=vendorReads.current;
+    return ()=>{for(const finish of releases.values()) finish(); releases.clear();};
+  },[]);
+  useLayoutEffect(()=>{
+    const pending=new Set(sessions.flatMap(session=>session.rows.flatMap(row=>
+      row.status==="unknown" && row.operationId!==undefined ? [row.operationId] : [])));
+    const releases=vendorReads.current;
+    for(const id of pending) {
+      if(!releases.has(id) && !expiredReads.current.has(id)) releases.set(id,space.write());
+    }
+    for(const [id,finish] of releases) {
+      if(!pending.has(id)){releases.delete(id);finish();}
+    }
+    for(const id of expiredReads.current) if(!pending.has(id)) expiredReads.current.delete(id);
+  },[sessions]);
   const observations = useRef(new WeakSet<BatchItemResult>());
   useLayoutEffect(() => {
     activeSessions.current = sessions;
@@ -750,7 +771,15 @@ export function useCleanupHandlers({
             update(row, next);
           }
         } catch (err) {
-          if (current()) toast.error(formatError(err, "cleanup"));
+          if (current()) {
+            if ((err instanceof Error ? err.message : err)==="batch:expired") {
+              expiredReads.current.add(row.operationId);
+              vendorReads.current.get(row.operationId)?.();
+              vendorReads.current.delete(row.operationId);
+              vendorChanged();
+            }
+            toast.error(formatError(err, "cleanup"));
+          }
         } finally {
           if (!terminal) observations.current.delete(row);
         }
