@@ -296,6 +296,7 @@ pub(crate) fn removal_product(app: &InstalledApp) -> Result<Option<String>, ()> 
 #[cfg(test)]
 pub(crate) mod lookup_probe {
     thread_local! {
+      pub(crate) static VENDOR_PARSED:std::cell::Cell<usize>=const {std::cell::Cell::new(0)};
       pub(crate) static PARSED:std::cell::Cell<usize>=const {std::cell::Cell::new(0)};
       pub(crate) static NEXT:std::cell::Cell<Option<u32>>=const{std::cell::Cell::new(None)};
       pub(crate) static CALLS:std::cell::Cell<Option<usize>>=const{std::cell::Cell::new(None)};
@@ -699,20 +700,17 @@ fn distinct_programs_need_a_single_independent_owner() {
     }
 }
 
-fn verify_vendor(app: &InstalledApp, rows: Option<&[InstalledApp]>) -> Result<(), ()> {
-    // resolve() already checked that a pair denotes one product. A single
-    // field must prove the same independent ownership before handoff.
-    let Some(command) = [&app.quiet_uninstall_string, &app.uninstall_string]
+fn vendor_command(app: &InstalledApp) -> Option<&str> {
+    [&app.quiet_uninstall_string, &app.uninstall_string]
         .into_iter()
-        .map(|raw| raw.trim())
-        .find(|raw| !raw.is_empty())
-    else {
-        // Registrations without a vendor command remain available for review.
+        .map(|s| s.trim())
+        .find(|s| !s.is_empty())
+}
+
+fn verify_vendor(app: &InstalledApp, rows: Option<&[InstalledApp]>) -> Result<(), ()> {
+    if vendor_command(app).is_none() {
         return Ok(());
-    };
-    let selected = split(command).ok_or(())?;
-    let image = selected.first().ok_or(())?;
-    let target = vendor_target(&selected);
+    }
     let fresh;
     let rows = if let Some(rows) = rows {
         rows
@@ -726,40 +724,10 @@ fn verify_vendor(app: &InstalledApp, rows: Option<&[InstalledApp]>) -> Result<()
         fresh = raw;
         &fresh
     };
-    let identity = |path: &str| {
-        let resolved = resolve_uninstall_exe(path);
-        let file = std::path::Path::new(&resolved);
-        if !file.is_absolute() {
-            return None;
-        }
-        crate::fsutil::path_id_chain(file).ok()?.last().copied()
-    };
-    let mut selected_id = None;
-    for peer in rows {
-        if crate::protection::same_registration(app, peer)
-            || crate::inventory::duplicate_views(app, peer)
-        {
-            continue;
-        }
-        for raw in [&peer.uninstall_string, &peer.quiet_uninstall_string] {
-            if raw.trim().is_empty() {
-                continue;
-            }
-            let Some(argv) = split(raw) else { continue };
-            let Some(exe) = argv.first() else { continue };
-            if vendor_target(&argv) != target {
-                continue;
-            }
-            if same_image(image, exe)
-                || selected_id
-                    .get_or_insert_with(|| identity(image))
-                    .is_some_and(|id| identity(exe) == Some(id))
-            {
-                return Err(());
-            }
-        }
-    }
-    Ok(())
+    Snapshot::new(rows)
+        .permits_vendor(app)
+        .then_some(())
+        .ok_or(())
 }
 
 /// The confirmed registration binds both original fields. Re-resolve the same

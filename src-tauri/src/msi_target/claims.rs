@@ -2,7 +2,10 @@
 //! the batch. Registry edits and launches still verify fresh registrations.
 use super::InstalledApp;
 use crate::scan_task::cancelled;
-use std::{cell::OnceCell, collections::HashMap};
+use std::{
+    cell::{OnceCell, RefCell},
+    collections::HashMap,
+};
 
 #[derive(Default)]
 struct Index {
@@ -10,9 +13,14 @@ struct Index {
     products: HashMap<String, Vec<usize>>,
 }
 
+type VendorTargets = HashMap<Vec<String>, Vec<(usize, String)>>;
+type ImageId = (u32, u64);
+
 pub(crate) struct Snapshot<'a> {
     pub(crate) rows: &'a [InstalledApp],
     index: OnceCell<Option<Index>>,
+    vendor_targets: OnceCell<Option<VendorTargets>>,
+    images: RefCell<HashMap<String, Option<ImageId>>>,
 }
 
 impl<'a> Snapshot<'a> {
@@ -20,6 +28,8 @@ impl<'a> Snapshot<'a> {
         Self {
             rows,
             index: OnceCell::new(),
+            vendor_targets: OnceCell::new(),
+            images: RefCell::default(),
         }
     }
 
@@ -92,6 +102,95 @@ impl<'a> Snapshot<'a> {
         self.permits(app, code, true)
     }
 
+    // Keep exact argument order and case. Both command fields, including
+    // hidden and otherwise invalid peers, can veto a vendor handoff.
+    fn vendor_index(&self) -> Option<&VendorTargets> {
+        self.vendor_targets
+            .get_or_init(|| {
+                let mut index = VendorTargets::new();
+                for (row, app) in self.rows.iter().enumerate() {
+                    for raw in [&app.uninstall_string, &app.quiet_uninstall_string] {
+                        if cancelled() {
+                            return None;
+                        }
+                        if raw.trim().is_empty() {
+                            continue;
+                        }
+                        #[cfg(test)]
+                        super::lookup_probe::VENDOR_PARSED
+                            .set(super::lookup_probe::VENDOR_PARSED.get() + 1);
+                        let Some(argv) = super::split(raw) else {
+                            continue;
+                        };
+                        let Some(exe) = argv.first() else {
+                            continue;
+                        };
+                        let target = super::vendor_target(&argv)
+                            .into_iter()
+                            .map(str::to_owned)
+                            .collect();
+                        index.entry(target).or_default().push((row, exe.clone()));
+                    }
+                }
+                Some(index)
+            })
+            .as_ref()
+    }
+
+    fn image_id(&self, image: &str) -> Option<ImageId> {
+        *self
+            .images
+            .borrow_mut()
+            .entry(image.to_owned())
+            .or_insert_with(|| {
+                let path = super::resolve_uninstall_exe(image);
+                let file = std::path::Path::new(&path);
+                if !file.is_absolute() {
+                    return None;
+                }
+                crate::fsutil::path_id_chain(file).ok()?.last().copied()
+            })
+    }
+
+    pub(super) fn permits_vendor(&self, app: &InstalledApp) -> bool {
+        let Some(command) = super::vendor_command(app) else {
+            return true;
+        };
+        let Some(argv) = super::split(command) else {
+            return false;
+        };
+        let Some(image) = argv.first() else {
+            return false;
+        };
+        let Some(index) = self.vendor_index() else {
+            return false;
+        };
+        let target: Vec<String> = super::vendor_target(&argv)
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let mut selected = None;
+        for (i, exe) in index.get(&target).into_iter().flatten() {
+            if cancelled() {
+                return false;
+            }
+            let peer = &self.rows[*i];
+            if crate::protection::same_registration(app, peer)
+                || crate::inventory::duplicate_views(app, peer)
+            {
+                continue;
+            }
+            if super::same_image(image, exe)
+                || selected
+                    .get_or_insert_with(|| self.image_id(image))
+                    .is_some_and(|id| self.image_id(exe) == Some(id))
+            {
+                return false;
+            }
+        }
+        !cancelled()
+    }
+
     pub(crate) fn permits_retry(&self, app: &InstalledApp) -> bool {
         if cancelled() {
             return false;
@@ -100,7 +199,8 @@ impl<'a> Snapshot<'a> {
             Ok(Some(id)) => {
                 self.permits(app, &id, false) && !cancelled() && super::unique_context(&id, app)
             }
-            _ => super::verify(app, Some(self.rows)).is_ok(),
+            Ok(None) => self.permits_vendor(app),
+            Err(()) => super::verify(app, Some(self.rows)).is_ok(),
         }
     }
 }

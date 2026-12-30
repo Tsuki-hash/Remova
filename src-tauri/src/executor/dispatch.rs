@@ -429,6 +429,106 @@ mod tests {
         }
     }
 
+    #[test]
+    fn vendor_preflight_parses_each_nonempty_peer_command_once() {
+        crate::test_support::isolated(|| {
+            use crate::msi_target::lookup_probe::VENDOR_PARSED as COUNT;
+            for (n, m) in [(32, 8), (2000, 200)] {
+                let apps = (0..n)
+                    .map(|i| InstalledApp {
+                        registry_key: format!("HKCU\\Fixture{i}"),
+                        name: format!("Owner {i}"),
+                        uninstall_string: format!("ExampleTool.exe --product=Prod{i}"),
+                        ..sample_app()
+                    })
+                    .collect::<Vec<_>>();
+                let input = apps
+                    .iter()
+                    .take(m)
+                    .map(|app| Target {
+                        app: app.clone(),
+                        receipt: None,
+                    })
+                    .collect::<Vec<_>>();
+                let _guard = inventory_test_support::use_source(move || {
+                    (apps.clone(), ScanCompleteness::complete())
+                });
+                COUNT.set(0);
+
+                let (states, _) = preflight_states(&input, &Default::default()).unwrap();
+                assert_eq!(COUNT.get(), n);
+                assert_eq!(states, vec!["ready"; m]);
+            }
+        });
+    }
+    #[test]
+    fn vendor_snapshot_rechecks_file_aliases_on_every_new_preflight() {
+        crate::test_support::isolated(|| {
+            let temp = crate::test_support::TempDir::new("vendor-preflight-identity");
+            let selected = temp.join("A.exe");
+            let other = temp.join("B.exe");
+            std::fs::write(&selected, b"a").unwrap();
+            std::fs::write(&other, b"b").unwrap();
+            let command = |path: &std::path::Path, arg: &str| {
+                format!(r#""{}" --product={arg}"#, path.display())
+            };
+            let app = InstalledApp {
+                uninstall_string: command(&selected, "Alpha"),
+                ..sample_app()
+            };
+            let queue = [Target {
+                app: app.clone(),
+                receipt: None,
+            }];
+            for (mode, alias) in [("distinct", false), ("alias", true), ("new", false)] {
+                if mode != "distinct" {
+                    std::fs::remove_file(&other).unwrap();
+                    if alias {
+                        std::fs::hard_link(&selected, &other).unwrap();
+                    } else {
+                        std::fs::write(&other, b"c").unwrap();
+                    }
+                }
+                for variant in ["normal", "quiet", "case", "order"] {
+                    let mut peer = InstalledApp {
+                        name: "Hidden".into(),
+                        registry_key: "HKCU\\Hidden".into(),
+                        uninstall_string: command(&other, "Alpha"),
+                        ..sample_app()
+                    };
+                    match variant {
+                        "quiet" => {
+                            peer.quiet_uninstall_string = format!("{} /S", peer.uninstall_string);
+                            peer.uninstall_string = command(&other, "Other");
+                        }
+                        "case" => peer.uninstall_string = command(&other, "alpha"),
+                        "order" => peer.uninstall_string.push_str(" --more"),
+                        _ => {}
+                    }
+                    let mut rules = crate::ignore::IgnoreList::default();
+                    rules.names.push(peer.name.clone());
+                    for reverse in [false, true] {
+                        let mut rows = vec![app.clone(), peer.clone()];
+                        if reverse {
+                            rows.reverse();
+                        }
+                        let _fixture = inventory_test_support::use_source(move || {
+                            (rows.clone(), ScanCompleteness::complete())
+                        });
+                        let (states, stamps) = preflight_states(&queue, &rules).unwrap();
+                        let allowed = !alias || matches!(variant, "case" | "order");
+                        assert_eq!(
+                            states,
+                            if allowed { ["ready"] } else { ["changed"] },
+                            "{mode} {variant}"
+                        );
+                        assert_eq!(stamps[0].is_some(), allowed);
+                    }
+                }
+            }
+        });
+    }
+
     fn msi_fixture(size: usize, count: usize) -> (Vec<InstalledApp>, Vec<Target>) {
         let rows = (0..size)
             .map(|i| {
