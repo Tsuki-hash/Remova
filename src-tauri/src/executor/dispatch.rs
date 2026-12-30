@@ -327,6 +327,7 @@ fn preflight_states(
     {
         return Err("batch:partial".into());
     }
+    let snapshot = crate::msi_target::Snapshot::new(&raw);
     let mut index: BTreeMap<_, Vec<_>> = BTreeMap::new();
     for app in &raw {
         index.entry(key(app)).or_default().push(app);
@@ -363,7 +364,7 @@ fn preflight_states(
             }
             match index.get(&key(app)).map(Vec::as_slice) {
                 Some([live]) if same_registration(live, app) => {
-                    if crate::msi_target::verify(live, Some(&raw)).is_err() {
+                    if !snapshot.permits_retry(live) {
                         return "changed";
                     }
                     let Some(stamp) = bind_registration(live) else {
@@ -407,6 +408,109 @@ mod tests {
             install_date: String::new(),
             display_icon: String::new(),
         }
+    }
+
+    fn msi_fixture(size: usize, count: usize) -> (Vec<InstalledApp>, Vec<Target>) {
+        let rows = (0..size)
+            .map(|i| {
+                let code = format!("{{593674B6-8B0D-4E23-8413-{i:012}}}");
+                InstalledApp {
+                    name: format!("Example {i}"),
+                    source: "HKLM64".into(),
+                    registry_key: format!(r"HKLM64\Uninstall\{code}"),
+                    uninstall_string: format!("msiexec /X{code}"),
+                    quiet_uninstall_string: String::new(),
+                    ..sample_app()
+                }
+            })
+            .collect::<Vec<_>>();
+        let targets = rows
+            .iter()
+            .take(count)
+            .map(|row| Target {
+                app: row.clone(),
+                receipt: None,
+            })
+            .collect();
+        (rows, targets)
+    }
+
+    #[test]
+    fn msi_preflight_limits_shared_inventory_work_per_observation() {
+        crate::test_support::isolated(|| {
+            use crate::msi_target::lookup_probe;
+            for (size, count) in [(32, 8), (2000, 200)] {
+                let (rows, targets) = msi_fixture(size, count);
+                let _fixture = inventory_test_support::use_source(move || {
+                    (rows.clone(), ScanCompleteness::complete())
+                });
+                for _ in 0..2 {
+                    lookup_probe::CALLS.set(Some(0));
+                    lookup_probe::PARSED.set(0);
+                    let (states, stamps) = preflight_states(&targets, &Default::default()).unwrap();
+                    let parsed = lookup_probe::PARSED.get();
+                    let calls = lookup_probe::CALLS.take();
+                    assert_eq!(states, vec!["ready"; count]);
+                    assert!(stamps.iter().all(Option::is_some));
+                    assert_eq!(calls, Some(count));
+                    assert_eq!(parsed, size);
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn msi_preflight_cannot_reuse_earlier_owners_or_omit_hidden_competitors() {
+        crate::test_support::isolated(|| {
+            use crate::msi_target::lookup_probe;
+            for mode in [
+                "alone",
+                "silent",
+                "duplicate",
+                "incomplete",
+                "reinstalled",
+                "alone",
+            ] {
+                let (mut rows, targets) = msi_fixture(2, 1);
+                let selected = rows[0].clone();
+                match mode {
+                    "silent" => {
+                        rows[1].quiet_uninstall_string = selected.uninstall_string.clone();
+                    }
+                    "duplicate" => rows.push(selected),
+                    "reinstalled" => rows[0].version.push_str(".1"),
+                    _ => {}
+                }
+                let mut rules = crate::ignore::IgnoreList::default();
+                rules.names.push(rows[1].name.clone());
+                let _fixture = inventory_test_support::use_source(move || {
+                    let mut state = ScanCompleteness::complete();
+                    if mode == "incomplete" {
+                        state.failed_roots.push("hidden".into());
+                    }
+                    (rows.clone(), state)
+                });
+                lookup_probe::CALLS.set(Some(0));
+                let result = preflight_states(&targets, &rules);
+                let calls = lookup_probe::CALLS.take();
+                if mode == "incomplete" {
+                    assert_eq!(result.unwrap_err(), "batch:partial");
+                } else {
+                    let (states, stamps) = result.unwrap();
+                    assert_eq!(
+                        states,
+                        if mode == "alone" {
+                            ["ready"]
+                        } else {
+                            ["changed"]
+                        },
+                        "{mode}"
+                    );
+                    assert_eq!(stamps[0].is_some(), mode == "alone");
+                }
+                assert_eq!(calls, Some(usize::from(mode == "alone")));
+            }
+        });
     }
 
     #[test]
