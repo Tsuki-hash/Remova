@@ -6,6 +6,54 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.6.2]
+
+本版提供未签名 Windows 安装包。Windows 可能显示发布者或 SmartScreen 提示。
+
+### 下载与校验
+
+从此发布页下载所选发行包和 `SHA256SUMS.txt`。在下载目录打开 PowerShell，将示例文件名替换为实际下载的 EXE、MSI 或 ZIP 文件名。
+
+```powershell
+Get-FileHash -LiteralPath '.\Remova_1.6.2_x64-setup.exe' -Algorithm SHA256
+```
+
+将输出的 Hash 与 `SHA256SUMS.txt` 中同名文件的摘要比对。一致后再运行安装程序或解压便携版。
+
+### Download and verification
+
+The Windows installers are unsigned. Windows may show an unknown publisher or SmartScreen warning. Download the EXE, MSI or ZIP and `SHA256SUMS.txt` from this release. Compare the SHA-256 from `Get-FileHash` with the entry for that exact file in `SHA256SUMS.txt`. Continue only if they match.
+
+[中文](#中文-162) · [English](#english-162)
+
+### 应用内更新
+
+使用 1.6.1 当前用户版时，请以普通权限打开 Remova。检测到 1.6.2 后，选择「下载并安装」并确认。Remova 会先验证更新签名，再启动安装程序。该构建已嵌入更新公钥，可在 Remova 中安装后续提供更新签名的版本。MSI 全机版和便携版继续手动更新。
+
+更新中断时请重开 Remova 并核对版本。需要重装时，使用同一渠道的安装包。详见 [恢复说明](https://github.com/Tsuki-hash/Remova/blob/v1.6.2/RECOVERY.md)。
+
+### In-app updates
+
+If you use the per-user EXE edition of 1.6.1, open Remova without elevation. When 1.6.2 is available, select **Download and install** and confirm. Remova verifies the update signature before launching the installer. This build includes the key for future signed updates. Continue to update the all-users MSI and portable ZIP editions manually.
+
+If an update is interrupted, reopen Remova and check the installed version. Use a package from the same channel if you need to reinstall. See [Recovery](https://github.com/Tsuki-hash/Remova/blob/v1.6.2/RECOVERY.md).
+
+### 中文 1.6.2
+
+#### 修复
+
+- 「专项缓存清理」和「安装包与更新缓存」会显示执行状态，清理结果会在自动刷新期间继续显示。
+- 「系统盘空间体检」「可再生缓存清理」和目录检查中的清理入口会保留结果，可以查看未完整清理的目录。
+- 在「清理空间 → 卸载残留」清理时，页面会显示执行状态，报错后仍可查看原因。
+
+### English 1.6.2
+
+#### Fixed
+
+- **Tool cache cleanup** and **Installers & update caches** show progress and keep the result visible during the automatic refresh.
+- **System drive space overview**, **Regenerable cache cleanup**, and folder inspection show cleanup results, including directories that could not be fully cleaned.
+- **Free up space → Leftovers** shows cleanup progress and keeps the reason visible if the cleanup request fails.
+
 ## [1.6.1] - 2026-12-30
 
 本版提供未签名 Windows 安装包。Windows 可能显示发布者或 SmartScreen 提示。

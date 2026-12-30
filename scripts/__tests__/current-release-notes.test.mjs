@@ -19,7 +19,7 @@ test("the current unsigned release opens with the required verification steps", 
     copyFileSync(join(root, "scripts", name), join(work, "scripts", name));
   }
   const source = readFileSync(join(root, "CHANGELOG.md"), "utf8");
-  const configured = process.env.REMOVA_CI_UPDATER ?? String(version === "1.6.1");
+  const configured = process.env.REMOVA_CI_UPDATER ?? "true";
   const run = (text, updater = configured === "true") => {
     writeFileSync(join(work, "CHANGELOG.md"), text);
     const result = spawnSync("pwsh", ["-NoProfile", "-NonInteractive", "-File",

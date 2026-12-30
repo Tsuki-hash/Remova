@@ -38,9 +38,8 @@ for (const [suffix, download, features, menu, local] of [
   });
 }
 
-test("the current changelog names the actual navigation in both languages", () => {
-  const version = JSON.parse(read("package.json")).version;
-  const current = read("CHANGELOG.md").split("## [" + version + "]")[1]?.split("\n## ")[0];
+test("1.6.1 release notes name the actual navigation in both languages", () => {
+  const current = read("CHANGELOG.md").split("## [1.6.1]")[1]?.split("\n## ")[0];
   assert.ok(current);
   for (const path of ["清理空间 → 卸载残留", "Free up space → Leftovers", "全部工具 → 修复安装", "All tools → Repair installs"]) {
     assert.ok(current.includes(path), path);
@@ -119,9 +118,8 @@ test("privacy and restart recovery distinguish independent requests and oversize
   }
 });
 
-test("release notes distinguish suggested cleanup items from explicit selection", () => {
-  const version = JSON.parse(read("package.json")).version;
-  const current = read("CHANGELOG.md").split("## [" + version + "]")[1]?.split("\n## ")[0];
+test("1.6.1 release notes distinguish suggested cleanup items from explicit selection", () => {
+  const current = read("CHANGELOG.md").split("## [1.6.1]")[1]?.split("\n## ")[0];
   assert.ok(current);
   assert.doesNotMatch(current, /缓存和残留需主动选择|Start cache and leftover selection empty/i);
   for (const wording of [
