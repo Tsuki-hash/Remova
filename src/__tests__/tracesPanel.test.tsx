@@ -314,3 +314,24 @@ for(const lang of ["zh","en"] as const)it.each(["partial","cancelled"])("keeps f
   expect(native.shellAssocOrphans).toHaveBeenCalledTimes(2);
   expect(native.portableCandidates).toHaveBeenCalledOnce();
 });
+
+it.each(["refresh","complete","elsewhere"])("preserves keyboard ownership on trace reads (%s)",async mode=>{
+  const {act}=await import("@testing-library/react");
+  let finish!:(r:Awaited<ReturnType<typeof native.shellAssocOrphans>>)=>void;
+  const hold=()=>new Promise<Awaited<ReturnType<typeof native.shellAssocOrphans>>>(done=>{finish=done;});
+  if(mode!=="refresh")native.shellAssocOrphans.mockImplementationOnce(hold);
+  render(<><button>Other action</button><TracesPanel onClose={vi.fn()}/></>);
+  const other=screen.getByText("Other action");
+  const button=await screen.findByRole("button",{name:mode==="refresh"?t().manageReload:t().cancelScan});
+  button.focus();
+  if(mode==="refresh"){
+    native.shellAssocOrphans.mockImplementationOnce(hold);
+    fireEvent.click(button);
+    expect(document.activeElement?.tagName).toBe("H2");
+  }
+  if(mode==="elsewhere")other.focus();
+  await act(async()=>finish({orphans:[],omitted:0,completeness:{status:"complete",roots_scanned:1,failed_roots:[]}}));
+  if(mode==="elsewhere")expect(document.activeElement).toBe(other);
+  else expect(document.activeElement?.tagName).toBe("H2");
+  expect(native.openPath).not.toHaveBeenCalled();
+});

@@ -339,3 +339,46 @@ for(const lang of ["zh","en"] as const){
     expect(screen.getByRole("list").firstElementChild?.textContent).toContain("Example 0");
   });
 }
+
+it.each(["msi","broken"] as const)("keeps the original retry after cancelling the vendor prompt via %s",async entry=>{
+  const data=structuredClone(sample);
+  data.retry=[0];
+  data.items[0]!.retry_stamp="original";
+  const {legacy,remove,vendor,ask}=mount(entry,data);
+  ask.mockRestore();
+  render(<ConfirmHost/>);
+  legacy.mockResolvedValue({items:data.items,completeness:data.completeness});
+  vi.spyOn(api,"listApps").mockResolvedValue({apps:[app],completeness:data.completeness});
+  vi.spyOn(api,"beginAssociationScan").mockResolvedValue(23);
+  vi.spyOn(api,"cancelAssociationScan").mockResolvedValue(true);
+  const review=vi.spyOn(api,"reviewBeforeUninstall").mockResolvedValue({
+    id:"vendor",stamp:"original",locations:[],siblings:[],reasons:[],
+  });
+  await press(t().healthReview);
+  const button=screen.getByText(t().brokenInstallsRerun);
+  button.focus();
+  await act(async()=>fireEvent.click(button));
+  await act(async()=>confirm.settleConfirm(true));
+  expect(confirm.getConfirm()?.title).toBeTruthy();
+  await act(async()=>{fireEvent.keyDown(document.activeElement!,{key:"Escape"});});
+  expect(remove).not.toHaveBeenCalled();
+  expect(vendor).not.toHaveBeenCalled();
+  expect(review).toHaveBeenCalledOnce();
+  expect(document.activeElement).toBe(button);
+});
+
+it.each(["msi","broken"] as const)("preserves the keyboard position during a header refresh via %s",async entry=>{
+  const {read,vendor,remove}=mount(entry);
+  await screen.findByText(t().healthMissingKey);
+  const button=screen.getByRole("button",{name:t().manageReload});
+  let finish!:()=>void;
+  read.mockImplementationOnce(()=>new Promise(resolve=>{finish=()=>resolve(sample);}));
+  button.focus();
+  fireEvent.click(button);
+  const during=document.activeElement;
+  await act(async()=>finish());
+  expect(during?.tagName).toBe("H2");
+  expect(document.activeElement).toBe(during);
+  expect(vendor).not.toHaveBeenCalled();
+  expect(remove).not.toHaveBeenCalled();
+});

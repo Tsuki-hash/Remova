@@ -2,7 +2,7 @@ import { onVendorChange } from "../lib/pendingSources";
 import { AssociationResults } from "./AssociationResults";
 import { ToolPageHeader } from "./ToolPage";
 import { BackButton } from "./ui/BackButton";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { t } from "../i18n";
 import { cssStyles as css } from "../styles";
@@ -49,10 +49,21 @@ export function TracesPanel({ onClose }: { onClose: () => void }) {
   const candidates = useTraceSource(api.portableCandidates);
   const associations = useTraceSource(api.shellAssocOrphans);
   const refreshAssociations=associations.refresh;
+  const moveToHeading = (event: React.MouseEvent<HTMLButtonElement>) => {
+    if (document.activeElement === event.currentTarget) heading.current?.focus();
+  };
   const retryAssociations=(event:React.MouseEvent<HTMLButtonElement>)=>{
-    if(document.activeElement===event.currentTarget)heading.current?.focus();
+    moveToHeading(event);
     void refreshAssociations();
   };
+  const cancelFocused = useRef(false);
+  useLayoutEffect(() => {
+    if (associations.loading || associations.cancelled || !cancelFocused.current) return;
+    cancelFocused.current = false;
+    if (document.activeElement === document.body && !document.querySelector('dialog[open], [aria-modal="true"]')) {
+      heading.current?.focus();
+    }
+  }, [associations.loading, associations.cancelled]);
   useEffect(()=>onVendorChange(()=>{void refreshAssociations();}),[refreshAssociations]);
   const { result: portable } = candidates;
   const { result: shellAssoc } = associations;
@@ -87,7 +98,7 @@ export function TracesPanel({ onClose }: { onClose: () => void }) {
         hint={L.introTracesHint} art="cache"
         back={<BackButton onClick={onClose} />}>
         <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
-          <button style={{ ...css.btnGhost, height: 28 }} disabled={busy} onClick={() => void scan()}>
+          <button style={{ ...css.btnGhost, height: 28 }} disabled={busy} onClick={event => { moveToHeading(event); void scan(); }}>
             {busy ? L.loadingGeneric : L.manageReload}
           </button>
         </div>
@@ -104,14 +115,17 @@ export function TracesPanel({ onClose }: { onClose: () => void }) {
         <div key={id} role="alert" style={{ color: "var(--danger-text)", marginBottom: 8 }}>
           <span>{label}</span>{" "}{source.error}{" "}
           <button type="button" style={css.btnGhost} aria-label={`${L.manageReload} · ${label}`} onClick={event => {
-            if (document.activeElement === event.currentTarget) heading.current?.focus();
+            moveToHeading(event);
             void source.refresh();
           }}>{L.manageReload}</button>
         </div>
       ))}
       {busy && <p role="status" style={css.muted}>{L.loadingGeneric}</p>}
       {(associations.loading || associations.cancelled) &&
-        <button type="button" style={css.btnGhost} onClick={associations.loading ? associations.cancel : retryAssociations}>
+        <button type="button" style={css.btnGhost}
+          onFocus={() => { cancelFocused.current = true; }}
+          onBlur={() => { cancelFocused.current = false; }}
+          onClick={associations.loading ? associations.cancel : retryAssociations}>
           {associations.loading ? L.cancelScan : L.assocRetry}
         </button>}
       {associations.cancelled && <span role="status" style={css.muted}>{L.assocStopped}</span>}

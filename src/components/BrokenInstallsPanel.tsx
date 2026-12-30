@@ -253,7 +253,14 @@ export function BrokenInstallsPanel({
         return;
       }
       const review = await confirmVendor(candidate.app, false, undefined, current, undefined, signal, original);
-      if (!review || !current() || !operation.dispatch({row,position,phase:"vendor"})) return;
+      if (!current()) return;
+      if (!review) {
+        // The legacy list adopts the rechecked row. The diagnostic view
+        // retains its original snapshot until a new scan is requested.
+        restoreFocus.current={button,row:entry?row:candidate};
+        return;
+      }
+      if (!operation.dispatch({row,position,phase:"vendor"})) return;
       // Starting a check must not retire an earlier vendor observation.
       // Commit ownership only when this exact uninstaller is dispatched.
       const show = results.begin();
@@ -383,7 +390,7 @@ export function BrokenInstallsPanel({
         hint={showMsi?L.introMsiHint:L.introBrokenHint} art="report"
         back={<BackButton onClick={chosen===undefined?onClose:closeRecord} />}>
         <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
-          <button style={{ ...css.btnGhost, height: 30 }} disabled={busy} onClick={() => void scan()}>
+          <button style={{ ...css.btnGhost, height: 30 }} disabled={busy} onClick={retryRead}>
             {L.manageReload}
           </button>
         </div>
