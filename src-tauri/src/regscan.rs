@@ -2,7 +2,8 @@
 
 mod diagnostic;
 pub(crate) use diagnostic::{
-    diagnostic_names, diagnostic_read, diagnostic_value, DiagnosticValue, Reading, Stop,
+    diagnostic_names, diagnostic_read, diagnostic_value, read_failure, DiagnosticValue, Reading,
+    Stop,
 };
 #[cfg(windows)]
 use windows::core::PCWSTR;

@@ -83,7 +83,10 @@ impl Probe for Fixture {
         if self.local {
             return observe::Local.target(path);
         }
-        assert!(path.starts_with(r"C:\Fixture\"), "{path}");
+        assert!(
+            path.get(2..).is_some_and(|s| s.starts_with(r"\Fixture\")),
+            "{path}"
+        );
         self.seen.borrow_mut().push(path.into());
         match path {
             _ if path.eq_ignore_ascii_case(NEW) => Some(true),
@@ -811,5 +814,119 @@ fn later_service_is_visible_despite_an_incomplete_appid_view() {
         assert_eq!(row.status, "unknown");
         assert!(result.sources.iter().any(|s| s.errors > 0));
         assert!(result.orphans.is_empty() && f.seen.borrow().is_empty());
+    }
+}
+
+#[test]
+fn owner_paths_resolve_local_variables_only_for_read_only_evidence() {
+    for field in ["none", "dir", "icon", "ordinary", "quiet", "unknown"] {
+        let drive = std::env::var("SystemDrive").unwrap();
+        let path = format!(r"{drive}\Fixture\Brand, Team\Old.exe");
+        let image = if field == "unknown" {
+            r"%REMOVA_TEST_UNSET%\Fixture\Brand, Team\Old.exe"
+        } else {
+            r"%SystemDrive%\Fixture\Brand, Team\Old.exe"
+        };
+        let app = crate::apps::InstalledApp {
+            name: "Fixture Editor".into(),
+            version: "1".into(),
+            publisher: "Fixture".into(),
+            install_location: if field == "dir" {
+                r"%SystemDrive%\Fixture\Brand, Team".into()
+            } else {
+                String::new()
+            },
+            uninstall_string: if field == "ordinary" {
+                format!(r#""{image}" /remove"#)
+            } else {
+                String::new()
+            },
+            quiet_uninstall_string: if field == "quiet" {
+                format!(r#""{image}" /S"#)
+            } else {
+                String::new()
+            },
+            source: "HKCU".into(),
+            registry_key: r"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Fixture"
+                .into(),
+            estimated_size_kb: 1,
+            install_date: String::new(),
+            display_icon: if field == "icon" || field == "unknown" {
+                format!(r#""{image}",-1"#)
+            } else {
+                String::new()
+            },
+        };
+
+        let _inventory = crate::apps::inventory_test_support::use_source(move || {
+            (
+                vec![app.clone()],
+                crate::scan_contract::ScanCompleteness::complete(),
+            )
+        });
+        let mut f = Fixture {
+            owners: observe::Local.owners(),
+            ..Default::default()
+        };
+        f.route("HKCU", "edit", &format!(r#""{path}" "%1""#), "route");
+        f.add(COMPAT, &path);
+        f.com(A, &format!(r#""{path}""#));
+        let apps = r"HKCU\Software\Classes\Applications";
+        f.add(apps, "Old.exe");
+        f.put(
+            &format!(r"{apps}\Old.exe\shell\open\command"),
+            "",
+            &format!(r#""{path}""#),
+            "app",
+        );
+        f.route("HKCU", "unrelated", OLD, "other");
+        let r = f.run();
+        assert_eq!(r.details.len(), 5);
+        assert_eq!(
+            r.counts.missing,
+            if field == "none" { 5 } else { 1 },
+            "{field}"
+        );
+        assert_eq!(
+            r.counts.unknown,
+            if field == "unknown" { 4 } else { 0 },
+            "{field}"
+        );
+        assert_eq!(
+            r.counts.used,
+            if matches!(field, "unknown" | "none") {
+                0
+            } else {
+                4
+            },
+            "{field}"
+        );
+        f.route("HKLM32", "edit", NEW, "peer");
+        assert_eq!(f.run().counts.conflict, 1);
+    }
+}
+#[test]
+fn incomplete_owner_sources_explain_their_view_and_keep_the_conflict() {
+    for view in ["HKCU", "HKLM32", "HKLM64"] {
+        let _inventory = crate::apps::inventory_test_support::use_source(move || {
+            (
+                vec![],
+                crate::scan_contract::ScanCompleteness::failed(view.into()),
+            )
+        });
+        let mut f = Fixture {
+            owners: observe::Local.owners(),
+            ..Default::default()
+        };
+        f.route("HKCU", "other", OLD, "other");
+        f.route("HKCU", "edit", OLD, "one");
+        f.route("HKLM32", "edit", NEW, "two");
+        let r = f.run();
+        assert_eq!(r.counts.unknown, 1);
+        assert_eq!(r.counts.conflict, 1);
+        assert!(r.orphans.is_empty());
+        assert!(r.sources.iter().any(|s| s.view == view
+            && s.kind == "installations"
+            && s.stop.is_some_and(|stop| stop.reason == "unreadable")));
     }
 }

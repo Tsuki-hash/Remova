@@ -50,6 +50,21 @@ pub(crate) fn diagnostic_read<T>(
     }
 }
 
+/// Map the original error without confusing a disappeared entry, an
+/// oversized field or a failed read with an access check.
+pub(crate) fn read_failure(error: WIN32_ERROR) -> &'static str {
+    use windows::Win32::Foundation::{
+        ERROR_ACCESS_DENIED, ERROR_CANCELLED, ERROR_INSUFFICIENT_BUFFER, ERROR_KEY_DELETED,
+    };
+    match error {
+        ERROR_ACCESS_DENIED => "denied",
+        ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND | ERROR_KEY_DELETED => "changed",
+        ERROR_MORE_DATA | ERROR_INSUFFICIENT_BUFFER => "limit",
+        ERROR_CANCELLED => "cancelled",
+        _ => "unreadable",
+    }
+}
+
 fn open(key: &str) -> Result<Option<HKEY>, &'static str> {
     let (hive, sub, access) = if let Some(sub) = key.strip_prefix("HKCU32\\") {
         (HKEY_CURRENT_USER, sub.to_owned(), KEY_WOW64_32KEY)
@@ -70,7 +85,7 @@ fn open(key: &str) -> Result<Option<HKEY>, &'static str> {
     match opened {
         ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => Ok(None),
         ERROR_SUCCESS => Ok(Some(handle)),
-        _ => Err("denied"),
+        error => Err(read_failure(error)),
     }
 }
 
@@ -118,7 +133,7 @@ pub(crate) fn diagnostic_names(
             ERROR_SUCCESS => String::from_utf16(&buf[..len as usize])
                 .map(Some)
                 .map_err(|_| "invalid"),
-            _ => Err("denied"),
+            error => Err(read_failure(error)),
         }
     });
     unsafe {
@@ -169,55 +184,123 @@ pub(crate) fn diagnostic_value(
     key: &str,
     name: &str,
 ) -> Result<Option<DiagnosticValue>, &'static str> {
-    use windows::Win32::System::Registry::{RegQueryValueExW, REG_VALUE_TYPE};
+    use windows::Win32::System::Registry::RegQueryValueExW;
     let name = crate::fsutil::to_wide_name(name).map_err(|_| "invalid")?;
+    if crate::scan_task::cancelled() {
+        return Err("cancelled");
+    }
     let Some(root) = open(key)? else {
         return Ok(None);
     };
-    let result = (|| {
-        let mut text = vec![0u16; 512];
-        let mut size = (text.len() * 2) as u32;
-        let mut ty = REG_VALUE_TYPE(0);
-        let query = |data: &mut [u16], len: &mut u32, ty: &mut REG_VALUE_TYPE| unsafe {
-            RegQueryValueExW(
-                root,
-                PCWSTR(name.as_ptr()),
-                None,
-                Some(ty),
-                Some(data.as_mut_ptr().cast()),
-                Some(len),
-            )
-        };
-        let mut status = query(&mut text, &mut size, &mut ty);
-        if status == ERROR_MORE_DATA && size <= 65_536 {
-            text.resize((size as usize).div_ceil(2), 0);
-            status = query(&mut text, &mut size, &mut ty);
-        }
-        if status == ERROR_FILE_NOT_FOUND || status == ERROR_PATH_NOT_FOUND {
-            return Ok(None);
-        }
-        if status != ERROR_SUCCESS {
-            return Err(if status == ERROR_MORE_DATA {
-                "limit"
+    let result = query_value(|data, len, ty| unsafe {
+        RegQueryValueExW(
+            root,
+            PCWSTR(name.as_ptr()),
+            None,
+            Some(ty),
+            Some(data.as_mut_ptr().cast()),
+            Some(len),
+        )
+    })
+    .map(|value| {
+        value.map(|text| DiagnosticValue {
+            text,
+            identity: if crate::scan_task::cancelled() {
+                None
             } else {
-                "denied"
-            });
-        }
-        if !matches!(ty, REG_SZ | REG_EXPAND_SZ) || !size.is_multiple_of(2) {
-            return Err("invalid");
-        }
-        let raw = text.get(..size as usize / 2).ok_or("invalid")?;
-        let raw = raw.strip_suffix(&[0]).unwrap_or(raw);
-        if raw.contains(&0) {
-            return Err("invalid");
-        }
-        Ok(Some(DiagnosticValue {
-            text: String::from_utf16(raw).map_err(|_| "invalid")?,
-            identity: key_identity(root),
-        }))
-    })();
+                key_identity(root)
+            },
+        })
+    });
     unsafe {
         let _ = RegCloseKey(root);
     }
     result
+}
+
+use windows::Win32::{Foundation::WIN32_ERROR, System::Registry::REG_VALUE_TYPE};
+fn query_value(
+    mut query: impl FnMut(&mut [u16], &mut u32, &mut REG_VALUE_TYPE) -> WIN32_ERROR,
+) -> Result<Option<String>, &'static str> {
+    let mut text = vec![0u16; 512];
+    let mut size = (text.len() * 2) as u32;
+    let mut ty = REG_VALUE_TYPE(0);
+    if crate::scan_task::cancelled() {
+        return Err("cancelled");
+    }
+    let mut status = query(&mut text, &mut size, &mut ty);
+    if crate::scan_task::cancelled() {
+        return Err("cancelled");
+    }
+    if status == ERROR_MORE_DATA && size <= 65_536 {
+        text.resize((size as usize).div_ceil(2), 0);
+        if crate::scan_task::cancelled() {
+            return Err("cancelled");
+        }
+        status = query(&mut text, &mut size, &mut ty);
+        if crate::scan_task::cancelled() {
+            return Err("cancelled");
+        }
+    }
+    if status == ERROR_FILE_NOT_FOUND || status == ERROR_PATH_NOT_FOUND {
+        return Ok(None);
+    }
+    if status != ERROR_SUCCESS {
+        return Err(read_failure(status));
+    }
+    if !matches!(ty, REG_SZ | REG_EXPAND_SZ) || !size.is_multiple_of(2) {
+        return Err("invalid");
+    }
+    let raw = text.get(..size as usize / 2).ok_or("invalid")?;
+    let raw = raw.strip_suffix(&[0]).unwrap_or(raw);
+    if raw.contains(&0) {
+        return Err("invalid");
+    }
+    String::from_utf16(raw).map(Some).map_err(|_| "invalid")
+}
+
+#[test]
+fn diagnostic_value_retains_the_read_failure_and_stops_before_retry() {
+    use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_INVALID_DATA, ERROR_KEY_DELETED};
+    for (error, expected) in [
+        (ERROR_ACCESS_DENIED, "denied"),
+        (ERROR_MORE_DATA, "limit"),
+        (ERROR_KEY_DELETED, "changed"),
+        (ERROR_INVALID_DATA, "unreadable"),
+    ] {
+        assert_eq!(query_value(|_, _, _| error), Err(expected));
+    }
+}
+
+#[test]
+fn diagnostic_query_rechecks_cancellation_before_resizing() {
+    for stop in [false, true] {
+        let id = crate::scan_task::begin().unwrap();
+        let mut calls = 0;
+        let result = crate::scan_task::run_scoped(id, "diagnostic-retry", || {
+            query_value(|data, size, ty| {
+                calls += 1;
+                if calls == 1 {
+                    *size = 4096;
+                    if stop {
+                        assert!(crate::scan_task::cancel(id).unwrap());
+                    }
+                    return ERROR_MORE_DATA;
+                }
+                assert_eq!(data.len(), 2048);
+                data[0] = 65;
+                *size = 2;
+                *ty = REG_SZ;
+                ERROR_SUCCESS
+            })
+        });
+        if stop {
+            assert_eq!(result.unwrap_err(), "scan:cancelled");
+            assert_eq!(calls, 1);
+        } else {
+            assert_eq!(result.unwrap().unwrap().as_deref(), Some("A"));
+            assert_eq!(calls, 2);
+        }
+        assert!(crate::scan_task::progress(id).is_none());
+    }
 }

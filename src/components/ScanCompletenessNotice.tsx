@@ -14,6 +14,8 @@ export function ScanCompletenessNotice({ completeness }: { completeness: ScanCov
   const capOnly = completeness.status === "partial" && !roots.length && !!limit;
   const descriptions = new Map([
     ["inventory:rules", L.inventoryRules],
+    ["installations", L.healthRecord],
+    ...["HKCU","HKLM32","HKLM64"].map(view=>[view+":installations", L.healthRecord+" · "+view] as const),
     ["orphan:unreadable", L.orphanUnreadable],
     ["orphan:probe_limit", L.orphanProbeLimit],
   ]);

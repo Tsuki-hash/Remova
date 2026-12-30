@@ -20,7 +20,7 @@ export function AssociationResults({result,retry,pending}:{result:ShellAssocScan
     present:L.assocPresent,used:L.assocUsed,applications:L.assocApplications,url_protocol:L.assocProtocols,
     classes:L.assocClass,com:"COM",compat_store:L.assocCompat,open_command:L.assocCommands,
     service:L.assocService,host:L.assocHost,remote:L.assocRemote,variable:L.assocVariable,ambiguous:L.assocAmbiguous,
-    denied:L.healthDenied,invalid:L.healthInvalid,unreadable:L.healthDenied,incomplete:L.assocUnfinished,timeout:L.assocTimeout,
+    installations:L.healthRecord,changed:L.healthChanged,denied:L.healthDenied,invalid:L.healthInvalid,unreadable:L.healthReadFailed,incomplete:L.assocUnfinished,timeout:L.assocTimeout,
     limit:L.assocLimit,cancelled:L.cancelScan,HKCU:L.assocView64,HKCU32:L.assocView32,HKLM64:L.assocMachine64,HKLM32:L.assocMachine32};
   const details=[...result.details??[]].sort((a,b)=>(priority[a.status]??9)-(priority[b.status]??9));
   const sharedMissing=result.sources?.reduce((total,source)=>total+(source.shared_missing??0),0)??0;
@@ -71,6 +71,10 @@ export function AssociationResults({result,retry,pending}:{result:ShellAssocScan
       {!!sharedLimit && <div>{L.assocSharedLimit} {sharedMissing}/{sharedLimit}</div>}
       {result.sources?.map((s,i)=>{
         const stop=s.stop??s.first_error;
+        if(s.kind==="installations")return <div key={i} style={{paddingBlock:3}}>
+          {s.view} · {L.healthRecord} · {L.healthSeen} {s.enumerated}
+          {stop && <> · {labels[stop.reason]??L.assocUnknown} · {L.healthStopped} {stop.at}</>}
+        </div>;
         return <div key={i} style={{paddingBlock:3}}>
           {s.view} · {labels[s.kind]} · {L.healthSeen} {s.enumerated}/{s.enum_limit} · {L.assocTargets} {s.targets}/{s.target_limit}
           {" · "}{L.assocShown} {s.shown}{!!s.merged && " · "+L.assocMerged+" "+s.merged} · {L.assocSkipped} {s.omitted}

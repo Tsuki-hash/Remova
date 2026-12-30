@@ -273,7 +273,9 @@ fn msi_db_products() -> crate::regscan::Reading<String> {
             0 => String::from_utf16(&buf[..buf.iter().position(|c| *c == 0).unwrap_or(buf.len())])
                 .map(Some)
                 .map_err(|_| "invalid"),
-            _ => Err("denied"),
+            code => Err(crate::regscan::read_failure(
+                windows::Win32::Foundation::WIN32_ERROR(code),
+            )),
         }
     })
 }

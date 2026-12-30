@@ -525,8 +525,10 @@ pub(crate) fn registrations_observed(
 }
 
 /// Shell diagnostics inspect desktop registrations without activating package APIs.
-pub(crate) fn desktop_registrations() -> (Vec<InstalledApp>, ScanCompleteness) {
-    read_registrations(false, |_, _| {})
+pub(crate) fn desktop_registrations(
+    failed: impl FnMut(&str, crate::regscan::Stop),
+) -> (Vec<InstalledApp>, ScanCompleteness) {
+    read_registrations(false, failed)
 }
 fn read_registrations(
     include_packages: bool,
@@ -927,13 +929,7 @@ fn collect_observed(
 
 #[cfg(windows)]
 fn registration_stop(first: Option<u32>, error: WIN32_ERROR) -> crate::regscan::Stop {
-    use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_KEY_DELETED};
-    let reason = match error {
-        ERROR_ACCESS_DENIED => "denied",
-        ERROR_MORE_DATA => "limit",
-        ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND | ERROR_KEY_DELETED => "changed",
-        _ => "unreadable",
-    };
+    let reason = crate::regscan::read_failure(error);
     crate::regscan::Stop {
         at: first.unwrap_or_default(),
         reason,
@@ -972,6 +968,9 @@ unsafe fn read_uninstall_entry(
     key_name: &str,
     max_val: u32,
 ) -> Result<InstalledApp, WIN32_ERROR> {
+    if crate::scan_task::cancelled() {
+        return Err(windows::Win32::Foundation::ERROR_CANCELLED);
+    }
     let path = format!(r"{}\{}", sub, key_name);
     let path_w = to_wide(&path);
     let mut hk = HKEY::default();
@@ -981,25 +980,55 @@ unsafe fn read_uninstall_entry(
     }
 
     let mut app = uninstall_entry(alias, key_name);
+    let result = read_uninstall_values(
+        &mut app,
+        max_val,
+        |n, vname, vname_len, vtype, data, data_len| {
+            RegEnumValueW(
+                hk,
+                n,
+                windows::core::PWSTR(vname.as_mut_ptr()),
+                vname_len,
+                None,
+                Some(vtype),
+                Some(data.as_mut_ptr()),
+                Some(data_len),
+            )
+        },
+    );
+    let _ = RegCloseKey(hk);
+    result.map(|()| app)
+}
 
+#[cfg(windows)]
+fn read_uninstall_values(
+    app: &mut InstalledApp,
+    max_val: u32,
+    mut read: impl FnMut(u32, &mut [u16], &mut u32, &mut u32, &mut [u8], &mut u32) -> WIN32_ERROR,
+) -> Result<(), WIN32_ERROR> {
+    use windows::Win32::Foundation::ERROR_CANCELLED;
     let mut n = 0u32;
     loop {
+        if crate::scan_task::cancelled() {
+            return Err(ERROR_CANCELLED);
+        }
         let mut vname = vec![0u16; (max_val as usize).max(64) + 2];
         let mut vname_len = vname.len() as u32;
         let mut vtype = 0u32;
         let mut data: Vec<u8> = vec![0u8; 4096];
         let mut data_len = data.len() as u32;
-        let mut st = RegEnumValueW(
-            hk,
+        let mut st = read(
             n,
-            windows::core::PWSTR(vname.as_mut_ptr()),
+            &mut vname,
             &mut vname_len,
-            None,
-            Some(&mut vtype),
-            Some(data.as_mut_ptr()),
-            Some(&mut data_len),
+            &mut vtype,
+            &mut data,
+            &mut data_len,
         );
         if st == ERROR_MORE_DATA {
+            if crate::scan_task::cancelled() {
+                return Err(ERROR_CANCELLED);
+            }
             // one retry with the reported sizes — an oversized value
             // must not silently drop every remaining value of the entry.
             let need_data = data_len as usize;
@@ -1012,31 +1041,29 @@ unsafe fn read_uninstall_entry(
             }
             vname_len = vname.len() as u32;
             data_len = data.len() as u32;
-            st = RegEnumValueW(
-                hk,
+            if crate::scan_task::cancelled() {
+                return Err(ERROR_CANCELLED);
+            }
+            st = read(
                 n,
-                windows::core::PWSTR(vname.as_mut_ptr()),
+                &mut vname,
                 &mut vname_len,
-                None,
-                Some(&mut vtype),
-                Some(data.as_mut_ptr()),
-                Some(&mut data_len),
+                &mut vtype,
+                &mut data,
+                &mut data_len,
             );
         }
         if st == ERROR_NO_MORE_ITEMS {
             break;
         }
         if st != ERROR_SUCCESS {
-            let _ = RegCloseKey(hk);
             return Err(st);
         }
         n += 1;
         let name = String::from_utf16_lossy(&vname[..vname_len as usize]);
-        read_uninstall_value(&mut app, &name, vtype, &data[..data_len as usize]);
+        read_uninstall_value(app, &name, vtype, &data[..data_len as usize]);
     }
-    let _ = RegCloseKey(hk);
-
-    Ok(app)
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -1497,6 +1524,48 @@ mod tests {
         assert!(trusted_app(&complete_app).is_some());
         let current = scanned_current().lock().unwrap();
         assert!(!current.contains_key(&app_key(&partial_app)));
+    }
+
+    #[test]
+    fn uninstall_values_stop_before_the_next_read_or_buffer_retry() {
+        for large in [false, true] {
+            for at in [0, 1, 2, 3] {
+                let id = crate::scan_task::begin().unwrap();
+                let mut reads = 0;
+                let mut app = sample_app("initial", "", "");
+                let result = crate::scan_task::run_scoped(id, "uninstall-read", || {
+                    read_uninstall_values(&mut app, 64, |n, name, len, ty, bytes, size| {
+                        reads += 1;
+                        if at == reads {
+                            assert!(crate::scan_task::cancel(id).unwrap());
+                        }
+                        if n >= 3 {
+                            return ERROR_NO_MORE_ITEMS;
+                        }
+                        if n == 0 && large && bytes.len() < 8192 {
+                            *size = 8192;
+                            return ERROR_MORE_DATA;
+                        }
+                        let key = "DisplayName".encode_utf16().collect::<Vec<_>>();
+                        name[..key.len()].copy_from_slice(&key);
+                        *len = key.len() as u32;
+                        *ty = REG_SZ.0;
+                        *size = 4;
+                        bytes[..4].copy_from_slice(&[b'X', 0, 0, 0]);
+                        ERROR_SUCCESS
+                    })
+                });
+                if at == 0 {
+                    result.unwrap().unwrap();
+                    assert_eq!(reads, 4 + u32::from(large));
+                    assert_eq!(app.name, "X");
+                } else {
+                    assert_eq!(result.unwrap_err(), "scan:cancelled");
+                    assert_eq!(reads, at);
+                }
+                assert!(crate::scan_task::progress(id).is_none());
+            }
+        }
     }
 
     #[cfg(windows)]

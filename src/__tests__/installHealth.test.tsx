@@ -419,3 +419,33 @@ for(const initial of ["zh","en"] as const){
     });
   });
 }
+
+it.each(["zh","en"] as const)("distinguishes register access, change and read failures in %s",lang=>{
+  setLang(lang);
+  const reasons=["denied","changed","unreadable","limit"];
+  const sources=reasons.map((reason,i)=>({
+    kind:"installations",view:i===0?"HKCU":i===1?"HKLM32":"HKLM64",enumerated:i+2,
+    enum_limit:0,targets:0,target_limit:0,shown:0,omitted:0,display_limit:0,errors:0,
+    stop:{at:i+8,reason},first_error:null,
+  }));
+  render(<AssociationResults pending={false} retry={vi.fn()} result={{
+    sources,orphans:[],omitted:0,completeness:{...sample.completeness,status:"partial"},
+    counts:{missing:0,unknown:1,present:0,used:0,conflict:0},
+    details:[{class:"applications",entry:"test",status:"unknown",origins:[
+      {view:"HKCU",key:"key",target:"",alternate:null,reason:"unreadable",exists:null,referenced:false},
+    ]}],
+  }}/>);
+  const L=t();
+  const target=screen.getByText(L.assocSources).parentElement!;
+  const labels=[L.healthDenied,L.healthChanged,L.healthReadFailed,L.assocLimit];
+  [...target.querySelectorAll(":scope > div")].forEach((line,i)=>{
+    expect(line.textContent).toContain(labels[i]);
+    expect(line.textContent).toContain(L.healthRecord);
+    expect(line.textContent).toContain(sources[i]!.view);
+    expect(line.textContent).toContain(L.healthStopped+" "+(i+8));
+    expect(line.textContent).not.toContain("/0");
+  });
+  expect(target.querySelectorAll(":scope > div")).toHaveLength(4);
+  fireEvent.click(screen.getByText(L.assocCompare));
+  expect(screen.getByRole("list").textContent).toContain(L.healthReadFailed);
+});

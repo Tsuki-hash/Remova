@@ -25,9 +25,34 @@ const VIEWS: [&str; 4] = ["HKCU", "HKCU32", "HKLM64", "HKLM32"];
 struct Owners {
     images: HashSet<String>,
     roots: HashSet<String>,
+    possible_images: HashSet<String>,
+    possible_roots: HashSet<String>,
+    failures: Vec<Source>,
     incomplete: bool,
 }
 impl Owners {
+    fn uncertain(&self, target: &str) -> bool {
+        if self.possible_images.is_empty() && self.possible_roots.is_empty() {
+            return false;
+        }
+        let key = crate::inventory::normalized(target);
+        // Only match whole trailing components after an unresolved variable.
+        for (i, _) in key.match_indices('\\') {
+            let suffix = &key[i + 1..];
+            if self.possible_images.contains(suffix) {
+                return true;
+            }
+            if !self.possible_roots.is_empty()
+                && Path::new(suffix)
+                    .ancestors()
+                    .filter_map(Path::to_str)
+                    .any(|p| self.possible_roots.contains(p))
+            {
+                return true;
+            }
+        }
+        false
+    }
     fn references(&self, target: &str) -> bool {
         let key = crate::inventory::normalized(target);
         self.images.contains(&key)
@@ -79,7 +104,7 @@ struct Counts {
     used: u32,
     present: u32,
 }
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Default, Clone, Serialize)]
 struct Source {
     kind: &'static str,
     view: &'static str,
@@ -262,6 +287,11 @@ impl Inventory {
                 referenced = owners.references(&candidate.target);
                 if exists.is_none() {
                     candidate.reason = Some("unreadable")
+                } else if !referenced
+                    && exists == Some(false)
+                    && owners.uncertain(&candidate.target)
+                {
+                    candidate.reason = Some("variable")
                 }
             }
             self.groups
@@ -307,7 +337,7 @@ impl Inventory {
                 failed.push(format!("{}:{}", src.view, src.kind))
             }
         }
-        if self.incomplete_owners {
+        if self.incomplete_owners && !self.sources.iter().any(|s| s.kind == "installations") {
             failed.push("installations".into())
         }
         let mut displayed = HashMap::new();
@@ -444,6 +474,7 @@ fn scan_with(
     }
     let owners = probe.owners();
     inventory.incomplete_owners = owners.incomplete;
+    inventory.sources.extend(owners.failures.iter().cloned());
     for (i, view) in VIEWS.into_iter().enumerate() {
         for kind in ["applications", "classes", "compat_store"] {
             if kind == "compat_store" && i != 0 {

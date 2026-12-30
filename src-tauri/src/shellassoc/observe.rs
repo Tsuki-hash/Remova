@@ -26,22 +26,34 @@ impl Probe for Local {
         }
     }
     fn owners(&self) -> Owners {
-        let (apps, state) = crate::apps::desktop_registrations();
+        let mut stops = BTreeMap::new();
+        let (apps, state) = crate::apps::desktop_registrations(|view, stop| {
+            stops.insert(view.to_owned(), stop);
+        });
         let mut owners = Owners {
             incomplete: state.status != crate::scan_contract::ScanStatus::Complete
                 || !state.failed_roots.is_empty(),
             ..Default::default()
         };
+        for view in ["HKCU", "HKLM32", "HKLM64"] {
+            if state.failed_roots.iter().any(|source| source == view) {
+                owners.failures.push(Source {
+                    kind: "installations",
+                    view,
+                    enumerated: apps.iter().filter(|app| app.source == view).count(),
+                    stop: Some(stops.get(view).copied().unwrap_or(Stop {
+                        at: 0,
+                        reason: "unreadable",
+                    })),
+                    ..Default::default()
+                });
+            }
+        }
         for app in apps {
             if crate::scan_task::cancelled() {
                 break;
             }
-            let dir = app.install_location.trim().trim_matches('"');
-            if let Some(path) = crate::fsutil::local_drive_candidate(dir) {
-                if path.len() > 3 {
-                    owners.roots.insert(crate::inventory::normalized(&path));
-                }
-            }
+            owners.registration_path(&app.install_location, true);
             let (icon, _) = crate::apps::parse_display_icon(&app.display_icon);
             for image in [
                 Some(icon),
@@ -51,12 +63,69 @@ impl Probe for Local {
             .into_iter()
             .flatten()
             {
-                if let Ok(target) = direct(&image, false) {
-                    owners.images.insert(crate::inventory::normalized(&target));
-                }
+                owners.registration_path(&image, false);
             }
         }
         owners
+    }
+}
+
+impl Owners {
+    // This index is read-only. Resolve standard folder variables only in
+    // registration paths. Never substitute data in the command being tested.
+    fn registration_path(&mut self, raw: &str, directory: bool) {
+        let path = raw.trim().trim_matches('"');
+        let expanded;
+        let path = if path.contains('%') {
+            let parts = path.split('%').collect::<Vec<_>>();
+            if parts.len() > 2 && parts.len() % 2 == 1 {
+                if parts.iter().skip(1).step_by(2).all(|v| {
+                    matches!(
+                        v.to_ascii_lowercase().as_str(),
+                        "systemdrive"
+                            | "systemroot"
+                            | "windir"
+                            | "programfiles"
+                            | "programfiles(x86)"
+                            | "programw6432"
+                            | "commonprogramfiles"
+                            | "commonprogramfiles(x86)"
+                            | "commonprogramw6432"
+                            | "programdata"
+                            | "allusersprofile"
+                            | "userprofile"
+                            | "localappdata"
+                            | "appdata"
+                            | "public"
+                    )
+                }) {
+                    expanded = crate::regops::expand_env_string(path);
+                    expanded.as_str()
+                } else {
+                    path
+                }
+            } else {
+                path
+            }
+        } else {
+            path
+        };
+        if let Some((_, tail)) = path.rsplit_once('%') {
+            if let Some(suffix) = tail.strip_prefix(['\\', '/']).filter(|p| !p.is_empty()) {
+                let index = if directory {
+                    &mut self.possible_roots
+                } else {
+                    &mut self.possible_images
+                };
+                index.insert(crate::inventory::normalized(suffix));
+            }
+        } else if directory {
+            if let Some(dir) = crate::fsutil::local_drive_candidate(path).filter(|p| p.len() > 3) {
+                self.roots.insert(crate::inventory::normalized(&dir));
+            }
+        } else if let Ok(image) = direct(path, false) {
+            self.images.insert(crate::inventory::normalized(&image));
+        }
     }
 }
 
