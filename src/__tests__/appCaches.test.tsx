@@ -5,6 +5,7 @@ import {cacheActivity} from "../lib/appCacheActivity";
 import {api} from "../lib/api";
 import * as confirm from "../lib/confirm";
 import {t,setLang} from "../i18n";
+import {ConfirmHost} from "../components/ui/ConfirmHost";
 import {AppCachePanel} from "../components/AppCachePanel";
 import type {InstalledApp} from "../types";
 import type {CachePreview,CacheReport} from "../lib/appCaches";
@@ -302,3 +303,55 @@ it.each(["zh", "en"] as const)("discloses unverified cache sessions after a stop
   expect(screen.queryByText(L.cacheStopped)).toBeNull();
   expect(clean).toHaveBeenCalledTimes(3);
 });
+
+for(const lang of ["zh","en"] as const){
+  it.each(["run","cancel","elsewhere","modal"])("passes keyboard control from cache review in "+lang+" (%s)",async mode=>{
+    setLang(lang);
+    const L=t();
+    const {ask,prepare,clean}=mount();
+    ask.mockRestore();
+    render(<><ConfirmHost/><button>Elsewhere</button></>);
+    const other=screen.getByText("Elsewhere");
+    let grant!:()=>void,finish!:()=>void;
+    prepare.mockImplementationOnce(()=>new Promise(resolve=>{grant=()=>resolve("one");}));
+    clean.mockImplementationOnce(()=>new Promise(resolve=>{finish=()=>resolve({rows:[]});}));
+    const stop=vi.spyOn(api,"stopAppCache").mockResolvedValue(true);
+    await press(L.cacheOnlyAction);
+    fireEvent.click(screen.getAllByRole("checkbox")[0]!);
+    const trigger=screen.getByRole("button",{name:L.cacheReview});
+    trigger.focus();
+    await press(L.cacheReview);
+    trigger.blur(); // Chromium blurs the disabled opener during preparation.
+    await act(async()=>grant());
+    expect(document.activeElement).toBe(screen.getByRole("button",{name:L.cancel}));
+    if(mode==="cancel"){
+      await act(async()=>{fireEvent.keyDown(document.activeElement!,{key:"Escape"});});
+      await act(async()=>new Promise<void>(resolve=>requestAnimationFrame(()=>resolve())));
+      expect(document.activeElement).toBe(screen.getByRole("button",{name:L.cacheOnlyAction}));
+      expect(clean).not.toHaveBeenCalled();
+      return;
+    }
+    await act(async()=>{
+      confirm.settleConfirm(true);
+      if(mode==="modal")void confirm.requestConfirm({title:"Other action"});
+    });
+    if(mode==="elsewhere")other.focus();
+    const button=screen.getByRole("button",{name:L.cacheStop});
+    const focused=document.activeElement;
+    const messages=screen.queryAllByRole("status").map(s=>s.textContent);
+    if(mode==="run")await press(L.cacheStop);
+    const during=document.activeElement;
+    await act(async()=>finish());
+    if(mode==="modal")await act(async()=>confirm.settleConfirm(false));
+    expect(clean).toHaveBeenCalledOnce();
+    if(mode==="run"){
+      expect(focused).toBe(button);
+      expect(messages.some(text=>text?.includes(L.regenCleaning))).toBe(true);
+      expect(stop).toHaveBeenCalledOnce();
+      expect(during?.textContent).toBe(L.cacheStopping);
+    }else if(mode==="elsewhere"){
+      expect(focused).toBe(other);
+      expect(document.activeElement).toBe(other);
+    }else expect(focused).not.toBe(button);
+  });
+}

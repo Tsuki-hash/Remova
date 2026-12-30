@@ -37,6 +37,17 @@ export function AppCachePanel({app,disabled=false}:{app:InstalledApp;disabled?:b
     release(scope.current);
   },[]);
   const busy=running||phase!=="ready"||disabled;
+  const stopButton=useRef<HTMLButtonElement>(null);
+  const pendingFocus=useRef<string|null>(null);
+  useLayoutEffect(()=>{
+    if(!pendingFocus.current || phase!=="running")return;
+    const target=stopButton.current;
+    const doc=target?.ownerDocument;
+    const owned=pendingFocus.current===owner;
+    pendingFocus.current=null;
+    if(owned && doc && doc.activeElement===doc.body && !getConfirm() &&
+      !doc.querySelector('dialog[open], [aria-modal="true"]'))target.focus();
+  },[owner,phase]);
   const stopStatus=useRef<HTMLSpanElement>(null);
   const stopOwner=useRef<string|null>(null);
   // A previous panel may have submitted the cleanup. The mounted panel
@@ -89,10 +100,11 @@ export function AppCachePanel({app,disabled=false}:{app:InstalledApp;disabled?:b
   const total=choices.reduce((sum,row)=>sum+BigInt(row.bytes),0n);
   const note=!backup ? L.cacheNoBackup : preview?.backup_requires_admin
     ? (app.source==="HKCU" ? L.cacheUserVault : L.cacheMachineVault) : L.cacheBackupNote;
-  const review=async()=>{
+  const review=async(button:HTMLButtonElement)=>{
     const signal=active.current?.signal;
     if(!preview || !choices.length || busy || !signal || signal.aborted || scope.current!==preview.scope)return;
     const ids=choices.map(row=>row.id);
+    const hadFocus=button.ownerDocument.activeElement===button;
     setPhase("confirming");
     try{
       const token=await api.prepareAppCache(preview.scope,ids,backup);
@@ -101,9 +113,11 @@ export function AppCachePanel({app,disabled=false}:{app:InstalledApp;disabled?:b
         message:[app.name+" · "+app.version,L.meterEstimate+" "+byteLabel(total,false),note].join("\n"),
         targets:choices.map(row=>row.path)});
       if(!ok || signal.aborted)return;
+      if(hadFocus)pendingFocus.current=owner;
       await cacheActivity.run(owner,token,ids,backup);
     }catch(reason){if(!signal.aborted)setError(String(reason));}
     finally{
+      pendingFocus.current=null;
       if(scope.current===preview.scope){release(preview.scope);scope.current=undefined;}
       if(!signal.aborted){
         setPhase("ready");setPreview(undefined);setSelected([]);
@@ -144,12 +158,13 @@ export function AppCachePanel({app,disabled=false}:{app:InstalledApp;disabled?:b
         <label><input type="checkbox" disabled={busy} checked={backup} onChange={e=>setBackup(e.target.checked)}/>{L.cacheBackup}</label>
         <div style={css.muted}>{note}</div>
         <div role="status">{L.meterEstimate} {byteLabel(total,false)}</div>
-        {!running && <button type="button" disabled={busy||!choices.length} style={css.btnDanger} onClick={()=>void review()}>{L.cacheReview}</button>}
+        {!running && <button type="button" disabled={busy||!choices.length} style={css.btnDanger} onClick={event=>void review(event.currentTarget)}>{L.cacheReview}</button>}
       </>}
     </div>}
     {job && running && <div style={{marginTop:6}}>{phase==="running"?
       <>
-        <button type="button" style={css.btnGhost} onFocus={()=>{stopOwner.current=owner;}}
+        <span role="status" style={css.muted}>{L.regenCleaning} </span>
+        <button ref={stopButton} type="button" style={css.btnGhost} onFocus={()=>{stopOwner.current=owner;}}
           onClick={()=>void cacheActivity.stop(owner)}>{L.cacheStop}</button>
         {job.stopFailed && <div role="alert">{L.cacheStopUnknown}</div>}
       </>:

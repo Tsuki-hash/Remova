@@ -2,6 +2,8 @@
 import {afterEach,expect,it,vi} from "vitest";
 import {act,cleanup,fireEvent,render,screen,within} from "@testing-library/react";
 import {api} from "../lib/api";
+import {ConfirmHost} from "../components/ui/ConfirmHost";
+import {AssociationResults} from "../components/AssociationResults";
 import {BrokenInstallsPanel} from "../components/BrokenInstallsPanel";
 import {t,setLang} from "../i18n";
 import * as confirm from "../lib/confirm";
@@ -214,4 +216,126 @@ for (const entry of ["msi","broken"] as const) {
         expect(remove).not.toHaveBeenCalled();
       });
   }
+}
+
+for (const entry of ["msi","broken"] as const) {
+  it.each(["escape","cancel","elsewhere","dialog"] as const)("returns to the exact cancelled action via "+entry+" (%s)",async mode=>{
+    setLang(entry==="broken"?"en":"zh");
+    const data=structuredClone(sample);
+    data.items[0]!.retry_stamp="original";
+    data.retry=[0];
+    const {ask,remove,vendor,read,legacy}=mount(entry,data);
+    ask.mockRestore();
+    render(<><ConfirmHost/><button>Other page</button></>);
+    const other=screen.getByText("Other page");
+    await press(t().healthReview);
+    for(const label of [t().brokenInstallsRemove,t().brokenInstallsRerun]){
+      const button=screen.getByText(label);
+      button.focus();
+      await act(async()=>{fireEvent.click(button);});
+      const cancel=screen.getByRole("button",{name:t().cancel});
+      expect(document.activeElement).toBe(cancel);
+      await act(async()=>{
+        if(mode==="escape")fireEvent.keyDown(cancel,{key:"Escape"});
+        else fireEvent.click(cancel);
+        if(mode==="dialog")void confirm.requestConfirm({title:"Other"});
+      });
+      if(mode==="elsewhere")other.focus();
+      await act(async()=>new Promise<void>(resolve=>requestAnimationFrame(()=>resolve())));
+      if(mode==="dialog"){
+        expect(document.activeElement).not.toBe(button);
+        await act(async()=>confirm.settleConfirm(false));
+      }else expect(document.activeElement).toBe(mode==="elsewhere"?other:button);
+      expect(remove).not.toHaveBeenCalled();
+      expect(vendor).not.toHaveBeenCalled();
+      expect(legacy).not.toHaveBeenCalled();
+      expect(read).toHaveBeenCalledOnce();
+    }
+  });
+}
+
+for(const lang of ["zh","en"] as const){
+  it.each([100,101,200])("navigates the unified installation list in "+lang+" (%i)",async count=>{
+    setLang(lang);
+    const data=structuredClone(sample);
+    const product=data.products[0]!;
+    data.products=Array.from({length:count},(_,i)=>({...product,code:"Product "+i,action:null,
+      records:[{...product.records[0]!,name:"Editor "+i}]}));
+    const {read}=mount("msi",data);
+    const L=t();
+    await screen.findByText("Editor 0");
+    const list=screen.getByRole("list",{name:L.healthSummary});
+    if(count===100){expect(screen.queryByText(L.vectorsNextPage)).toBeNull();return;}
+    const next=screen.getByText(L.vectorsNextPage);
+    list.scrollTop=500;
+    next.focus();
+    fireEvent.click(next);
+    expect(document.activeElement).toBe(next);
+    expect(next.getAttribute("aria-disabled")).toBe("true");
+    // A pending End scroll on the old list must not move the new page.
+    list.scrollTop=700;
+    expect(screen.getByRole("list").scrollTop).toBe(0);
+    expect(screen.getByRole("list").firstElementChild?.textContent).toContain("Editor 100");
+    fireEvent.click(next);
+    expect(screen.getByText(L.vectorsPage(2,2))).toBeTruthy();
+    screen.getByRole("list").scrollTop=300;
+    const back=screen.getByText(L.vectorsPreviousPage);
+    back.focus();
+    fireEvent.click(back);
+    expect(document.activeElement).toBe(back);
+    expect(back.getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByRole("list").scrollTop).toBe(0);
+    fireEvent.click(next);
+    fireEvent.click(screen.getByText(L.brokenInstallsTitle));
+    expect(screen.getByRole("list").firstElementChild?.textContent).toContain("Editor 0");
+    read.mockResolvedValueOnce(sample);
+    await press(L.manageReload);
+    expect(screen.queryByText(L.vectorsNextPage)).toBeNull();
+  });
+
+  it.each([36,37,72])("keeps comparison pages separate in "+lang+" (%i)",count=>{
+    setLang(lang);
+    const L=t();
+    const scene=(length:number)=><AssociationResults pending={false} retry={vi.fn()} result={{
+      orphans:[],omitted:0,completeness:sample.completeness,
+      counts:{missing:0,unknown:length,present:0,used:0,conflict:0},
+      details:Array.from({length},(_,i)=>({class:"com",entry:"Example "+i,status:"unknown",origins:[
+        {view:"HKLM64",key:"key "+i,target:"",alternate:null,reason:"denied",exists:null,referenced:false}
+      ]})),
+    }}/>;
+    const view=render(scene(count));
+    const open=screen.getByText(L.assocCompare);
+    fireEvent.click(open);
+    const list=screen.getByRole("list");
+    if(count===36){expect(screen.queryByText(L.vectorsNextPage)).toBeNull();return;}
+    list.querySelector("details")!.open=true;
+    list.scrollTop=600;
+    const next=screen.getByText(L.vectorsNextPage);
+    next.focus();
+    fireEvent.click(next);
+    expect(document.activeElement).toBe(next);
+    expect(next.getAttribute("aria-disabled")).toBe("true");
+    // A pending End scroll on the old list must not move the new page.
+    list.scrollTop=700;
+    expect(screen.getByRole("list").scrollTop).toBe(0);
+    expect(screen.getByRole("list").firstElementChild?.textContent).toContain("Example 36");
+    expect(screen.getByRole("list").querySelector("details")!.open).toBe(false);
+    fireEvent.keyDown(document.activeElement!,{key:"Escape"});
+    expect(document.activeElement).toBe(open);
+    expect(screen.queryByRole("list")).toBeNull();
+    fireEvent.click(open);
+    fireEvent.click(screen.getByText(L.vectorsPreviousPage));
+    expect(screen.getByRole("list").firstElementChild?.textContent).toContain("Example 0");
+    fireEvent.click(screen.getByText(L.vectorsNextPage));
+    screen.getByText(L.vectorsNextPage).focus();
+    view.rerender(scene(1));
+    expect(document.activeElement).toBe(screen.getByRole("list"));
+    view.rerender(scene(count));
+    open.focus();
+    view.rerender(scene(1));
+    expect(screen.queryByText(L.vectorsNextPage)).toBeNull();
+    expect(document.activeElement).toBe(open);
+    view.rerender(scene(count));
+    expect(screen.getByRole("list").firstElementChild?.textContent).toContain("Example 0");
+  });
 }

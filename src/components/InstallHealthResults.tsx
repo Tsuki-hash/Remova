@@ -1,4 +1,4 @@
-import {useState} from "react";
+import {useResultPages} from "./ResultPages";
 import {cssStyles as css} from "../styles";
 import {t} from "../i18n";
 import type {InstallHealth} from "../lib/installHealth";
@@ -10,7 +10,6 @@ export function InstallHealthResults({data,view,change,review,refresh,busy,inter
   review:(id:number,from:HTMLButtonElement)=>void;refresh:React.MouseEventHandler<HTMLButtonElement>;busy:boolean;interruptedRead?:boolean;
 }){
   const L=t();
-  const [page,setPage]=useState(0);
   const labels:Record<string,string>={missing_location:L.brokenInstallsMissingDir,missing_key:L.healthMissingKey,
     missing_record:L.healthMissingRecord,missing_database:L.healthMissingDatabase};
   const sources:Record<string,string>={uninstall:L.healthRecord,installer_keys:L.healthKey,msi_db:L.healthDatabase};
@@ -20,12 +19,11 @@ export function InstallHealthResults({data,view,change,review,refresh,busy,inter
   const incomplete=data.products.reduce((total,p)=>total+(p.conflict||p.sources.includes(null)
     ?Math.max(p.records.length,1):p.records.filter(r=>r.exists===null).length),0);
   const interrupted=data.sources.some(s=>s.stop!==null);
-  const pages=Math.ceil(products.length/PAGE);
-  const current=Math.min(page,Math.max(0,pages-1));
+  const {list,pageKey,controls,start,reset}=useResultPages(products.length,PAGE,view);
   return <section aria-label={L.healthSummary}>
     <nav style={{...css.toolbar,flexWrap:"wrap"}} aria-label={L.healthSummary}>
       {(["broken","msi"] as const).map(key=><button type="button" key={key}
-        style={key===view?css.btn:css.btnGhost} aria-pressed={key===view} onClick={()=>{change(key);setPage(0);}}>
+        style={key===view?css.btn:css.btnGhost} aria-pressed={key===view} onClick={()=>{change(key);reset();}}>
         {key==="broken"?L.brokenInstallsTitle:L.msiTitle}
       </button>)}
     </nav>
@@ -42,17 +40,13 @@ export function InstallHealthResults({data,view,change,review,refresh,busy,inter
       </div>)}
       {interrupted && !interruptedRead && <button type="button" style={css.btnGhost} disabled={busy} onClick={refresh}>{L.healthRetry}</button>}
     </details>
-    {pages>1 && <nav style={css.toolbar} aria-label={L.msiTitle}>
-      <button type="button" style={css.btnGhost} disabled={!current} onClick={()=>setPage(current-1)}>{L.vectorsPreviousPage}</button>
-      <span role="status">{L.vectorsPage(current+1,pages)}</span>
-      <button type="button" style={css.btnGhost} disabled={current+1>=pages} onClick={()=>setPage(current+1)}>{L.vectorsNextPage}</button>
-    </nav>}
+    {controls && <nav style={css.toolbar} aria-label={L.msiTitle}>{controls}</nav>}
     {!products.length && !data.pending && <p style={css.muted}>{
       view==="broken" && data.products.length ? L.healthNoMissing :
       interrupted||data.rules_unavailable||data.completeness.status!=="complete"?
       L.msiEmptyIncomplete:view==="msi"?L.msiEmpty:L.brokenInstallsEmpty}</p>}
-    <div role="list" aria-label={L.healthSummary} style={{maxHeight:"55vh",overflow:"auto",marginBlock:8}} tabIndex={0}>
-      {products.slice(current*PAGE,(current+1)*PAGE).map(p=>{
+    <div key={pageKey} {...list} role="list" aria-label={L.healthSummary} style={{maxHeight:"55vh",overflow:"auto",marginBlock:8}} tabIndex={0}>
+      {products.slice(start,start+PAGE).map(p=>{
         const id=p.action;
         const original=id===null?undefined:data.items[id];
         const canReview=original&&!p.conflict&&!p.hidden&&!data.pending&&!interruptedRead;

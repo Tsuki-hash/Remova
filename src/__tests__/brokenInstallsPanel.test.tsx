@@ -53,7 +53,7 @@ vi.mock("../lib/api", () => ({
     elevateRestart: (...a: unknown[]) => elevateRestart(...a),
   },
 }));
-vi.mock("../lib/confirm", () => ({ requestConfirmEx }));
+vi.mock("../lib/confirm", async load => ({ ...await load<typeof import("../lib/confirm")>(), requestConfirmEx }));
 vi.mock("../lib/toast", () => ({
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
 }));

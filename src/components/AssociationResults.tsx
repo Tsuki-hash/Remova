@@ -1,4 +1,5 @@
 import {useLayoutEffect,useRef,useState} from "react";
+import {useResultPages} from "./ResultPages";
 import {cssStyles as css} from "../styles";
 import {t} from "../i18n";
 import type {ShellAssocScanResult} from "../types";
@@ -8,7 +9,7 @@ const priority:Record<string,number>={conflict:0,unknown:1,missing:2,used:3,pres
 export function AssociationResults({result,retry,pending}:{result:ShellAssocScanResult;retry:React.MouseEventHandler<HTMLButtonElement>;pending:boolean}){
   const L=t();
   const [expanded,setExpanded]=useState(false);
-  const [page,setPage]=useState(0);
+  const {list,pageKey,controls,start}=useResultPages(result.details?.length??0,PAGE);
   const button=useRef<HTMLButtonElement>(null);
   const panel=useRef<HTMLDivElement>(null);
   const close=()=>{setExpanded(false);button.current?.focus();};
@@ -22,8 +23,6 @@ export function AssociationResults({result,retry,pending}:{result:ShellAssocScan
     denied:L.healthDenied,invalid:L.healthInvalid,unreadable:L.healthDenied,incomplete:L.assocUnfinished,timeout:L.assocTimeout,
     limit:L.assocLimit,cancelled:L.cancelScan,HKCU:L.assocView64,HKCU32:L.assocView32,HKLM64:L.assocMachine64,HKLM32:L.assocMachine32};
   const details=[...result.details??[]].sort((a,b)=>(priority[a.status]??9)-(priority[b.status]??9));
-  const pages=Math.ceil(details.length/PAGE);
-  const current=Math.min(page,Math.max(0,pages-1));
   const sharedMissing=result.sources?.reduce((total,source)=>total+(source.shared_missing??0),0)??0;
   const sharedLimit=result.sources?.find(source=>source.shared_missing)?.display_limit;
   const interrupted=result.sources?.some(s=>s.stop||s.errors)||result.completeness.failed_roots.length>0;
@@ -45,10 +44,11 @@ export function AssociationResults({result,retry,pending}:{result:ShellAssocScan
     {expanded && <div ref={panel} role="group" aria-label={L.assocCompare} tabIndex={-1}
       onKeyDown={e=>{if(e.key==="Escape"){e.preventDefault();e.stopPropagation();close();}}}>
       <div style={css.muted}>{L.assocReadOnly}</div>
-      <div style={{maxHeight:"38vh",overflow:"auto"}} tabIndex={0} role="list" aria-label={L.assocCaption}>
-        {details.slice(current*PAGE,(current+1)*PAGE).map((item,i)=><div key={i} style={{paddingBlock:8,borderBottom:"1px solid var(--border)"}} role="listitem">
+      <div key={pageKey} {...list} style={{maxHeight:"38vh",overflow:"auto"}} tabIndex={0} role="list" aria-label={L.assocCaption}>
+        {details.slice(start,start+PAGE).map(item=><div
+          key={JSON.stringify([item.class,item.entry,item.origins[0]?.view,item.origins[0]?.key])} style={{paddingBlock:8,borderBottom:"1px solid var(--border)"}} role="listitem">
           <strong style={css.exactText}>{item.entry} · {labels[item.class]} · {labels[item.status]}</strong>
-          {item.origins.map((o,n)=><div key={n} role="group" aria-label={[o.view,labels[o.view],o.target||o.key].join(" · ")}
+          {item.origins.map(o=><div key={JSON.stringify([o.view,o.key,o.target,o.alternate])} role="group" aria-label={[o.view,labels[o.view],o.target||o.key].join(" · ")}
             style={{marginTop:5,overflowWrap:"anywhere"}}>
             <span style={css.muted}>{labels[o.view]} · {o.view}
               {o.reason && " · "+(labels[o.reason]??L.assocUnknown)}
@@ -62,11 +62,7 @@ export function AssociationResults({result,retry,pending}:{result:ShellAssocScan
         </div>)}
       </div>
       <div style={{...css.toolbar,flexWrap:"wrap"}}>
-        {pages>1 && <>
-          <button type="button" style={css.btnGhost} disabled={!current} onClick={()=>setPage(current-1)}>{L.vectorsPreviousPage}</button>
-          <span role="status">{L.vectorsPage(current+1,pages)}</span>
-          <button type="button" style={css.btnGhost} disabled={current+1>=pages} onClick={()=>setPage(current+1)}>{L.vectorsNextPage}</button>
-        </>}
+        {controls}
         <button type="button" style={css.btnGhost} onClick={close}>{L.assocClose}</button>
       </div>
     </div>}

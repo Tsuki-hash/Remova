@@ -20,7 +20,7 @@ import { backendErrorText, uninstallNeedsRestart } from "../lib/backendText";
 import { isKnownNonElevated, needsAdminRights, offerElevatedRestart } from "../lib/elevate";
 import { notifyUninstall, observeVendor, uninstallFeedback } from "../lib/uninstallFeedback";
 import { toast } from "../lib/toast";
-import { requestConfirmEx } from "../lib/confirm";
+import { getConfirm, requestConfirmEx } from "../lib/confirm";
 import type { BrokenInstall } from "../types";
 import { normalizeScan } from "../lib/scopedScan";
 import { appKey } from "../lib/appKey";
@@ -160,12 +160,16 @@ export function BrokenInstallsPanel({
   const showIdentity = running && (!identified ||
     rows?.some(row => row !== identified && normalized(row.app.name) === normalized(running.row.app.name)));
   const busy = reading || writes.busy;
-  const restoreFocus=useRef<HTMLButtonElement|undefined>(undefined);
+  const restoreFocus=useRef<{button:HTMLButtonElement;row:BrokenInstall}|null>(null);
   useLayoutEffect(()=>{
-    if(busy||!restoreFocus.current)return;
-    restoreFocus.current.focus();
-    restoreFocus.current=undefined;
-  },[busy]);
+    if(busy || !restoreFocus.current)return;
+    const {button,row}=restoreFocus.current;
+    restoreFocus.current=null;
+    const doc=button.ownerDocument;
+    if(!button.isConnected || button.disabled || !rows?.includes(row) || !eligible(row) ||
+        getConfirm() || doc.querySelector('dialog[open], [aria-modal="true"]'))return;
+    if(doc.activeElement===doc.body || doc.activeElement===detail.current)button.focus();
+  });
   const labelFor = (action: string, item: BrokenInstall) =>
     L.brokenInstallsActionFor(action, item.app.name, item.app.install_location, item.guid);
   const keyFor = (item: BrokenInstall) => normalized(labelFor("",item));
@@ -189,19 +193,20 @@ export function BrokenInstallsPanel({
     return position ? [label,recordContext(item),L.brokenRecordPosition(position)].join(" · ") : label;
   };
 
-  const prepare = async (options: Parameters<typeof requestConfirmEx>[0]) => {
+  const prepare = async (row:BrokenInstall, button:HTMLButtonElement, options: Parameters<typeof requestConfirmEx>[0]) => {
     const operation = writes.begin();
     if (!operation) return;
     try {
       const {ok} = await requestConfirmEx({...options, signal:operation.signal});
       if (ok && !operation.signal.aborted && mounted.current) return operation;
+      if (!operation.signal.aborted && mounted.current) restoreFocus.current={button,row};
     } catch (error) {
       if (!operation.signal.aborted && mounted.current) publishDiagnostic(onError, diagnostic(error));
     }
     operation.finish();
   };
 
-  const rerun = async (row: BrokenInstall, position?: number) => {
+  const rerun = async (row: BrokenInstall, button: HTMLButtonElement, position?: number) => {
     const original = row.retry_stamp;
     if (busy || !original || !canRetry(row) || !rows) return;
     // The rows on screen may predate a restore of the install directory, and
@@ -210,7 +215,7 @@ export function BrokenInstallsPanel({
     // Two records can share a display name; the path and product code say
     // which one this action is for.
     const target = L.brokenInstallsTarget(row.app.install_location, row.guid);
-    const operation = await prepare({
+    const operation = await prepare(row,button,{
       title: L.brokenInstallsRerun,
       message: L.brokenInstallsRerunConfirm(row.app.name, target),
       targets: [selectedDetails(row,L,position)],
@@ -303,7 +308,7 @@ export function BrokenInstallsPanel({
     }
   };
 
-  const remove = async (row: BrokenInstall, position?: number, button?:HTMLButtonElement) => {
+  const remove = async (row: BrokenInstall, button: HTMLButtonElement, position?: number) => {
     if (busy || !canRemove(row)) return;
     const vault=!!result?.health?.backup_requires_admin;
     if(entry && (machine(row) || vault)){
@@ -312,13 +317,13 @@ export function BrokenInstallsPanel({
       try{
         if(await isKnownNonElevated()){
           if(!checking.signal.aborted)await offerElevatedRestart(machine(row)?t().healthAdmin:t().healthVault,checking.signal);
-          if(!checking.signal.aborted)restoreFocus.current=button;
+          if(!checking.signal.aborted)restoreFocus.current={button,row};
           return;
         }
         if(checking.signal.aborted)return;
       }finally{checking.finish();}
     }
-    const operation = await prepare({
+    const operation = await prepare(row,button,{
       title: L.brokenInstallsRemove,
       message: L.brokenInstallsRemoveConfirm(
         row.app.name,
@@ -431,7 +436,7 @@ export function BrokenInstallsPanel({
                   style={{ ...css.btn, height: 28, fontSize: 12, opacity: busy || !canRetry(row) ? 0.5 : 1 }}
                   disabled={busy || !canRetry(row)}
                   aria-label={actionName(L.brokenInstallsRerun,row,index)}
-                  onClick={() => void rerun(row,positionOf(row,index))}
+                  onClick={event => void rerun(row,event.currentTarget,positionOf(row,index))}
                 >
                   {row === identified && running?.phase === "vendor" ? L.brokenInstallsRunning : L.brokenInstallsRerun}
                 </button>
@@ -442,7 +447,7 @@ export function BrokenInstallsPanel({
                   style={{ ...css.btnGhost, height: 28, color: "var(--danger-text)" }}
                   disabled={busy || !canRemove(row)}
                   aria-label={actionName(L.brokenInstallsRemove,row,index)}
-                  onClick={event => void remove(row,positionOf(row,index),event.currentTarget)}
+                  onClick={event => void remove(row,event.currentTarget,positionOf(row,index))}
                 >
                   {L.brokenInstallsRemove}
                 </button>
