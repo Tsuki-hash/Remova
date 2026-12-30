@@ -1,3 +1,4 @@
+import { observationUnavailable, unavailable as unavailableMessage } from "./cleanupObservation";
 import { space } from "./spaceMeter";
 import { t } from "../i18n";
 import { api } from "./api";
@@ -37,7 +38,7 @@ export function observedReport(original: FullCleanupReport, exit: OfficialUninst
   return {
     ...original, uninstall_message: exit.message, uninstall_ok: exit.ok,
     uninstall_review: exit.ok && !initiated && !needsRestart ? receipt : undefined,
-    uninstall_status: initiated ? "reboot_initiated" : needsRestart ? "reboot_required" : exit.ok ? "ok" : "failed",
+    uninstall_status: exit.message===unavailableMessage ? "unknown" : initiated ? "reboot_initiated" : needsRestart ? "reboot_required" : exit.ok ? "ok" : "failed",
     reboot_pending: initiated,
     reboot_gate_persisted: original.reboot_gate_persisted === false ? false : exit.reboot_gate_persisted ?? original.reboot_gate_persisted,
     review_record_failed: exit.review_record_failed || original.review_record_failed,
@@ -73,6 +74,13 @@ export function observeVendor(app: InstalledApp, id: number | undefined,
     }
     if (observation) {
       if (observation.operation_id !== id) { finish(); unavailable?.(); return; }
+      if (observationUnavailable(observation)) {
+        finish();
+        const unknown={had_command:true,ok:false,message:unavailableMessage};
+        notifyUninstall(unknown);
+        deliver(unknown);
+        return;
+      }
       if (observation.late) {
         finish();
         notifyUninstall(observation.late);
@@ -89,7 +97,8 @@ export function observeVendor(app: InstalledApp, id: number | undefined,
 export function notifyUninstall(result: OfficialUninstallResult) {
   if (result.review_record_failed) toast.error(t().pendingReviewSaveFailed);
   const {kind, message, detail, ttl} = uninstallFeedback(result);
-  if (detail) toast[kind](message,{detail});
+  if (result.message===unavailableMessage) toast.info(message,{sticky:true});
+  else if (detail) toast[kind](message,{detail});
   else if (ttl) toast[kind](message,{ttl});
   else toast[kind](message);
 }

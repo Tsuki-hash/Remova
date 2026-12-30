@@ -801,3 +801,49 @@ it.each(["zh","en"] as const)("formats an admission failure once and updates it 
     expect(first.textContent).not.toContain(expected);
   } finally { setLang("zh"); }
 });
+
+it("retires an unavailable observer without claiming an exit or starting the next app",async()=>{
+  const {space}=await import("../lib/spaceMeter");
+  first="vendor:unavailable";
+  const {props,panel}=state();
+  let work!:Promise<void>;
+  await act(async()=>{work=props().ops.batchCleanup();});
+  await approve();
+  await act(async()=>{await work;});
+  render(panel());
+  const [attempt,remaining]=props().ops.batchResults;
+  expect(attempt).toMatchObject({status:"unknown",officialDone:false,readOnly:true});
+  expect(remaining?.status).toBe("not_run");
+  expect(attempt?.detail).toMatch(/手动核对|check manually/i);
+  expect(screen.queryByText(t().batchRefresh)).toBeNull();
+  expect(space.get().writing).toBe(false);
+  expect(space.get().batch).toBeUndefined();
+  await act(async()=>props().ops.batchActions.check(attempt!));
+  expect(calls.filter(c=>c.startsWith("check ")||c.startsWith("single "))).toEqual([]);
+  expect(calls.filter(c=>c.startsWith("full "))).toHaveLength(1);
+});
+
+it.each([false,true])("retires an unavailable batch observer on readback (single %s)",async single=>{
+  const {observation,eligible}=await import("../lib/batchSession");
+  const {space}=await import("../lib/spaceMeter");
+  first="vendor:wait";
+  const {props}=state();
+  let work!:Promise<void>;
+  await act(async()=>{work=props().ops.batchCleanup();});
+  await approve();
+  await act(async()=>{await work;});
+  const row=props().ops.batchResults[0]!;
+  const failure={ok:false,had_command:true,message:"vendor:unavailable"};
+  const report={...row.report!,uninstall_status:"unknown" as const,uninstall_message:failure.message};
+  expect(row.operationId).toBeDefined();
+  expect(space.get().writing).toBe(true);
+  const recovered=single?observation({...row,report:undefined},null,failure):observation(row,report,null);
+  expect(recovered).toMatchObject({status:"unknown",officialDone:false,readOnly:true});
+  expect(recovered.operationId).toBeUndefined();
+  const late=observation(row,null,failure);
+  expect(late.report).toMatchObject({uninstall_status:"unknown",uninstall_message:failure.message});
+  expect(late.detail).not.toContain(t().batchAfterExit);
+  expect(recovered.detail).not.toContain(t().batchAfterExit);
+  expect(eligible(recovered,"retry")).toBe(false);
+  expect(eligible(recovered,"resume")).toBe(false);
+});

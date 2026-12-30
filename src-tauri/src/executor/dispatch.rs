@@ -63,7 +63,7 @@ pub(crate) fn single(
     let result = run();
     CURRENT.set(None);
     let outcome = match &result {
-        Ok(r) if r.message.starts_with("vendor:") => return result,
+        Ok(r) if super::uninstall::observing(&r.message) => return result,
         Ok(r) => r.clone(),
         Err(message) => OfficialUninstallResult {
             ok: false,
@@ -92,7 +92,11 @@ pub(super) fn observed(id: Option<u32>, app: &InstalledApp, outcome: OfficialUni
     WAITING.store(false, Ordering::Release);
 }
 
-fn record_observation(id: Option<u32>, app: &InstalledApp, outcome: OfficialUninstallResult) {
+pub(super) fn record_observation(
+    id: Option<u32>,
+    app: &InstalledApp,
+    outcome: OfficialUninstallResult,
+) {
     if let (Some(id), Ok(mut entries)) = (id, ENTRIES.lock()) {
         if let Some(entry) = entries
             .get_mut(&id)

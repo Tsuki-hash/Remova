@@ -123,6 +123,7 @@ export const dict = {
     batchResume: "继续未执行项",
     batchUnknown: "结果未知",
     batchPending: "当前任务尚未结束，暂停后续操作。",
+    vendorUnavailable: "无法继续观察卸载器。请手动核对结果，勿重复卸载。本次运行期间将暂停清理。",
     batchMonitor: "等待已超时。请查看厂商窗口，Remova 会继续观察退出状态。",
     batchUnclear: "未收到可靠的执行结果。请复查，勿重复卸载。",
     batchRefresh: "复查结果",

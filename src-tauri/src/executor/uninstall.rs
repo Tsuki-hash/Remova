@@ -583,19 +583,60 @@ fn observe_remaining(
     argv: Vec<String>,
     message: &str,
 ) -> OfficialUninstallResult {
+    start_observation(message, move |request| {
+        // The original child handle identifies the process even if the PID gets reused.
+        // If a worker cannot be started, leave the gate closed for this session.
+        std::thread::Builder::new()
+            .name("uninstall-observer".into())
+            .spawn(move || {
+                complete_observation(
+                    request,
+                    &scanned.app,
+                    || child.wait(),
+                    |status| finish_vendor(status.code(), &exe, &scanned, &argv),
+                )
+            })
+            .map(|_| ())
+    })
+}
+
+fn complete_observation(
+    request: Option<u32>,
+    app: &crate::apps::InstalledApp,
+    wait: impl FnOnce() -> std::io::Result<std::process::ExitStatus>,
+    finish: impl FnOnce(std::process::ExitStatus) -> OfficialUninstallResult,
+) {
+    // This dedicated thread owns the original handle. A wait error is
+    // inconclusive, never an exit code or permission to clean up.
+    match wait() {
+        Ok(status) => super::dispatch::observed(request, app, finish(status)),
+        Err(_) => {
+            super::dispatch::record_observation(request, app, unconfirmed(OBSERVER_UNAVAILABLE))
+        }
+    }
+}
+
+pub(super) const OBSERVER_UNAVAILABLE: &str = "vendor:unavailable";
+pub(super) fn observing(message: &str) -> bool {
+    matches!(message, "vendor:timeout" | "vendor:wait")
+}
+
+fn start_observation(
+    message: &str,
+    start: impl FnOnce(Option<u32>) -> std::io::Result<()>,
+) -> OfficialUninstallResult {
     let request = super::dispatch::begin_wait();
-    // The original child handle identifies the process even if the PID gets reused.
-    // If a worker cannot be started, leave the gate closed for this session.
-    let _observer = std::thread::Builder::new()
-        .name("uninstall-observer".into())
-        .spawn(move || loop {
-            if let Ok(Some(status)) = child.try_wait() {
-                let result = finish_vendor(status.code(), &exe, &scanned, &argv);
-                super::dispatch::observed(request, &scanned.app, result);
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_secs(1));
-        });
+    // A failed start ends inspection only. Nothing proved that the process
+    // exited, so the session gate stays closed.
+    let message = if start(request).is_err() {
+        OBSERVER_UNAVAILABLE
+    } else {
+        message
+    };
+    unconfirmed(message)
+}
+
+fn unconfirmed(message: &str) -> OfficialUninstallResult {
     OfficialUninstallResult {
         ok: false,
         message: message.into(),
@@ -1235,6 +1276,96 @@ mod tests {
         assert!(result.ok && result.reboot_initiated);
         assert!(crate::executor::reboot::any_pending());
         crate::executor::reboot::reset_for_test();
+    }
+
+    fn observer_app() -> crate::apps::InstalledApp {
+        crate::apps::InstalledApp {
+            name: "Observer fixture".into(),
+            version: "1".into(),
+            source: "HKCU".into(),
+            registry_key: r"HKCU\Observer".into(),
+            install_location: String::new(),
+            publisher: String::new(),
+            uninstall_string: String::new(),
+            quiet_uninstall_string: String::new(),
+            display_icon: String::new(),
+            install_date: String::new(),
+            estimated_size_kb: 0,
+        }
+    }
+
+    #[test]
+    fn wait_failure_after_observer_start_has_a_terminal_receipt() {
+        crate::test_support::isolated(|| {
+            use crate::executor::dispatch;
+            let app = observer_app();
+            for reason in ["vendor:timeout", "vendor:wait"] {
+                let id = if reason == "vendor:timeout" { 770 } else { 771 };
+                let calls = std::cell::Cell::new(0);
+                let result = dispatch::single(id, &app, || {
+                    Ok(start_observation(reason, |request| {
+                        complete_observation(
+                            request,
+                            &app,
+                            || {
+                                calls.set(calls.get() + 1);
+                                assert_eq!(calls.get(), 1, "a failed handle cannot verify exit");
+                                Err(std::io::Error::other("wait failed"))
+                            },
+                            |_| panic!("exit was not observed"),
+                        );
+                        Ok(())
+                    }))
+                })
+                .unwrap();
+                assert_eq!(calls.get(), 1);
+                assert_eq!(result.message, reason);
+                let reply = serde_json::to_value(
+                    dispatch::inspect_cleanup_request(id, app.clone()).unwrap(),
+                )
+                .unwrap();
+                assert_eq!(reply["late"]["message"], "vendor:unavailable");
+                assert_eq!(reply["late"]["ok"], false);
+                assert!(dispatch::waiting());
+            }
+        });
+    }
+
+    #[test]
+    fn unavailable_observer_keeps_the_gate_and_stores_the_original_request() {
+        crate::test_support::isolated(|| {
+            use crate::executor::dispatch;
+            let app = observer_app();
+            for (i, reason) in ["vendor:timeout", "vendor:wait"].into_iter().enumerate() {
+                let id = i as u32 + 90;
+                let mut starts = 0;
+                let outcome = dispatch::single(id, &app, || {
+                    Ok(start_observation(reason, |request| {
+                        starts += 1;
+                        assert_eq!(request, Some(id));
+                        assert!(dispatch::waiting());
+                        Err(std::io::Error::other("no thread available"))
+                    }))
+                })
+                .unwrap();
+                assert_eq!(starts, 1);
+                assert!(dispatch::waiting() && !outcome.ok && outcome.had_command);
+                assert!(outcome.uninstall_review.is_none());
+                assert_eq!(outcome.message, "vendor:unavailable");
+                let mut other = app.clone();
+                other.version.push('2');
+                assert!(dispatch::inspect_cleanup_request(id, other).is_err());
+                for _ in 0..2 {
+                    let reply = serde_json::to_value(
+                        dispatch::inspect_cleanup_request(id, app.clone()).unwrap(),
+                    )
+                    .unwrap();
+                    assert_eq!(reply["late"]["message"], outcome.message);
+                    assert_eq!(reply["late"]["ok"], false);
+                    assert!(dispatch::waiting());
+                }
+            }
+        });
     }
 
     #[test]

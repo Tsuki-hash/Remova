@@ -1487,7 +1487,9 @@ fn run_full_cleanup_with_preflight(
             UninstallStatus::RebootInitiated
         } else if super::uninstall::restart_required(&official.message) {
             UninstallStatus::RebootRequired
-        } else if matches!(official.message.as_str(), "vendor:wait" | "vendor:timeout") {
+        } else if official.message == super::uninstall::OBSERVER_UNAVAILABLE {
+            UninstallStatus::Unknown
+        } else if super::uninstall::observing(&official.message) {
             UninstallStatus::Observing
         } else if official.message == "cleanup cancelled" {
             UninstallStatus::NotRun
@@ -2305,6 +2307,78 @@ mod tests {
                 assert!(report.uninstall_ok && !report.aborted);
             }
         });
+    }
+
+    #[test]
+    fn unavailable_observer_aborts_before_any_leftover_work() {
+        let app = crate::apps::InstalledApp {
+            name: "Reminder Fixture".into(),
+            version: "1.0".into(),
+            publisher: String::new(),
+            install_location: String::new(),
+            uninstall_string: String::new(),
+            quiet_uninstall_string: String::new(),
+            source: "HKLM64".into(),
+            registry_key: String::new(),
+            estimated_size_kb: 0,
+            install_date: String::new(),
+            display_icon: String::new(),
+        };
+        let opts = FullCleanupOptions {
+            batch_stamp: None,
+            vendor_review: None,
+            dry_run: false,
+            skip_official_uninstall: false,
+            backup_enabled: false,
+            restore_point: false,
+            cleanup_source: None,
+            scope_revision: None,
+            uninstall_review: None,
+        };
+        for message in ["vendor:timeout", "vendor:wait", "vendor:unavailable"] {
+            let id = crate::executor::cleanup_request::begin().unwrap();
+            let request = crate::executor::cleanup_request::CleanupRequest::claim(id).unwrap();
+            crate::executor::dispatch::start(id, &app).unwrap();
+            let calls = std::cell::Cell::new(0);
+            let result = run_full_cleanup_with_preflight(
+                &app,
+                &[],
+                &opts,
+                None,
+                || panic!("unexpected delete phase"),
+                |_, _, _| {
+                    calls.set(calls.get() + 1);
+                    super::super::OfficialUninstallResult {
+                        ok: false,
+                        message: message.into(),
+                        had_command: true,
+                        uninstall_review: None,
+                        reboot_initiated: false,
+                        reboot_gate_persisted: true,
+                        review_record_failed: false,
+                    }
+                },
+            );
+            crate::executor::dispatch::finish(id, &result);
+            drop(request);
+            let snapshot = serde_json::to_value(
+                crate::executor::dispatch::inspect_cleanup_request(id, app.clone()).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(snapshot["report"]["uninstall_message"], message);
+            assert!(snapshot["late"].is_null());
+            assert_eq!(calls.get(), 1);
+            assert!(result.aborted && !result.reboot_pending && result.uninstall_review.is_none());
+            assert_eq!((result.deleted, result.delayed), (0, 0));
+            assert_eq!(
+                result.uninstall_status,
+                if message == "vendor:unavailable" {
+                    UninstallStatus::Unknown
+                } else {
+                    UninstallStatus::Observing
+                }
+            );
+        }
     }
 
     #[test]

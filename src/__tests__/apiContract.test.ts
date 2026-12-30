@@ -426,3 +426,13 @@ describe("AI request payload contract", () => {
     expect(withoutOptionalReceipt(uninstallBody)).not.toContain("skip_serializing");
   });
 });
+
+it("does not attach a polling handle when the native observer could not start",async()=>{
+  const app={} as Parameters<typeof api.officialUninstall>[0];
+  const call=vi.mocked(invoke);
+  const reply={had_command:true,ok:false,message:"vendor:unavailable"};
+  call.mockResolvedValueOnce(89).mockResolvedValueOnce(reply);
+  try {
+    expect(await api.officialUninstall(app,"permit")).toEqual(reply);
+  } finally {call.mockReset();}
+});

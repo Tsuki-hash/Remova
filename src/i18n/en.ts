@@ -135,6 +135,7 @@ export const dict: EnDict = {
     batchResume: "Continue unstarted items",
     batchUnknown: "Outcome unknown",
     batchPending: "A task is still running. Later actions are paused.",
+    vendorUnavailable: "Remova cannot monitor the uninstaller. Check manually and avoid running it again. Cleanup is paused for this session.",
     batchMonitor: "The wait timed out. Check the vendor window. Remova will continue watching for exit.",
     batchUnclear: "No reliable result received. Check the outcome before taking further action.",
     batchRefresh: "Check outcome",

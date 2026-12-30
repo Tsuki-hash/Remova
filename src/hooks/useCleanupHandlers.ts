@@ -1,6 +1,6 @@
 import { space } from "../lib/spaceMeter";
 import {useNativePathRules} from "./useRetainedPaths";
-import {followOperation,vendorTerminal} from "../lib/cleanupObservation";
+import {followOperation,vendorTerminal,unavailable,watching} from "../lib/cleanupObservation";
 import { vendorChanged } from "../lib/pendingSources";
 import { observeVendor, observedReport } from "../lib/uninstallFeedback";
 import { beginReview, retainObservedReview } from "../lib/resultReview";
@@ -371,7 +371,7 @@ export function useCleanupHandlers({
         setScan?.(null);
         setAiReportNote(null);
         toast.info(backendText(r.uninstall_message));
-        observeVendor(selected, id, late => {
+        if(watching(r.uninstall_message,r.uninstall_status)) observeVendor(selected, id, late => {
           const completed = uninstallReviewFromResult(selected, {
             ok: late.ok, message: late.message, reboot: late.reboot_initiated, receipt: late.uninstall_review,
           });
@@ -675,6 +675,7 @@ export function useCleanupHandlers({
             const operationId = row.app && ids.get(installIdentity(row.app));
             const stamp = row.app && stamps.get(installIdentity(row.app));
             const next = stamp ? { ...row, stamp } : row;
+            if (row.report?.uninstall_message===unavailable) return {...next,operationId:undefined};
             return operationId === undefined ? next : { ...next, operationId, dispatched: true };
           });
           return [{ id, account, backup, stop, rows }, ...all.filter(x => x.id !== id)];
@@ -831,7 +832,8 @@ export function useCleanupHandlers({
           if (!result) return;
           const reboot = result.reboot_initiated || uninstallNeedsRestart(result.message);
           const unknown = result.message.startsWith("vendor:");
-          update(row, { ...row, attempt: ++sequence.current, dispatched: true, operationId,
+          update(row, { ...row, attempt: ++sequence.current, dispatched: true,
+            operationId: result.message===unavailable?undefined:operationId,
             previous: lastExecution(row), report: undefined,
             status: reboot ? "reboot" : unknown ? "unknown" : result.ok ? "ok" : "failed",
             ...vendorDetail(result.message), officialDone: result.ok, uninstallReview: reboot ? undefined : result.uninstall_review,

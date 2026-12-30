@@ -188,3 +188,36 @@ it.each(["expired","residue","wrong"] as const)("does not announce vendor comple
     expect(changed).not.toHaveBeenCalled();
   }finally{unsubscribe();}
 });
+
+it.each(["single","combined","both"])("stops lost-reply inspection without a vendor exit (%s)",async mode=>{
+  const {space}=await import("../lib/spaceMeter");
+  const {getToasts,toast}=await import("../lib/toast");
+  const {t}=await import("../i18n");
+  const id=mode==="single"?401:mode==="combined"?402:403;
+  const message="vendor:unavailable";
+  vi.useFakeTimers();
+  toast.clear();
+  try{
+    invoke.mockImplementation(async(command:string)=>{
+      if(command==="begin_cleanup_operation")return id;
+      if(command==="cancel_cleanup")return false;
+      if(command==="run_full_cleanup"||command==="run_official_uninstall")throw new Error("transport");
+      if(command==="inspect_cleanup_request")return {operation_id:id,
+        report:mode==="single"?null:{...report,uninstall_status:"unknown",uninstall_message:message,aborted:true,uninstall_ok:false},
+        late:mode==="combined"?null:{ok:false,had_command:true,message}};
+      throw new Error("unexpected command "+command);
+    });
+    const operation=mode==="single"?api.officialUninstall({} as never,"grant"):
+      api.fullCleanup({} as never,[],{dry_run:false,skip_official_uninstall:false,backup_enabled:false},id);
+    await expect(operation).rejects.toThrow("transport");
+    await vi.advanceTimersByTimeAsync(15000);
+    const count=(name:string)=>invoke.mock.calls.filter(([cmd])=>cmd===name).length;
+    expect(count("run_official_uninstall")+count("run_full_cleanup")).toBe(1);
+    expect(count("inspect_cleanup_request")).toBe(1);
+    expect(space.get().writing).toBe(false);
+    expect(space.get().batch).toBeUndefined();
+    const notices=getToasts().filter(x=>/手动核对|check manually/i.test(x.message));
+    expect(notices).toHaveLength(1);
+    expect(notices[0]?.message).not.toContain(t().batchMonitor);
+  }finally{toast.clear();vi.useRealTimers();}
+});

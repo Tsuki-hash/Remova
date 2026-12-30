@@ -12,6 +12,7 @@ export function uninstallStatus(report: FullCleanupReport): NonNullable<FullClea
   // Legacy reports use stable native result codes. Never infer terminal
   // failure from an arbitrary error string or an aborted cleanup.
   const message = report.uninstall_message ?? "";
+  if (message === "vendor:unavailable") return "unknown";
   if (message === "vendor:timeout" || message === "vendor:wait") return "observing";
   if (message === "uninstall requires reboot before verification" || message.startsWith("uninstaller finished (reboot required): ")) return "reboot_required";
   if (message === "official uninstaller initiated reboot; residual cleanup skipped") return "reboot_initiated";
@@ -64,7 +65,7 @@ export function safeUninstallOutcome(report: FullCleanupReport) {
   const exit = uninstallExit(message);
   if (exit) return exit.message;
   if ([
-    "cleanup cancelled", "cleanup cancelled during backup", "vendor:timeout", "vendor:wait",
+    "cleanup cancelled", "cleanup cancelled during backup", "vendor:timeout", "vendor:wait", "vendor:unavailable",
     "uninstall requires reboot before verification", "system reboot pending; uninstall skipped",
     "system reboot pending; residual cleanup postponed", "official uninstaller initiated reboot; residual cleanup skipped",
     "uninstall registration still present", "uninstall registration could not be verified",

@@ -1203,3 +1203,18 @@ it.each(["zh","en"] as const)("states the privilege requirement without promisin
   expect(result.textContent).toContain(t().brokenInstallsNeedAdmin);
   expect(result.textContent).not.toMatch(/将以管理员身份重启|will restart elevated/i);
 });
+
+it.each(["zh","en"] as const)("asks for a manual check when observation is unavailable in %s",async lang=>{
+  setLang(lang);
+  brokenInstalls.mockResolvedValue(complete([row]));
+  officialUninstall.mockResolvedValue({ok:false,had_command:true,message:"vendor:unavailable"});
+  panel();
+  await screen.findByText(row.app.name);
+  fireEvent.click(action(t().brokenInstallsRerun));
+  await waitFor(()=>expect(officialUninstall).toHaveBeenCalledOnce());
+  const outcome=await screen.findByLabelText(t().actionResult);
+  expect(outcome.textContent).toMatch(lang==="zh"?/手动核对/:/check manually/i);
+  expect(outcome.textContent).not.toContain(t().batchMonitor);
+  expect(outcome.textContent).not.toContain(t().uninstallOk);
+  expect(cleanupBrokenInstall).not.toHaveBeenCalled();
+});

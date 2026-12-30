@@ -1,10 +1,11 @@
 /** Thin typed wrappers around Tauri invoke — single frontend data layer. */
 import { Channel, Resource, invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { space, type MeterBatch } from "./spaceMeter";
-import { currentLang } from "../i18n";
+import { currentLang, t } from "../i18n";
+import { toast } from "./toast";
 import { trackNativeCall } from "./nativeActivity";
 import { watchPendingWrite, vendorChanged } from "./pendingSources";
-import {followOperation,readOperation,vendorTerminal,type Reply as CleanupReply} from "./cleanupObservation";
+import {followOperation,observationUnavailable,readOperation,vendorTerminal,watching,type Reply as CleanupReply} from "./cleanupObservation";
 import { notifyHistoryChanged } from "./historyRevision";
 import type { InstallHealth } from "./installHealth";
 import type { CachePreview, CacheReport } from "./appCaches";
@@ -234,6 +235,7 @@ function recoverReply(app:InstalledApp, id:number, options?:FullCleanupOptions) 
   followOperation(id,()=>api.inspectCleanupRequest(id,app),(state,reply)=>{
     try {
       if(state==="unknown" || state==="terminal")announce();
+      if(observationUnavailable(reply))toast.info(t().vendorUnavailable,{sticky:true});
       if(!options)vendorChanged();
       else if(!options.skip_official_uninstall && state==="terminal") {
         const status=reply?.report?.uninstall_status;
@@ -346,7 +348,7 @@ export const api = {
         { app, ...(vendorReview && { vendorReview }), operationId: id },false,
         operationId===undefined?()=>recoverReply(app,id):undefined);
       // Existing batch requests own their observations in the batch session.
-      return operationId === undefined && result.message.startsWith("vendor:")
+      return operationId === undefined && watching(result.message)
         ? { ...result, operation_id: id } : result;
     } catch (error) {
       if (operationId === undefined) void api.cancelCleanup(id).catch(() => {});

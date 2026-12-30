@@ -6,6 +6,16 @@ import {installIdentity} from "./batchSelection";
 export type Reply={operation_id:number;report:FullCleanupReport|null;late:OfficialUninstallResult|null};
 type Result="terminal"|"expired"|"unknown";
 
+// The operation may still be changing files after its observer fails.
+// Only the two live observation states promise a later result.
+export const unavailable = "vendor:unavailable";
+export function watching(message?:string,status?:FullCleanupReport["uninstall_status"]) {
+  return message!==unavailable && (message==="vendor:timeout" || message==="vendor:wait" || status==="observing");
+}
+export function observationUnavailable(reply?:Reply){
+  return reply?.late?.message===unavailable || reply?.report?.uninstall_message===unavailable;
+}
+
 // The native ledger retains 512 operations. A lost reply and a batch row
 // may both observe one terminal result, even on separate reads. Retain only
 // the process-local operation numbers, never an application's identity.
@@ -54,8 +64,7 @@ export function followOperation(id:number, read:()=>Promise<Reply>,
       if(reply.operation_id!==id){finish("unknown");return;}
       const report=reply.report;
       if(report && !reported){reported=true;onReport?.(report);}
-      if(reply.late || (report && report.uninstall_status!=="observing" &&
-        !report.uninstall_message?.startsWith("vendor:"))){
+      if(reply.late || (report && !watching(report.uninstall_message,report.uninstall_status))){
         finish("terminal",reply);
         return;
       }

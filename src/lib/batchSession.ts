@@ -7,6 +7,7 @@ import { installIdentity } from "./batchSelection";
 import { uninstallNeedsRestart } from "./backendText";
 import { sourceLabel, prettyAppName } from "./format";
 import { getConfirmChecked, requestConfirmEx } from "./confirm";
+import { unavailable } from "./cleanupObservation";
 import { observedReport } from "./uninstallFeedback";
 import { beginReview, retainObservedReview } from "./resultReview";
 import { batchDetail, classifyOutcome, saveWarnings, vendorDetail } from "./batchOutcome";
@@ -134,6 +135,13 @@ export function observation(row: BatchItemResult, report: FullCleanupReport | nu
     if (!row.operationId || !current?.report_id || current.app_key !== row.key) return;
     if (row.report && row.report !== current && late) retainObservedReview(row.report, current);
     beginReview(current);
+  }
+  if(late?.message===unavailable || observed?.uninstall_message===unavailable){
+    // No later exit can be delivered. Retire only the polling handle.
+    const result = observed && late ? observedReport(observed,late) : observed;
+    if(row.report && result && result!==row.report) retainObservedReview(row.report,result);
+    return {...row,...saveWarnings(observed,late),...vendorDetail(unavailable),readOnly:true,
+      operationId:undefined,report:result,officialDone:false,uninstallReview:undefined};
   }
   if (late) {
     const result:BatchItemResult = {
