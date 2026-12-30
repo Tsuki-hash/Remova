@@ -1,5 +1,6 @@
 import type { FullCleanupReport, OfficialUninstallResult } from "../types";
 import { t } from "../i18n";
+import { unavailable } from "./cleanupObservation";
 import {
   cleanupAbortText, cleanupAccomplishedSomething, cleanupNothingText, cleanupOutcomeText,
   hasHistorySaveWarning, isLegacyHistoryWarning,
@@ -10,7 +11,7 @@ import type { BatchOutcome } from "../components/BatchPanels";
 // Fixed messages carry no paths. For parameterized messages retain a pure
 // formatter, just as for persistent diagnostics. Neither one replays an action.
 export type BatchExplanation = "backendAppIgnored" | "backendCleanupCancelledBackup" |
-  "batchCancelled" | "batchReboot" | "batchUnclear" | "batchStoppedAfterFailure" | (() => string);
+  "batchCancelled" | "batchReboot" | "batchUnclear" | "batchStoppedAfterFailure" | "vendorUnavailable" | (() => string);
 
 export function explainBatch(reason: BatchExplanation, labels = t()): string {
   return typeof reason === "string" ? labels[reason] : reason();
@@ -23,6 +24,7 @@ export function batchDetail(explanation: BatchExplanation) {
 }
 
 export function vendorDetail(message: string, afterExit = false) {
+  if(message===unavailable)return batchDetail("vendorUnavailable");
   return batchDetail(() => [afterExit && t().batchAfterExit, backendText(message)].filter(Boolean).join(" "));
 }
 

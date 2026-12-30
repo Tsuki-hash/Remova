@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import "./spaceSession";
 // Exercise the hooks and API wrappers together, stopping at the native IPC boundary.
 import { act, cleanup, render, renderHook, fireEvent, screen, waitFor } from "@testing-library/react";
 import { it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -804,6 +805,7 @@ it.each(["zh","en"] as const)("formats an admission failure once and updates it 
 
 it("retires an unavailable observer without claiming an exit or starting the next app",async()=>{
   const {space}=await import("../lib/spaceMeter");
+  expect(space.get().unresolved).toBe(false);
   first="vendor:unavailable";
   const {props,panel}=state();
   let work!:Promise<void>;
@@ -815,6 +817,7 @@ it("retires an unavailable observer without claiming an exit or starting the nex
   expect(attempt).toMatchObject({status:"unknown",officialDone:false,readOnly:true});
   expect(remaining?.status).toBe("not_run");
   expect(attempt?.detail).toMatch(/手动核对|check manually/i);
+  await checkManualNotice(attempt!);
   expect(screen.queryByText(t().batchRefresh)).toBeNull();
   expect(space.get().writing).toBe(false);
   expect(space.get().batch).toBeUndefined();
@@ -829,6 +832,7 @@ it("retires an unavailable observer without claiming an exit or starting the nex
 it.each([false,true])("retires an unavailable batch observer on readback (single %s)",async single=>{
   const {observation,eligible}=await import("../lib/batchSession");
   const {space}=await import("../lib/spaceMeter");
+  expect(space.get().unresolved).toBe(false);
   first="vendor:wait";
   const {props}=state();
   let work!:Promise<void>;
@@ -849,6 +853,7 @@ it.each([false,true])("retires an unavailable batch observer on readback (single
   expect(recovered.detail).not.toContain(t().batchAfterExit);
   expect(eligible(recovered,"retry")).toBe(false);
   expect(eligible(recovered,"resume")).toBe(false);
+  await checkManualNotice(recovered);
 });
 
 it.each(["zh","en"] as const)("translates the pending batch status when switching to %s",async lang=>{
@@ -872,10 +877,11 @@ it.each(["zh","en"] as const)("translates the pending batch status when switchin
   setLang("zh");
 });
 
-for(const mode of ["batch","single","separate"] as const){
+for(const mode of ["batch","single","separate","from batch"] as const){
   it.each([false,true])("a pending "+mode+" review yields to a later window decision (closed %s)",async closed=>{
     const {requestConfirm}=await import("../lib/confirm");
-    const {props}=state();
+    const {props}=mode==="from batch"?await setup():state();
+    const previous=calls.length;
     const original=vi.mocked(invoke).getMockImplementation()!;
     let finish!:()=>void;
     const delay=new Promise<void>(resolve=>{finish=resolve;});
@@ -885,7 +891,8 @@ for(const mode of ["batch","single","separate"] as const){
       return original(command,args);
     });
     let work!:Promise<unknown>;
-    await act(async()=>{work=mode==="batch"?props().ops.batchCleanup():
+    await act(async()=>{work=mode==="from batch"?props().ops.batchActions.single(props().ops.batchResults[0]!,props().vendor.startUninstall):
+      mode==="batch"?props().ops.batchCleanup():
       mode==="single"?props().vendor.startUninstall(apps[0]!):props().vendor.openOfficialOnly(apps[0]!);});
     expect(started).toBe(1);
     const close=requestConfirm({title:t().closeConfirmBusy});
@@ -895,6 +902,20 @@ for(const mode of ["batch","single","separate"] as const){
     const shown=getConfirm()?.id;
     await act(async()=>{settleConfirm(false);await work;await close;});
     expect(shown).toBe(closed?undefined:id);
-    expect(calls.filter(c=>/^(full|single) /.test(c))).toEqual([]);
+    expect(calls.slice(previous).filter(c=>/^(full|single) /.test(c))).toEqual([]);
   });
+}
+
+async function checkManualNotice(row:Parameters<typeof BatchSummaryPanel>[0]["results"][number]){
+  try {
+    for(const lang of ["en","zh"] as const){
+      setLang(lang);
+    for(const paths of [[],["D:\\Other"],["C:\\Fixture\\C"]]){
+      const isolated=render(<BatchSummaryPanel results={[row]} onRetryFailed={noop} onDismiss={noop} rules={{names:[],publishers:[],paths}}/>);
+      await act(async()=>{});
+      expect(isolated.container.textContent?.includes(t().vendorUnavailable)).toBe(!paths[0]?.startsWith("C:"));
+      isolated.unmount();
+    }
+    }
+  } finally {setLang("zh");}
 }

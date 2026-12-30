@@ -15,7 +15,7 @@ import { useReadFailure } from "./useReadFailure";
 import { diagnostic, publishDiagnostic } from "./useDiagnostic";
 import { diagnosticReason, formatError, prettyAppName, sourceLabel } from "../lib/format";
 import { startReportReview } from "../lib/rescanRounds";
-import { requestConfirmEx } from "../lib/confirm";
+import { captureConfirmIdle, requestConfirmEx } from "../lib/confirm";
 import { isAppIgnored } from "../lib/ignoreApps";
 import { toast } from "../lib/toast";
 import {
@@ -824,7 +824,9 @@ export function useCleanupHandlers({
         if (!row.app || row.readOnly || !["not_run","review"].includes(row.status) || busyRef.current || starting.current) return;
         starting.current = true;
         try {
+          const idle=captureConfirmIdle();
           const fresh = await api.prepareBatch([{app: row.app}]);
+          if (!idle()) return;
           if (fresh.account !== currentBatch?.account || fresh.states[0] !== "ready" || !row.stamp || row.stamp !== fresh.stamps[0] || !canProcessBatchApp(row.app)) {
             toast.info(t().reviewIdentity);
             return;
