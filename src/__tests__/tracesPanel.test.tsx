@@ -335,3 +335,26 @@ it.each(["refresh","complete","elsewhere"])("preserves keyboard ownership on tra
   else expect(document.activeElement?.tagName).toBe("H2");
   expect(native.openPath).not.toHaveBeenCalled();
 });
+
+it.each([true,false])("localizes clipboard completion after a language change (%s)",async saved=>{
+  const {getToasts}=await import("../lib/toast");
+  const previous=Object.getOwnPropertyDescriptor(navigator,"clipboard");
+  let finish!:()=>void;
+  const writeText=vi.fn(()=>new Promise<void>((resolve,reject)=>{finish=()=>saved?resolve():reject(new Error("clipboard"));}));
+  Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText}});
+  const path="D:\\Fixture\\tool.exe";
+  try {
+    setLang("zh");
+    native.portableCandidates.mockResolvedValue({candidates:[{exe_path:path,rule_name:"Tool"}],omitted:0});
+    render(<TracesPanel onClose={vi.fn()}/>);
+    fireEvent.click(await screen.findByText(t().copyPath));
+    setLang("en");
+    finish();
+    await waitFor(()=>expect(getToasts().at(-1)?.message).toBe(saved?t().pathCopied:t().pathCopyFailed));
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(path);
+  } finally {
+    if(previous)Object.defineProperty(navigator,"clipboard",previous);
+    else Reflect.deleteProperty(navigator,"clipboard");
+    setLang("zh");
+  }
+});

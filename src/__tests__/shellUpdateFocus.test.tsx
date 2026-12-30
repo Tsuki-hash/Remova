@@ -13,7 +13,7 @@ import { getConfirm, requestConfirm, settleConfirm } from "../lib/confirm";
 import { dismissToast, getToasts } from "../lib/toast";
 
 vi.mock("@tauri-apps/plugin-updater", () => ({ check: vi.fn() }));
-vi.mock("../lib/api", () => ({ api: { onlineUpdateSupported: vi.fn(), downloadVerifiedUpdate: vi.fn() } }));
+vi.mock("../lib/api", () => ({ api: { openPath: vi.fn(), onlineUpdateSupported: vi.fn(), downloadVerifiedUpdate: vi.fn() } }));
 
 const info = { version: "2.0.0", url: "https://example.test/release", installInApp: true };
 type Metadata = Awaited<ReturnType<typeof check>>;
@@ -255,3 +255,18 @@ for(const initial of ["zh","en"] as const){
     expect(busyRef.current).toBe(false);
   });
 }
+
+it.each(["zh","en"] as const)("uses current language for both manual download failures in %s",async lang=>{
+  setLang(lang==="zh"?"en":"zh");
+  let fail!:()=>void;
+  const request={...info,downloadUrl:info.url+"/file"};
+  const open=vi.mocked(api.openPath).mockImplementationOnce(()=>new Promise((_,reject)=>{fail=()=>reject(new Error("offline"));}))
+    .mockRejectedValueOnce(new Error("offline"));
+  const scene=()=> <ShellFooter updateInfo={request} busyRef={{current:false}}/>;
+  const view=render(scene());
+  fireEvent.click(screen.getByRole("button",{name:t().versionDownload+" v"+info.version}));
+  setLang(lang);view.rerender(scene());
+  await act(async()=>fail());
+  expect(open.mock.calls).toEqual([[request.downloadUrl],[request.url]]);
+  expect(getToasts().at(-1)?.message).toBe(t().versionDownloadOpenFailed);
+});

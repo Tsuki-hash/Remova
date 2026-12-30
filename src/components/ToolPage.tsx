@@ -1,4 +1,4 @@
-import { createContext, useContext, type ComponentProps, type ReactNode } from "react";
+import { createContext, useContext, useRef, type ComponentProps, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { HeadingHost } from "./PageActions";
 import { AppStack } from "./AppStack";
@@ -23,6 +23,16 @@ export function TaskIntro({ title, hint, art, children }: {
     {hint && <div className="task-intro-hint">{hint}</div>}
     {children}
   </div>;
+}
+
+// A disabled refresh button loses focus before the read completes.
+export function useToolReload(scan: () => Promise<unknown>) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  const reload = (event: React.MouseEvent<HTMLButtonElement>) => {
+    if (document.activeElement === event.currentTarget) heading.current?.focus();
+    void scan();
+  };
+  return { heading, reload };
 }
 
 export function ToolPageHeader({ tool, title, titleRef, back, headline, hint, art, children }: {

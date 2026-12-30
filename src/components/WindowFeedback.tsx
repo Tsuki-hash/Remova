@@ -15,7 +15,7 @@ export function WindowFeedback({ state }: { state: WindowTarget["state"] }) {
   const open = () => {
     const query = new URLSearchParams({ title: L.windowIdentify + " · " + categories[category], body });
     void api.openPath("https://github.com/Tsuki-hash/Remova/issues/new?" + query.toString())
-      .catch(() => toast.error(L.wfFailed));
+      .catch(() => toast.error(t().wfFailed));
   };
   return <details className="window-feedback">
     <summary>{L.wfAction}</summary>

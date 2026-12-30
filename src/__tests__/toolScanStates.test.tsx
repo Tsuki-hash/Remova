@@ -3,9 +3,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { setLang, t } from "../i18n";
 import { ToolchainPanel } from "../components/ToolchainPanel";
+import { FirewallRulesPanel } from "../components/FirewallRulesPanel";
 import { TracesPanel } from "../components/TracesPanel";
 
-const core = vi.hoisted(() => ({ appIconData: vi.fn(async () => null), auditToolchains: vi.fn(),
+const core = vi.hoisted(() => ({ appIconData: vi.fn(async () => null), auditToolchains: vi.fn(), firewallOrphans: vi.fn(),
   findProjectConsumers: vi.fn(), portableCandidates: vi.fn(),
   shellAssocOrphans: vi.fn() }));
 vi.mock("../lib/api", () => ({ api: core }));
@@ -84,3 +85,27 @@ it.each(["traces","toolchain"])("retranslates a retained %s read in place",async
   expect(alert.textContent).toContain(t().inventoryRules);
   expect(load).toHaveBeenCalledOnce();
 });
+
+for(const tool of ["toolchain","firewall"]){
+  it.each(["ready","failed","moved"])("keeps keyboard focus during "+tool+" reload (%s)",async mode=>{
+    const load=tool==="toolchain"?core.auditToolchains:core.firewallOrphans;
+    const reply={completeness:complete,instances:[],rules:[],vswhere_available:true};
+    let finish!:()=>void;
+    load.mockResolvedValueOnce(reply).mockImplementationOnce(()=>new Promise((ok,fail)=>{
+      finish=()=>mode==="failed"?fail(new Error("read")):ok(reply);
+    }));
+    render(<><button>Elsewhere</button>{tool==="toolchain"?<ToolchainPanel onClose={noop}/>:
+      <FirewallRulesPanel onClose={noop} onError={noop}/>}</>);
+    await act(async()=>{});
+    const refresh=await screen.findByRole("button",{name:t().manageReload});
+    refresh.focus();
+    await act(async()=>fireEvent.click(refresh));
+    const pending=document.activeElement;
+    const other=screen.getByText("Elsewhere");
+    if(mode==="moved")other.focus();
+    await act(async()=>finish());
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(pending?.tagName).toBe("H2");
+    expect(document.activeElement).toBe(mode==="moved"?other:pending);
+  });
+}

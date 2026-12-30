@@ -1,4 +1,4 @@
-import { ToolPageHeader } from "./ToolPage";
+import { ToolPageHeader, useToolReload } from "./ToolPage";
 import { ToolEmpty } from "./MoreToolCard";
 import { BackButton } from "./ui/BackButton";
 import { useCallback, useId, useState, useSyncExternalStore } from "react";
@@ -144,15 +144,16 @@ export function FirewallRulesPanel({
     }
   };
 
+  const { heading, reload } = useToolReload(scan);
   return (
     <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }}
       data-scan-state={busy || removing ? "pending" : loadError ? "failed" : completeness.status}>
-      <ToolPageHeader tool="firewall" title={L.firewallTitle}
+      <ToolPageHeader titleRef={heading} tool="firewall" title={L.firewallTitle}
         headline={L.introFirewall}
         hint={<span id={hintId}>{L.firewallHint}</span>} art="report"
         back={<BackButton onClick={onClose} />}>
         <div className="remova-tool-actions">
-          <button style={{ ...css.btnGhost, height: 30 }} disabled={busy || removing} onClick={() => void scan()}>
+          <button style={{ ...css.btnGhost, height: 30 }} disabled={busy || removing} onClick={reload}>
             {L.manageReload}
           </button>
           <button
@@ -202,7 +203,7 @@ export function FirewallRulesPanel({
       {loadError ? (
         <div role="alert" style={{ ...css.muted, padding: "10px 0", color: "var(--danger)" }}>
           {loadError}{" "}
-          <button style={{ ...css.btnGhost, height: 26 }} disabled={busy || removing} onClick={() => void scan()}>
+          <button style={{ ...css.btnGhost, height: 26 }} disabled={busy || removing} onClick={reload}>
             {L.manageReload}
           </button>
         </div>

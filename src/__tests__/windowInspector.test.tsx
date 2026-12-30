@@ -284,3 +284,20 @@ it("retains successful, empty and pending icons across a cancelled pick",async()
   await waitFor(()=>expect(icons).toHaveBeenCalledWith("session","extra"));
   expect(icons).toHaveBeenCalledTimes(5);
 });
+
+it("localizes feedback failure when the originating window is gone",async()=>{
+  const {setLang}=await import("../i18n");
+  const {WindowFeedback}=await import("../components/WindowFeedback");
+  const {getToasts,toast}=await import("../lib/toast");
+  let fail!:()=>void;
+  vi.mocked(api.openPath).mockImplementationOnce(()=>new Promise((_,reject)=>{fail=()=>reject(new Error("offline"));}));
+  setLang("zh");
+  try {
+    const view=render(<WindowFeedback state="matched"/>);
+    fireEvent.click(screen.getByText(t().wfOpen));
+    view.unmount();
+    setLang("en");await act(async()=>fail());
+    expect(getToasts().at(-1)?.message).toBe(t().wfFailed);
+    expect(api.openPath).toHaveBeenCalledOnce();
+  }finally{setLang("zh");toast.clear();}
+});

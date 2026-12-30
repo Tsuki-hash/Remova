@@ -206,7 +206,7 @@ export function ShellFooter({
             const id = nextDownload();
             const current = () => isCurrentDownload(id);
             void openUpdateDownload(updateInfo, current).catch(() => {
-              if (current()) toast.error(L.versionDownloadOpenFailed);
+              if (current()) toast.error(t().versionDownloadOpenFailed);
             });
           }}
         >

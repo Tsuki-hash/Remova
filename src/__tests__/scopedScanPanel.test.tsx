@@ -716,3 +716,25 @@ it.each([panel, installerPanel])("keeps refusal counts independent of limits and
   expect(screen.queryByText(L.scanOmitted(7))).toBeNull();
   expect(api.fullCleanup).not.toHaveBeenCalled();
 });
+
+it.each([true,false])("localizes clipboard completion after a language change (%s)",async saved=>{
+
+  const previous=Object.getOwnPropertyDescriptor(navigator,"clipboard");
+  let finish!:()=>void;
+  const writeText=vi.fn(()=>new Promise<void>((resolve,reject)=>{finish=()=>saved?resolve():reject(new Error("clipboard"));}));
+  Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText}});
+  const path="D:\\Fixture\\tool.exe";
+  try {
+    setLang("zh");
+    panel(async()=>result([toolCache(path,"browser")]));
+    fireEvent.click(await screen.findByText(t().copyPath));
+    setLang("en");
+    finish();
+    await waitFor(()=>expect(saved?toast.success:toast.error).toHaveBeenCalledWith(saved?t().pathCopied:t().pathCopyFailed));
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(path);
+  } finally {
+    if(previous)Object.defineProperty(navigator,"clipboard",previous);
+    else Reflect.deleteProperty(navigator,"clipboard");
+    setLang("zh");
+  }
+});

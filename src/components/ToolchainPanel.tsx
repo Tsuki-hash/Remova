@@ -1,4 +1,4 @@
-import { ToolPageHeader } from "./ToolPage";
+import { ToolPageHeader, useToolReload } from "./ToolPage";
 import { usePanelRequest } from "../hooks/useRequestSeq";
 import { BackButton } from "./ui/BackButton";
 import { useCallback, useEffect, useState } from "react";
@@ -69,16 +69,17 @@ export function ToolchainPanel({ onClose }: { onClose: () => void }) {
     }
   };
 
+  const { heading, reload } = useToolReload(scan);
   return (
     <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }} aria-label={L.toolchainTitle}
       data-scan-state={busy ? "pending" : loadError ? "failed" : result?.completeness?.status ?? "unknown"}>
-      <ToolPageHeader tool="toolaudit" title={L.toolchainTitle}
+      <ToolPageHeader titleRef={heading} tool="toolaudit" title={L.toolchainTitle}
         headline={L.introToolchain}
         hint={L.introToolchainHint} art="terminal"
         back={<BackButton onClick={onClose} />}>
         <span style={css.muted}>{L.toolReadOnly}</span>
         <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
-          <button style={{ ...css.btnGhost, height: 28 }} disabled={busy} onClick={() => void scan()}>
+          <button style={{ ...css.btnGhost, height: 28 }} disabled={busy} onClick={reload}>
             {busy ? L.loadingGeneric : L.manageReload}
           </button>
         </div>

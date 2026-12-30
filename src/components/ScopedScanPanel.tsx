@@ -383,8 +383,8 @@ export function ScopedScanPanel({
   const copyPath = (path: string) => {
     if (!navigator.clipboard) return;
     void navigator.clipboard.writeText(path).then(
-      () => toast.success(L.pathCopied),
-      () => toast.error(L.pathCopyFailed),
+      () => toast.success(t().pathCopied),
+      () => toast.error(t().pathCopyFailed),
     );
   };
 
