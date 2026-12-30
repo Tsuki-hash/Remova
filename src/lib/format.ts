@@ -14,6 +14,8 @@ export function prettyPublisher(raw: string): string {
 }
 
 export function prettyAppName(name: string, source: string): string {
+  if(source==="Monitor")return t().monitorDiff;
+  if(source==="Orphan")return t().orphanScan;
   const n = (name || "").trim();
   if (!n) return "—";
   if (source === "Store" && /^[0-9a-f]{6,}(\.[0-9a-f]+)+$/i.test(n)) {

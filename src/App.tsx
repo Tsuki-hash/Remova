@@ -63,6 +63,7 @@ import {
   Suspense,
   lazy,
 } from "react";
+import { prettyAppName } from "./lib/format";
 import { useSoftwareController } from "./hooks/useSoftwareController";
 
 /** code-split heavy nav pages. */
@@ -976,6 +977,10 @@ export default function App() {
     goNav("settings");
   }, [workspaceBusy, batchStarting, busyRef, goNav]);
 
+  // Localize only the presentation. Cleanup, rule matching and receipt
+  // checks retain the original app key, item list and scan generation.
+  const softwareTarget = (target:InstalledApp|null) =>
+    target?.source==="Monitor" ? {...target,name:prettyAppName(target.name,target.source)} : target;
   const softwareProps = useSoftwareController({
     openAiSettings,
     apps: visibleApps,
@@ -986,8 +991,8 @@ export default function App() {
     category,
     sortCol,
     sortDesc,
-    selected,
-    scanTarget: core.scanTarget,
+    selected: softwareTarget(selected),
+    scanTarget: softwareTarget(core.scanTarget),
     multi,
     uninstallingKey,
     sizeOf,
@@ -1005,7 +1010,7 @@ export default function App() {
     aiRecipient, aiReportAvailable, aiReportError, aiExplainCount,
     uninstallStage,
     showDetail,
-    scan,
+    scan: scan && core.scanTarget?.source==="Monitor" ? {...scan,app_name:L.monitorDiff} : scan,
     selectedPaths,
     evidence,
     setEvidence,

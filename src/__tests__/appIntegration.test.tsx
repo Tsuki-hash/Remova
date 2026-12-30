@@ -2925,7 +2925,8 @@ describe("App orchestration", () => {
     await waitFor(() => expect(native.ignorePublisher).toHaveBeenCalledWith(demo.publisher));
   });
 
-  it("connects monitor snapshots to cleanup and clears dismissed diffs", async () => {
+  it.each(["zh","en"] as const)("connects monitor snapshots to cleanup and clears dismissed diffs from %s", async lang => {
+    i18n.setLang(lang);
     await mount();
     await nav("more");
     act(() => more().onMonitorToCleanup());
@@ -2937,6 +2938,14 @@ describe("App orchestration", () => {
     act(() => more().onMonitorToCleanup());
     await screen.findByTestId("software");
     expect(software().selected?.source).toBe("Monitor");
+    const prior=i18n.t().monitorDiff;
+    fireEvent.click(screen.getByRole("button",{name:i18n.t().langToggle}));
+    await waitFor(()=>expect(i18n.t().monitorDiff).not.toBe(prior));
+    expect(software().selected?.name).toBe(i18n.t().monitorDiff);
+    expect(software().scan?.app_name).toBe(i18n.t().monitorDiff);
+    await act(async()=>software().onCleanup());
+    expect(native.requestConfirmEx.mock.calls.at(-1)?.[0]?.targetContext).toContain(i18n.t().monitorDiff);
+    expect(native.fullCleanup).not.toHaveBeenCalled();
     expect(software().scan?.items).toEqual(scan.items);
     await nav("more");
     expect(more().monitorDiff).toBeNull();
