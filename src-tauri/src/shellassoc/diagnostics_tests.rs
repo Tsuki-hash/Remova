@@ -402,3 +402,173 @@ fn a_delegate_or_dde_without_a_command_vetoes_a_missing_target_in_other_views() 
         }
     }
 }
+
+#[test]
+fn registration_display_icon_ownership_in_shell_diagnostics() {
+    let plain = r"C:\Fixture\Brand Team\Old.exe";
+    let comma = r"C:\Fixture\Brand, Team\Old.exe";
+
+    for (case, path, icon, has_root) in [
+        ("no_icon", comma, String::new(), false),
+        (
+            "different_directory",
+            comma,
+            r"C:\Fixture\Team\Old.exe,0".into(),
+            false,
+        ),
+        ("index", plain, format!(r#""{plain}",0"#), false),
+        ("directory", comma, String::new(), true),
+        ("comma_no_index", comma, comma.into(), false),
+        ("comma_index", comma, format!(r#""{comma}",0"#), false),
+        ("comma_negative", comma, format!(r#""{comma}",-1"#), false),
+    ] {
+        let app = crate::apps::InstalledApp {
+            name: "Fixture Editor".into(),
+            version: "1".into(),
+            publisher: "Fixture".into(),
+            install_location: if has_root {
+                r"C:\Fixture\Brand, Team".into()
+            } else {
+                String::new()
+            },
+            uninstall_string: r"C:\Fixture\Other\Uninstall.exe".into(),
+            quiet_uninstall_string: String::new(),
+            source: "HKCU".into(),
+            registry_key: r"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Fixture"
+                .into(),
+            estimated_size_kb: 1,
+            install_date: String::new(),
+            display_icon: icon,
+        };
+        let _inventory = crate::apps::inventory_test_support::use_source(move || {
+            (
+                vec![app.clone()],
+                crate::scan_contract::ScanCompleteness::complete(),
+            )
+        });
+        let mut f = Fixture {
+            owners: observe::Local.owners(),
+            ..Default::default()
+        };
+        f.route("HKCU", "edit", &format!(r#""{path}" "%1""#), "one");
+        let report = f.run();
+        assert_eq!(report.details.len(), 1);
+        let origin = &report.details[0].origins[0];
+        assert_eq!(origin.target, path);
+        assert_eq!(origin.exists, Some(false));
+        assert_eq!(f.seen.borrow().len(), 1);
+        let result = (
+            origin.referenced,
+            report.counts.used,
+            report.counts.missing,
+            report.orphans.len(),
+        );
+        let used = !matches!(case, "different_directory" | "no_icon");
+        let expected = if used {
+            (true, 1, 0, 0)
+        } else {
+            (false, 0, 1, 1)
+        };
+        assert_eq!(result, expected, "{case}");
+
+        // All four routes share the registration evidence and the metadata read.
+        f.add(COMPAT, path);
+        f.com(A, &format!(r#""{path}""#));
+        let apps = r"HKCU\Software\Classes\Applications";
+        f.add(apps, "Old.exe");
+        f.put(
+            &format!(r"{apps}\Old.exe\shell\open\command"),
+            "",
+            &format!(r#""{path}" "%1""#),
+            "app",
+        );
+        f.seen.borrow_mut().clear();
+        let combined = f.run();
+        assert_eq!(combined.details.len(), 4);
+        assert_eq!(f.seen.borrow().as_slice(), &[path]);
+        assert_eq!(combined.counts.used, if used { 4 } else { 0 });
+        assert_eq!(combined.orphans.len(), if used { 0 } else { 4 });
+        f.route("HKLM32", "edit", NEW, "different");
+        f.incomplete = Some(apps.into());
+        let partial = f.run();
+        assert_eq!(partial.counts.conflict, 1);
+        assert_eq!(partial.counts.unknown, 1);
+        assert_eq!(partial.counts.used, if used { 2 } else { 0 });
+    }
+}
+
+#[test]
+fn com_service_and_different_targets_are_both_observable() {
+    for (service, conflict, expected) in [
+        (false, false, "missing"),
+        (true, false, "unknown"),
+        (false, true, "conflict"),
+        (true, true, "conflict"),
+    ] {
+        let mut f = Fixture::default();
+        let key = f.com(A, OLD);
+        if conflict {
+            f.put(&format!(r"{key}\LocalServer32"), "ServerExecutable", NEW, A);
+        }
+        if service {
+            f.put(&key, "AppID", B, "appid");
+            f.put(
+                &format!(r"HKLM64\Software\Classes\AppID\{B}"),
+                "LocalService",
+                "service",
+                "svc",
+            );
+        }
+        let report = f.run();
+        assert_eq!(report.details.len(), 1);
+        let row = &report.details[0];
+        let evidence = &row.origins[0];
+        assert_eq!(evidence.target, OLD);
+        assert_eq!(evidence.alternate.as_deref(), conflict.then_some(NEW));
+        if service {
+            assert_eq!(evidence.reason, Some("service"));
+        }
+        assert_eq!(f.seen.borrow().len(), usize::from(!service && !conflict));
+        assert_eq!(report.orphans.len(), usize::from(expected == "missing"));
+        assert_eq!(
+            row.status, expected,
+            "service={service}, conflict={conflict}"
+        );
+        assert_eq!(report.counts.conflict, u32::from(conflict));
+        assert_eq!(report.counts.unknown, u32::from(service && !conflict));
+    }
+}
+
+#[test]
+fn service_target_evidence_survives_cross_view_order_and_identical_paths() {
+    for (path, alternate, expected) in [
+        (OLD, NEW, "conflict"),
+        (NEW, OLD, "conflict"),
+        (OLD, r"C:\Fixture\OLD.EXE", "unknown"),
+    ] {
+        for view in ["HKCU32", "HKLM64"] {
+            let mut f = Fixture::default();
+            let key = f.com(A, path);
+            f.put(
+                &format!(r"{key}\LocalServer32"),
+                "ServerExecutable",
+                alternate,
+                A,
+            );
+            f.put(&key, "AppID", B, "appid");
+            f.put(
+                &format!(r"{view}\Software\Classes\AppID\{B}"),
+                "LocalService",
+                "svc",
+                B,
+            );
+            let report = f.run();
+            let entry = &report.details[0];
+            assert_eq!(entry.status, expected, "{view} {path} {alternate}");
+            assert_eq!(entry.origins[0].reason, Some("service"));
+            assert_eq!(entry.origins[0].alternate.is_some(), expected == "conflict");
+            assert!(report.orphans.is_empty());
+            assert!(f.seen.borrow().is_empty());
+        }
+    }
+}

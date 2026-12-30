@@ -303,14 +303,17 @@ impl Inventory {
                 break;
             }
             let gap = !finished || incomplete.contains(kind) || self.incomplete_owners;
+            // A service override can explain why a target was not probed.
+            // It does not erase disagreement between the two COM values.
             let targets = rows
                 .iter()
-                .map(|r| &r.candidate.target)
+                .flat_map(|r| {
+                    std::iter::once(&r.candidate.target).chain(r.candidate.alternate.iter())
+                })
                 .filter(|p| !p.is_empty())
                 .map(|p| crate::inventory::normalized(p))
                 .collect::<HashSet<_>>();
-            let conflict =
-                targets.len() > 1 || rows.iter().any(|r| r.candidate.reason == Some("conflict"));
+            let conflict = targets.len() > 1;
             let unknown = gap
                 || rows
                     .iter()

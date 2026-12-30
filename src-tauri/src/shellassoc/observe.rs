@@ -42,15 +42,9 @@ impl Probe for Local {
                     owners.roots.insert(crate::inventory::normalized(&path));
                 }
             }
-            let icon = app
-                .display_icon
-                .split(',')
-                .next()
-                .unwrap_or("")
-                .trim()
-                .trim_matches('"');
+            let (icon, _) = crate::apps::parse_display_icon(&app.display_icon);
             for image in [
-                Some(icon.to_owned()),
+                Some(icon),
                 crate::cliresidue::command_exe_path(&app.uninstall_string),
                 crate::cliresidue::command_exe_path(&app.quiet_uninstall_string),
             ]
