@@ -97,10 +97,25 @@ export function ShellFooter({
   // that was already confirmed must not be cancellable from the backdrop.
   useDialogFocus(!!progress, overlayRef, dialogLayer.update);
   const installing = useRef(false);
+  const downloadRef = useRef<HTMLButtonElement>(null);
+  const [returnFocus, setReturnFocus] = useState<{ opener: HTMLButtonElement; release: UpdateInfo } | null>(null);
+  // The progress overlay disables its opener before the dialog can remember it.
+  // Restore only after the controls have settled, without overriding another view.
+  useLayoutEffect(() => {
+    if (!returnFocus || progress) return;
+    setReturnFocus(null);
+    const { opener, release } = returnFocus;
+    const doc = opener.ownerDocument;
+    if (release !== updateInfo || !opener.isConnected || installing.current ||
+        doc.activeElement !== doc.body || doc.querySelector('[aria-modal="true"]')) return;
+    (opener.disabled ? downloadRef.current : opener)?.focus();
+  }, [returnFocus, progress, updateInfo]);
+
   const blocked = useRef(false);
   blocked.current = Boolean(updateBlocked);
-  const onInstall = async () => {
+  const onInstall = async (opener: HTMLButtonElement) => {
     if (!updateInfo || !busyRef || installing.current) return;
+    const hadFocus = opener.ownerDocument.activeElement === opener;
     installing.current = true;
     try {
       await installUpdate(updateInfo, busyRef, () => blocked.current, setProgress);
@@ -123,6 +138,7 @@ export function ShellFooter({
       }
     } finally {
       installing.current = false;
+      if (hadFocus) setReturnFocus({ opener, release: updateInfo });
     }
   };
   const disabledReason = progress
@@ -163,7 +179,7 @@ export function ShellFooter({
           disabled={!!progress || updateBlocked}
           title={disabledReason}
           aria-describedby={disabledReason ? blockedReasonId : undefined}
-          onClick={() => void onInstall()}
+          onClick={event => void onInstall(event.currentTarget)}
         >
           {L.versionInstall} v{updateInfo.version}
         </button>
@@ -173,6 +189,7 @@ export function ShellFooter({
       )}
       {updateInfo && (
         <button
+          ref={downloadRef}
           style={linkBtn}
           title={L.versionDownloadHint}
           onClick={() => {
