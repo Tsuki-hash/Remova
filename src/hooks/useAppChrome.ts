@@ -167,7 +167,10 @@ export function useAppChrome({
   const doIgnoreApp = useCallback(
     async (appOverride?: InstalledApp) => {
       const name = (appOverride ?? selected)?.name;
-      if (!name) return;
+      if (!name) {
+        toast.info(L.selectRowHint);
+        return;
+      }
       try {
         const ig = await orderedIgnoreRequest(() => api.ignoreAppName(name));
         flow.setIgnoreLists(ig);
@@ -176,7 +179,7 @@ export function useAppChrome({
         publishDiagnostic(flow.setError, diagnostic(e));
       }
     },
-    [selected, flow],
+    [selected, L, flow],
   );
 
   /**

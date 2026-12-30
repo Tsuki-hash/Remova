@@ -3084,6 +3084,22 @@ describe("App orchestration", () => {
     await waitFor(() => expect(native.analyze).toHaveBeenCalledTimes(2));
   });
 
+  it("keeps the immediate ignore hint and a delayed save in the display language",async()=>{
+    native.listApps.mockResolvedValue(inventory(demo,other));
+    await mount();
+    const {getToasts}=await import("../lib/toast");
+    act(()=>software().listIgnoreApp({...demo,name:""}));
+    expect(native.ignoreAppName).not.toHaveBeenCalled();
+    expect(getToasts().some(x=>x.message===i18n.t().selectRowHint)).toBe(true);
+    let finish!:()=>void;
+    native.ignoreAppName.mockImplementationOnce(()=>new Promise(ok=>{finish=()=>ok({publishers:[],names:[demo.name],paths:[]});}));
+    await act(async()=>software().listIgnoreApp(demo));
+    fireEvent.click(screen.getByRole("button",{name:i18n.t().langToggle}));
+    await act(async()=>finish());
+    expect(getToasts().some(x=>x.message===i18n.t().ignoreLoaded)).toBe(true);
+    expect(native.ignoreAppName).toHaveBeenCalledExactlyOnceWith(demo.name);
+  });
+
   // performance fix: the grouped setter bags handed to useCleanupHandlers /
   // useAnalyzeFlow / useAppChrome were object literals, so `doIgnoreApp` got a new
   // identity on every App render → `listIgnoreApp` → `softwareProps` → `memo`
