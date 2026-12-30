@@ -53,6 +53,7 @@ If an update is interrupted, reopen Remova and check the version. To reinstall, 
 - 「损坏的安装记录」与「MSI 一致性诊断」分别展示同一批登记的目录和来源证据。两项检查共用本次扫描的产品索引，操作前重新核实原记录。读取中断时可查看本轮已核实的来源。
 - 系统痕迹可对比打开方式、协议和 COM 的本地目标。冲突和未核实记录单列。
 - 本地偏好不可用时仍可启动和搜索。切换语言时，软件详情和批量结果会同步更新。
+- 无法保存设置时，本次会话仍按你选择的还原点、复扫和关闭方式执行。清理缓存时，确认框会使用打开时的语言说明备份选项。
 - 更新检查会忽略已过期的请求，保留随后打开的确认框。更新失败后，键盘焦点会回到可用的更新按钮。
 - 诊断会保留路径中含逗号的安装引用，也会显示服务覆盖下的 COM 目标冲突。
 - 用键盘翻页、取消确认或停止清理时，焦点会留在当前操作区。在另存前的核对期间停止，应用会在创建临时文件前退出复制流程。
@@ -69,6 +70,7 @@ If an update is interrupted, reopen Remova and check the version. To reinstall, 
 - **Broken install records** and **MSI consistency diagnostics** share folder and registration evidence. Both checks reuse the same product index. Remova checks the original registration again before acting. If a scan is interrupted, you can review the sources it already checked.
 - Compare local Open with, protocol and COM targets in System traces. Conflicts and unverified entries appear separately.
 - You can still start Remova and search when local preferences are unavailable. Open app details and batch results follow language changes.
+- If preferences cannot be saved, your restore point, rescan and window closing choices still apply for this session. Cache cleanup explains the backup choice in the language active when confirmation opens.
 - Stale update checks leave newer dialogs alone. Keyboard focus returns to an available update button if an update fails.
 - Diagnostics recognize installation references with commas in their paths and show conflicting COM targets even when a service takes precedence.
 - Keyboard navigation continues across diagnostic pages, cancelled prompts and cache cleanup. Stopping a save during the initial checks prevents temporary file creation.
