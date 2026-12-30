@@ -355,3 +355,28 @@ for(const lang of ["zh","en"] as const){
     }else expect(focused).not.toBe(button);
   });
 }
+
+for(const lang of ["zh","en"] as const){
+  it.each([true,false])("uses the language at confirmation after preparing in "+lang+" (backup %s)",async backup=>{
+    setLang(lang);
+    const {view,ask,prepare,clean}=mount();
+    let grant!:()=>void;
+    prepare.mockImplementationOnce(()=>new Promise(resolve=>{grant=()=>resolve("one");}));
+    ask.mockResolvedValue({ok:false,checked:false});
+    await press(t().cacheOnlyAction);
+    const boxes=screen.getAllByRole("checkbox");
+    fireEvent.click(boxes[0]!);
+    if(!backup)fireEvent.click(boxes[2]!);
+    await press(t().cacheReview);
+    setLang(lang==="en"?"zh":"en");
+    view.rerender(<AppCachePanel app={app}/>);
+    await act(async()=>grant());
+    const L=t();
+    expect(ask).toHaveBeenCalledWith(expect.objectContaining({
+      title:L.cacheConfirm,confirmLabel:L.cacheConfirm,message:expect.stringContaining(backup?L.cacheBackupNote:L.cacheNoBackup),
+    }));
+    expect(ask.mock.calls[0]![0].message).toContain(L.meterEstimate);
+    expect(prepare).toHaveBeenCalledWith("fresh",["web"],backup);
+    expect(clean).not.toHaveBeenCalled();
+  });
+}

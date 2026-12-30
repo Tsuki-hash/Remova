@@ -89,7 +89,8 @@ export function formatError(e: unknown, ctx: ErrorContext = "invoke"): string {
   if (raw === "ignore:changed") return L.ignoreSuggestionsChanged;
   if (raw === "inventory:rules") return L.inventoryRules;
   if (raw === "restore:changed") return L.memberStale;
-  if (raw === "update:busy" || raw === "scan:busy") return L.taskBusy;
+  if (raw === "batch:item_changed") return L.batchItemChanged;
+  if (raw === "update:busy" || raw === "scan:busy" || raw === "too many cleanup requests") return L.taskBusy;
   if (raw === "update:manual_only_type") return L.updateManualOnlyType;
   if (raw === "update:manual_only_env") return L.updateManualOnlyElevated;
   if (raw === "update:version_changed") return L.versionChanged;

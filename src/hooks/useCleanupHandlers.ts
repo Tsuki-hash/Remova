@@ -13,7 +13,7 @@ import type { Strings } from "../i18n";
 import { formatSize, t } from "../i18n";
 import { useReadFailure } from "./useReadFailure";
 import { diagnostic, publishDiagnostic } from "./useDiagnostic";
-import { formatError, prettyAppName, sourceLabel } from "../lib/format";
+import { diagnosticReason, formatError, prettyAppName, sourceLabel } from "../lib/format";
 import { startReportReview } from "../lib/rescanRounds";
 import { requestConfirmEx } from "../lib/confirm";
 import { isAppIgnored } from "../lib/ignoreApps";
@@ -263,7 +263,7 @@ export function useCleanupHandlers({
     app: InstalledApp, items: CleanupItem[], options: FullCleanupOptions, batch?: BatchControl, current?: () => boolean,
   ) => {
     const id = await api.beginCleanupOperation().catch(error => {
-      if (batch) throw new BeforeDispatch(formatError(error, "cleanup"));
+      if (batch) throw new BeforeDispatch(diagnosticReason(error));
       throw error;
     });
     activeWrite.current = { id, batch };
@@ -701,7 +701,7 @@ export function useCleanupHandlers({
           canProcessApp: canProcessBatchApp,
           runCleanup: (app, items, options) => {
             const stamp = handoffs.get(installIdentity(app));
-            if (!options.skip_official_uninstall && !stamp) throw new BeforeDispatch(L.batchItemChanged);
+            if (!options.skip_official_uninstall && !stamp) throw new BeforeDispatch("batch:item_changed");
             return runControlledCleanup(app, items, stamp ? {...options, batch_stamp:stamp} : options, control)
               .then(({report}) => report);
           },

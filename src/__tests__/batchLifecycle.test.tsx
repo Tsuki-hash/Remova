@@ -8,10 +8,12 @@ import { BatchSummaryPanel } from "../components/BatchPanels";
 import { cancelReview, reviewStore } from "../lib/resultReview";
 import { confirmAttempt } from "../lib/batchSession";
 import { appKey } from "../lib/appKey";
-import { t } from "../i18n";
+import { t, setLang } from "../i18n";
+import { formatError } from "../lib/format";
 import { invoke } from "@tauri-apps/api/core";
 import { getConfirm, settleConfirm, setConfirmChecked } from "../lib/confirm";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+let failAdmission = false;
 let currentId = 50;
 let officialMode = "vendor:timeout";
 let first = "personal:review";
@@ -60,6 +62,7 @@ beforeEach(() => {
   holdReview = undefined;
   cancelAnswer = false;
   currentId = 50;
+  failAdmission = false;
   ledger.clear();
   calls = [];
   officialMode = "vendor:timeout";
@@ -79,6 +82,7 @@ beforeEach(() => {
         case "analyze_associations":
           return { app_name: args.app.name, items: [] };
         case "begin_cleanup_operation":
+          if (failAdmission) throw new Error("too many cleanup requests");
           return ++currentId;
         case "cancel_cleanup":
           calls.push("cancel #" + args.operationId + " accepted=" + cancelAnswer);
@@ -773,4 +777,27 @@ it.each(["retry","hidden"] as const)("shares the native visibility retry with th
     expect(calls.filter(call=>call.startsWith("full"))).toHaveLength(1);
     expect(flags).toHaveBeenCalledTimes(2);
   }finally{apps[0]!.install_location=original;flags.mockRestore();}
+});
+
+it.each(["zh","en"] as const)("formats an admission failure once and updates it from %s",async lang=>{
+  failAdmission=true;
+  setLang(lang);
+  try {
+    const {props,panel}=state();
+    let work!:Promise<void>;
+    await act(async()=>{work=props().ops.batchCleanup();});
+    await approve();
+    await act(async()=>{await work;});
+    const view=render(panel());
+    const first=view.container.querySelector(".batch-entries > div")!;
+    const expected=formatError("too many cleanup requests","cleanup");
+    const old=first.textContent;
+    setLang(lang==="zh"?"en":"zh");
+    view.rerender(panel());
+    expect(calls).toEqual([]);
+    expect(props().ops.batchResults[0]?.status).toBe("failed");
+    expect(old).toContain(" · "+expected);
+    expect(first.textContent).toContain(" · "+formatError("too many cleanup requests","cleanup"));
+    expect(first.textContent).not.toContain(expected);
+  } finally { setLang("zh"); }
 });

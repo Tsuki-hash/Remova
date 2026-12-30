@@ -98,8 +98,8 @@ export function AppCachePanel({app,disabled=false}:{app:InstalledApp;disabled?:b
   };
   const choices=preview?.rows.filter(row=>!row.reason && selected.includes(row.id)) ?? [];
   const total=choices.reduce((sum,row)=>sum+BigInt(row.bytes),0n);
-  const note=!backup ? L.cacheNoBackup : preview?.backup_requires_admin
-    ? (app.source==="HKCU" ? L.cacheUserVault : L.cacheMachineVault) : L.cacheBackupNote;
+  const backupNote=(labels:ReturnType<typeof t>)=>!backup ? labels.cacheNoBackup : preview?.backup_requires_admin
+    ? (app.source==="HKCU" ? labels.cacheUserVault : labels.cacheMachineVault) : labels.cacheBackupNote;
   const review=async(button:HTMLButtonElement)=>{
     const signal=active.current?.signal;
     if(!preview || !choices.length || busy || !signal || signal.aborted || scope.current!==preview.scope)return;
@@ -109,8 +109,9 @@ export function AppCachePanel({app,disabled=false}:{app:InstalledApp;disabled?:b
     try{
       const token=await api.prepareAppCache(preview.scope,ids,backup);
       if(signal.aborted)return;
-      const {ok}=await requestConfirmEx({signal,title:L.cacheConfirm,confirmLabel:L.cacheConfirm,danger:true,
-        message:[app.name+" · "+app.version,L.meterEstimate+" "+byteLabel(total,false),note].join("\n"),
+      const labels=t();
+      const {ok}=await requestConfirmEx({signal,title:labels.cacheConfirm,confirmLabel:labels.cacheConfirm,danger:true,
+        message:[app.name+" · "+app.version,labels.meterEstimate+" "+byteLabel(total,false),backupNote(labels)].join("\n"),
         targets:choices.map(row=>row.path)});
       if(!ok || signal.aborted)return;
       if(hadFocus)pendingFocus.current=owner;
@@ -156,7 +157,7 @@ export function AppCachePanel({app,disabled=false}:{app:InstalledApp;disabled?:b
       {preview.rows.some(row=>!row.reason) && <>
         <div style={css.muted}>{L.cacheProof}</div>
         <label><input type="checkbox" disabled={busy} checked={backup} onChange={e=>setBackup(e.target.checked)}/>{L.cacheBackup}</label>
-        <div style={css.muted}>{note}</div>
+        <div style={css.muted}>{backupNote(L)}</div>
         <div role="status">{L.meterEstimate} {byteLabel(total,false)}</div>
         {!running && <button type="button" disabled={busy||!choices.length} style={css.btnDanger} onClick={event=>void review(event.currentTarget)}>{L.cacheReview}</button>}
       </>}
