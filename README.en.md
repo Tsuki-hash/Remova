@@ -23,7 +23,7 @@ Suppose you select two cache folders after uninstalling a video editor. Just bef
 
 ## Download
 
-**[Download the latest release](https://github.com/Tsuki-hash/Remova/releases/latest)** for Windows 10 or 11 (x64) · [1.6.0 release notes](https://github.com/Tsuki-hash/Remova/releases/tag/v1.6.0)
+**[Download the latest release](https://github.com/Tsuki-hash/Remova/releases/latest)** for Windows 10 or 11 (x64) · [1.6.1 release notes](https://github.com/Tsuki-hash/Remova/releases/tag/v1.6.1)
 
 | Choose | File | Best for |
 |---|---|---|
@@ -60,13 +60,13 @@ Remova requires [Microsoft Edge WebView2](https://developer.microsoft.com/en-us/
 
 [Step-by-step instructions](./USAGE.en.md) · [Upgrade and recovery guide (Chinese)](./RECOVERY.md)
 
-**Version 1.6.1 is in development.** You can save the default shortcut file from VS Code or Notepad++ before uninstalling, or retrieve one verified file from a backup. Clear selected private caches for VS Code and Google Chrome, check disk usage without double counting and compare conflicting installation records and file associations. [See supported cases and limits](./USAGE.en.md#uninstall-and-cleanup).
+**Version 1.6.1 is available.** You can save the default shortcut file from VS Code or Notepad++ before uninstalling, or retrieve one verified file from a backup. Clear selected private caches for VS Code and Google Chrome, check disk usage without double counting and compare conflicting installation records and file associations. [See supported cases and limits](./USAGE.en.md#uninstall-and-cleanup).
 
 If Remova cannot save your preferences, you can still change languages and filter apps. Your restore point, rescan and window closing choices also apply for this session. The next launch may use your last saved settings or the defaults.
 
 **Check how the app was installed before clearing its cache.** Per-user apps require standard permissions for cache cleanup. Safety Vault backups require administrator access, so keep those files if you need a backup.
 
-When 1.6.1 is available, users of the per-user EXE on 1.6.0 or earlier need one manual upgrade. Verify the download and run it under the same account without elevation. Later signed updates require confirmation before download, verification and installation. Continue updating machine-wide MSI and portable ZIP installations manually with the same package type.
+Users of the per-user EXE on 1.6.0 or earlier need one manual upgrade to 1.6.1. Verify the download and run it under the same account without elevation. Later signed updates require confirmation before download, verification and installation. Continue updating machine-wide MSI and portable ZIP installations manually with the same package type.
 
 ## Safety and privacy
 

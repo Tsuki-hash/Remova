@@ -1,8 +1,14 @@
 # Remova Release Status
 
+## 1.6.1 (published 2026-12-30)
+
+- **Downloads.** [Remova 1.6.1](https://github.com/Tsuki-hash/Remova/releases/tag/v1.6.1) is the latest public release for Windows x64. The eight attachments include the unsigned Windows NSIS and MSI installers, portable ZIP, SHA-256 checksums, software bill of materials, two updater signatures and the updater manifest.
+- **Verification.** Tag `v1.6.1` points to `d4ba64690f61cdac205dfd41883e61a4ba9401d9`. [CI](https://github.com/Tsuki-hash/Remova/actions/runs/52702728665), the [signed build](https://github.com/Tsuki-hash/Remova/actions/runs/52707257312) and the [publication workflow](https://github.com/Tsuki-hash/Remova/actions/runs/52717374520) passed. The public attachments match the approved SHA-256 digests. Both detached signatures verify, and the updater manifest identifies the NSIS installer.
+- **Upgrades.** The current-user EXE on 1.6.0 or earlier needs one manual upgrade. Later signed updates require confirmation. Keep using the corresponding manual download for MSI and portable ZIP. See the [recovery guide](RECOVERY.md).
+
 ## 1.6.0 (published 2026-12-27)
 
-- **Downloads.** [Remova 1.6.0](https://github.com/Tsuki-hash/Remova/releases/tag/v1.6.0) is the latest public release. Windows x64 users can download the unsigned NSIS installer, MSI installer or portable ZIP. The release includes `SHA256SUMS.txt` and a CycloneDX software bill of materials.
+- **Downloads.** [Remova 1.6.0](https://github.com/Tsuki-hash/Remova/releases/tag/v1.6.0) is available for manual download. Windows x64 users can download the unsigned NSIS installer, MSI installer or portable ZIP. The release includes `SHA256SUMS.txt` and a CycloneDX software bill of materials.
 - **Verification.** Tag `v1.6.0` points to `546c1e1d5fc13c9f308e9d7bfe69cd9c8aec2158`. [CI](https://github.com/Tsuki-hash/Remova/actions/runs/52117989798) and the [release build](https://github.com/Tsuki-hash/Remova/actions/runs/52120573817) passed. The same portable executable reached the navigation screen with both standard and administrator privileges. [Publication verification](https://github.com/Tsuki-hash/Remova/actions/runs/52123083765) confirmed the public release and its Latest designation. All five downloads matched the reviewed SHA-256 digests.
 - **Upgrades.** Download the package for your current installation channel and verify it against the checksums from the same release. Use separate directories for current-user and machine-wide installations. See the [upgrade and recovery guide](RECOVERY.md) before switching channels or rolling back.
 
