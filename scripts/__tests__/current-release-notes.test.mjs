@@ -113,3 +113,22 @@ test("both storage guides distinguish per-folder backups and volume counters",()
   assert.match(read("USAGE.md"),/同一卷.*可用空间.*原估算/);
   assert.match(read("USAGE.en.md"),/same volume.*free space.*original estimate/i);
 });
+
+test("language links reach their own release in isolation and on the full page", () => {
+  const source = readFileSync(join(root,"CHANGELOG.md"),"utf8");
+  const historical = source.split("## [1.6.0]")[1]?.split("\n## ")[0];
+  assert.ok(historical);
+  const navigation = [...historical.matchAll(/\[(中文|English)\]\(#([^)]+)\)/g)];
+  assert.equal(navigation.length,2);
+  for (const page of [historical,source,"### 中文\n### English\n"+source]) {
+    const headings = [...page.matchAll(/^### (.+)$/gm)];
+    for (const [,language,target] of navigation) {
+      const matches = headings.filter(([,title]) =>
+        title.trim().toLowerCase().replace(/[.]/g,"").replaceAll(" ","-") === target);
+      assert.equal(matches.length,1,target);
+      assert.equal(matches[0][1].trim(),language+" 1.6.0");
+      assert.ok(matches[0].index >= page.indexOf(historical));
+      assert.ok(matches[0].index < page.indexOf(historical)+historical.length);
+    }
+  }
+});

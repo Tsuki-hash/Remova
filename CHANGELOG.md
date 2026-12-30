@@ -55,6 +55,9 @@ If an update is interrupted, reopen Remova and check the version. To reinstall, 
 - 本地偏好不可用时仍可启动和搜索。切换语言时，软件详情和批量结果会同步更新。
 - 无法保存设置时，本次会话仍按你选择的还原点、复扫和关闭方式执行。清理缓存时，确认框会使用打开时的语言说明备份选项。
 - 更新检查会忽略已过期的请求，保留随后打开的确认框。更新失败后，键盘焦点会回到可用的更新按钮。
+- 协议、打开方式和 COM 诊断会保留已读到的路径及冲突。辅助信息不完整时，不会把入口判为失效。安装诊断会区分权限不足、读取超限和登记变化。
+- 批量卸载会在每次核对时复用同一份 MSI 登记索引。等待扫描时取消，可以避免多扫一个应用。如果无法继续观察厂商卸载器，Remova 会暂停清理并提示手动核对结果。
+- 配置导出、删除损坏登记和更新提示使用显示时的语言。无法确认应用内更新条件时，请按原安装渠道手动更新。
 - 诊断会保留路径中含逗号的安装引用，也会显示服务覆盖下的 COM 目标冲突。
 - 用键盘翻页、取消确认或停止清理时，焦点会留在当前操作区。在另存前的核对期间停止，应用会在创建临时文件前退出复制流程。
 
@@ -72,6 +75,9 @@ If an update is interrupted, reopen Remova and check the version. To reinstall, 
 - You can still start Remova and search when local preferences are unavailable. Open app details and batch results follow language changes.
 - If preferences cannot be saved, your restore point, rescan and window closing choices still apply for this session. Cache cleanup explains the backup choice in the language active when confirmation opens.
 - Stale update checks leave newer dialogs alone. Keyboard focus returns to an available update button if an update fails.
+- Protocol, Open with and COM diagnostics retain known paths and conflicts. Incomplete details prevent a missing-target verdict. Installation checks distinguish access restrictions, read limits and changed records.
+- Batch uninstall indexes MSI registrations once per check. Cancelling while a scan is being reserved skips that scan. If Remova cannot monitor the vendor uninstaller, it pauses cleanup and asks you to check the result manually.
+- Export, record removal and update prompts use the language selected when they appear. If Remova cannot confirm eligibility for in-app updates, update manually through the original installation channel.
 - Diagnostics recognize installation references with commas in their paths and show conflicting COM targets even when a service takes precedence.
 - Keyboard navigation continues across diagnostic pages, cancelled prompts and cache cleanup. Stopping a save during the initial checks prevents temporary file creation.
 
@@ -92,9 +98,9 @@ Get-FileHash -LiteralPath '.\Remova_1.6.0_x64-setup.exe' -Algorithm SHA256
 
 将输出的 Hash 与 `SHA256SUMS.txt` 中同名文件的摘要比对。一致后再运行安装程序或解压便携版。
 
-[中文](#中文) · [English](#english)
+[中文](#中文-160) · [English](#english-160)
 
-### 中文
+### 中文 1.6.0
 
 - 卸载前核对软件与产品参数。缓存目录或忽略规则变更时请重新扫描，未能读取的位置会单独提示。
 - 强制清理先列出关联项供选择。两步确认锁定备份和暂停选项，返回后可修改。
@@ -242,7 +248,7 @@ Get-FileHash -LiteralPath '.\Remova_1.6.0_x64-setup.exe' -Algorithm SHA256
 - 移除基于软件大小和安装时间的清理建议、相关排序和闲置软件雷达。可用大体积筛选查看空间占用。文件日期无法确定软件的上次使用时间。
 - 移除对指向缺失文件的隐私权限记录的扫描。请在 Windows 隐私设置中管理权限。失效文件关联检查和便携应用清单仍可使用。
 
-### English
+### English 1.6.0
 
 - Check product arguments before handing off to a vendor uninstaller. Respect current ignore rules during cache cleanup and flag unreadable locations.
 - Review and select individual leftovers before forced cleanup. Go back to edit backup and pause options during two-step confirmation.

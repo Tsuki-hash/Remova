@@ -50,7 +50,7 @@ Remova requires [Microsoft Edge WebView2](https://developer.microsoft.com/en-us/
 
 | Task | Where to start |
 |---|---|
-| Uninstall one or many apps | Search by name or publisher in **Uninstall apps**. Resume only unstarted items in the same session and check unknown outcomes first. |
+| Uninstall one or many apps | Search by name or publisher in **Uninstall apps**. Resume only unstarted items in the same session. If Remova loses track of the uninstaller, check the outcome manually before trying again. |
 | See what changed | In **Uninstall apps → ••• → Software changes**, save a local list to compare new or missing entries, versions and locations later. |
 | Check apps you already removed in Windows | Open **Free up space → Leftovers**. Use a previous installation folder from a saved list to filter a fresh scan. |
 | Find what’s taking up space | Compare the same scope in **Disk Radar**. Check which apps, shortcuts or services reference a folder before cleaning or moving it. |
