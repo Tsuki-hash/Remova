@@ -24,7 +24,7 @@ Get-FileHash -Algorithm SHA256 -LiteralPath (Read-Host 'Enter the full path to t
 
 **The first upgrade to 1.6.1 is manual.** If you use the per-user EXE on 1.6.0 or earlier, manually download the matching EXE when 1.6.1 is released. Check its hash against `SHA256SUMS.txt` and run it once as the same Windows user without elevation. That installs the update verification key. Remova checks for new versions at startup. Choose **Download and install** and confirm to download a signed update. Remova verifies it before starting setup. Reopen normally if running as administrator. For the machine-wide MSI or portable ZIP, keep downloading and verifying the same package type manually. If interrupted, reopen Remova and check the version before trying again.
 
-If an update fails after keyboard confirmation and the window stays open, focus returns to **Download and install**. If another task blocks installation, focus moves to **Download**. Wait for the task to finish before retrying.
+If an update fails after keyboard confirmation and the window stays open, focus returns to **Download and install**. If another task is running and **Download and install** is disabled, focus moves to **Download**. If the button remains enabled, focus returns to **Download and install**. Check the button label and wait for the task to finish before retrying.
 
 ## Find apps
 

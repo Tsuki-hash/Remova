@@ -6,7 +6,8 @@ import { ShellFooter } from "../components/ShellChrome";
 import { ConfirmHost } from "../components/ui/ConfirmHost";
 import { setLang, t } from "../i18n";
 import { api } from "../lib/api";
-import { requestConfirm, settleConfirm } from "../lib/confirm";
+import { trackNativeCall } from "../lib/nativeActivity";
+import { getConfirm, requestConfirm, settleConfirm } from "../lib/confirm";
 import { dismissToast, getToasts } from "../lib/toast";
 
 vi.mock("@tauri-apps/plugin-updater", () => ({ check: vi.fn() }));
@@ -125,4 +126,82 @@ it.each(["other", "dialog", "removed", "replacement"])("respects focus ownership
   await act(async () => { finish(false); });
   expect(document.activeElement).toBe(expected);
   expect(check).not.toHaveBeenCalled();
+});
+
+for (const lang of ["zh", "en"] as const) {
+  it.each(["dialog", "closed", "modal", "removed", "replacement", "monitor", "busy", "native", "unmount", "normal"])(
+    "respects actions before the first update check returns in " + lang + " (%s)", async mode => {
+      setLang(lang);
+      const busy = { current: false };
+      const scene = (release: typeof info | null, blocked = false) => <>
+        <ConfirmHost />
+        <ShellFooter updateInfo={release} busyRef={busy} updateBlocked={blocked} />
+      </>;
+      const view = render(scene(info));
+      let finish!: (ok: boolean) => void;
+      vi.mocked(api.onlineUpdateSupported).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+      const opener = screen.getByRole("button", { name: t().versionInstall + " v" + info.version });
+      opener.focus();
+      fireEvent.click(opener);
+      fireEvent.click(opener);
+      expect(api.onlineUpdateSupported).toHaveBeenCalledOnce();
+      const other = vi.fn();
+      let releaseTask!: () => void;
+      const task = mode === "native" ? trackNativeCall(() => new Promise<void>(resolve => {
+        releaseTask = resolve;
+      }), "run_full_cleanup") : null;
+      const modal = document.createElement("div");
+      try {
+        if (mode === "dialog" || mode === "closed") {
+          act(() => { void requestConfirm({ title: "Feedback" }).then(other); });
+          if (mode === "closed") await act(async () => settleConfirm(false));
+        }
+        if (mode === "modal") {
+          modal.setAttribute("aria-modal", "true");
+          document.body.appendChild(modal);
+        }
+        if (mode === "unmount") view.unmount();
+        if (mode === "removed") view.rerender(scene(null));
+        if (mode === "replacement") view.rerender(scene({ ...info, version: "2.1.0" }));
+        if (mode === "monitor") view.rerender(scene(info, true));
+        if (mode === "busy") busy.current = true;
+        const owner = getConfirm();
+        await act(async () => finish(true));
+        if (mode === "normal") {
+          expect(getConfirm()?.title).toBe(t().versionInstall + " v" + info.version);
+          await act(async () => settleConfirm(false));
+        } else {
+          expect(getConfirm()).toBe(owner);
+          if (mode === "dialog") {
+            expect(other).not.toHaveBeenCalled();
+            await act(async () => settleConfirm(true));
+            expect(other).toHaveBeenCalledWith(true);
+          }
+        }
+        expect(check).not.toHaveBeenCalled();
+        expect(api.downloadVerifiedUpdate).not.toHaveBeenCalled();
+      } finally {
+        modal.remove();
+        if (task) { releaseTask(); await task; }
+      }
+    },
+  );
+}
+
+it.each(["confirm", "recheck"])("retires an old update during %s and lets the new one start", async phase => {
+  const { show, confirm } = await begin();
+  let finish!: (value: boolean) => void;
+  if (phase === "recheck") {
+    vi.mocked(api.onlineUpdateSupported).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    await confirm();
+  }
+  const next = { ...info, version: "2.1.0" };
+  show(false, next);
+  await act(async () => { if (phase === "recheck") finish(true); });
+  expect(getConfirm()).toBeNull();
+  expect(check).not.toHaveBeenCalled();
+  await act(async () => { fireEvent.click(screen.getByText(t().versionInstall + " v" + next.version)); });
+  expect(getConfirm()?.title).toBe(t().versionInstall + " v" + next.version);
+  await act(async () => settleConfirm(false));
+  expect(api.downloadVerifiedUpdate).not.toHaveBeenCalled();
 });

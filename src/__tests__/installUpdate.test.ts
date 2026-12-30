@@ -7,7 +7,9 @@ import { requestConfirm } from "../lib/confirm";
 
 vi.mock("@tauri-apps/plugin-updater", () => ({ check: vi.fn() }));
 vi.mock("../lib/api", () => ({ api: { onlineUpdateSupported: vi.fn(), downloadVerifiedUpdate: vi.fn() } }));
-vi.mock("../lib/confirm", () => ({ requestConfirm: vi.fn() }));
+vi.mock("../lib/confirm", async load => ({
+  ...await load<typeof import("../lib/confirm")>(), requestConfirm: vi.fn(),
+}));
 
 const info = { version: "1.3.1", url: "https://github.com/Tsuki-hash/Remova/releases", installInApp: true };
 const update = { rid: 7, version: "1.3.1", download: vi.fn(), install: vi.fn(), close: vi.fn() };

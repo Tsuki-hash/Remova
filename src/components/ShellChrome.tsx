@@ -96,7 +96,12 @@ export function ShellFooter({
   // focus is restored on close. Escape is swallowed on purpose — an update
   // that was already confirmed must not be cancellable from the backdrop.
   useDialogFocus(!!progress, overlayRef, dialogLayer.update);
-  const installing = useRef(false);
+  const installing = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => {
+    const pending = installing.current;
+    installing.current = null;
+    pending?.abort();
+  }, [updateInfo, busyRef]);
   const downloadRef = useRef<HTMLButtonElement>(null);
   const [returnFocus, setReturnFocus] = useState<{ opener: HTMLButtonElement; release: UpdateInfo } | null>(null);
   // The progress overlay disables its opener before the dialog can remember it.
@@ -116,10 +121,12 @@ export function ShellFooter({
   const onInstall = async (opener: HTMLButtonElement) => {
     if (!updateInfo || !busyRef || installing.current) return;
     const hadFocus = opener.ownerDocument.activeElement === opener;
-    installing.current = true;
+    const attempt = new AbortController();
+    installing.current = attempt;
     try {
-      await installUpdate(updateInfo, busyRef, () => blocked.current, setProgress);
+      await installUpdate(updateInfo, busyRef, () => blocked.current, setProgress, attempt.signal);
     } catch (e) {
+      if (attempt.signal.aborted) return;
       // Raw error goes to the console for diagnosis; the toast stays localized.
       console.error("[update] install failed", e);
       const raw = e instanceof Error ? e.message : typeof e === "string" ? e : String(e);
@@ -137,8 +144,10 @@ export function ShellFooter({
         }
       }
     } finally {
-      installing.current = false;
-      if (hadFocus) setReturnFocus({ opener, release: updateInfo });
+      if (installing.current === attempt) {
+        installing.current = null;
+        if (hadFocus) setReturnFocus({ opener, release: updateInfo });
+      }
     }
   };
   const disabledReason = progress

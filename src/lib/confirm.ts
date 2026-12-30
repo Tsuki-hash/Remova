@@ -102,6 +102,13 @@ export function settleConfirm(ok: boolean, requestId?: number) {
   r?.({ ok, checked });
 }
 
+/** An async preflight loses its turn even if an intervening dialog has closed. */
+export function captureConfirmIdle(): () => boolean {
+  const revision = nextId;
+  const idle = current === null;
+  return () => idle && current === null && revision === nextId;
+}
+
 export function getConfirm(): ConfirmRequest | null {
   return current;
 }

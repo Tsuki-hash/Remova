@@ -1,8 +1,8 @@
 import { check } from "@tauri-apps/plugin-updater";
 import { api } from "./api";
-import { acquireUpdateSlot, UPDATE_BUSY } from "./nativeActivity";
+import { acquireUpdateSlot, updateSlotAvailable, UPDATE_BUSY } from "./nativeActivity";
 import { formatError } from "./format";
-import { requestConfirm } from "./confirm";
+import { captureConfirmIdle, requestConfirm } from "./confirm";
 import { t } from "../i18n";
 import { compareSemver } from "../semver";
 import type { UpdateInfo } from "./updateCheck";
@@ -14,20 +14,32 @@ export async function installUpdate(
   busyRef: { current: boolean },
   isMonitoring: () => boolean,
   onProgress: (progress: UpdateProgress | null) => void,
+  signal: AbortSignal = new AbortController().signal,
 ): Promise<void> {
-  const L = t();
+  if (signal.aborted) return;
   if (busyRef.current || isMonitoring()) throw new Error(UPDATE_BUSY);
   if (!info.installInApp) throw new Error("update:manual_only_type");
-  if (!(await api.onlineUpdateSupported())) throw new Error("update:manual_only_env");
+  const canPrompt = captureConfirmIdle();
+  const eligible = await api.onlineUpdateSupported();
+  if (signal.aborted || !canPrompt() ||
+      (typeof document !== "undefined" && document.querySelector('dialog[open], [aria-modal="true"]'))) return;
+  if (busyRef.current || isMonitoring() || !updateSlotAvailable()) throw new Error(UPDATE_BUSY);
+  if (!eligible) throw new Error("update:manual_only_env");
+  const L = t();
   if (!(await requestConfirm({
+    signal,
     title: `${L.versionInstall} v${info.version}`,
     message: L.versionInstallConfirm,
     confirmLabel: L.versionInstallClose,
     cancelLabel: L.cancel,
   }))) return;
-  // Recheck after the asynchronous confirmation, then hold both task slots.
+  // Recheck after confirmation. No other dialog may inherit this approval.
+  if (signal.aborted) return;
   if (busyRef.current || isMonitoring()) throw new Error(UPDATE_BUSY);
-  if (!(await api.onlineUpdateSupported())) throw new Error("update:manual_only_env");
+  const stillIdle = captureConfirmIdle();
+  const supported = await api.onlineUpdateSupported();
+  if (signal.aborted || !stillIdle()) return;
+  if (!supported) throw new Error("update:manual_only_env");
   if (busyRef.current || isMonitoring()) throw new Error(UPDATE_BUSY);
   const release = acquireUpdateSlot();
   if (!release) throw new Error(UPDATE_BUSY);

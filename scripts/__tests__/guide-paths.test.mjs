@@ -238,3 +238,12 @@ test("1.6.1 guides identify both save paths, optional backup and read-only diagn
   assert.match(read("RECOVERY.md"),/1\.6\.1 与 1\.6\.0/);
   if(existsSync(file("docs/USER-GUIDE.md")))assert.match(read("docs/USER-GUIDE.md"),/1\.6\.1.*取回/);
 });
+
+test("update guides distinguish a disabled install button from a busy task", () => {
+  const zh = read("USAGE.md");
+  const en = read("USAGE.en.md");
+  assert.match(zh, /「下载并安装」已禁用.*焦点.*「去下载」/);
+  assert.match(zh, /仍可用.*焦点.*「下载并安装」/);
+  assert.match(en, /\*\*Download and install\*\* is disabled.*focus.*\*\*Download\*\*/i);
+  assert.match(en, /remains enabled.*focus.*\*\*Download and install\*\*/i);
+});

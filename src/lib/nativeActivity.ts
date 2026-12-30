@@ -127,8 +127,12 @@ export async function trackNativeCall<T>(
   }
 }
 
+export function updateSlotAvailable(): boolean {
+  return !updating && !exiting && active === 0;
+}
+
 export function acquireUpdateSlot(): (() => void) | null {
-  if (updating || exiting || active > 0) return null;
+  if (!updateSlotAvailable()) return null;
   updating = true;
   writeGeneration++;
   return () => { updating = false; };
