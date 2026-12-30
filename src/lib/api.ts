@@ -5,7 +5,7 @@ import { currentLang, t } from "../i18n";
 import { toast } from "./toast";
 import { trackNativeCall } from "./nativeActivity";
 import { watchPendingWrite, vendorChanged } from "./pendingSources";
-import {followOperation,observationUnavailable,readOperation,vendorTerminal,watching,type Reply as CleanupReply} from "./cleanupObservation";
+import {followOperation,observationUnavailable,readOperation,vendorTerminal,watching,unavailable,type Reply as CleanupReply} from "./cleanupObservation";
 import { notifyHistoryChanged } from "./historyRevision";
 import type { InstallHealth } from "./installHealth";
 import type { CachePreview, CacheReport } from "./appCaches";
@@ -311,6 +311,7 @@ export const api = {
       const report = await invoke<FullCleanupReport>("run_full_cleanup",
         {app,items,options,...(id!==undefined && {operationId:id})},false,
         id===undefined?undefined:()=>recoverReply(app,id,options));
+      if(report.uninstall_message===unavailable)space.vendorUnconfirmed();
       notifyHistoryChanged();
       return report;
     }catch(error){
@@ -322,7 +323,11 @@ export const api = {
   prepareBatch: (targets: { app: InstalledApp; receipt?: number }[]) =>
     invoke<BatchPreflight>("prepare_batch", { targets }),
   inspectCleanupRequest: (operationId: number, app: InstalledApp) =>
-    readOperation(operationId,app,()=>invoke<CleanupReply>("inspect_cleanup_request", { operationId, app })),
+    readOperation(operationId,app,async()=>{
+      const reply=await invoke<CleanupReply>("inspect_cleanup_request", { operationId, app });
+      if(reply?.operation_id===operationId && observationUnavailable(reply))space.vendorUnconfirmed();
+      return reply;
+    }),
   previewConfigExport: (app: InstalledApp, grant: ConfigGrant) =>
     invoke<{id:string; name:string; bytes:number}>("preview_config_export", {app,...grant}),
   exportConfig: (previewId:string, selected:string, operationId:string) =>
@@ -347,6 +352,7 @@ export const api = {
       const result = await invoke<OfficialUninstallResult>("run_official_uninstall",
         { app, ...(vendorReview && { vendorReview }), operationId: id },false,
         operationId===undefined?()=>recoverReply(app,id):undefined);
+      if(result.message===unavailable)space.vendorUnconfirmed();
       // Existing batch requests own their observations in the batch session.
       return operationId === undefined && watching(result.message)
         ? { ...result, operation_id: id } : result;

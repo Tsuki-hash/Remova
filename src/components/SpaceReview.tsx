@@ -8,21 +8,21 @@ const pathKey=(raw:string)=>raw.replaceAll("/","\\").replace(/\\+$/,"").toLowerC
 
 export function SpaceReview({start=false,path,drive,mount}:{start?:boolean;path?:string;drive?:string;mount?:string|null}){
   const L=t();
-  const {batch,selected,reading,writing,failed,last}=useSyncExternalStore(space.subscribe,space.get);
+  const {batch,selected,reading,writing,unresolved,failed,last}=useSyncExternalStore(space.subscribe,space.get);
   if(!start && !batch)return null;
   const time=(value:number)=>new Date(value*1000).toLocaleString();
   const sources:Record<string,string>={radar:L.diskRadarTitle,overview:L.diskOverviewTitle,cache:L.spaceRegen,tools:L.spaceCacheHint};
   const reason:Record<string,string>={budget:L.meterBudget,unreadable:L.meterUnavailable,link:L.meterLink,
     volume:L.meterVolume,changed:L.meterChanged,sources:L.meterIncomplete,ignored:L.meterIgnored};
   const partial=!!batch?.gaps.length;
-  const status=writing?L.meterPending:reading?L.loadingGeneric:failed?L.meterFailure:last?L.meterRefresh:null;
+  const status=unresolved?L.vendorUnavailable+" "+L.netUnknown:writing?L.meterPending:reading?L.loadingGeneric:failed?L.meterFailure:last?L.meterRefresh:null;
   const focus=batch?.roots.flatMap((row,i)=>path!==undefined && pathKey(row.path)===pathKey(path)?[i]:[]);
   const different=drive!==undefined && (!mount || !batch?.mount || mount!==batch.mount);
   const summary=batch && (path===undefined ? BigInt(batch.bytes) : batch.groups.reduce((sum,g)=>
     sum+(g.roots.some(i=>focus?.includes(i))?BigInt(g.bytes):0n),0n));
   return <section style={{marginBlock:10,fontSize:13}} aria-label={L.meterSummary}>
     {start && <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
-      <button type="button" style={css.btnGhost} disabled={writing}
+      <button type="button" style={css.btnGhost} disabled={writing||unresolved}
         onClick={()=>reading?space.clear():void space.read(api.measureSpace)}>
         {reading?L.cancelScan:L.meterStart}
       </button>

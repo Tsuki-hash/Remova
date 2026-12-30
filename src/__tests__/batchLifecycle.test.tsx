@@ -818,6 +818,9 @@ it("retires an unavailable observer without claiming an exit or starting the nex
   expect(screen.queryByText(t().batchRefresh)).toBeNull();
   expect(space.get().writing).toBe(false);
   expect(space.get().batch).toBeUndefined();
+  const read=vi.fn(async()=>({id:"unconfirmed",volume:"C:",observed:1,bytes:"10",visited:1,groups:[],roots:[],gaps:[]}));
+  await space.read(read);
+  expect(read).not.toHaveBeenCalled();
   await act(async()=>props().ops.batchActions.check(attempt!));
   expect(calls.filter(c=>c.startsWith("check ")||c.startsWith("single "))).toEqual([]);
   expect(calls.filter(c=>c.startsWith("full "))).toHaveLength(1);

@@ -6,7 +6,7 @@ use std::{
     cell::Cell,
     collections::BTreeMap,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicU8, Ordering},
         Mutex,
     },
 };
@@ -17,7 +17,10 @@ struct Record {
     late: Option<OfficialUninstallResult>,
 }
 static ENTRIES: Mutex<BTreeMap<u32, Record>> = Mutex::new(BTreeMap::new());
-static WAITING: AtomicBool = AtomicBool::new(false);
+const IDLE: u8 = 0;
+const WATCHING: u8 = 1;
+const UNCONFIRMED: u8 = 2;
+static OBSERVATION: AtomicU8 = AtomicU8::new(IDLE);
 thread_local! { static CURRENT: Cell<Option<u32>> = const { Cell::new(None) }; }
 
 pub(crate) fn start(id: u32, target: &InstalledApp) -> Result<(), String> {
@@ -83,13 +86,13 @@ pub(crate) fn single(
     result
 }
 pub(super) fn begin_wait() -> Option<u32> {
-    WAITING.store(true, Ordering::Release);
+    OBSERVATION.store(WATCHING, Ordering::Release);
     CURRENT.get()
 }
 
 pub(super) fn observed(id: Option<u32>, app: &InstalledApp, outcome: OfficialUninstallResult) {
     record_observation(id, app, outcome);
-    WAITING.store(false, Ordering::Release);
+    OBSERVATION.store(IDLE, Ordering::Release);
 }
 
 pub(super) fn record_observation(
@@ -108,7 +111,19 @@ pub(super) fn record_observation(
 }
 
 pub(crate) fn waiting() -> bool {
-    WAITING.load(Ordering::Acquire)
+    OBSERVATION.load(Ordering::Acquire) != IDLE
+}
+
+pub(super) fn unconfirmed() {
+    OBSERVATION.store(UNCONFIRMED, Ordering::Release);
+}
+
+pub(crate) fn measurement_ready() -> Result<(), String> {
+    match OBSERVATION.load(Ordering::Acquire) {
+        IDLE => Ok(()),
+        UNCONFIRMED => Err(super::uninstall::OBSERVER_UNAVAILABLE.into()),
+        _ => Err("batch:running".into()),
+    }
 }
 
 #[derive(serde::Serialize)]

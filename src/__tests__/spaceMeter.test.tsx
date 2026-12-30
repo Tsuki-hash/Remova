@@ -164,3 +164,27 @@ it("a changing identity marks every affected root but leaves an unrelated zero e
   expect(labels[2]).toContain("0 B");
   expect(labels[2]).not.toContain(t().meterChanged);
 });
+
+it("keeps an unconfirmed vendor separate from live writers, clears stale reads and survives a panel reopen",async()=>{
+  const {space:meter}=await import("../lib/spaceMeter");
+  const read=vi.fn(async()=>sample);
+  let late!:(result:MeterBatch)=>void;
+  const earlier=meter.read(()=>new Promise(resolve=>{late=resolve;}));
+  const first=meter.write(),second=meter.write();
+  meter.vendorUnconfirmed();
+  first();
+  expect(meter.get().writing).toBe(true);
+  late(sample);await earlier;
+  second();
+  expect(meter.get()).toMatchObject({unresolved:true,writing:false,reading:false});
+  const page=render(<SpaceReview start/>);
+  expect(screen.getByRole("status").textContent).toContain(t().vendorUnavailable);
+  expect(screen.getByText<HTMLButtonElement>(t().meterStart).disabled).toBe(true);
+  page.unmount();
+  meter.clear();meter.invalidate();
+  await meter.read(read);
+  expect(read).not.toHaveBeenCalled();
+  expect(meter.get().batch).toBeUndefined();
+  render(<SpaceReview start/>);
+  expect(screen.getByRole("status").textContent).toContain(t().netUnknown);
+});

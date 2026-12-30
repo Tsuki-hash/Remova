@@ -611,6 +611,7 @@ fn complete_observation(
     match wait() {
         Ok(status) => super::dispatch::observed(request, app, finish(status)),
         Err(_) => {
+            super::dispatch::unconfirmed();
             super::dispatch::record_observation(request, app, unconfirmed(OBSERVER_UNAVAILABLE))
         }
     }
@@ -629,6 +630,7 @@ fn start_observation(
     // A failed start ends inspection only. Nothing proved that the process
     // exited, so the session gate stays closed.
     let message = if start(request).is_err() {
+        super::dispatch::unconfirmed();
         OBSERVER_UNAVAILABLE
     } else {
         message
@@ -1325,6 +1327,10 @@ mod tests {
                 )
                 .unwrap();
                 assert_eq!(reply["late"]["message"], "vendor:unavailable");
+                assert_eq!(
+                    dispatch::measurement_ready().unwrap_err(),
+                    "vendor:unavailable"
+                );
                 assert_eq!(reply["late"]["ok"], false);
                 assert!(dispatch::waiting());
             }
@@ -1352,6 +1358,10 @@ mod tests {
                 assert!(dispatch::waiting() && !outcome.ok && outcome.had_command);
                 assert!(outcome.uninstall_review.is_none());
                 assert_eq!(outcome.message, "vendor:unavailable");
+                assert_eq!(
+                    dispatch::measurement_ready().unwrap_err(),
+                    "vendor:unavailable"
+                );
                 let mut other = app.clone();
                 other.version.push('2');
                 assert!(dispatch::inspect_cleanup_request(id, other).is_err());
@@ -1410,6 +1420,7 @@ mod tests {
             "vendor:timeout",
         );
         assert!(!outcome.ok && dispatch::waiting());
+        assert!(dispatch::measurement_ready().is_err());
         let mut other = app.clone();
         other.version = "2".into();
         assert!(dispatch::inspect_cleanup_request(901, other).is_err());
@@ -1418,6 +1429,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(40));
         }
         assert!(!dispatch::waiting());
+        assert!(dispatch::measurement_ready().is_ok());
         let observed =
             serde_json::to_value(dispatch::inspect_cleanup_request(901, app).unwrap()).unwrap();
         assert_eq!(

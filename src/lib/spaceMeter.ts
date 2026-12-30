@@ -44,8 +44,11 @@ export function processedLabel(p:Processed,markdown=false){
   return (markdown?"Logical data processed":L.meterLogical)+" "+label(p.logical_bytes,p.partial)+" · "+net+volumeLabel(p.volume_changes,markdown);
 }
 
-type Snapshot={batch?:MeterBatch; selected:ReadonlySet<number>; last?:number; reading:boolean; writing:boolean; failed:boolean};
-const empty=():Snapshot=>({selected:new Set(),reading:false,writing:false,failed:false});
+type Snapshot={batch?:MeterBatch; selected:ReadonlySet<number>; last?:number; reading:boolean; writing:boolean; unresolved:boolean; failed:boolean};
+// A lost vendor handle cannot produce a reliable exit in this session.
+// Retiring the poll and ordinary write leases must not clear this state.
+let unresolved=false;
+const empty=():Snapshot=>({selected:new Set(),reading:false,writing:false,failed:false,unresolved});
 const listeners=new Set<()=>void>();
 let state=empty();
 let reader:AbortController|undefined;
@@ -74,6 +77,11 @@ export const space={
       if(--writers===0){changes++;update({...state,writing:false});}
     };
   },
+  vendorUnconfirmed(){
+    if(unresolved)return;
+    unresolved=true;
+    space.invalidate();
+  },
   invalidate(){
     changes++;
     reset();
@@ -87,7 +95,7 @@ export const space={
     update({...state,selected});
   },
   async read(start:(signal:AbortSignal)=>Promise<MeterBatch>){
-    if(writers||reader)return;
+    if(writers||reader||unresolved)return;
     const request=new AbortController();
     reader=request;
     const revision=changes;
@@ -95,7 +103,8 @@ export const space={
     try {
       const batch=await start(request.signal);
       if(reader===request && revision===changes)update({...empty(),batch});
-    }catch{
+    }catch(error){
+      if((error instanceof Error?error.message:error)==="vendor:unavailable")space.vendorUnconfirmed();
       if(reader===request && !request.signal.aborted)update({...state,reading:false,failed:true});
     }finally{
       if(reader===request)reader=undefined;

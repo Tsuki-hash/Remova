@@ -75,6 +75,7 @@ export function observeVendor(app: InstalledApp, id: number | undefined,
     if (observation) {
       if (observation.operation_id !== id) { finish(); unavailable?.(); return; }
       if (observationUnavailable(observation)) {
+        space.vendorUnconfirmed();
         finish();
         const unknown={had_command:true,ok:false,message:unavailableMessage};
         notifyUninstall(unknown);

@@ -216,6 +216,12 @@ it.each(["single","combined","both"])("stops lost-reply inspection without a ven
     expect(count("inspect_cleanup_request")).toBe(1);
     expect(space.get().writing).toBe(false);
     expect(space.get().batch).toBeUndefined();
+    const read=vi.fn(async()=>({id:"synthetic",volume:"C:",observed:1,bytes:"16",visited:1,groups:[],roots:[],gaps:[]}));
+    space.clear();
+    const end=space.write();end();
+    await space.read(read);
+    expect(read).not.toHaveBeenCalled();
+    expect(space.get().batch).toBeUndefined();
     const notices=getToasts().filter(x=>/手动核对|check manually/i.test(x.message));
     expect(notices).toHaveLength(1);
     expect(notices[0]?.message).not.toContain(t().batchMonitor);

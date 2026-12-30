@@ -356,6 +356,7 @@ fn measure_scoped(
 pub(crate) async fn measure_space(scan_id: u32) -> Result<Batch, String> {
     tauri::async_runtime::spawn_blocking(move || {
         scan_task::run_scoped(scan_id, "space-meter", || {
+            crate::executor::dispatch::measurement_ready()?;
             use windows::Win32::UI::Shell::*;
             let folder = |id| crate::sysops::lookup_known_folder(id).ok_or("space:volume");
             let base = crate::triage::TriageRoots {
@@ -428,6 +429,7 @@ pub(crate) async fn measure_space(scan_id: u32) -> Result<Batch, String> {
             if partial {
                 batch.gaps.insert((None, "sources"));
             }
+            crate::executor::dispatch::measurement_ready()?;
             Ok(batch)
         })
     })
