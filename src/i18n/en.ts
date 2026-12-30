@@ -618,7 +618,7 @@ export const dict: EnDict = {
       `This clears the contents of ${n} regenerable directories. ${floor ? `The scan measured at least ${floor}; this is not a reclaimable space estimate.` : "There is not enough scan data to estimate the size."} The folders themselves are kept. No backup is created. Run elevated for system-level layouts; failures are listed. Continue?`,
     regenDone: (n: number, size: string) => `Cleaned ${n} layouts. Logical size decreased by about ${size} · Net space freed not verified`,
     regenReclaimedUnknown: (n: number) => `Fully cleaned ${n} directories · Net space freed not verified`,
-    regenSkipped: (n: number) => `${n} skipped (locked or access denied)`,
+    regenSkipped: (n: number) => `${n} not fully cleaned`,
     regenBlockServicing: "Cleanup paused while Windows servicing is active or unverified",
     cliTitle: "Global CLI packages",
     cliHint: "Review npm, pnpm and Yarn Classic global tools. Back up supported npm and Yarn Classic packages before removal.",

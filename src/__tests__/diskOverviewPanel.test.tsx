@@ -151,6 +151,55 @@ it.each(["overview", "standalone", "radar"])("discards the confirmed cache selec
   expect(toast.success).not.toHaveBeenCalled();
 });
 
+it.each([
+  { mode: "overview", outcome: "mixed" },
+  { mode: "standalone", outcome: "cleaned" },
+  { mode: "radar", outcome: "refused" },
+] as const)("retains the cache cleanup result during and after the $mode refresh", async ({ mode, outcome }) => {
+  mockLoads();
+  if (mode === "radar") setLang("en");
+  const L = t();
+  const path = "C:\\Windows\\Temp";
+  const servicing = "C:\\Windows\\CbsTemp";
+  const partial = outcome === "mixed";
+  if (partial) vi.mocked(api.regenerableLayouts).mockResolvedValueOnce({ rules_stamp: "revision", omitted: 0, items: [
+    { path, reason: "win_temp", size_kb: 1200, size_capped: false, deletable: true, block_reason: null },
+    { path: servicing, reason: "cbs_temp", size_kb: 3400, size_capped: false, deletable: true, block_reason: null },
+  ] });
+  const result = { cleaned: [path], skipped: partial ? [{ path: servicing, message: "servicing_busy" }] : [],
+    reclaimed_kb: partial ? null : 1200 };
+  let settleCleanup!: () => void;
+  vi.mocked(api.deleteRegenerableLayouts).mockReturnValueOnce(new Promise((resolve, reject) => {
+    settleCleanup = () => outcome === "refused" ? reject(new Error("cache:rescan")) : resolve(result);
+  }));
+  render(<DiskOverviewPanel onClose={vi.fn()} initialCleanup={mode === "standalone"}
+    focusCachePath={mode === "radar" ? path : undefined} />);
+  if (mode === "overview") fireEvent.click(screen.getByRole("tab", { name: L.diskOverviewTabCleanup }));
+  fireEvent.click(await screen.findByRole("checkbox", { name: path }));
+  if (partial) fireEvent.click(screen.getByRole("checkbox", { name: servicing }));
+  let finishRefresh!: () => void;
+  vi.mocked(api.regenerableLayouts).mockImplementationOnce(() => new Promise(resolve => {
+    finishRefresh = () => resolve({ items: [], omitted: 0 });
+  }));
+  fireEvent.click(screen.getByRole("button", { name: L.regenClean }));
+  const chosen = (partial ? [path, servicing] : [path]).sort();
+  await waitFor(() => expect(api.deleteRegenerableLayouts).toHaveBeenCalledOnce());
+  const [targets, stamp] = vi.mocked(api.deleteRegenerableLayouts).mock.calls[0]!;
+  expect([...targets].sort()).toEqual(chosen);
+  expect(stamp).toBe("revision");
+  expect(screen.getByRole("button", { name: L.regenCleaning })).toHaveProperty("disabled", true);
+  await act(async () => settleCleanup());
+  await waitFor(() => expect(api.regenerableLayouts).toHaveBeenCalledTimes(2));
+  const summary = outcome === "refused" ? L.specialtyCleanupRescan :
+    partial ? L.regenReclaimedUnknown(1) : L.regenDone(1, formatSize(1200));
+  expect.soft(screen.queryByLabelText(L.actionResult)?.textContent ?? "").toContain(summary);
+  await act(async () => finishRefresh());
+  const notice = screen.getByLabelText(L.actionResult);
+  expect(notice.textContent).toContain(summary);
+  if (partial) expect(notice.textContent).toContain(L.regenSkipped(1));
+  expect(screen.queryByRole("checkbox", { name: path })).toBeNull();
+});
+
 it.each(["overview","standalone","radar"])("stops before confirmation when current rules cannot be read in %s",async mode=>{
   mockLoads();
   const path="C:\\Windows\\Temp";

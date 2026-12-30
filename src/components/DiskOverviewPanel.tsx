@@ -1,14 +1,16 @@
 import { space,volumeLabel } from "../lib/spaceMeter";
 import { SpaceReview } from "./SpaceReview";
+import { ActionResult, actionResults } from "./ActionResult";
 import { ToolPageHeader, useToolReload } from "./ToolPage";
 import { BackButton } from "./ui/BackButton";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { panelWrites, usePanelWrites } from "../hooks/usePanelWrites";
 import { api } from "../lib/api";
-import { t, formatSize } from "../i18n";
+import { t, formatSize, type Strings } from "../i18n";
 import { cssStyles as css } from "../styles";
 import { diagnosticReason, formatError } from "../lib/format";
 import { backendErrorText } from "../lib/backendText";
+import { cleanupItemReasonText } from "../lib/cleanupFeedback";
 import { isKnownNonElevated, needsAdminRights, offerElevatedRestart } from "../lib/elevate";
 import { toast } from "../lib/toast";
 import { requestConfirmEx } from "../lib/confirm";
@@ -263,6 +265,7 @@ export function DiskOverviewPanel({
     retire();
   }, [endReview, regenScan.data, retire]);
   const regenBusy = writes.busy;
+  const [cleanupResults] = useState(() => actionResults());
   // Row selection, bulk selection and dispatch share the same snapshot.
   const {heading,reload}=useToolReload(()=>{
     setRegenSel(new Set());
@@ -433,6 +436,7 @@ export function DiskOverviewPanel({
     const operation = writes.begin(onCacheBusy);
     if (!operation) return;
     const review = beginReview();
+    let showResult: ReturnType<typeof cleanupResults.begin> | undefined;
     try {
       // Fail early for an unreadable store. The native writer still checks
       // the scan stamp and current rules independently at disposition time.
@@ -445,35 +449,47 @@ export function DiskOverviewPanel({
       if (operation.signal.aborted || !stillReviewing(review)) return;
       const prompt = t();
       const size = totalKb === 0 ? "0 KB" : formatSize(totalKb);
-      const message = selected.some(item => item.size_capped)
+      const confirmation = selected.some(item => item.size_capped)
         ? prompt.regenCleanConfirmFloor(chosen.length, totalKb ? size : null)
         : prompt.regenCleanConfirm(chosen.length, size);
       const { ok } = await requestConfirmEx({
         signal: operation.signal,
         title: prompt.regenTitle,
-        message: focused ? `${message}\n\n${chosen[0]}` : message,
+        message: focused ? `${confirmation}\n\n${chosen[0]}` : confirmation,
         targets: chosen,
         confirmLabel: prompt.regenClean,
         danger: true,
       });
       if (!ok || !stillReviewing(review) || !operation.dispatch({before:space.revision()})) return;
+      cleanupResults.show(null);
+      showResult = cleanupResults.begin();
       // The writer consumes the scan even if the operation fails. Never
       // retry or transfer the old selection to a fresh scan.
       setRegenSel(new Set());
       const report = await api.deleteRegenerableLayouts(chosen, stamp);
-      const outcome = t();
-      if (report.skipped.length) {
-        toast.error(outcome.regenSkipped(report.skipped.length), {
-          detail: report.skipped.map((s) => `${s.path}: ${s.message}`).join("\n"),
-        });
-      }
-      if (report.reclaimed_kb === null) {
-        toast.info(outcome.regenReclaimedUnknown(report.cleaned.length)+volumeLabel(report.volume_changes));
-      } else if (report.cleaned.length) {
-        toast.success(outcome.regenDone(report.cleaned.length, formatSize(report.reclaimed_kb))+volumeLabel(report.volume_changes));
-      }
+      const describe = (labels: Strings) => {
+        const cleaned = report.cleaned.length;
+        const skipped = report.skipped.length;
+        const summary = report.reclaimed_kb === null ? labels.regenReclaimedUnknown(cleaned)
+          : cleaned ? labels.regenDone(cleaned, formatSize(report.reclaimed_kb)) : skipped ? "" : labels.cleanupNothingRemoved(0);
+        const message = [summary, skipped ? labels.regenSkipped(skipped) : ""].filter(Boolean).join(" · ") +
+          volumeLabel(report.volume_changes);
+        const detail = report.skipped.map(({ path, message: cause }) => {
+          const reason = cause === "servicing_busy" ? labels.regenBlockServicing : cleanupItemReasonText(cause, labels);
+          return `${path} · ${reason === labels.backendDetailUnavailable ? cause : reason}`;
+        }).join("\n");
+        return { subject: labels.regenTitle, message, detail, error: skipped > 0 };
+      };
+      showResult(describe);
+      const { message, detail, error } = describe(t());
+      if (error) toast.error(message, { detail });
+      else if (report.reclaimed_kb === null || !report.cleaned.length) toast.info(message);
+      else toast.success(message);
     } catch (e) {
-      toast.error(backendErrorText(formatError(e)));
+      const reason = diagnosticReason(e);
+      const message = () => backendErrorText(formatError(reason));
+      showResult?.(labels => ({ subject: labels.regenTitle, message: message(), error: true }));
+      toast.error(message());
     } finally {
       // The native scan is consumed even on failure. Only mounted readers
       // refresh, and they cannot join an earlier pending scan.
@@ -699,6 +715,8 @@ export function DiskOverviewPanel({
       {tab === "cleanup" && (
         <div id={cacheOnly ? undefined : "disk-overview-panel-cleanup"} role={cacheOnly ? undefined : "tabpanel"}
           aria-labelledby={cacheOnly ? undefined : "disk-overview-tab-cleanup"}>
+          <ActionResult source={cleanupResults} />
+          {writes.progress !== null && <p role="status" className="remova-tool-note">{L.regenCleaning}</p>}
           {rows.length > 0 && !initialCleanup && <p className="remova-tool-note">{focused ? L.regenHint : L.triageHint}</p>}
           {triage?.anchor_budget_exhausted && (
             <p role="status" style={css.muted}>{L.triageAnchorBudgetExhausted}</p>
@@ -857,7 +875,7 @@ export function DiskOverviewPanel({
                   disabled={selectionLocked || regenSel.size === 0}
                   onClick={() => void cleanRegen()}
                 >
-                  {regenBusy ? L.regenCleaning : L.regenClean}
+                  {writes.progress !== null ? L.regenCleaning : L.regenClean}
                 </button>
               </div>
             </>

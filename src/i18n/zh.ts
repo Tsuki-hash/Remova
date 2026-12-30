@@ -606,7 +606,7 @@ export const dict = {
       `将清空 ${n} 个可再生目录里的内容。${floor ? `目前只测得至少 ${floor}（不是可释放空间）。` : "未能测得足够信息来估算占用。"}目录本身保留，不创建备份。系统级布局建议以管理员身份运行，失败项会列出。继续？`,
     regenDone: (n: number, size: string) => `已清理 ${n} 项，目录逻辑大小减少约 ${size} · 实际释放未核实`,
     regenReclaimedUnknown: (n: number) => `已完整清理 ${n} 个目录 · 实际释放未核实`,
-    regenSkipped: (n: number) => `${n} 项被跳过（被占用或权限不足）`,
+    regenSkipped: (n: number) => `${n} 项未完整清理`,
     regenBlockServicing: "Windows 维护正在运行或状态无法确认，暂缓清理",
     cliTitle: "全局 CLI 包",
     cliHint: "查看 npm、pnpm 和 Yarn Classic 全局工具。符合条件的 npm 和 Yarn Classic 包可备份后移除。",

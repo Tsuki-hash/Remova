@@ -74,6 +74,27 @@ it("clears old results and retires a confirmation after scope changes", async ()
   expect(screen.queryByRole("checkbox", { name: keptPath })).toBeNull();
 });
 
+it("shows cleanup progress while the native write is pending and retains a rejected result", async () => {
+  const L = t();
+  vi.mocked(api.orphanScan).mockResolvedValueOnce({
+    items: [item(keptPath)], omitted: 0, completeness: complete, cleanup_allowed: true, scope_revision: 73,
+  });
+  let rejectCleanup!: (reason: Error) => void;
+  vi.mocked(api.fullCleanup).mockReturnValueOnce(new Promise((_, reject) => { rejectCleanup = reject; }));
+  render(<Harness />);
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("checkbox", { name: keptPath }));
+  const button = screen.getByRole("button", { name: `${L.cleanup} (1)` });
+  await act(async () => { fireEvent.click(button); });
+  expect.soft(screen.queryByText(L.regenCleaning)).toBeTruthy();
+  expect(button).toHaveProperty("disabled", true);
+  await act(async () => { rejectCleanup(new Error("cache:rescan")); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(8000); });
+  expect(screen.queryByText(L.regenCleaning)).toBeNull();
+  expect(screen.getByRole("alert").textContent).toBe(L.specialtyCleanupRescan);
+  expect(api.orphanScan).toHaveBeenCalledOnce();
+});
+
 const cases = (["zh", "en"] as const).flatMap(lang =>
   (["owner", "unverified", "mixed"] as const).flatMap(outcome =>
     (["empty", "partial", "error"] as const).map(refresh => ({ lang, outcome, refresh }))));

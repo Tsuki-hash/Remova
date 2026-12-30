@@ -135,6 +135,47 @@ const installerPanel = (scan: () => Promise<ScopedScanResult>) =>
   render(<ScopedScanPanel title={t().installerTitle} hint={t().installerHint} appName={t().installerTitle}
     scan={scan} cleanupSource="installer" onClose={vi.fn()} onError={vi.fn()} onLastReport={vi.fn()} />);
 
+it.each([
+  { lang: "zh", mount: panel, refreshFails: false },
+  { lang: "en", mount: installerPanel, refreshFails: true },
+] as const)("shows the cleanup outcome before and after the refresh ($lang)", async ({ lang, mount, refreshFails }) => {
+  setLang(lang);
+  const L = t();
+  const item = toolCache("C:\\Fixture\\CachedData", "browser", 1024);
+  let completeCleanup!: (value: FullCleanupReport) => void;
+  const cleanupReply = new Promise<FullCleanupReport>(resolve => { completeCleanup = resolve; });
+  let finishRefresh!: () => void;
+  const refresh = new Promise<ScopedScanResult>((resolve, reject) => {
+    finishRefresh = () => refreshFails ? reject(new Error("scan:busy")) : resolve(result([]));
+  });
+  const scan = vi.fn().mockResolvedValueOnce(result([item], { scope_revision: 17 }))
+    .mockReturnValueOnce(refresh);
+  vi.mocked(api.fullCleanup).mockReturnValueOnce(cleanupReply);
+  mount(scan);
+  fireEvent.click(await screen.findByText(item.path));
+  fireEvent.click(screen.getByRole("button", { name: `${L.cleanup} (1)` }));
+  await waitFor(() => expect(api.fullCleanup).toHaveBeenCalledOnce());
+  expect.soft(screen.queryByText(L.regenCleaning, { selector: "strong" })).toBeTruthy();
+  expect.soft(screen.getByRole("status").textContent).toBe(L.regenCleaning);
+  expect.soft(screen.queryByText(L.analyzing)).toBeNull();
+  expect(screen.getByRole("button", { name: L.scanStart })).toHaveProperty("disabled", true);
+  const summary = L.cleanupOutcome(1, 0, 0, 0);
+  expect(screen.queryByText(summary)).toBeNull();
+
+  await act(async () => completeCleanup(report()));
+  await waitFor(() => expect(scan).toHaveBeenCalledTimes(2));
+  expect.soft(screen.queryByText(summary)).toBeTruthy();
+  expect.soft(screen.queryByText(L.regenCleaning)).toBeNull();
+  expect(screen.getByRole("button", { name: L.scanStart })).toHaveProperty("disabled", true);
+  await act(async () => finishRefresh());
+  expect(screen.getByText(summary)).toBeTruthy();
+  expect(screen.getByRole("button", { name: L.scanStart })).toHaveProperty("disabled", false);
+  expect(screen.queryByText(item.path)).toBeNull();
+  expect(screen.getAllByText(refreshFails ? L.scanFailedIncomplete : L.scanEmptyNone).length).toBeGreaterThan(0);
+  expect(api.fullCleanup).toHaveBeenCalledExactlyOnceWith(expect.anything(), [item],
+    expect.objectContaining({ scope_revision: 17 }));
+});
+
 it("reports cleanup after closing the panel without starting another scan", async () => {
   const L = t();
   const item = toolCache("C:\\cache\\uv", "dev");
@@ -311,7 +352,7 @@ it("clears the previous report when a cleanup cannot even be submitted", async (
       { path: "C:\\cache\\uv", kind: "dir", status: "deleted", message: "ok" },
       { path: "C:\\cache\\cargo", kind: "dir", status: "failed", message: "os error 32: being used by another process" },
     ],
-  })).mockRejectedValueOnce(new Error("ipc closed"));
+  })).mockRejectedValueOnce(new Error("cache:rescan"));
   panel(() => Promise.resolve(result(items)));
   await screen.findByText("C:\\cache\\uv");
   fireEvent.click(screen.getByRole("button", { name: L.cleanupLowRisk }));
@@ -322,6 +363,7 @@ it("clears the previous report when a cleanup cannot even be submitted", async (
   fireEvent.click(screen.getByRole("button", { name: new RegExp(L.cleanup) }));
   await waitFor(() => expect(screen.queryByText(L.cleanupResultTitle)).toBeNull());
   expect(screen.queryByRole("button", { name: new RegExp(L.retryFailedItems) })).toBeNull();
+  expect(screen.getByText(L.specialtyCleanupRescan)).toBeTruthy();
   expect(screen.getByText("C:\\cache\\uv")).toBeTruthy();
 });
 
@@ -600,6 +642,21 @@ it("states all four cleanup outcomes, not just deleted and failed", async () => 
   fireEvent.click(screen.getByRole("button", { name: new RegExp(L.cleanup) }));
   await waitFor(() => expect(toast.error).toHaveBeenCalled());
   expect(vi.mocked(toast.error).mock.calls[0]![0]).toBe(L.cleanupOutcome(17, 3, 4, 2));
+  expect(screen.getByText(L.cleanupOutcome(17, 3, 4, 2))).toBeTruthy();
+});
+
+it("keeps the aborted cleanup reason and skips the automatic refresh", async () => {
+  const L = t();
+  const item = toolCache("C:\\Fixture\\Cache", "browser");
+  const scan = vi.fn(async () => result([item]));
+  vi.mocked(api.fullCleanup).mockResolvedValueOnce(report({ aborted: true, deleted: 0,
+    errors: ["file example: named data streams cannot be backed up or restored"] }));
+  panel(scan);
+  fireEvent.click(await screen.findByText(item.path));
+  fireEvent.click(screen.getByRole("button", { name: `${L.cleanup} (1)` }));
+  expect(await screen.findByText(L.backendBackupNamedStreams)).toBeTruthy();
+  expect(screen.queryByText(L.regenCleaning)).toBeNull();
+  expect(scan).toHaveBeenCalledOnce();
 });
 
 it("names the suspected / shared-root category in the cleanup confirmation", async () => {

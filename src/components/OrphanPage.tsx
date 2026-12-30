@@ -1,5 +1,5 @@
 import { useReadFailure } from "../hooks/useReadFailure";
-import { diagnostic, publishDiagnostic } from "../hooks/useDiagnostic";
+import { diagnostic, publishDiagnostic, useDiagnostic } from "../hooks/useDiagnostic";
 import { AppStack } from "./AppStack";
 import { reviewSource } from "../lib/reportSource";
 import { ResultReview } from "./ResultReview";
@@ -48,7 +48,9 @@ export function OrphanPage({
   const L = t();
   const reportRead = useReadFailure(onError);
   const [items, setItems] = useState<CleanupItem[] | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [phase, setPhase] = useState<"scanning" | "cleaning" | null>(null);
+  const busy = phase !== null;
+  const [cleanupError, setCleanupError] = useDiagnostic();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [cleanupAllowed, setCleanupAllowed] = useState(false);
   const [scopeRevision, setScopeRevision] = useState<number>();
@@ -96,7 +98,7 @@ export function OrphanPage({
   const scan = async (quiet = false) => {
     if (busy) return;
     const round = nextScanRound();
-    setBusy(true);
+    setPhase("scanning");
     clearScan();
     // One channel for the whole run — no sticky pile-up.
     const progressToast = quiet ? undefined : toast.info(L.orphanScanProgress, { channel: ORPHAN_CHANNEL });
@@ -144,7 +146,7 @@ export function OrphanPage({
       toast.error(msg(), { channel: quiet ? `${ORPHAN_CHANNEL}-refresh` : ORPHAN_CHANNEL });
     } finally {
       if (progressToast !== undefined) toast.dismiss(progressToast);
-      if (isCurrentScanRound(round)) setBusy(false);
+      if (isCurrentScanRound(round)) setPhase(null);
     }
   };
 
@@ -176,7 +178,8 @@ export function OrphanPage({
       checkbox: { label: L.confirmBackupBeforeCleanup, defaultChecked: false, status: L.cleanupBackupStatus },
     });
     if (!ok || !isCurrentScanRound(round)) return;
-    setBusy(true);
+    setPhase("cleaning");
+    setCleanupError(null);
     try {
       const app: InstalledApp = {
         name: L.orphanScan,
@@ -215,10 +218,12 @@ export function OrphanPage({
       if (current) await scan(true);
     } catch (e) {
       const current = isCurrentScanRound(round);
-      const msg = publishDiagnostic(current ? onError : undefined, diagnostic(e, "cleanup"));
+      const reason = diagnostic(e, "cleanup");
+      if (current) setCleanupError(reason);
+      const msg = publishDiagnostic(current ? onError : undefined, reason);
       toast.error(msg, { channel: current ? ORPHAN_CHANNEL : `${ORPHAN_CHANNEL}-cleanup` });
     } finally {
-      if (isCurrentScanRound(round)) setBusy(false);
+      if (isCurrentScanRound(round)) setPhase(null);
     }
   };
 
@@ -283,6 +288,7 @@ export function OrphanPage({
           </div>
         )}
       </header>
+      {cleanupError && <p role="alert" className="remova-orphan-cleanup-result">{cleanupError}</p>}
       {lastReport && (
         <section className="remova-orphan-cleanup-result" aria-label={L.orphanCleanupResult}>
           <h2>{L.orphanCleanupResult}</h2>
@@ -344,7 +350,9 @@ export function OrphanPage({
               >
                 {L.clearSelection}
               </button>
-              <span className="remova-orphan-selection-meta" role="status">{selectedMeta}</span>
+              <span className="remova-orphan-selection-meta" role="status">
+                {phase === "cleaning" ? L.regenCleaning : selectedMeta}
+              </span>
               <button
                 style={{
                   ...css.btn,

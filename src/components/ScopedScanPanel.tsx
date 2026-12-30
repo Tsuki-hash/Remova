@@ -2,7 +2,7 @@ import { SpaceReview } from "./SpaceReview";
 import { useLocationLabel, useOpenLocation } from "../hooks/useOpenLocation";
 import { panelWrites, usePanelWrites } from "../hooks/usePanelWrites";
 import { useReadFailure } from "../hooks/useReadFailure";
-import { diagnostic, publishDiagnostic } from "../hooks/useDiagnostic";
+import { diagnostic, publishDiagnostic, useDiagnostic } from "../hooks/useDiagnostic";
 import { ToolEmpty } from "./MoreToolCard";
 import { ToolPageHeader } from "./ToolPage";
 import { ResultReview } from "./ResultReview";
@@ -12,7 +12,7 @@ import { api, type CleanupSourceId } from "../lib/api";
 import { currentLang, t, formatSize } from "../i18n";
 import { cssStyles as css } from "../styles";
 import { backendText } from "../lib/backendText";
-import { cleanupAbortText, cleanupAccomplishedSomething, cleanupFeedback } from "../lib/cleanupFeedback";
+import { cleanupAbortText, cleanupAccomplishedSomething, cleanupFeedback, cleanupOutcomeText } from "../lib/cleanupFeedback";
 import { requestConfirmEx } from "../lib/confirm";
 import { toast } from "../lib/toast";
 import { LocalItemIcon } from "./AppIcon";
@@ -114,14 +114,17 @@ export function ScopedScanPanel({
   const { omitted, unverified = 0, degraded } = coverage;
   const slot = cleanupSlots[cleanupSource];
   const writes = usePanelWrites(slot, cleanupSource);
-  const [pending, setBusy] = useState(false);
-  const busy = pending || writes.busy;
+  const [scanning, setScanning] = useState(false);
+  const [cleaning, setCleaning] = useState(false);
+  const busy = scanning || writes.busy;
   const [manualChoice, setManualChoice] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const scopeRevision = useRef<number | undefined>(undefined);
-  /** Kept on screen after the toast fades so failures stay actionable. */
+  /** Keep the last operation visible while the scan list refreshes. */
   const [outcome, setResult] = useState<{report: FullCleanupReport; scope: ConfirmedScope} | null>(null);
   const result = outcome?.report;
+  const [cleanupError, setCleanupError] = useDiagnostic();
+  const cleanupStatus = cleaning ? L.regenCleaning : cleanupError ?? (result && cleanupOutcomeText(result, L));
   // the toast disappears in seconds; the header keeps the finding.
   const [lastScanCount, setLastScanCount] = useState<number | null>(null);
   const { runReadOnly, cancel, progress } = useAssociationScan();
@@ -144,10 +147,10 @@ export function ScopedScanPanel({
   // the progress bar no longer announces its 250 ms stage updates.
   // This outer region collapses them into one announcement when a stage settles.
   const liveText =
-    busy && progress && (progress.status === "running" || progress.status === "stopping")
+    scanning && progress && (progress.status === "running" || progress.status === "stopping")
       ? L.scanStage(progress.stage)
       : summaryText;
-  const announcedSummary = useSettledText(liveText, busy ? 800 : 400);
+  const announcedSummary = useSettledText(liveText, scanning ? 800 : 400);
   // bucket groups, largest measured item first inside each group. Backend
   // insertion order buried a multi-GB browser cache under KB-sized npm dirs.
   const rows = useMemo<Row[]>(() => {
@@ -165,7 +168,7 @@ export function ScopedScanPanel({
   const locationLabel = useLocationLabel(items);
   const runScan = useCallback(async (quiet = false, recheck = false) => {
     const round = nextScanRound();
-    setBusy(true);
+    setScanning(true);
     setItems(null);
     setManualChoice(recheck);
     setFailure(null);
@@ -176,8 +179,9 @@ export function ScopedScanPanel({
     // The internal post-cleanup refresh must keep them on screen.
     if (!quiet) {
       setResult(null);
+      setCleanupError(null);
+      toast.info(L.scanInProgress, { channel });
     }
-    if (!quiet) toast.info(L.scanInProgress, { channel });
     try {
       // `normalizeScopedScan` runs before the progress counter reads the result,
       // so a bare-array payload (backend rollout in flight) still reports a count.
@@ -214,10 +218,10 @@ export function ScopedScanPanel({
       reportRead(msg);
       toast.error(msg(), { channel: quiet ? `${channel}-refresh` : channel });
     } finally {
-      if (isCurrentScanRound(round)) setBusy(false);
+      if (isCurrentScanRound(round)) setScanning(false);
     }
   }, [scan, runReadOnly, L, reportRead, channel, nextScanRound, isCurrentScanRound,
-      setBusy, setManualChoice, setItems, setFailure, setLastScanCount, setSelected, setCoverage, setResult]);
+      setScanning, setCleanupError, setManualChoice, setItems, setFailure, setLastScanCount, setSelected, setCoverage, setResult]);
 
   useEffect(() => {
     // A previous instance may still be waiting for a native write.
@@ -264,9 +268,11 @@ export function ScopedScanPanel({
     const { picked, backup, revision } = scope;
     if (!picked.length || !slot.snapshot().busy) return false;
     const round = nextScanRound();
-    setBusy(true);
+    setCleaning(true);
+    setCleanupError(null);
+    let report: FullCleanupReport;
     try {
-      const report = await api.fullCleanup(buildApp(), picked, {
+      report = await api.fullCleanup(buildApp(), picked, {
         dry_run: false,
         skip_official_uninstall: true,
         backup_enabled: backup,
@@ -276,37 +282,38 @@ export function ScopedScanPanel({
         cleanup_source: cleanupSource,
         ...(revision !== undefined && { scope_revision: revision }),
       });
-      onLastReport(report);
-      const current = isCurrentScanRound(round);
-      const feedbackChannel = current ? (quiet ? `${channel}-refresh` : channel) : `${channel}-cleanup`;
-      cleanupFeedback(report, t(), feedbackChannel);
-      if (!current) return false;
-      setResult({report, scope});
-      if (report.aborted) {
-        const {uninstall_message, errors} = report;
-        publishDiagnostic(onError, () => cleanupAbortText({uninstall_message, errors}, t()));
-      }
-      // Keep the authorized scan live when there are failed rows to retry.
-      if (!report.aborted && report.failed === 0) {
-        await runScan(true);
-      }
-      return cleanupAccomplishedSomething(report);
     } catch (e) {
       const msg = diagnostic(e, "cleanup");
-      // the IPC never ran, so the previous report and its retry button
-      // must not stay on screen as if they described this attempt.
+      // A missing report cannot describe this attempt or authorize a retry.
       const current = isCurrentScanRound(round);
       if (current) {
         setResult(null);
+        setCleanupError(msg);
         publishDiagnostic(onError, msg);
       }
       toast.error(msg(), { channel: current ? channel : `${channel}-cleanup` });
       return false;
     } finally {
-      if (isCurrentScanRound(round)) setBusy(false);
+      if (isCurrentScanRound(round)) setCleaning(false);
     }
+
+    onLastReport(report);
+    const current = isCurrentScanRound(round);
+    const feedbackChannel = current ? (quiet ? `${channel}-refresh` : channel) : `${channel}-cleanup`;
+    cleanupFeedback(report, t(), feedbackChannel);
+    if (!current) return false;
+    setResult({report, scope});
+    if (report.aborted) {
+      const {uninstall_message, errors} = report;
+      publishDiagnostic(onError, () => cleanupAbortText({uninstall_message, errors}, t()));
+    }
+    // Keep the authorized scan live when there are failed rows to retry.
+    if (!report.aborted && report.failed === 0) {
+      await runScan(true);
+    }
+    return cleanupAccomplishedSomething(report);
   }, [slot, buildApp, cleanupSource, onError, onLastReport, runScan, channel,
-      nextScanRound, isCurrentScanRound, setBusy, setResult]);
+      nextScanRound, isCurrentScanRound, setCleaning, setCleanupError, setResult]);
 
   const cleanSelected = async () => {
     if (!items || selected.size === 0 || busy) return;
@@ -390,7 +397,7 @@ export function ScopedScanPanel({
 
   return (
     <section className="scope-results"
-      data-scan-state={busy ? "pending" : failure ?? (items === null ? "unknown"
+      data-scan-state={scanning ? "pending" : failure ?? (items === null ? "unknown"
         : incompleteScope(coverage) ? "partial" : "complete")}
       style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }}>
       <ToolPageHeader tool={cleanupSource === "installer" ? "installers" : "toolcache"}
@@ -430,8 +437,14 @@ export function ScopedScanPanel({
           </button>
         </div>
       </div>
-      {/* a live region that exists before the scan and announces only
-          the settled summary; the visible line stays silent. */}
+      {cleanupStatus && (
+        <div style={{ background: "var(--surface-2)", border: "1px solid var(--border)",
+          borderRadius: 10, marginBottom: 8, padding: "8px 12px", overflowWrap: "anywhere" }}>
+          <strong>{cleanupStatus}</strong>
+          {!cleaning && result?.aborted && <div>{cleanupAbortText(result, L)}</div>}
+        </div>
+      )}
+      {/* Announce cleanup immediately and coalesce changing scan summaries. */}
       <div
         role="status"
         aria-live="polite"
@@ -448,7 +461,7 @@ export function ScopedScanPanel({
           border: 0,
         }}
       >
-        {announcedSummary}
+        {cleaning ? L.regenCleaning : announcedSummary}
       </div>
       {/* an omitted count is the only honest way to show a capped list. */}
       {omitted > 0 && (
@@ -467,7 +480,7 @@ export function ScopedScanPanel({
           </ul>
         </details>
       )}
-      <LeftoverSummaryBar summary={summary} scanning={busy} />
+      <LeftoverSummaryBar summary={summary} scanning={scanning} />
       <ScanProgressBar progress={progress} onCancel={cancel} stages={cleanupSource === "installer"
         ? ["preparing", "files", "caches", "sizes", "finalizing"]
         : ["preparing", "files", "sizes", "finalizing"]} />
