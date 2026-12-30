@@ -3,6 +3,8 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { check } from "@tauri-apps/plugin-updater";
 import { ShellFooter } from "../components/ShellChrome";
+import { CloseChoiceHost } from "../components/ui/CloseChoiceHost";
+import { requestCloseChoice, settleCloseChoice } from "../lib/closeMode";
 import { ConfirmHost } from "../components/ui/ConfirmHost";
 import { setLang, t } from "../i18n";
 import { api } from "../lib/api";
@@ -204,4 +206,21 @@ it.each(["confirm", "recheck"])("retires an old update during %s and lets the ne
   expect(getConfirm()?.title).toBe(t().versionInstall + " v" + next.version);
   await act(async () => settleConfirm(false));
   expect(api.downloadVerifiedUpdate).not.toHaveBeenCalled();
+});
+
+it.each(["zh","en"] as const)("leaves an independent window decision in control on recheck (%s)",async lang=>{
+  setLang(lang);
+  const {confirm}=await begin();
+  render(<CloseChoiceHost/>);
+  let answer!: (v:boolean)=>void;
+  vi.mocked(api.onlineUpdateSupported).mockReturnValueOnce(new Promise(resolve=>{answer=resolve;}));
+  await confirm();
+  act(()=>{ void requestCloseChoice(); });
+  try {
+    const active=document.activeElement;
+    await act(async()=>answer(true));
+    expect(document.activeElement).toBe(active);
+    expect(check).not.toHaveBeenCalled();
+    expect(api.downloadVerifiedUpdate).not.toHaveBeenCalled();
+  } finally {act(()=>settleCloseChoice("cancel"));}
 });

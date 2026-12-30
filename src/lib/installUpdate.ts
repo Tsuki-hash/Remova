@@ -9,6 +9,13 @@ import type { UpdateInfo } from "./updateCheck";
 
 export type UpdateProgress = { phase: "checking" | "downloading" | "installing"; percent?: number };
 
+// A window decision can be open independently of the shared confirmation
+// store. Recheck both hosts after each asynchronous eligibility check.
+function canContinue(signal: AbortSignal, idle: () => boolean) {
+  return !signal.aborted && idle() &&
+    (typeof document === "undefined" || !document.querySelector('dialog[open], [aria-modal="true"]'));
+}
+
 export async function installUpdate(
   info: UpdateInfo,
   busyRef: { current: boolean },
@@ -21,8 +28,7 @@ export async function installUpdate(
   if (!info.installInApp) throw new Error("update:manual_only_type");
   const canPrompt = captureConfirmIdle();
   const eligible = await api.onlineUpdateSupported();
-  if (signal.aborted || !canPrompt() ||
-      (typeof document !== "undefined" && document.querySelector('dialog[open], [aria-modal="true"]'))) return;
+  if (!canContinue(signal, canPrompt)) return;
   if (busyRef.current || isMonitoring() || !updateSlotAvailable()) throw new Error(UPDATE_BUSY);
   if (!eligible) throw new Error("update:manual_only_env");
   const L = t();
@@ -38,7 +44,7 @@ export async function installUpdate(
   if (busyRef.current || isMonitoring()) throw new Error(UPDATE_BUSY);
   const stillIdle = captureConfirmIdle();
   const supported = await api.onlineUpdateSupported();
-  if (signal.aborted || !stillIdle()) return;
+  if (!canContinue(signal, stillIdle)) return;
   if (!supported) throw new Error("update:manual_only_env");
   if (busyRef.current || isMonitoring()) throw new Error(UPDATE_BUSY);
   const release = acquireUpdateSlot();
