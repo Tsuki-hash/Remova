@@ -277,6 +277,14 @@ fn create_private_session_dir(path: &Path) -> std::io::Result<()> {
 }
 
 pub fn create_session(app_name: &str) -> std::io::Result<PathBuf> {
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    create_session_at(app_name, ts)
+}
+
+fn create_session_at(app_name: &str, ts: u64) -> std::io::Result<PathBuf> {
     // charset must match `is_session_name` (alnum + `-` `_` only).
     let safe: String = app_name
         .chars()
@@ -289,10 +297,6 @@ pub fn create_session(app_name: &str) -> std::io::Result<PathBuf> {
         })
         .take(60)
         .collect();
-    let ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
     // Claim the session dir with create_dir — never exists-then-reuse (race).
     let root = backup_root();
     let _root_pins = crate::fsutil::create_dirs_pinned(&root)?;
@@ -1325,37 +1329,96 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
-    /// Session dir must be claimed with create_dir (no exists-then-reuse race).
+    fn occupy_session_names(root: &Path, ts: u64, count: u32) -> Vec<PathBuf> {
+        (0..count)
+            .map(|i| {
+                let suffix = if i == 0 {
+                    String::new()
+                } else {
+                    format!("_{i}")
+                };
+                let path = root.join(format!("{ts}_raceapp{suffix}"));
+                fs::create_dir(&path).unwrap();
+                fs::write(path.join("foreign.marker"), i.to_le_bytes()).unwrap();
+                path
+            })
+            .collect()
+    }
+
+    fn assert_foreign_sessions_untouched(paths: &[PathBuf]) {
+        for (i, path) in paths.iter().enumerate() {
+            assert_eq!(fs::read_dir(path).unwrap().count(), 1, "{path:?}");
+            assert_eq!(
+                fs::read(path.join("foreign.marker")).unwrap(),
+                (i as u32).to_le_bytes()
+            );
+        }
+    }
+
     #[test]
     fn create_session_never_reuses_foreign_directory() {
         let _guard = lock_backup_env();
-        let root = std::env::temp_dir().join(format!("remova_sess_claim_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        let _set = crate::test_support::EnvVar::set("REMOVA_BACKUP_DIR", &root);
-        // Occupy timestamp names with foreign non-empty directories (span a
-        // few seconds so the test does not flake across a clock tick).
-        let base_ts = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        for ts in base_ts..base_ts.saturating_add(3) {
-            for n in 0..100u32 {
-                let name = if n == 0 {
-                    format!("{ts}_raceapp")
-                } else {
-                    format!("{ts}_raceapp_{n}")
-                };
-                let occupied = root.join(name);
-                fs::create_dir_all(&occupied).unwrap();
-                fs::write(occupied.join("foreign.marker"), b"x").unwrap();
-            }
-        }
-        let err = create_session("raceapp").unwrap_err();
-        assert!(
-            err.kind() == std::io::ErrorKind::AlreadyExists || err.to_string().contains("exist"),
-            "{err}"
+        let root = crate::test_support::TempDir::new("sess_claim");
+        let _set = crate::test_support::EnvVar::set("REMOVA_BACKUP_DIR", root.path());
+        // Keep the occupied names and the claim in the same timestamp bucket,
+        // regardless of how long writing the foreign files takes.
+        let ts = 1_700_000_000;
+        let occupied = occupy_session_names(&root, ts, 100);
+        let result = create_session_at("raceapp", ts);
+        assert_foreign_sessions_untouched(&occupied);
+        assert_eq!(
+            result.unwrap_err().kind(),
+            std::io::ErrorKind::AlreadyExists
         );
-        let _ = fs::remove_dir_all(&root);
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 100);
+
+        // A later timestamp has its own namespace, even if the last one was full.
+        let next = create_session_at("raceapp", ts + 3).unwrap();
+        assert_eq!(next, root.join(format!("{}_raceapp", ts + 3)));
+        assert!(next.join("files").is_dir() && next.join("registry").is_dir());
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 101);
+
+        // The public entry point uses the same claim path with the real clock.
+        let live = create_session("other app").unwrap();
+        assert_eq!(live.parent(), Some(root.path()));
+        assert!(live
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .ends_with("_other_app"));
+        assert!(live.join("files").is_dir() && live.join("registry").is_dir());
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 102);
+        assert_foreign_sessions_untouched(&occupied);
+    }
+
+    #[test]
+    fn simultaneous_session_claims_have_only_one_winner_for_the_last_name() {
+        let _guard = lock_backup_env();
+        let root = crate::test_support::TempDir::new("sess_last");
+        let _set = crate::test_support::EnvVar::set("REMOVA_BACKUP_DIR", root.path());
+        let ts = 1_700_000_000;
+        let occupied = occupy_session_names(&root, ts, 99);
+        let start = std::sync::Barrier::new(2);
+        let claim = || {
+            start.wait();
+            create_session_at("raceapp", ts)
+        };
+        let (a, b) = std::thread::scope(|scope| {
+            let worker = scope.spawn(claim);
+            let current = claim();
+            (current, worker.join().unwrap())
+        });
+        let (won, error) = match (a, b) {
+            (Ok(won), Err(error)) | (Err(error), Ok(won)) => (won, error),
+            other => panic!("expected exactly one new directory, got {other:?}"),
+        };
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(won, root.join(format!("{ts}_raceapp_99")));
+        assert!(won.join("files").is_dir() && won.join("registry").is_dir());
+        assert_eq!(fs::read_dir(&won).unwrap().count(), 2);
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 100);
+        assert_foreign_sessions_untouched(&occupied);
     }
 
     #[test]
