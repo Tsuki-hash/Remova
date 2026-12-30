@@ -1,7 +1,5 @@
 #!/usr/bin/env node
-// The Windows application uses the single-instance plugin's Win32 implementation.
-// RUSTSEC-2026-0724 affects only its Linux D-Bus dependency. Re-evaluate on
-// any change to the locked pair, the dependency edges or the Windows graph.
+// Verify the Windows dependency boundary and audit the full lockfile.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -19,6 +17,6 @@ assert.equal(process.env.CARGO_BUILD_TARGET ?? target, target);
 auditWindows(lock, args => {
   if (args[0] === "metadata") return execFileSync("cargo",args,options);
   assert.ok(lock === readFileSync(lockPath,"utf8"), "Lockfile changed during verification");
-  console.log("Verified the Linux-only zbus 5.19.0 edge and its absence from " + target);
+  console.log("Verified the Linux-only zbus edge and the absence of zbus and zvariant from " + target);
   execFileSync("cargo",args,{...options,stdio:"inherit"});
 });

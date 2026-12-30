@@ -42,12 +42,14 @@ export function checkScope(lock, all, windows) {
       "5cd0cb5c412a5071b69bab6a6df1583cbb89460d4a83b6a24769b08d15b6b1e1");
     requireEdge(graph, root, instance, null);
     if (graph === all) {
-      const bus = lockedPackage(lock, graph, "zbus", "5.19.0",
-        "5db4be7c075cb421e4b7ee645541604239bd243ba7c357511f4ff3a74b555907");
+      const bus = lockedPackage(lock, graph, "zbus", "5.19.2",
+        "ab2f4ff70bd33dde7eeb4f4cc8d227d919fdbb45227c26ea72e4e343fb9ffd7b");
       requireEdge(graph, instance, bus, 'cfg(target_os = "linux")');
     }
   }
-  assert.ok(!windows.packages.some(p=>p.name==="zbus"), "Windows must not depend on zbus");
+  for (const name of ["zbus", "zvariant"]) {
+    assert.ok(!windows.packages.some(p => p.name === name), "Windows must not depend on " + name);
+  }
 }
 
 export function auditWindows(lock, cargo) {
@@ -55,5 +57,5 @@ export function auditWindows(lock, cargo) {
   const all = JSON.parse(cargo(args));
   const windows = JSON.parse(cargo([...args,"--filter-platform",target]));
   checkScope(lock, all, windows);
-  cargo(["audit","--ignore","RUSTSEC-2026-0724"]);
+  cargo(["audit"]);
 }

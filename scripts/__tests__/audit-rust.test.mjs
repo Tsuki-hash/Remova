@@ -6,7 +6,7 @@ import { checkScope, auditWindows } from "../audit-rust-policy.mjs";
 const source = "registry+https://github.com/rust-lang/crates.io-index";
 const root = { name:"remova", id:"root" };
 const plugin = { name:"tauri-plugin-single-instance", version:"2.4.4", id:"plugin", source };
-const bus = { name:"zbus", version:"5.19.0", id:"bus", source };
+const bus = { name:"zbus", version:"5.19.2", id:"bus", source };
 const edge = (pkg, target=null) => ({pkg,dep_kinds:[{kind:null,target}]});
 const linux = 'cfg(target_os = "linux")';
 const lock = readFileSync(new URL("../../src-tauri/Cargo.lock", import.meta.url), "utf8");
@@ -18,7 +18,7 @@ function graph(windows) {
   return {packages,resolve:{root:root.id,nodes}};
 }
 
-test("the Linux-only advisory applies only to the reviewed registry artifacts", () => {
+test("the single-instance plugin retains the reviewed Linux-only dependency path", () => {
   checkScope(lock,graph(false),graph(true));
   for (const mutate of [
     g=>g.packages[1].version="2.4.5",
@@ -37,17 +37,22 @@ test("the Linux-only advisory applies only to the reviewed registry artifacts", 
     mutate(all);
     assert.throws(()=>checkScope(lock,all,graph(true)));
   }
-  for (const bad of [lock.replace("5db4be7c","00000000"),lock.replace("5cd0cb5c","00000000"),lock + '\n[[package]]\nname = "zbus"\nversion = "5.20.0"\n']) {
+  for (const bad of [lock.replace("ab2f4ff7","00000000"),lock.replace("5cd0cb5c","00000000"),lock + '\n[[package]]\nname = "zbus"\nversion = "5.20.0"\n']) {
     assert.throws(()=>checkScope(bad,graph(false),graph(true)));
   }
 });
 
-test("a missing Windows graph or any Windows zbus path stops the audit exception", () => {
+test("a missing Windows graph or a Windows D-Bus dependency fails the check", () => {
   for (const mutate of [
     g=>g.resolve=null,
     g=>g.resolve.root="other",
     g=>g.resolve.nodes[0].deps=[],
     g=>g.packages.push(bus),
+    ...[bus, {name:"zvariant",id:"variant",version:"5.15.2",source}].map(pkg => g => {
+      g.packages.push(pkg);
+      g.resolve.nodes.push({id:pkg.id,deps:[]});
+      g.resolve.nodes[1].deps.push(edge(pkg.id));
+    }),
     g=>g.resolve.nodes.push({id:bus.id,deps:[]}),
     g=>g.resolve.nodes[1].deps.push(edge(bus.id)),
   ]) {
@@ -57,7 +62,7 @@ test("a missing Windows graph or any Windows zbus path stops the audit exception
   }
 });
 
-test("the full lockfile audit still gates every other advisory and metadata errors fail closed", () => {
+test("the full lockfile audit forwards every advisory and metadata errors fail closed", () => {
   let calls=0;
   assert.throws(()=>auditWindows(lock,args=>{
     if(args[0]==="metadata"){
@@ -67,7 +72,7 @@ test("the full lockfile audit still gates every other advisory and metadata erro
       return JSON.stringify(graph(filtered));
     }
     calls++;
-    assert.deepEqual(args,["audit","--ignore","RUSTSEC-2026-0724"]);
+    assert.deepEqual(args,["audit"]);
     throw Error("another advisory");
   }),/another advisory/);
   assert.equal(calls,1);
@@ -78,5 +83,28 @@ test("CI uses the scoped check without adding a standing Cargo exemption", () =>
   const workflow=readFileSync(new URL("../../.github/workflows/ci.yml",import.meta.url),"utf8");
   assert.match(workflow,/node \.\.\/scripts\/audit-rust\.mjs\s+if \(\$LASTEXITCODE\) \{ exit \$LASTEXITCODE \}/);
   const config=readFileSync(new URL("../../src-tauri/.cargo/audit.toml",import.meta.url),"utf8");
+  assert.match(config,/^ignore\s*=\s*\[\s*\]\s*$/m);
   assert.doesNotMatch(config,/RUSTSEC-2026-0724/);
+});
+
+test("the lockfile contains the patched D-Bus packages from crates.io", () => {
+  for (const [name, version, checksum] of [
+    ["zbus", "5.19.2", "ab2f4ff70bd33dde7eeb4f4cc8d227d919fdbb45227c26ea72e4e343fb9ffd7b"],
+    ["zvariant", "5.15.2", "e00fd8728c81d48b67a05acc60dae50faeefd3e22affd54593d1012f6d766346"],
+  ]) {
+    const entries = lock.replaceAll("\r", "").split("[[package]]\n").filter(block => block.startsWith(`name = "${name}"\n`));
+    assert.equal(entries.length, 1);
+    assert.deepEqual(entries[0].split("\n").slice(1, 4), [
+      `version = "${version}"`, `source = "${source}"`, `checksum = "${checksum}"`,
+    ]);
+  }
+});
+
+test("the audit also runs without exclusions for a clean graph", () => {
+  const commands = [];
+  auditWindows(lock, args => {
+    if (args[0] === "metadata") return JSON.stringify(graph(args.includes("--filter-platform")));
+    commands.push(args);
+  });
+  assert.deepEqual(commands, [["audit"]]);
 });
