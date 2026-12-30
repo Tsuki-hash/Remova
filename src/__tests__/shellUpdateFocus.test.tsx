@@ -224,3 +224,34 @@ it.each(["zh","en"] as const)("leaves an independent window decision in control 
     expect(api.downloadVerifiedUpdate).not.toHaveBeenCalled();
   } finally {act(()=>settleCloseChoice("cancel"));}
 });
+
+for(const initial of ["zh","en"] as const){
+  it.each(["first","confirmed","downloaded"])("reports an unconfirmed update environment in the current language from "+initial+" (%s)",async stage=>{
+    setLang(initial);
+    const install=vi.fn(), close=vi.fn(async()=>{});
+    let reply!:(ok:boolean)=>void;
+    const blocked=new Promise<boolean>(resolve=>{reply=resolve;});
+    const eligibility=vi.mocked(api.onlineUpdateSupported);
+    if(stage!=="first")eligibility.mockResolvedValueOnce(true);
+    if(stage==="downloaded")eligibility.mockResolvedValueOnce(true);
+    eligibility.mockReturnValueOnce(blocked);
+    vi.mocked(check).mockResolvedValue({version:info.version,rid:7,close:async()=>{}} as Metadata);
+    vi.mocked(api.downloadVerifiedUpdate).mockResolvedValue({install,close});
+    const busyRef={current:false};
+    const scene=()=> <><ConfirmHost/><ShellFooter updateInfo={info} busyRef={busyRef}/></>;
+    const view=render(scene());
+    await act(async()=>fireEvent.click(screen.getByRole("button",{name:t().versionInstall+" v"+info.version})));
+    if(stage!=="first")await act(async()=>fireEvent.click(screen.getByRole("button",{name:t().versionInstallClose})));
+    const next=initial==="zh"?"en":"zh";
+    setLang(next);view.rerender(scene());
+    await act(async()=>reply(false));
+    const message=getToasts().at(-1);
+    expect(message?.message).toBe(t().versionInstallFailed);
+    expect(message?.detail).toMatch(next==="zh"?/原.*渠道/:/same.*channel/i);
+    expect(message?.detail).not.toMatch(/管理员|administrator/i);
+    expect(check).toHaveBeenCalledTimes(stage==="downloaded"?1:0);
+    expect(close).toHaveBeenCalledTimes(stage==="downloaded"?1:0);
+    expect(install).not.toHaveBeenCalled();
+    expect(busyRef.current).toBe(false);
+  });
+}

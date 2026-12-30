@@ -182,9 +182,9 @@ export function useMoreHistory(onError: (msg: string) => void, ignoredNames?: re
         // A newer view owns its rows, but the user still needs the exact
         // outcome of the write they confirmed in the previous view.
         const reportRemoval = () => {
-          if (removed > 0 && removed < ids.length) toast.info(L.historyPartialRemoval(removed, ids.length));
-          else if (removed > 0) toast.success(L.historyDeleted);
-          else toast.info(L.historyDeleteNoMatch);
+          if (removed > 0 && removed < ids.length) toast.info(t().historyPartialRemoval(removed, ids.length));
+          else if (removed > 0) toast.success(t().historyDeleted);
+          else toast.info(t().historyDeleteNoMatch);
         };
         if (removed > 0) announceChange();
         if (sequence !== loadSequence.current) return reportRemoval();
@@ -231,7 +231,7 @@ export function useMoreHistory(onError: (msg: string) => void, ignoredNames?: re
     try {
       await api.clearHistory();
       announceChange();
-      toast.success(L.historyCleared);
+      toast.success(t().historyCleared);
       if (sequence !== loadSequence.current) return;
       setHistory([]);
       setHistoryCorruptRows(0);
@@ -245,7 +245,6 @@ export function useMoreHistory(onError: (msg: string) => void, ignoredNames?: re
   const exportCsv = useCallback(async () => {
     if (isWriting() || isExporting()) return;
     setExporting(true);
-    const L = t();
     try {
       const csv = await api.exportHistoryCsv();
       const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
@@ -260,8 +259,8 @@ export function useMoreHistory(onError: (msg: string) => void, ignoredNames?: re
         URL.revokeObjectURL(url);
       }
       const partial = csv.match(/\n# skipped_unreadable_rows,(\d+)\n?$/);
-      if (partial) toast.info(L.historyPartial(Number(partial[1])));
-      else toast.success(L.exportCsv);
+      if (partial) toast.info(t().historyPartial(Number(partial[1])));
+      else toast.success(t().exportCsv);
     } catch (e) {
       publishDiagnostic(onError, diagnostic(e));
     } finally {

@@ -388,7 +388,7 @@ describe("checkUpdateNow flows", () => {
       versionDownloadOpenFailed: "无法打开浏览器",
     };
     await act(async () => {
-      await checkUpdateNow(setUpdateInfo, L);
+      await checkUpdateNow(setUpdateInfo, () => L);
     });
     expect(setUpdateInfo).toHaveBeenCalledWith(
       expect.objectContaining({ version: "99.0.0" }),
@@ -414,7 +414,7 @@ describe("checkUpdateNow flows", () => {
       versionDownloadOpenFailed: "无法打开浏览器",
     };
     await act(async () => {
-      await checkUpdateNow(setUpdateInfo, L);
+      await checkUpdateNow(setUpdateInfo, () => L);
     });
     expect(setUpdateInfo).toHaveBeenCalled();
     expect(openUpdateDownload).not.toHaveBeenCalled();
@@ -434,7 +434,7 @@ describe("checkUpdateNow flows", () => {
       versionDownloadOpenFailed: "无法打开浏览器",
     };
     await act(async () => {
-      await checkUpdateNow(setUpdateInfo, L);
+      await checkUpdateNow(setUpdateInfo, () => L);
     });
     expect(setUpdateInfo).toHaveBeenCalledWith(null);
     expect(toast.success).toHaveBeenCalledWith("已是最新");
@@ -452,7 +452,7 @@ describe("checkUpdateNow flows", () => {
       versionDownloadOpenFailed: "无法打开浏览器",
     };
     await act(async () => {
-      await checkUpdateNow(setUpdateInfo, L);
+      await checkUpdateNow(setUpdateInfo, () => L);
     });
     expect(toast.info).toHaveBeenCalledWith("还没有已发布版本");
     expect(toast.error).not.toHaveBeenCalled();
@@ -471,7 +471,7 @@ describe("checkUpdateNow flows", () => {
       versionDownloadOpenFailed: "无法打开浏览器",
     };
     await act(async () => {
-      await checkUpdateNow(setUpdateInfo, L);
+      await checkUpdateNow(setUpdateInfo, () => L);
     });
     // The reason goes through the shared error formatter — known update:*
     // tokens become localized text instead of leaking internals. A failed
@@ -479,6 +479,25 @@ describe("checkUpdateNow flows", () => {
     expect(toast.error).toHaveBeenCalledWith(formatError("offline"));
     expect(setUpdateInfo).not.toHaveBeenCalled();
     expect(openPath).not.toHaveBeenCalled();
+  });
+
+  it.each(["en","zh"] as const)("uses the language at manual update completion (%s)",async lang=>{
+    const {t,setLang}=await import("../i18n");
+    setLang(lang==="en"?"zh":"en");
+    let finish!:()=>void;
+    checkLatestRelease.mockResolvedValueOnce({ok:true,info:null}).mockImplementationOnce(()=>new Promise(resolve=>{
+      finish=()=>resolve({ok:true,info:null});
+    }));
+    const spies=bootSpies();
+    const {result,unmount}=mountBoot(spies);
+    try {
+      let job!:Promise<void>;
+      await act(async()=>{job=result.current();});
+      setLang(lang);
+      await act(async()=>{finish();await job;});
+      expect(toast.info).toHaveBeenLastCalledWith(t().versionNoRelease);
+      expect(openUpdateDownload).not.toHaveBeenCalled();
+    } finally {unmount();setLang("zh");}
   });
 
   it("ignores a late startup check after a manual check confirms no release", async () => {
@@ -505,7 +524,7 @@ describe("checkUpdateNow flows", () => {
       versionDownloadOpenFailed: "无法打开浏览器",
     };
     await act(async () => {
-      await checkUpdateNow(setUpdateInfo, L);
+      await checkUpdateNow(setUpdateInfo, () => L);
     });
     const shown = String(vi.mocked(toast.error).mock.calls[0]?.[0]);
     expect(shown).not.toContain("update:http_failed");

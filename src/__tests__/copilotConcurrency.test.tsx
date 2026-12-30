@@ -276,3 +276,24 @@ it("omits a name shared with an already hidden publisher from the IPC sample", a
   expect(api.aiParseIntent).toHaveBeenCalledWith("all apps", ["Public"],endpoint);
   expect(apply).toHaveBeenCalledWith(visible, expect.anything());
 });
+
+it.each(["zh","en"] as const)("retains the inline rule failure when language changes to %s during lookup",async lang=>{
+  const {setLang}=await import("../i18n");
+  const {toast}=await import("../lib/toast");
+  let finish!:()=>void;
+  vi.mocked(api.loadIgnore).mockImplementationOnce(()=>new Promise(resolve=>{
+    finish=()=>resolve({publishers:[],names:[]});
+  }));
+  try {
+    setLang(lang==="zh"?"en":"zh");
+    render(<CopilotPanel apps={[]} aiEnabled={false} onApplyFilter={vi.fn()} onAnalyze={vi.fn()}/>);
+    const field=screen.getByRole("textbox");
+    fireEvent.change(field,{target:{value:"你是谁"}});
+    fireEvent.keyDown(field,{key:"Enter"});
+    setLang(lang);
+    await act(async()=>finish());
+    expect(screen.queryByText(t().copilotOfflineUnsupported)).toBeTruthy();
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(api.aiParseIntent).not.toHaveBeenCalled();
+  } finally {setLang("zh");}
+});

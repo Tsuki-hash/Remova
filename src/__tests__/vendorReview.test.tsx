@@ -276,3 +276,48 @@ it.each(["zh","en"] as const)("keeps a committed export independent of a newer p
     for(const spy of [preview,save,close,stop])spy.mockRestore();
   }
 });
+
+for(const initial of ["zh","en"] as const){
+  it.each(["escape","save","fail","result"])("localizes export after both asynchronous boundaries from "+initial+" (%s)",async mode=>{
+    const {exportFirst}=await import("../lib/saveCopy");
+    const {getConfirm,settleConfirm}=await import("../lib/confirm");
+    setLang(initial);
+    let ready!:()=>void;
+    const preview=vi.spyOn(api,"previewConfigExport").mockImplementation(()=>new Promise(resolve=>{
+      ready=()=>resolve({id:"copy-grant",name:"keys.xml",bytes:4});
+    }));
+    let finish!:()=>void;
+    const save=vi.spyOn(api,"exportConfig").mockImplementation(()=>new Promise((resolve,reject)=>{
+      finish=()=>mode==="fail"?reject(new Error("copy:write")):
+        resolve({folder:"D:\\Copy",items:[{name:"keys.xml",state:"saved"}]});
+    }));
+    const close=vi.spyOn(api,"closeConfigExport").mockResolvedValue(undefined);
+    const uninstall=vi.spyOn(api,"officialUninstall");
+    try {
+      render(<ConfirmHost/>);
+      const job=exportFirst(app,{vendorReview:"review"},()=>true);
+      if(mode!=="result")setLang(initial==="zh"?"en":"zh");
+      await act(async()=>ready());
+      expect(getConfirm()).toMatchObject({title:t().exportFirst,confirmLabel:t().copyChoose,cancelLabel:t().copyReturn});
+      expect(getConfirm()?.message).toContain(t().exportHelp);
+      expect(getConfirm()?.message).toContain(t().sourceHkcu);
+      if(mode!=="escape"){
+        fireEvent.click(screen.getByRole("checkbox"));
+        await act(async()=>fireEvent.click(screen.getByText(t().copyChoose)));
+        expect(save).toHaveBeenCalledExactlyOnceWith("copy-grant","keys.xml",expect.any(String));
+        setLang(mode==="result"?(initial==="zh"?"en":"zh"):initial);
+        await act(async()=>finish());
+        expect(getConfirm()).toMatchObject({title:t().exportFirst,message:mode==="fail"?t().copyFailed:t().copyExported,
+          confirmLabel:mode==="fail"?t().configAbandon:t().copyReturn,cancelLabel:t().cancel});
+      }
+      await act(async()=>fireEvent.keyDown(document,{key:"Escape"}));
+      await job;
+      expect(close).toHaveBeenCalledExactlyOnceWith("copy-grant");
+      expect(save).toHaveBeenCalledTimes(mode==="escape"?0:1);
+      expect(uninstall).not.toHaveBeenCalled();
+    }finally{
+      cleanup();settleConfirm(false);await Promise.resolve();await Promise.resolve();setLang("zh");
+      for(const spy of [preview,save,close,uninstall])spy.mockRestore();
+    }
+  });
+}

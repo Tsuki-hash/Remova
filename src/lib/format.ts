@@ -92,7 +92,7 @@ export function formatError(e: unknown, ctx: ErrorContext = "invoke"): string {
   if (raw === "batch:item_changed") return L.batchItemChanged;
   if (raw === "update:busy" || raw === "scan:busy" || raw === "too many cleanup requests") return L.taskBusy;
   if (raw === "update:manual_only_type") return L.updateManualOnlyType;
-  if (raw === "update:manual_only_env") return L.updateManualOnlyElevated;
+  if (raw === "update:manual_only_env") return L.updateManualOnlyEnvironment;
   if (raw === "update:version_changed") return L.versionChanged;
   if (raw === "update:network") return L.versionNetwork;
   if (raw === "update:rate_limited") return L.versionRateLimited;

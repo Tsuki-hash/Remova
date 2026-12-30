@@ -72,7 +72,6 @@ export async function runCopy(kind:"config"|"member", name:string,
 /** The only positive outcome here is to request a fresh review. */
 export async function exportFirst(app:InstalledApp,grant:ConfigGrant,current:()=>boolean,signal?:AbortSignal) {
   const active=()=>!signal?.aborted && current() && !getConfirm();
-  const L=t();
   let preview:Awaited<ReturnType<typeof api.previewConfigExport>> | undefined;
   let report:CopyReport|undefined;
   let submitted:string|undefined;
@@ -82,6 +81,7 @@ export async function exportFirst(app:InstalledApp,grant:ConfigGrant,current:()=
       preview=await api.previewConfigExport(app,grant);
       if (!active()) return false;
       const {id,name,bytes}=preview;
+      const L=t();
       const choice=await requestConfirmEx({title:L.exportFirst,signal,
         message:[app.name+" · "+app.version+" · "+sourceLabel(app.source,L), L.exportHelp, L.copyIndependent].join("\n\n"),
         checkbox:{label:name+" · "+bytes.toLocaleString()+" B",required:true,defaultChecked:false},
@@ -93,10 +93,12 @@ export async function exportFirst(app:InstalledApp,grant:ConfigGrant,current:()=
         return api.exportConfig(id,name,op);
       },signal);
       const item=report.items[0];
-      message=item?.state==="saved" ? L.copyExported : item?.state==="skipped" ? (item.reason ? copyMessage(item.reason) : L.copySkipped) :
-        item?.state==="unverified" ? L.copyUnknown : copyMessage(item?.reason);
+      const labels=t();
+      message=item?.state==="saved" ? labels.copyExported : item?.state==="skipped" ? (item.reason ? copyMessage(item.reason) : labels.copySkipped) :
+        item?.state==="unverified" ? labels.copyUnknown : copyMessage(item?.reason);
     } catch(error) {
-      message=preview ? copyMessage(error) : (copyMessage(error)===L.copyUnknown ? L.copyStale : copyMessage(error));
+      message=copyMessage(error);
+      if(!preview && message===t().copyUnknown) message=t().copyStale;
     }
     const saved=report?.items[0]?.state==="saved";
     if(!active()) {
@@ -110,6 +112,7 @@ export async function exportFirst(app:InstalledApp,grant:ConfigGrant,current:()=
       }
       return false;
     }
+    const L=t();
     return await requestConfirm({title:L.exportFirst, message, signal,
       actions:report?.folder ? [openCopyFolder(report.folder)] : [],
       confirmLabel:saved ? L.copyReturn : L.configAbandon, cancelLabel:L.cancel});

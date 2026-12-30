@@ -142,7 +142,7 @@ export function AiSettingsPanel({ onClose, onEnabledChange }: {
       onEnabledChange?.(next.ready ?? next.enabled, next);
       setApiKey("");
       setClearKey(false);
-      toast.success(L.aiSaved);
+      toast.success(t().aiSaved);
     } catch (e) {
       toast.error(formatError(e));
     } finally {

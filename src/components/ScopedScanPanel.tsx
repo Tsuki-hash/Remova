@@ -195,9 +195,9 @@ export function ScopedScanPanel({
       // a degraded or capped scan must not read as a complete one —
       // the toast was the only part a screen reader actually announced.
       const partial = incompleteScope(found);
-      const text = partial ? L.scanCompleteIncomplete(found.items.length) : L.scanComplete(found.items.length);
-      const full = [text, found.omitted && L.scanOmitted(found.omitted),
-        found.unverified && L.scopeUnverified(found.unverified)].filter(Boolean).join(" · ");
+      const text = partial ? t().scanCompleteIncomplete(found.items.length) : t().scanComplete(found.items.length);
+      const full = [text, found.omitted && t().scanOmitted(found.omitted),
+        found.unverified && t().scopeUnverified(found.unverified)].filter(Boolean).join(" · ");
       if (!quiet && (found.items.length === 0 || partial)) toast.info(full, { channel });
       else if (!quiet) {
         toast.success(full, { channel, ttl: 2500 });
@@ -206,7 +206,7 @@ export function ScopedScanPanel({
       if (!isCurrentScanRound(round)) return;
       if (scanCancelled(e)) {
         setFailure("cancelled");
-        if (!quiet) toast.info(L.scanCancelledIncomplete, { channel });
+        if (!quiet) toast.info(t().scanCancelledIncomplete, { channel });
         return;
       }
       const msg = diagnostic(e, "analyze");

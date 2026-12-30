@@ -37,7 +37,7 @@ function Harness(props: Props) {
   const narrative = useAiScanNarrative({ scan: props.scan ?? null, apps,
     selected: apps.find(app => app.name === props.scan?.app_name) ?? null, report: props.report, aiRecipient: recipient,
     aiEnabled: props.enabled, aiConfigVersion:props.model, aiBusy: state.aiBusy, aiReportBusy: state.aiReportBusy,
-    langVer: props.revision, L: t(), setAiBusy: state.setAiBusy, setAiNotes: state.setAiNotes,
+    langVer: props.revision, setAiBusy: state.setAiBusy, setAiNotes: state.setAiNotes,
     setAiSummaryNote, setAiReportBusy: state.setAiReportBusy, setAiReportNote: state.setAiReportNote,
     scanUi: chrome, aiActions: state.actions });
   useEffect(() => { latest = { ...state, ...narrative }; });

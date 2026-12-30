@@ -78,6 +78,7 @@ export function ReportPanel({
   const exportAudit = async (format: "json" | "md" | "copy", summaryOnly: boolean) => {
     if (!("deleted" in report) || report.dry_run) return;
     for (;;) {
+      const L = t();
       const source = reviewSource(report);
       const session = reviewSessionFor(source);
       const capturedAt = new Date().toISOString();
@@ -133,25 +134,25 @@ export function ReportPanel({
         checkbox: summaryOnly ? undefined : { label: L.auditExportIncludePaths, defaultChecked: false },
       });
       if (!ok || activeReport.current !== report) return;
-      if (changed()) { toast.info(L.rvStale); continue; }
+      if (changed()) { toast.info(t().rvStale); continue; }
       setAuditBusy(true);
       try {
         if (format === "copy") {
           await navigator.clipboard.writeText(summary);
-          toast.success(L.auditCopied);
+          toast.success(t().auditCopied);
           return;
         }
         let profileRoot: string | undefined;
         if (!summaryOnly && !checked) {
           profileRoot = (await api.auditProfileRoot()) ?? undefined;
-          if (!profileRoot) throw new Error(L.auditExportProfileUnavailable);
+          if (!profileRoot) throw new Error(t().auditExportProfileUnavailable);
         }
         if (activeReport.current !== report) return;
-        if (changed()) { toast.info(L.rvStale); continue; }
+        if (changed()) { toast.info(t().rvStale); continue; }
         await downloadAudit(report, rounds, agreement, format,
           { ...snapshot, includeUserPaths: checked, profileRoot }, reason);
       } catch (e) {
-        toast.error(format === "copy" ? L.auditCopyFailed : formatError(e));
+        toast.error(format === "copy" ? t().auditCopyFailed : formatError(e));
       } finally {
         setAuditBusy(false);
       }

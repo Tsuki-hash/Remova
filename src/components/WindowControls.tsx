@@ -91,7 +91,7 @@ export function WindowControls() {
         const win = getCurrentWindow();
         if (action === "tray") {
           await win.hide();
-          toast.info(L.closeToTrayHint);
+          toast.info(t().closeToTrayHint);
           return;
         }
         markQuitIntent();
@@ -100,7 +100,7 @@ export function WindowControls() {
         console.error("close failed", err);
       }
     },
-    [L.closeToTrayHint],
+    [],
   );
 
   return (

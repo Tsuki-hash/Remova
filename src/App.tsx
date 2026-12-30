@@ -714,7 +714,6 @@ export default function App() {
     aiBusy,
     aiReportBusy,
     langVer,
-    L,
     setAiBusy,
     setAiNotes,
     setAiSummaryNote,

@@ -204,7 +204,7 @@ export function useAppBoot({
   }, []);
   return () => {
     const request = updateRequests.next();
-    return checkUpdateNow(setUpdateInfo, t(), () => updateRequests.isCurrent(request));
+    return checkUpdateNow(setUpdateInfo, t, () => updateRequests.isCurrent(request));
   };
 }
 
@@ -215,7 +215,7 @@ function newerRelease(info: UpdateInfo | null): UpdateInfo | null {
 /** Manual update check from toolbox. */
 export async function checkUpdateNow(
   setUpdateInfo: (v: UpdateInfo | null) => void,
-  L: {
+  labels: () => {
     versionCheckFailed: string;
     versionNoRelease: string;
     versionNew: string;
@@ -235,6 +235,7 @@ export async function checkUpdateNow(
     }
     const info = res.info;
     const update = newerRelease(info);
+    const L = labels();
     setUpdateInfo(update);
     if (!info) {
       // A repository without a published release is a normal state, not a
@@ -252,7 +253,7 @@ export async function checkUpdateNow(
         try {
           await openUpdateDownload(info, isCurrent);
         } catch {
-          if (isCurrent()) toast.error(L.versionDownloadOpenFailed);
+          if (isCurrent()) toast.error(labels().versionDownloadOpenFailed);
         }
       }
     } else {

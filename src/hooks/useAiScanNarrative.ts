@@ -5,7 +5,7 @@ import { projectionOf, reviewSource } from "../lib/reportVisibility";
 import { findReportApp, scanMatchesApp } from "../lib/appKey";
 import { api } from "../lib/api";
 import type { InstalledApp, ScanResult, CleanupReport, FullCleanupReport } from "../types";
-import type { Strings } from "../i18n";
+import { t } from "../i18n";
 import { toast } from "../lib/toast";
 import { formatError } from "../lib/format";
 import { runAiReportSummary } from "../lib/aiNarrative";
@@ -36,7 +36,6 @@ export function useAiScanNarrative({
   aiBusy,
   aiReportBusy,
   langVer,
-  L,
   setAiBusy,
   setAiNotes,
   setAiSummaryNote,
@@ -58,7 +57,6 @@ export function useAiScanNarrative({
   aiReportBusy: boolean;
   /** Bumped on every UI language switch; generated prose is language-bound. */
   langVer: number;
-  L: Strings;
   setAiBusy: (v: boolean) => void;
   setAiNotes: (v: Record<string, string>) => void;
   setAiSummaryNote: (v: string | null) => void;
@@ -102,14 +100,14 @@ export function useAiScanNarrative({
         .join(" ");
       setAiSummaryNote(brief || null);
  // empty explain is not "AI disabled" — say so.
-      if (!out.length) toast.info(L.aiEmptyResult);
+      if (!out.length) toast.info(t().aiEmptyResult);
     } catch (e) {
  // surface the mapped backend cause, not one generic string.
       if (seq === aiExplainSeqRef.current) toast.error(formatError(e));
     } finally {
       if (seq === aiExplainSeqRef.current) { explaining.current = false; setAiBusy(false); }
     }
-  }, [scan, selected, explainable, aiRecipient, aiEnabled, aiBusy, checkAiTarget, L, setAiBusy, setAiNotes, setAiSummaryNote]);
+  }, [scan, selected, explainable, aiRecipient, aiEnabled, aiBusy, checkAiTarget, setAiBusy, setAiNotes, setAiSummaryNote]);
 
   // Changing the language, model or scan retires outstanding requests. Only
   // a user action may generate an explanation for the next context.
@@ -145,24 +143,24 @@ export function useAiScanNarrative({
       setAiReportBusy(true);
       try {
         if (checkAiTarget && !await checkAiTarget(reportTarget)) {
-          if (seq === aiReportSeqRef.current) setAiReportError(L.aiReportLocalOnly);
+          if (seq === aiReportSeqRef.current) setAiReportError(t().aiReportLocalOnly);
           return;
         }
         if (seq !== aiReportSeqRef.current) return;
         const note = await runAiReportSummary(report, reportTarget, aiRecipient);
         if (seq !== aiReportSeqRef.current) return;
         if (checkAiTarget && !await checkAiTarget(reportTarget)) {
-          if (seq === aiReportSeqRef.current) setAiReportError(L.aiReportLocalOnly);
+          if (seq === aiReportSeqRef.current) setAiReportError(t().aiReportLocalOnly);
           return;
         }
         if (seq !== aiReportSeqRef.current) return;
         setAiReportNote(note || null);
-        setAiReportError(note ? null : L.aiReportFailed);
+        setAiReportError(note ? null : t().aiReportFailed);
       } catch (error) {
         if (seq === aiReportSeqRef.current) {
           setAiReportNote(null);
           const code = error instanceof Error ? error.message : String(error);
-          setAiReportError(code === "ai:recipient_changed" ? L.aiRecipientChanged : L.aiReportFailed);
+          setAiReportError(code === "ai:recipient_changed" ? t().aiRecipientChanged : t().aiReportFailed);
         }
       } finally {
         if (seq === aiReportSeqRef.current) {
@@ -171,7 +169,7 @@ export function useAiScanNarrative({
         }
       }
     },
-    [report, reportTarget, aiReportAvailable, aiRecipient, L, checkAiTarget, aiEnabled, aiReportBusy, setAiReportBusy, setAiReportNote],
+    [report, reportTarget, aiReportAvailable, aiRecipient, checkAiTarget, aiEnabled, aiReportBusy, setAiReportBusy, setAiReportNote],
   );
 
   useLayoutEffect(() => {

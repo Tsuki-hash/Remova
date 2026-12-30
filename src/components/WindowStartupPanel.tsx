@@ -40,7 +40,7 @@ export function WindowStartupPanel({ sessionId, target, onBack, onManage, onLost
     setMessage(notice);
     setRevision(n => n + 1);
   };
-  const reasons = { denied: L.wsDenied, missing: L.wsMissing, invalid: L.wsInvalid };
+  const reasons = (labels: ReturnType<typeof t>) => ({ denied: labels.wsDenied, missing: labels.wsMissing, invalid: labels.wsInvalid });
   const toggle = async (item: StartupEntry) => {
     if (!item.id || item.enabled === null || guard.current || stale || loading) return;
     guard.current = true;
@@ -67,12 +67,13 @@ export function WindowStartupPanel({ sessionId, target, onBack, onManage, onLost
     }
     if (!mounted.current) return;
     setStale(true);
+    const labels = t();
     if (result === "verified") {
-      refresh(item.label + " · " + (next ? L.wsEnableDone : L.wsDisableDone));
+      refresh(item.label + " · " + (next ? labels.wsEnableDone : labels.wsDisableDone));
       return;
     }
-    const notices = { ...reasons, changed: L.wsChanged, unchanged: L.wsNoChange, unconfirmed: L.wsUnconfirmed };
-    setMessage(notices[result] || L.wsUnconfirmed);
+    const notices = { ...reasons(labels), changed: labels.wsChanged, unchanged: labels.wsNoChange, unconfirmed: labels.wsUnconfirmed };
+    setMessage(notices[result] || labels.wsUnconfirmed);
   };
   const incomplete = view && (view.limited || view.missing + view.denied + view.invalid > 0);
   return <>
@@ -94,7 +95,7 @@ export function WindowStartupPanel({ sessionId, target, onBack, onManage, onLost
         <div className="install-record" key={item.id ?? i}>
           <div><strong dir="auto">{item.label}</strong>
             <span>{(stale || writing) && L.wsPrevious + " · "}{item.enabled === null
-              ? item.reason ? reasons[item.reason] : L.unknownField
+              ? item.reason ? reasons(L)[item.reason] : L.unknownField
               : item.enabled ? L.manageStatusEnabled : L.manageStatusDisabled}</span>
           </div>
           <code dir="auto">{target.image_path}</code>

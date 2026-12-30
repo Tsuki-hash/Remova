@@ -155,7 +155,7 @@ export function useAppChrome({
       try {
         const ig = await orderedIgnoreRequest(() => api.ignorePublisher(pub));
         flow.setIgnoreLists(ig);
-        toast.success(L.ignoreLoaded);
+        toast.success(t().ignoreLoaded);
         return ig;
       } catch (e) {
         publishDiagnostic(flow.setError, diagnostic(e));
@@ -171,12 +171,12 @@ export function useAppChrome({
       try {
         const ig = await orderedIgnoreRequest(() => api.ignoreAppName(name));
         flow.setIgnoreLists(ig);
-        toast.success(L.ignoreLoaded);
+        toast.success(t().ignoreLoaded);
       } catch (e) {
         publishDiagnostic(flow.setError, diagnostic(e));
       }
     },
-    [selected, L, flow],
+    [selected, flow],
   );
 
   /**
@@ -201,16 +201,16 @@ export function useAppChrome({
         await monitorRunReadOnly(id => api.beginInstallMonitor(id, trialName), () => 0);
         residual.setMonitoring(true);
         residual.setMonitorDiff(null);
-        toast.success(L.monitorRunning, { channel: MON_CH, ttl: 3000 });
+        toast.success(t().monitorRunning, { channel: MON_CH, ttl: 3000 });
       } else {
-        toast.info(L.monitorFinishing, { channel: MON_CH });
+        toast.info(t().monitorFinishing, { channel: MON_CH });
         const result = await monitorRunReadOnly(api.endInstallMonitor, result => result.diff.added_files.length + result.diff.added_reg_values.length);
         residual.setMonitoring(false);
         setMonitorRecovery(null);
         residual.setMonitorDiff({ ...result.diff, items: result.items, scope_revision: result.scope_revision });
-        if (result.diff.trial_history_save_failed) toast.info(L.trialHistoryNotSaved, { channel: MON_CH });
+        if (result.diff.trial_history_save_failed) toast.info(t().trialHistoryNotSaved, { channel: MON_CH });
         else toast.success(
-          L.toastMonitorDiff(result.diff.added_files.length, result.diff.added_reg_values.length),
+          t().toastMonitorDiff(result.diff.added_files.length, result.diff.added_reg_values.length),
           {
             channel: MON_CH,
             ttl: 3000,
@@ -220,7 +220,7 @@ export function useAppChrome({
     } catch (e) {
       if (scanCancelled(e)) {
         residual.setMonitoring(monitoring);
-        toast.info(L.monitorScanCancelled(monitoring), { channel: MON_CH });
+        toast.info(t().monitorScanCancelled(monitoring), { channel: MON_CH });
         return;
       }
       const raw = typeof e === "string" ? e : e instanceof Error ? e.message : String(e);

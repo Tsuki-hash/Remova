@@ -48,6 +48,7 @@ it.each([0,1,2,"clear"] as const)("reports a completed history write after a vie
   });
   expect(removed==="clear"?api.clearHistory:api.deleteHistory).toHaveBeenCalledOnce();
   act(()=>result.current.closeHistory());
+  setLang("en");
   await act(async()=>{finish();await work;});
   expect(result.current.openHistory).toBe(false);
   expect(api.history).toHaveBeenCalledOnce();

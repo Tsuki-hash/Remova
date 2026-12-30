@@ -123,10 +123,10 @@ export function OrphanPage({
       setLastScanCount(list.length);
       if (!quiet && complete) {
         if (list.length === 0) {
-          toast.info(L.orphanScanEmpty, { channel: ORPHAN_CHANNEL });
+          toast.info(t().orphanScanEmpty, { channel: ORPHAN_CHANNEL });
         } else {
           const s = summarizeLeftovers(list);
-          toast.success(L.orphanScanDone(s.total, s.suggest, s.keep), {
+          toast.success(t().orphanScanDone(s.total, s.suggest, s.keep), {
             channel: ORPHAN_CHANNEL,
             ttl: 3000,
           });
@@ -136,7 +136,7 @@ export function OrphanPage({
       if (!isCurrentScanRound(round)) return;
       roundsRef.current = [];
       if (scanCancelled(e)) {
-        if (!quiet) toast.info(L.scanCancelledIncomplete, { channel: ORPHAN_CHANNEL });
+        if (!quiet) toast.info(t().scanCancelledIncomplete, { channel: ORPHAN_CHANNEL });
         return;
       }
       const msg = diagnostic(e, "analyze");
@@ -211,7 +211,7 @@ export function OrphanPage({
         toast.error(msg, { channel });
         return;
       }
-      cleanupFeedback(report, L, channel);
+      cleanupFeedback(report, t(), channel);
       if (current) await scan(true);
     } catch (e) {
       const current = isCurrentScanRound(round);

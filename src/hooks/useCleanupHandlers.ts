@@ -419,14 +419,14 @@ export function useCleanupHandlers({
       setSelectedPaths?.(new Set());
       setScan?.(null);
       if (r.failed > 0) {
-        toast.error(L.batchDetail(r.deleted, r.failed));
+        toast.error(t().batchDetail(r.deleted, r.failed));
       } else if (!cleanupAccomplishedSomething(r)) {
         // `failed === 0` here used to mean "success". A selection the keep
         // rules refused every row of also has `failed === 0`, and it was
         // reported as a green "成功 0 · 失败 0".
-        toast.error(cleanupNothingText(r, L));
+        toast.error(cleanupNothingText(r, t()));
       } else {
-        toast.success(cleanupOutcomeText(r, L));
+        toast.success(cleanupOutcomeText(r, t()));
       }
       if (!review && uninstallReviewReceipt !== undefined) {
         updateUninstallRescan({ app: selected, receipt: uninstallReviewReceipt, rescan: { phase: "not_started" } });
@@ -436,7 +436,7 @@ export function useCleanupHandlers({
       }
       void refreshApps();
     } catch (e) {
-      if (e instanceof BeforeDispatch) { toast.info(L.cleanupSelectionChanged); return; }
+      if (e instanceof BeforeDispatch) { toast.info(t().cleanupSelectionChanged); return; }
       invalidateReview(e);
       toast.error(publishDiagnostic(setError, diagnostic(e, "cleanup")));
     } finally {
@@ -457,7 +457,6 @@ export function useCleanupHandlers({
     uninstallReviewReceipt,
     setSelectedPaths,
     setScan,
-    L,
     onAfterCleanup,
     setReport,
     setAiReportNote,
@@ -508,11 +507,11 @@ export function useCleanupHandlers({
       } : undefined);
       if (riskRequest.current !== id || (checkAiTarget && !await checkAiTarget(selected)) || riskRequest.current !== id) return;
       setAiRisk(brief || null);
-      if (!brief) toast.info(L.aiRiskBriefFailed);
+      if (!brief) toast.info(t().aiRiskBriefFailed);
     } catch {
       if (riskRequest.current === id) {
         setAiRisk(null);
-        toast.info(L.aiRiskBriefFailed);
+        toast.info(t().aiRiskBriefFailed);
       }
     } finally {
       if (riskRequest.current === id) {
@@ -520,7 +519,7 @@ export function useCleanupHandlers({
         setRiskBusy(false);
       }
     }
-  }, [aiEnabled, aiRecipient, selected, scan, selectedPaths, intent, busyRef, residualFromUninstall, setAiRisk, L, checkAiTarget]);
+  }, [aiEnabled, aiRecipient, selected, scan, selectedPaths, intent, busyRef, residualFromUninstall, setAiRisk, checkAiTarget]);
 
   /** Confirm vault + compressed key risks (full narrative lives in scan conclusion). */
   const handleCleanupConfirm = useCallback(async () => {
@@ -587,7 +586,7 @@ export function useCleanupHandlers({
       checkbox: { label: L.confirmBackupBeforeCleanup, defaultChecked: false, status: L.cleanupBackupStatus },
     });
     if (!stillCurrent()) {
-      toast.info(L.cleanupSelectionChanged);
+      toast.info(t().cleanupSelectionChanged);
       return;
     }
     if (!ok) {
@@ -744,7 +743,7 @@ export function useCleanupHandlers({
     if (write?.batch === batch && !write.cancelRequested) {
       write.cancelRequested = true;
       void api.cancelCleanup(write.id).then(accepted => {
-        if (!accepted && activeWrite.current === write) toast.info(L.cleanupCancelTooLate);
+        if (!accepted && activeWrite.current === write) toast.info(t().cleanupCancelTooLate);
       }).catch(error => {
         if (activeWrite.current !== write || activeBatch.current !== batch) return;
         write.cancelRequested = false;
@@ -801,7 +800,7 @@ export function useCleanupHandlers({
           const result = await api.inspectCleanupRequest(row.operationId, app);
           if (!current() || row.operationId !== result.operation_id) return;
           const next = observation(row, result.report, result.late);
-          if (next === row) toast.info(L.batchPending);
+          if (next === row) toast.info(t().batchPending);
           else {
             terminal = true;
             vendorTerminal(row.operationId);
@@ -824,7 +823,7 @@ export function useCleanupHandlers({
         try {
           const fresh = await api.prepareBatch([{app: row.app}]);
           if (fresh.account !== currentBatch?.account || fresh.states[0] !== "ready" || !row.stamp || row.stamp !== fresh.stamps[0] || !canProcessBatchApp(row.app)) {
-            toast.info(L.reviewIdentity);
+            toast.info(t().reviewIdentity);
             return;
           }
           let operationId: number | undefined;
@@ -844,7 +843,7 @@ export function useCleanupHandlers({
         finally { starting.current = false; setShowBatchSummary(true); }
       },
     };
-  }, [sessions, currentBatch, busyRef, startBatch, L, canProcessBatchApp, releaseObservation, setMulti, visibility]);
+  }, [sessions, currentBatch, busyRef, startBatch, canProcessBatchApp, releaseObservation, setMulti, visibility]);
 
   return {
     dryRunning,

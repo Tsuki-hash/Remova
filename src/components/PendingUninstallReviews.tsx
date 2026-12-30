@@ -71,7 +71,7 @@ function ReminderList({ busy, onGoOrphans, compact, showEmpty = false, rules }: 
       });
       if (ok) await api.resetCorruptUninstallReviews(ok);
     } catch {
-      toast.error(L.pendingReviewResetFailed);
+      toast.error(t().pendingReviewResetFailed);
     } finally {
       operation.current = false;
       setResetting(false);

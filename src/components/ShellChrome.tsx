@@ -130,6 +130,7 @@ export function ShellFooter({
       // Raw error goes to the console for diagnosis; the toast stays localized.
       console.error("[update] install failed", e);
       const raw = e instanceof Error ? e.message : typeof e === "string" ? e : String(e);
+      const L = t();
       if (raw === UPDATE_BUSY) {
         // Nothing failed — another task holds the slot. Not an error.
         toast.info(L.taskBusy);

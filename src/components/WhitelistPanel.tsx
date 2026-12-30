@@ -142,7 +142,7 @@ export function WhitelistPanel({
                     path: api.unignorePath,
                   }[r.kind];
                   const next = await orderedIgnoreRequest(() => remove(r.value));
-                  toast.success(L.ignoreSuggestDone);
+                  toast.success(t().ignoreSuggestDone);
                   return next;
                 })}
               >

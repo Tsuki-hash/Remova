@@ -41,6 +41,8 @@ function applyFilter(apps: InstalledApp[], filter: NlIntent["filter"]): Installe
   return list;
 }
 
+class UnsupportedLocalFilter extends Error {}
+
 /** Offline keyword fallback when no model is configured ( Copilot always usable). */
 export function ruleParseFilter(apps: InstalledApp[], text: string): {
   list: InstalledApp[];
@@ -85,7 +87,7 @@ export function ruleParseFilter(apps: InstalledApp[], text: string): {
   }
   if (/启动项|startup|可能.*残留|possible.*leftover/i.test(raw) ||
     (!nameLike && !pubLike && !sizeGtKb && !installedAfter && !/^(所有软件|全部软件|all apps)$/i.test(raw))) {
-    throw new Error(t().copilotOfflineUnsupported);
+    throw new UnsupportedLocalFilter(t().copilotOfflineUnsupported);
   }
 
   return {
@@ -170,8 +172,8 @@ export function CopilotPanel({
         const { list, intent: ruleIntent } = ruleParseFilter(visible, text);
         setIntent(ruleIntent);
         setMatches(list);
-        if (list.length === 0) toast.info(L.copilotNoMatch);
-        else toast.info(L.conclusionSourceRule);
+        if (list.length === 0) toast.info(t().copilotNoMatch);
+        else toast.info(t().conclusionSourceRule);
         return;
       }
       const allowed = new Set(visible);
@@ -189,10 +191,10 @@ export function CopilotPanel({
       const hit = applyFilter(visible, parsed.filter || {});
       setIntent({ ...parsed, action: parsed.action === "analyze" ? "analyze" : "list" });
       setMatches(hit);
-      if (hit.length === 0) toast.info(L.copilotNoMatch);
+      if (hit.length === 0) toast.info(t().copilotNoMatch);
     } catch (e) {
       if (!isCurrentRequest(seq)) return;
-      if (!aiEnabled && e instanceof Error && e.message === L.copilotOfflineUnsupported) {
+      if (!aiEnabled && e instanceof UnsupportedLocalFilter) {
         setUnsupported(true);
       } else toast.error(formatError(e));
     } finally {

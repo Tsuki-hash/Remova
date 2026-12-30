@@ -72,13 +72,13 @@ export function IgnoreSuggestBar({
                 }
               });
               if (!result.rules) {
-                toast.error(L.ignoreReloadFailed);
+                toast.error(t().ignoreReloadFailed);
                 return;
               }
               const { publishers, names, paths } = result.rules;
               publishRules(publishers ?? [], names ?? [], paths ?? []);
-              if (result.saved) toast.success(L.ignoreSuggestDone);
-              else toast.error(L.ignoreSuggestionsChanged);
+              if (result.saved) toast.success(t().ignoreSuggestDone);
+              else toast.error(t().ignoreSuggestionsChanged);
             } catch (e) {
               toast.error(formatError(e));
             } finally {

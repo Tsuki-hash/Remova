@@ -194,13 +194,13 @@ export function MorePage({
       const archived = await repairGate();
       const state = await readGate(request);
       if (request === gateRead.current && state === "clear")
-        toast.success(archived ? L.rebootGateCorruptResetDone : L.rebootGateClear);
+        toast.success(archived ? t().rebootGateCorruptResetDone : t().rebootGateClear);
     } catch (e) {
       const state = await readGate(request);
       if (request !== gateRead.current) return;
       const code = e instanceof Error ? e.message : String(e);
       if (code !== "reboot:gate_not_corrupt") publishDiagnostic(onError, diagnostic(e));
-      else if (state === "clear") toast.info(L.rebootGateClear);
+      else if (state === "clear") toast.info(t().rebootGateClear);
     } finally {
       repairing.current = false;
       setCheckingGate(false);
