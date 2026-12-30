@@ -222,14 +222,8 @@ impl Inventory {
                 info.stop = Some(Stop { at, reason });
                 break;
             }
-            let mut candidate = match observe::read(probe, kind, &root, &entry) {
-                Ok(Some(c)) => c,
-                Ok(None) => continue,
-                Err(reason) => {
-                    info.errors += 1;
-                    info.first_error.get_or_insert(Stop { at, reason });
-                    Candidate::unknown(kind, &format!(r"{root}\{entry}"), reason)
-                }
+            let Some(mut candidate) = observe::read(probe, kind, &root, &entry) else {
+                continue;
             };
             if crate::scan_task::cancelled() {
                 info.stop = Some(Stop {

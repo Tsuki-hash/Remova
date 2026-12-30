@@ -86,7 +86,7 @@ impl Probe for Fixture {
         assert!(path.starts_with(r"C:\Fixture\"), "{path}");
         self.seen.borrow_mut().push(path.into());
         match path {
-            NEW => Some(true),
+            _ if path.eq_ignore_ascii_case(NEW) => Some(true),
             r"C:\Fixture\denied.exe" => None,
             _ => Some(false),
         }
@@ -691,5 +691,125 @@ fn accepted_stop_skips_remaining_values_and_target_probes() {
             assert_eq!(f.reads.get(), at);
             assert!(f.seen.borrow().is_empty());
         }
+    }
+}
+
+#[test]
+fn direct_commands_survive_partial_observations_in_every_view() {
+    for class in ["protocol", "application", "command"] {
+        for (view, other) in [("HKCU", "HKLM32"), ("HKLM32", "HKCU")] {
+            for mode in [
+                "normal",
+                "delegate",
+                "dde",
+                "unreadable",
+                "limit",
+                "classification",
+            ] {
+                if mode == "classification" && class == "application" {
+                    continue;
+                }
+                for peer in [None, Some(OLD), Some(r"C:\Fixture\NEW.EXE")] {
+                    let mut f = Fixture::default();
+                    let mut add = |view: &str, cmd: &str| {
+                        let sub = if class == "application" {
+                            r"\Applications"
+                        } else {
+                            ""
+                        };
+                        let root = format!(r"{view}\Software\Classes{sub}");
+                        f.add(&root, "edit");
+                        let base = format!(r"{root}\edit");
+                        if class == "protocol" {
+                            f.put(&base, "URL Protocol", "", "type");
+                        }
+                        let open = format!(r"{base}\shell\open");
+                        f.put(&format!(r"{open}\command"), "", cmd, view);
+                        (base, open)
+                    };
+                    if let Some(target) = peer {
+                        add(other, target);
+                    }
+                    let (base, open) = add(view, NEW);
+                    let cmd = format!(r"{open}\command");
+                    let fault = match mode {
+                        "delegate" => Some((cmd, "DelegateExecute", "invalid")),
+                        "dde" => Some((format!(r"{open}\ddeexec"), "", "denied")),
+                        "limit" => Some((cmd, "DelegateExecute", "limit")),
+                        "classification" => Some((base, "URL Protocol", "denied")),
+                        "unreadable" => Some((cmd, "", "denied")),
+                        _ => None,
+                    };
+                    if let Some((k, name, error)) = &fault {
+                        f.values.insert((k.clone(), name.to_string()), Err(*error));
+                    }
+                    let r = f.run();
+                    let origin = r
+                        .details
+                        .iter()
+                        .flat_map(|d| &d.origins)
+                        .find(|o| o.view == view)
+                        .unwrap();
+                    let known = mode != "unreadable";
+                    let conflict = peer == Some(OLD) && known;
+                    assert_eq!(
+                        origin.target,
+                        if known { NEW } else { "" },
+                        "{class} {view} {mode}"
+                    );
+                    assert_eq!(r.counts.conflict, u32::from(conflict));
+                    assert_eq!(
+                        r.sources.iter().map(|s| s.errors).sum::<u32>(),
+                        u32::from(fault.is_some())
+                    );
+                    if let Some((_, _, error)) = fault {
+                        assert_eq!(origin.reason, Some(error));
+                        assert_eq!(origin.exists, None);
+                        assert!(!f.seen.borrow().iter().any(|s| s == NEW));
+                        if !conflict {
+                            assert_eq!(r.counts.unknown, 1);
+                        }
+                    }
+                    if mode == "normal" && !conflict {
+                        assert_eq!(r.counts.present, 1 + u32::from(peer.is_some()));
+                    }
+                    assert!(r.orphans.is_empty(), "{class} {view} {mode} {peer:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn later_service_is_visible_despite_an_incomplete_appid_view() {
+    for reverse in [false, true] {
+        let mut f = Fixture::default();
+        let key = f.com(A, OLD);
+        f.put(&key, "AppID", B, "appid");
+        let (bad, good) = if reverse {
+            ("HKLM32", "HKCU")
+        } else {
+            ("HKCU", "HKLM32")
+        };
+        f.values.insert(
+            (
+                format!(r"{bad}\Software\Classes\AppID\{B}"),
+                "LocalService".into(),
+            ),
+            Err("denied"),
+        );
+        f.put(
+            &format!(r"{good}\Software\Classes\AppID\{B}"),
+            "LocalService",
+            "svc",
+            "host",
+        );
+        let result = f.run();
+        let row = &result.details[0];
+        assert_eq!(row.origins[0].reason, Some("service"));
+        assert_eq!(row.origins[0].target, OLD);
+        assert_eq!(row.status, "unknown");
+        assert!(result.sources.iter().any(|s| s.errors > 0));
+        assert!(result.orphans.is_empty() && f.seen.borrow().is_empty());
     }
 }

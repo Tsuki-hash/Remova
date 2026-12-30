@@ -129,28 +129,41 @@ pub(super) fn direct(raw: &str, command: bool) -> Result<String, &'static str> {
     Ok(path)
 }
 
-fn service(probe: &impl Probe, key: &str) -> Result<bool, &'static str> {
-    if probe.read_value(key, "LocalService")?.is_some() {
-        return Ok(true);
+// A failed read makes the entry inconclusive, but it must not discard
+// another field's path, identity or positive evidence of indirection.
+struct Evidence<'a, P> {
+    probe: &'a P,
+    error: Option<&'static str>,
+}
+
+impl<P: Probe> Evidence<'_, P> {
+    fn value(&mut self, key: &str, name: &str) -> Option<Value> {
+        self.probe.read_value(key, name).unwrap_or_else(|reason| {
+            self.error.get_or_insert(reason);
+            None
+        })
     }
-    let Some(id) = probe.read_value(key, "AppID")? else {
-        return Ok(false);
-    };
-    let id = crate::msiconsistency::normalize_product_code(&id.text).ok_or("ambiguous")?;
-    // A CLSID and its activation AppID can be observed in different
-    // merged Classes views. Never infer absence from just the CLSID view.
-    for view in VIEWS {
-        if probe
-            .read_value(
-                &format!(r"{view}\Software\Classes\AppID\{id}"),
-                "LocalService",
-            )?
-            .is_some()
-        {
-            return Ok(true);
+
+    fn service(&mut self, key: &str) -> bool {
+        let mut found = self.value(key, "LocalService").is_some();
+        if let Some(value) = self.value(key, "AppID") {
+            if let Some(id) = crate::msiconsistency::normalize_product_code(&value.text) {
+                for view in VIEWS {
+                    let key = format!(r"{view}\Software\Classes\AppID\{id}");
+                    found |= self.value(&key, "LocalService").is_some();
+                }
+            } else {
+                self.error.get_or_insert("ambiguous");
+            }
         }
+        found
     }
-    Ok(false)
+
+    fn finish(self, mut item: Candidate, indirect: Option<&'static str>) -> Candidate {
+        item.read_error = self.error;
+        item.reason = indirect.or(self.error).or(item.reason);
+        item
+    }
 }
 
 pub(super) fn read(
@@ -158,32 +171,20 @@ pub(super) fn read(
     kind: &'static str,
     root: &str,
     id: &str,
-) -> Result<Option<Candidate>, &'static str> {
+) -> Option<Candidate> {
     if kind == "compat_store" {
-        return Ok(Some(Candidate::resolve(kind, root, id, false, None)));
+        return Some(Candidate::resolve(kind, root, id, false, None));
     }
     let base = format!(r"{root}\{id}");
+    let mut fields = Evidence { probe, error: None };
     if kind == "com" {
-        if crate::msiconsistency::normalize_product_code(id).is_none() {
-            return Ok(None);
-        }
+        crate::msiconsistency::normalize_product_code(id)?;
         let key = format!(r"{base}\LocalServer32");
-        // Each value is independent evidence. Preserve a readable target
-        // even when a sibling value or the service override cannot be read.
-        let cmd = probe.read_value(&key, "");
-        let server = probe.read_value(&key, "ServerExecutable");
-        let service = service(probe, &base);
-        let error = cmd
-            .as_ref()
-            .err()
-            .or(server.as_ref().err())
-            .or(service.as_ref().err())
-            .copied();
-        let cmd = cmd.ok().flatten();
-        let server = server.ok().flatten();
-        let override_service = service.unwrap_or(false);
-        if cmd.is_none() && server.is_none() && !override_service && error.is_none() {
-            return Ok(None);
+        let cmd = fields.value(&key, "");
+        let server = fields.value(&key, "ServerExecutable");
+        let service = fields.service(&base);
+        if cmd.is_none() && server.is_none() && !service && fields.error.is_none() {
+            return None;
         }
         let mut item = match cmd {
             Some(cmd) => Candidate::resolve("com", &key, &cmd.text, true, cmd.identity),
@@ -204,39 +205,30 @@ pub(super) fn read(
                 _ => {}
             }
         }
-        item.read_error = error;
-        item.reason = if override_service {
-            Some("service")
-        } else {
-            error.or(item.reason)
-        };
-        return Ok(Some(item));
+        return Some(fields.finish(item, service.then_some("service")));
     }
     let class = if kind == "applications" {
         "applications"
-    } else if probe.read_value(&base, "URL Protocol")?.is_some() {
+    } else if fields.value(&base, "URL Protocol").is_some() {
         "url_protocol"
+    } else if fields.error.is_some() {
+        kind
     } else {
         "open_command"
     };
     let key = format!(r"{base}\shell\open\command");
-    let command = probe.read_value(&key, "")?;
-    let indirect = probe.read_value(&key, "DelegateExecute")?.is_some()
-        || probe
-            .read_value(&format!(r"{base}\shell\open\ddeexec"), "")?
-            .is_some();
-    let Some(command) = command else {
-        return Ok(if indirect {
-            Some(Candidate::unknown(class, &key, "host"))
-        } else if class == "url_protocol" {
-            Some(Candidate::unknown(class, &key, "ambiguous"))
-        } else {
-            None
-        });
+    let command = fields.value(&key, "");
+    let delegate = fields.value(&key, "DelegateExecute").is_some();
+    let dde = fields
+        .value(&format!(r"{base}\shell\open\ddeexec"), "")
+        .is_some();
+    let indirect = delegate || dde;
+    let item = match command {
+        Some(cmd) => Candidate::resolve(class, &key, &cmd.text, true, cmd.identity),
+        None if indirect || class == "url_protocol" || fields.error.is_some() => {
+            Candidate::unknown(class, &key, "ambiguous")
+        }
+        None => return None,
     };
-    let mut item = Candidate::resolve(class, &key, &command.text, true, command.identity);
-    if indirect {
-        item.reason = Some("host");
-    }
-    Ok(Some(item))
+    Some(fields.finish(item, indirect.then_some("host")))
 }
