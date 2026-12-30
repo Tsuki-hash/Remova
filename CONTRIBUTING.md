@@ -52,11 +52,11 @@ node scripts/make-sbom.mjs --notices THIRD-PARTY-NOTICES.md
 cd src-tauri
 
 # Run the Windows x64 CI audits. The Rust check requires the locked sources.
-# It verifies the exact Linux-only tauri-plugin-single-instance 2.4.4 to
-# zbus 5.19.0 dependency and its absence from the Windows release graph
-# before excluding RUSTSEC-2026-0724 for this invocation. When either package
-# changes, recheck the upstream fix and remove the exception when possible.
-# Plain cargo audit still reports the full cross-platform lockfile.
+# The single-instance plugin uses D-Bus on Linux. Verify its locked source,
+# checksum and dependency path, and keep zbus and zvariant out of the Windows
+# release graph. The audit covers the full lockfile without exclusions.
+# When changing the locked versions, review the new checksums and rerun
+# the graph checks and audit tests.
 cargo fetch --locked
 node ../scripts/audit-rust.mjs
 npm --prefix .. audit --omit=dev --audit-level=high
