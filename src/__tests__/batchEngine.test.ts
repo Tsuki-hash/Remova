@@ -432,7 +432,8 @@ describe("runBatchCleanup", () => {
       if (i >= 1) cb.cancelRef.current = true;
     });
     await runBatchCleanup([app("D1"), app("D2")], true, keyOf, cb);
-    expect(analyze).toHaveBeenCalledTimes(1);
+    expect(analyze).not.toHaveBeenCalled();
+    expect(fullCleanup).not.toHaveBeenCalled();
     const lastResults = cb.onResults.mock.calls.at(-1)?.[0] ?? [];
     expect(lastResults.map(({ status }: { status: string }) => status)).toEqual(["skipped", "not_run"]);
   });
@@ -600,4 +601,64 @@ describe("runBatchCleanup", () => {
     const last = cb.onResults.mock.calls.at(-1)?.[0]?.[0];
     expect(last?.status).toBe("failed");
   });
+});
+
+it.each([false,true])("releases a late reservation without invoking either analysis path (receipt %s)",async receipt=>{
+  let permit!:(id:number)=>void;
+  beginScan.mockImplementationOnce(()=>new Promise<number>(ok=>{permit=ok;}));
+  analyze.mockResolvedValue(scan("A", []));
+  const cb=makeCb();
+  const row=app("A");
+  const run=runBatchCleanup([row,app("B")],true,keyOf,cb,false,receipt?new Map([[keyOf(row),19]]):undefined);
+  cb.cancelRef.current=true;
+  permit(4);
+  await run;
+  expect(cancelScan).toHaveBeenCalledExactlyOnceWith(4);
+  expect(fullCleanup).not.toHaveBeenCalled();
+  expect(analyze).not.toHaveBeenCalled();
+  expect(cb.onResults.mock.calls.at(-1)?.[0]).toMatchObject([
+    {status:"skipped",skipReason:"cancelled",officialDone:receipt},{status:"not_run"},
+  ]);
+});
+
+it.each(["accepted","rejected","unanswered"])("serializes cancellation and final scan release when %s",async mode=>{
+  vi.useFakeTimers();
+  try {
+    let report!:(s:ScanResult)=>void;
+    let ready!:()=>void;
+    const started=new Promise<void>(ok=>{ready=ok;});
+    analyze.mockImplementationOnce(()=>new Promise(resolve=>{report=resolve;ready();}));
+    let release!:(b:boolean)=>void;
+    let refuse!:()=>void;
+    const pending=new Promise<boolean>((ok,fail)=>{release=ok;refuse=()=>fail(new Error("busy"));});
+    cancelScan.mockImplementationOnce(()=>pending);
+    const cb=makeCb();
+    const work=runBatchCleanup([app("B")],true,keyOf,cb);
+    await started;
+    cb.cancelRef.current=true;
+    await vi.advanceTimersByTimeAsync(750);
+    const calls=cancelScan.mock.calls.length;
+    if(mode==="rejected"){
+      refuse();
+      await vi.advanceTimersByTimeAsync(250);
+      expect(cancelScan).toHaveBeenCalledTimes(2);
+    }
+    if(mode==="accepted"){
+      release(true);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(cancelScan).toHaveBeenCalledTimes(1);
+    }
+    report(scan("B",[]));
+    await work;
+    if(mode==="unanswered"){
+      expect(cancelScan).toHaveBeenCalledTimes(1);
+      refuse();
+    }
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(fullCleanup).not.toHaveBeenCalled();
+    expect(calls).toBe(1);
+    expect(cancelScan).toHaveBeenCalledTimes(mode==="rejected"?3:2);
+    expect(cancelScan.mock.calls.every(([id])=>id===7)).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {vi.useRealTimers();}
 });

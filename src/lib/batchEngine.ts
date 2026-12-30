@@ -1,5 +1,6 @@
 /** Batch cleanup loop extracted from App (pure control flow + callbacks). */
 import { api } from "./api";
+import { scanReservation } from "./scanReservation";
 import { rescanFailure } from "./uninstallReview";
 import { BeforeDispatch } from "./batchSelection";
 import { t } from "../i18n";
@@ -87,16 +88,18 @@ export async function runBatchCleanup(
       if (skipIfIgnored()) continue;
       cb.onIndex(i + 1);
       cb.onCurrent(app.name);
-      toast.info(L.toastBatchProgress(i + 1, queue.length, prettyAppName(app.name, app.source)));
+      toast.info(t().toastBatchProgress(i + 1, queue.length, prettyAppName(app.name, app.source)));
       try {
         // Run each batch analyze through the scan task so Cancel can stop the
         // current app (not just the next iteration) and the 8-task cap applies.
         // A failed reservation must not fall back to an untracked scan: that
         // would bypass the task cap and make the current app uncancellable.
+        if (cb.cancelRef.current) throw new Error("scan:cancelled");
         let scanId: number;
         try {
           scanId = await api.beginAssociationScan();
         } catch (e) {
+          if (cb.cancelRef.current) throw e;
           results.push({
             key,
             name: app.name,
@@ -109,19 +112,18 @@ export async function runBatchCleanup(
           // growing array on every app made the UI update quadratic.
           continue;
         }
+        const reservation = scanReservation(scanId);
         const cancelPoll = setInterval(() => {
-          if (cb.cancelRef.current) void api.cancelAssociationScan(scanId);
+          if (cb.cancelRef.current) reservation.requestStop();
         }, 250);
         let r: ScanResult;
         try {
+          if (cb.cancelRef.current) throw new Error("scan:cancelled");
           if (skipIfIgnored()) continue;
           r = receipt === undefined ? await api.analyze(app, scanId) : await api.analyze(app, scanId, receipt);
         } finally {
           clearInterval(cancelPoll);
-          // A refusal can happen before the backend worker claims the id
-          // (trusted_app / elevated-HKCU). Release the reservation here too,
-          // otherwise eight failed apps exhaust the 8-task cap for the session.
-          void api.cancelAssociationScan(scanId).catch(() => {});
+          reservation.release();
         }
         // The scan may finish before the 250 ms cancel poll reaches the
         // backend. A cancelled analysis must never start destructive cleanup.
@@ -147,7 +149,7 @@ export async function runBatchCleanup(
           cleanup_source: !useOfficial && receipt === undefined ? "force" : "uninstall",
         });
         receipt = report.uninstall_review ?? receipt;
-        if (report.review_record_failed) toast.error(L.pendingReviewSaveFailed);
+        if (report.review_record_failed) toast.error(t().pendingReviewSaveFailed);
         officialDone ||= runOfficial && report.uninstall_ok;
         const outcome = classifyOutcome(report, context);
         results.push({key, name:app.name, report, dispatched, ...outcome, ...saveWarnings(report),
@@ -208,7 +210,7 @@ export async function runBatchCleanup(
     }
     cb.onResults([...results]);
     if (!rebootPending) {
-      toast.info(paused ? batchDetail(paused).detail : cb.cancelRef.current ? L.batchCancelled : failed ? L.batchStoppedAfterFailure : L.batchDone);
+      toast.info(paused ? batchDetail(paused).detail : cb.cancelRef.current ? t().batchCancelled : failed ? t().batchStoppedAfterFailure : t().batchDone);
     }
     cb.onDoneKeys([...okKeys]);
     cb.onShowSummary(true);

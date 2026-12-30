@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
+import { scanReservation } from "../lib/scanReservation";
 import type { AssociationScanProgress } from "../lib/api";
 import type { InstalledApp } from "../types";
 
@@ -8,7 +9,7 @@ export type ScanProgressState = AssociationScanProgress & {
   /** Monotonic elapsed time, frozen at the terminal state. */
   elapsedMs: number;
 };
-type Job = { id?: number; cancelled: boolean; timer?: ReturnType<typeof setTimeout>; cancelRequest?: Promise<void> };
+type Job = { reservation?: ReturnType<typeof scanReservation>; cancelled: boolean; timer?: ReturnType<typeof setTimeout>; cancelRequest?: Promise<void> };
 export const scanCancelled = (error: unknown) =>
   (error instanceof Error ? error.message : String(error)) === "scan:cancelled";
 
@@ -18,10 +19,10 @@ export function useAssociationScan() {
   const [progress, setProgress] = useState<ScanProgressState | null>(null);
   const stop = useCallback((job: Job) => {
     if (job.cancelRequest) return job.cancelRequest;
-    const id = job.id;
-    if (id === undefined) { job.cancelled = true; return Promise.resolve(); }
+    const reservation = job.reservation;
+    if (!reservation) { job.cancelled = true; return Promise.resolve(); }
     job.cancelRequest = (async () => {
-      if (await api.cancelAssociationScan(id) !== false) {
+      if (await reservation.cancel() !== false) {
         job.cancelled = true;
         clearTimeout(job.timer);
       }
@@ -55,12 +56,13 @@ export function useAssociationScan() {
     const startedAt = performance.now();
     setProgress({ status: "running", stage: "preparing", found: 0, elapsedMs: 0 });
     try {
-      job.id = await api.beginAssociationScan();
+      const id = await api.beginAssociationScan();
+      job.reservation = scanReservation(id);
       if (job.cancelled || active.current !== job) throw new Error("scan:cancelled");
       const poll = async () => {
         if (active.current !== job || job.cancelled) return;
         try {
-          const p = await api.associationScanProgress(job.id!);
+          const p = await api.associationScanProgress(id);
           if (p && active.current === job && !job.cancelled && !job.cancelRequest) {
             setProgress({ ...p, status: "running", elapsedMs: performance.now() - startedAt });
           }
@@ -68,7 +70,7 @@ export function useAssociationScan() {
         if (active.current === job && !job.cancelled) job.timer = setTimeout(() => void poll(), 250);
       };
       void poll();
-      const result = await work(job.id);
+      const result = await work(id);
       await job.cancelRequest?.catch(() => {});
       if (job.cancelled || active.current !== job) throw new Error("scan:cancelled");
       setProgress({
@@ -93,7 +95,7 @@ export function useAssociationScan() {
       clearTimeout(job.timer);
       if (active.current === job) active.current = null;
       // Also release a reservation when invocation fails before a worker claims it.
-      if (job.id !== undefined) void api.cancelAssociationScan(job.id).catch(() => {});
+      job.reservation?.release();
     }
   }, [stop]);
   const run = useCallback((app: InstalledApp, receipt?: number) =>

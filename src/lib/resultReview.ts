@@ -1,6 +1,7 @@
 import type { FullCleanupReport, RegistryCheckResult } from "../types";
 import { projectionOf, reviewSource } from "./reportVisibility";
 import { api } from "./api";
+import { scanReservation } from "./scanReservation";
 import { reviewSessionFor } from "./rescanRounds";
 
 type Phase = "legacy" | "empty" | "ready" | "running" | "complete" | "partial" | "failed" | "cancelled" | "expired";
@@ -16,7 +17,7 @@ export type Review = {
   deepRound: number;
   beforeExit?:boolean;
 };
-type Job = { id?: number; stopped: boolean };
+type Job = { reservation?: ReturnType<typeof scanReservation>; stopped: boolean };
 type Store = {
   value: Review;
   job?: Job;
@@ -81,20 +82,21 @@ export function cancelReview(report: FullCleanupReport, deep = false) {
   const job = deep ? store.deepJob : store.job;
   if (!job) return;
   job.stopped = true;
-  if (job.id !== undefined) void api.cancelAssociationScan(job.id).catch(() => {});
+  job.reservation?.requestStop();
 }
 
 async function withScan<T>(job: Job, work: (id:number) => Promise<T>) {
   const id = await api.beginAssociationScan();
-  job.id = id;
+  const reservation = scanReservation(id);
+  job.reservation = reservation;
   try {
     if (job.stopped) throw new Error("scan:cancelled");
     const result = await work(id);
     if (job.stopped) throw new Error("scan:cancelled");
     return result;
   } finally {
-    job.id = undefined;
-    void api.cancelAssociationScan(id).catch(() => {});
+    job.reservation = undefined;
+    reservation.release();
   }
 }
 

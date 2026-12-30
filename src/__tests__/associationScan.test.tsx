@@ -151,3 +151,22 @@ describe("association scan cancellation", () => {
     expect(screen.getByText(t().scanElapsed("1m05s"))).toBeTruthy();
   });
 });
+
+it.each([false,true])("serializes release with cancellation after analysis rejection (%s)",async accepted=>{
+  native.beginAssociationScan.mockResolvedValueOnce(88);
+  let end!:(ok:boolean)=>void;
+  native.cancelAssociationScan.mockImplementationOnce(()=>new Promise(ok=>{end=ok;}));
+  let fail!:()=>void;
+  native.analyze.mockImplementationOnce(()=>new Promise((_,reject)=>{fail=()=>reject(new Error("read failed"));}));
+  const {result}=renderHook(useAssociationScan);
+  let run!:Promise<ScanResult>,cancel!:Promise<void>;
+  await act(async()=>{run=result.current.run(app);});
+  await act(async()=>{cancel=result.current.cancel();});
+  const rejected=expect(run).rejects.toThrow("read failed");
+  await act(async()=>{fail();await rejected;});
+  const calls=native.cancelAssociationScan.mock.calls.length;
+  await act(async()=>{end(accepted);await cancel;});
+  expect(calls).toBe(1);
+  expect(native.cancelAssociationScan).toHaveBeenCalledTimes(accepted?1:2);
+  expect(native.cancelAssociationScan).toHaveBeenCalledWith(88);
+});

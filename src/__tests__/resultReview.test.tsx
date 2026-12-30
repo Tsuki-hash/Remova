@@ -170,3 +170,21 @@ it("keeps an earlier empty read marked until a new full registry check finishes"
   retainObservedReview(prior,duplicate);
   expect(auditEvidence(duplicate).registry).toMatchObject({before_exit:false,round:2});
 });
+
+it.each([false,true])("coalesces repeated review stops and a late worker completion (%s)",async deep=>{
+  const r=report();
+  const write=vi.spyOn(api,"fullCleanup");
+  let finish!:()=>void;
+  vi.mocked(api.cancelAssociationScan).mockImplementationOnce(()=>new Promise(resolve=>{finish=()=>resolve(true);}));
+  const interrupt=async()=>{
+    cancelReview(r,deep);cancelReview(r,deep);
+    throw new Error("scan:cancelled");
+  };
+  vi.spyOn(api,"verifyCleanupReport").mockImplementation(interrupt);
+  vi.spyOn(api,"reviewRegistrySources").mockImplementation(interrupt);
+  if(deep)await reviewRegistry(r);else await verifyReport(r);
+  finish();
+  await Promise.resolve();
+  expect(api.cancelAssociationScan).toHaveBeenCalledExactlyOnceWith(77);
+  expect(write).not.toHaveBeenCalled();
+});
