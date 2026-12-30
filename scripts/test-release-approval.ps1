@@ -487,6 +487,29 @@ $reference | ConvertTo-Json -Depth 3
         PackageExeReference = $referencePath; PrivateKeyPath = $privateKey; Reviewed = $true }
     $approval = & $check @params @prepare -LaunchRecord $evidence
     $null = & $check @params -ApprovalJson $approval -PublicKeyPem $publicKey
+    $approvalWithoutLaunches = & $check @params @prepare
+    $null = & $check @params -ApprovalJson $approvalWithoutLaunches -PublicKeyPem $publicKey
+    $noLaunchEnvelope = $approvalWithoutLaunches | ConvertFrom-Json -AsHashtable
+    $noLaunchPayload = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($noLaunchEnvelope.payload)) |
+        ConvertFrom-Json -AsHashtable
+    if ($noLaunchPayload.launches -isnot [Collections.IDictionary] -or $noLaunchPayload.launches.Count -ne 0) {
+        throw 'The approval must record the absence of optional launch evidence as an empty object.'
+    }
+    foreach ($invalidLaunches in @($null, @(), 'none', @{ client = 'd' * 64 }, @{ unexpected = 'e' * 64 })) {
+        $noLaunchPayload.launches = $invalidLaunches
+        $invalidBytes = [Text.Encoding]::UTF8.GetBytes(($noLaunchPayload | ConvertTo-Json -Depth 7 -Compress))
+        $invalidApproval = @{
+            payload = [Convert]::ToBase64String($invalidBytes)
+            signature = [Convert]::ToBase64String($rsa.SignData($invalidBytes,
+                [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pss))
+        } | ConvertTo-Json -Compress
+        Must-Refuse { & $check @params -ApprovalJson $invalidApproval -PublicKeyPem $publicKey } 'Approved local launches'
+    }
+    $noLaunchPayload.launches = @{}
+    $tamperedEnvelope = $approval | ConvertFrom-Json -AsHashtable
+    $tamperedEnvelope.payload = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(
+        ($noLaunchPayload | ConvertTo-Json -Depth 7 -Compress)))
+    Must-Refuse { & $check @params -ApprovalJson ($tamperedEnvelope | ConvertTo-Json -Compress) -PublicKeyPem $publicKey } 'Invalid release approval signature'
     Must-Refuse { & $check @params -ApprovalJson $approval -PublicKeyPem $publicKey -UpdaterEnabled 'true' } 'draft lacks updater attachments'
     Must-Refuse { & $check @params -ApprovalJson $approval -PublicKeyPem $publicKey -UpdaterEnabled 'TRUE' } 'UPDATER_ENABLED must be true or false'
     Must-Refuse { & $check @params @prepare -LaunchRecord $evidence[0] } 'Local launch records'
@@ -597,7 +620,7 @@ $reference | ConvertTo-Json -Depth 3
     $manifestBytes = [IO.File]::ReadAllBytes($manifestPath)
     $signedParams = @{ Tag = $tag; Commit = $commit; BundleDir = $signedBundle.FullName; Repository = $signedRepository }
     $verification = @{ UpdaterPublicKey = (Get-Content -LiteralPath "$probeKey.pub" -Raw).Trim(); UpdaterVerifier = $verifier }
-    $signedApproval = & $check @signedParams @prepare @verification -LaunchRecord $evidence -UpdaterEnabled 'true'
+    $signedApproval = & $check @signedParams @prepare @verification -UpdaterEnabled 'true'
     try {
         $manifest.version = '1.4.2'
         $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $manifestPath
@@ -612,7 +635,7 @@ $reference | ConvertTo-Json -Depth 3
     }
     $msiProof = [IO.File]::ReadAllBytes($msiSignature)
     [IO.File]::WriteAllText($msiSignature, 'invalid fixture signature')
-    Must-Refuse { & $check @signedParams @prepare @verification -LaunchRecord $evidence -UpdaterEnabled 'true' } 'Could not verify the update signature'
+    Must-Refuse { & $check @signedParams @prepare @verification -UpdaterEnabled 'true' } 'Could not verify the update signature'
     [IO.File]::WriteAllBytes($msiSignature, $msiProof)
     $null = & $check @signedParams -ApprovalJson $signedApproval -PublicKeyPem $publicKey -UpdaterEnabled 'true'
     Test-PublishDraft 'success-updater' 'maintain' $commit $signedBundle.FullName $signedApproval $publicKey $root 'true'

@@ -1,6 +1,6 @@
 # Windows 发行验收与专项检查
 
-## 发版本机启动记录
+## 可选的本机启动记录
 
 从同一批待发布附件生成 `package-exe-reference.json`，解压便携包。用同一台 Windows 电脑，先在普通 PowerShell 运行以下命令，再在管理员 PowerShell 将 `-Mode` 改为 `elevated`、输出改为 `elevated-launch.json`。每次运行前关闭已有 Remova。脚本会读取实际 Remova 进程的令牌，检查令牌与所选模式匹配，并核对进程身份和 WebView2 导航就绪，最后关闭该实例。
 
@@ -14,7 +14,7 @@ pwsh -NoProfile -File scripts/acceptance/record-launch.ps1 `
     -ExpectedExeSha256 $reference.portable.executable_sha256 -Mode client -Out 'D:/acceptance/client-launch.json'
 ```
 
-将两份记录交给 `release-approval.ps1 -LaunchRecord`。发布签批会重新提取三渠道主程序并核对附件、候选提交和批准的发布信息。以下虚拟机矩阵和性能检查可按需要单独执行。
+执行这项检查时，用 `release-approval.ps1 -LaunchRecord` 一次传入普通和管理员权限的两份记录。未执行时省略该参数。发布签批仍会重新提取三渠道主程序并核对附件、候选提交和批准的发布信息。以下虚拟机矩阵和性能检查可按需要单独执行。
 
 ## 工具页定向验收
 

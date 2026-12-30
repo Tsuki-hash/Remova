@@ -1,5 +1,5 @@
-# Validate the reviewed artifacts and both local launch records, or verify an
-# approval against the actual draft attachments before they become public.
+# Validate the reviewed artifacts and any supplied launch records, or verify
+# the signed approval against the actual draft attachments before publication.
 [CmdletBinding(DefaultParameterSetName = 'Verify')]
 param(
     [Parameter(Mandatory)][ValidatePattern('^v\d+\.\d+\.\d+$')][string]$Tag,
@@ -11,7 +11,7 @@ param(
     [string]$Repository = $env:GITHUB_REPOSITORY,
     [Parameter(ParameterSetName = 'Prepare')][string]$UpdaterPublicKey = $env:TAURI_UPDATER_PUBLIC_KEY,
     [Parameter(ParameterSetName = 'Prepare')][string]$UpdaterVerifier,
-    [Parameter(Mandatory, ParameterSetName = 'Prepare')][string[]]$LaunchRecord,
+    [Parameter(ParameterSetName = 'Prepare')][string[]]$LaunchRecord = @(),
     [Parameter(Mandatory, ParameterSetName = 'Prepare')][string]$PackageExeReference,
     [Parameter(Mandatory, ParameterSetName = 'Prepare')][string]$ReleaseMetadataPath,
     [Parameter(Mandatory, ParameterSetName = 'Prepare')][string]$PrivateKeyPath,
@@ -193,7 +193,9 @@ if ($PSCmdlet.ParameterSetName -eq 'Prepare') {
         }
         $verified[$mode] = ConvertTo-Sha256Hex ([Security.Cryptography.SHA256]::HashData($recordBytes))
     }
-    Assert-SameKeys $verified.Keys $launchModes 'Local launch records'
+    if ($verified.Count -ne 0) {
+        Assert-SameKeys $verified.Keys $launchModes 'Local launch records'
+    }
     $approval = [ordered]@{
         schema_version = 5
         tag = $Tag
@@ -230,7 +232,12 @@ Assert-SameKeys $approval.Keys @('schema_version', 'tag', 'commit', 'assets', 'l
 if ($approval.schema_version -ne 5 -or $approval.tag -cne $Tag -or $approval.commit -cne $Commit) {
     throw 'Approval belongs to a different release or commit.'
 }
-Assert-SameKeys $approval.launches.Keys $launchModes 'Approved local launches'
+if ($approval.launches -isnot [Collections.IDictionary]) {
+    throw 'Approved local launches must be an object.'
+}
+if ($approval.launches.Count -ne 0) {
+    Assert-SameKeys $approval.launches.Keys $launchModes 'Approved local launches'
+}
 foreach ($hash in $approval.launches.Values) {
     if ($hash -isnot [string] -or $hash -cnotmatch '^[a-f0-9]{64}$' -or $hash -cmatch '^0+$') {
         throw 'Invalid local launch record digest.'

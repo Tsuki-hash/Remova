@@ -156,37 +156,27 @@ The draft contains NSIS, MSI and portable packages, `SHA256SUMS.txt` and
 8. Download the draft attachments together and generate the executable reference
    with [the acceptance tools](../scripts/acceptance/README.md). Review the
    checksums, SBOM, notices, publication mode and [recovery guide](../RECOVERY.md).
-   Extract `remova.exe` from the portable ZIP. On one Windows PC, record WebView2
-   readiness for this executable in a regular and an elevated PowerShell. Keep
-   both records and the executable reference.
+   You can also record WebView2 readiness for the portable executable in a
+   regular and an elevated PowerShell on the same Windows PC. Keep the pair
+   with the executable reference if you run these checks.
 9. Confirm the draft starts with download and SHA-256 verification instructions.
    Include the unsigned installer notice when applicable. Save the reviewed draft
    metadata as JSON with `name`, `body`, `prerelease`
    (Boolean) and `make_latest` (`"true"` or `"false"` as a string). Set
    `make_latest` to `"false"` for a prerelease. Prepare the approval with the
-   tag, exact commit, both launch records and draft metadata. With application
-   updates enabled, provide the trusted `TAURI_UPDATER_PUBLIC_KEY` repository
+   tag, exact commit, executable reference and draft metadata. If both launch
+   records are available, include them using `-LaunchRecord`. The signed
+   approval records both digests, or an empty object if the checks were omitted.
+   With application updates enabled, provide the trusted
+   `TAURI_UPDATER_PUBLIC_KEY` repository
    variable to the approval command. It verifies both installer signatures and
    checks that `latest.json` points at the reviewed NSIS installer and signature.
 
    ```powershell
-   $launches = @(
-       'D:/acceptance/client-launch.json'
-       'D:/acceptance/elevated-launch.json'
-   )
    $tag = "v$((Get-Content -Raw package.json | ConvertFrom-Json).version)"
-   $records = @($launches | ForEach-Object {
-       Get-Content -Raw -LiteralPath $_ -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
-   })
-   if ($records.Count -ne 2 -or $records[0].executable.elevated -isnot [bool] -or
-       $records[1].executable.elevated -isnot [bool] -or
-       $records[0].executable.elevated -or !$records[1].executable.elevated) {
-       throw 'Provide the client and elevated launch records in that order.'
-   }
-   $commit = [string]$records[0].candidate_commit
-   if ($commit -cnotmatch '^[a-f0-9]{40}$' -or
-       @($records | Where-Object { $_.candidate_commit -cne $commit -or "v$($_.candidate_version)" -cne $tag }).Count) {
-       throw 'Both launch records must match the candidate commit and release version.'
+   $commit = git rev-parse --verify "refs/tags/$tag^{commit}"
+   if ($LASTEXITCODE -ne 0 -or $commit -cnotmatch '^[a-f0-9]{40}$') {
+       throw 'Could not resolve the release tag to a commit.'
    }
    ```
 
@@ -194,7 +184,7 @@ The draft contains NSIS, MSI and portable packages, `SHA256SUMS.txt` and
 
    ```powershell
    $approval = & ./scripts/release-approval.ps1 -Tag $tag -Commit $commit `
-       -BundleDir 'D:/candidate' -LaunchRecord $launches `
+       -BundleDir 'D:/candidate' `
        -PackageExeReference 'D:/acceptance/package-exe-reference.json' `
        -ReleaseMetadataPath 'D:/acceptance/release-metadata.json' `
        -PrivateKeyPath 'D:/private/remova-release-approval/approval-private.pem' -Reviewed
@@ -208,7 +198,7 @@ The draft contains NSIS, MSI and portable packages, `SHA256SUMS.txt` and
        throw 'Could not read the repository updater public key.'
    }
    $approval = & ./scripts/release-approval.ps1 -Tag $tag -Commit $commit `
-       -BundleDir 'D:/candidate' -LaunchRecord $launches `
+       -BundleDir 'D:/candidate' `
        -PackageExeReference 'D:/acceptance/package-exe-reference.json' `
        -ReleaseMetadataPath 'D:/acceptance/release-metadata.json' `
        -UpdaterPublicKey $updaterKey `
@@ -228,8 +218,8 @@ The draft contains NSIS, MSI and portable packages, `SHA256SUMS.txt` and
    setting require a fresh approval. The workflow reads the published release
    back and saves the tag, commit, body digest and attachment digests as the
    `release-publication` workflow artifact. If read-back fails after publication,
-   inspect the public release before retrying. Keep the original launch records
-   with the acceptance evidence.
+   inspect the public release before retrying. If the approval includes launch
+   records, keep the original pair with the acceptance evidence.
 
 The NSIS update manifest uses the custom target `windows-x86_64-nsis`.
 MSI and portable users retain manual updates. Existing releases cannot be overwritten.
