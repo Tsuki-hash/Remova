@@ -321,3 +321,36 @@ for(const initial of ["zh","en"] as const){
     }
   });
 }
+
+it.each([false,true])("keeps newer prompts during a joint vendor review (closed %s)",async closed=>{
+  const {getConfirm,requestConfirm,settleConfirm}=await import("../lib/confirm");
+  let finish!:()=>void;
+  const job=confirmVendor(app,true,()=>new Promise(resolve=>{finish=()=>resolve(review);}),()=>true,["Original"]);
+  const newer=requestConfirm({title:"New task"});
+  const id=getConfirm()?.id;
+  if(closed)settleConfirm(false);
+  finish();await Promise.resolve();await Promise.resolve();
+  const shown=getConfirm()?.id;
+  settleConfirm(false);
+  expect(await job).toBeUndefined();
+  expect(await newer).toBe(false);
+  expect(shown).toBe(closed?undefined:id);
+});
+
+it.each(["zh","en"] as const)("refreshes joint target labels when review returns in %s",async lang=>{
+  const {getConfirm,settleConfirm}=await import("../lib/confirm");
+  const path="C:\\Fixture\\Selected";
+  setLang(lang==="en"?"zh":"en");
+  let finish!:()=>void;
+  const job=confirmVendor(app,true,()=>new Promise(resolve=>{finish=()=>resolve(review);}),()=>true,
+    ()=>[t().rvDirectory+" · "+path]);
+  try {
+    setLang(lang);
+    finish();await Promise.resolve();
+    expect(getConfirm()?.targets).toEqual([t().rvDirectory+" · "+path]);
+    expect(getConfirm()?.title).toBe(t().reviewVendorTitle);
+    expect(JSON.stringify(getConfirm()?.sections)).toContain(t().reviewJointScope(1,true));
+    settleConfirm(false);
+    expect(await job).toBeUndefined();
+  } finally {settleConfirm(false);setLang("zh");}
+});

@@ -6,7 +6,7 @@ import { appKey } from "./appKey";
 import { installIdentity } from "./batchSelection";
 import { uninstallNeedsRestart } from "./backendText";
 import { sourceLabel, prettyAppName } from "./format";
-import { getConfirmChecked, requestConfirmEx } from "./confirm";
+import { captureConfirmIdle, getConfirmChecked, requestConfirmEx } from "./confirm";
 import { unavailable } from "./cleanupObservation";
 import { observedReport } from "./uninstallFeedback";
 import { beginReview, retainObservedReview } from "./resultReview";
@@ -169,7 +169,9 @@ export async function confirmAttempt(targets: Target[], intent: Intent, session:
   const handoffs = new Map<string,string>();
   const exportable = new Set<string>();
   const inspect = async () => {
+    const idle=captureConfirmIdle();
     const check = await api.prepareBatch(targets);
+    if (!idle()) return;
     check.states = check.states.map((state, i) => visible(targets[i]!.app) ? state : "ignored");
     const result = checkedList(targets, check, session?.account);
     handoffs.clear();
@@ -186,6 +188,7 @@ export async function confirmAttempt(targets: Target[], intent: Intent, session:
     return result;
   };
   let review = await inspect();
+  if (!review) return;
   // A change of registration cannot be approved as the original selection,
   // even if every visible field and the installation date still match.
   const initial = new Map(review.accepted.map(x => [installIdentity(x.app),x.stamp]));
@@ -221,6 +224,7 @@ export async function confirmAttempt(targets: Target[], intent: Intent, session:
       const ticket=handoffs.get(installIdentity(exporting));
       if(!ticket || !await exportFirst(exporting,{batchStamp:ticket},valid) || !valid()) return;
       const next=await inspect();
+      if(!next)return;
       if(next.account!==review.account) throw new Error("batch:state");
       review=next;
       continue;
@@ -229,7 +233,7 @@ export async function confirmAttempt(targets: Target[], intent: Intent, session:
     if (!valid()) { toast.info(t().cleanupSelectionChanged); return; }
     if (ok) backup = checked;
     const fresh = await inspect();
-    if (!valid()) return;
+    if (!fresh || !valid()) return;
     if (fresh.account !== review.account) throw new Error("batch:state");
     if (changed || JSON.stringify(fresh) !== JSON.stringify(review)) {
       review = fresh;

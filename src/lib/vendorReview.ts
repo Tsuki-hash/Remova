@@ -1,7 +1,7 @@
 import { api, type VendorReview } from "./api";
 import type { InstalledApp } from "../types";
 import { t } from "../i18n";
-import { requestConfirm, type ConfirmOptions } from "./confirm";
+import { captureConfirmIdle, requestConfirm, type ConfirmOptions } from "./confirm";
 import { formatError, sourceLabel } from "./format";
 import { toast } from "./toast";
 import { branch, exportFirst } from "./saveCopy";
@@ -49,12 +49,13 @@ export function vendorOptions(app: InstalledApp, review: VendorReview, backup: b
 export async function confirmVendor(app: InstalledApp, backup: boolean,
   read?: (work: (id: number) => Promise<VendorReview>, count: (value: VendorReview) => number) => Promise<VendorReview>,
   current = () => true,
-  jointTargets?: string[],
+  jointTargets?: string[] | (() => string[]),
   signal?: AbortSignal,
   originalStamp?: string,
 ): Promise<string | undefined> {
   const active = () => !signal?.aborted && current();
   if (!active()) return;
+  const idle=captureConfirmIdle();
   const work = (id: number) => api.reviewBeforeUninstall(app, id, originalStamp);
   let review: VendorReview;
   if (read) review = await read(work, r => r.locations.length);
@@ -79,11 +80,12 @@ export async function confirmVendor(app: InstalledApp, backup: boolean,
       release();
     }
   }
-  if (!active() || !review.id) return;
+  if (!active() || !review.id || !idle()) return;
   if (originalStamp && originalStamp !== review.stamp) throw new Error("personal:identity");
   let exporting=false;
-  const ok = await requestConfirm({ ...vendorOptions(app, review, backup, jointTargets?.length,()=>{exporting=true;}),
-    targets: jointTargets, ...(signal && { signal }) });
+  const targets=typeof jointTargets==="function"?jointTargets():jointTargets;
+  const ok = await requestConfirm({ ...vendorOptions(app, review, backup, targets?.length,()=>{exporting=true;}),
+    targets, ...(signal && { signal }) });
   if (exporting && active()) {
     if (await exportFirst(app,{vendorReview:review.id},active,signal) && active()) {
       if (!review.stamp) throw new Error("personal:identity");

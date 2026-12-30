@@ -10,7 +10,7 @@ import { diagnostic, publishDiagnostic } from "./useDiagnostic";
 import { vendorChanged } from "../lib/pendingSources";
 import { notifyUninstall, observeVendor } from "../lib/uninstallFeedback";
 import { uninstallNeedsRestart } from "../lib/backendText";
-import { getConfirmChecked, requestConfirm, requestConfirmEx } from "../lib/confirm";
+import { captureConfirmIdle, getConfirmChecked, requestConfirm, requestConfirmEx } from "../lib/confirm";
 import { toast } from "../lib/toast";
 import { defaultSelectable } from "../lib/decision";
 import { appKey, scanMatchesApp } from "../lib/appKey";
@@ -237,11 +237,12 @@ export function useAnalyzeFlow({
       let outcome: OfficialUninstallResult | undefined;
       try {
         const inspect = (stamp?: string) => runReadOnly(id => api.reviewBeforeUninstall(app, id, stamp), value => value.locations.length);
+        let idle=captureConfirmIdle();
         let review = await inspect(originalStamp);
         const stamp = originalStamp ?? review.stamp;
         let checked = loadRescanAfterUninstall();
         for (;;) {
-          if (!current()) return;
+          if (!current() || !idle()) return;
           const strings = t();
           if (!review.id || (stamp && review.stamp !== stamp)) throw new Error("personal:identity");
           let exporting = false;
@@ -253,6 +254,7 @@ export function useAnalyzeFlow({
           if (exporting) {
             if (!await exportFirst(app, {vendorReview:review.id}, current) || !current()) return;
             if (!stamp) throw new Error("personal:identity");
+            idle=captureConfirmIdle();
             review = await inspect(stamp);
             continue;
           }

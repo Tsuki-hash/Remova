@@ -569,11 +569,14 @@ export function useCleanupHandlers({
       message = `${message}\n\n${L.aiRiskTitle}: ${aiRisk.slice(0, 160)}`;
     }
     if (!stillCurrent()) return;
-    const targets = picked.map(item => cleanupKindLabel(item, L) + " · " + item.path);
+    const targets = () => {
+      const labels=t();
+      return picked.map(item => cleanupKindLabel(item, labels) + " · " + item.path);
+    };
     const highRiskCount = picked.filter(isKeepItem).length;
     const { ok, checked } = await requestConfirmEx({
       title: direct ? L.forceClean : L.cleanup,
-      targets,
+      targets:targets(),
       targetContext: [name, selected.version, sourceLabel(selected.source,L), selected.install_location,
         selected.registry_key].filter(Boolean).join(" · "),
       retained: scan.items.filter(item => !canSelectCleanup(item))
@@ -645,7 +648,7 @@ export function useCleanupHandlers({
     setChecking(true);
     setBatchIndex(0);
     setBatchTotal(targets.length);
-    setBatchCurrent(L.batchChecking);
+    setBatchCurrent("");
     try {
       const approved = await confirmAttempt(targets, intent, original, canProcessBatchApp, valid, exclusions => {
         // Preflight can be the last event: no queue, cancellation or a new
@@ -854,7 +857,7 @@ export function useCleanupHandlers({
     batchStarting: starting,
     batchIndex,
     batchTotal,
-    batchCurrent,
+    batchCurrent: checking ? L.batchChecking : batchCurrent,
     batchResults,
     showBatchSummary,
     setShowBatchSummary,

@@ -850,3 +850,51 @@ it.each([false,true])("retires an unavailable batch observer on readback (single
   expect(eligible(recovered,"retry")).toBe(false);
   expect(eligible(recovered,"resume")).toBe(false);
 });
+
+it.each(["zh","en"] as const)("translates the pending batch status when switching to %s",async lang=>{
+  setLang(lang==="zh"?"en":"zh");
+  const {props,redrawRules}=state();
+  let ready!:()=>void;
+  vi.mocked(invoke).mockImplementationOnce(()=>new Promise(resolve=>{ready=()=>resolve({
+    states:["ready","ready"],account:"same",rules:"v1",stamps:["111","111"],
+  });}));
+  let work!:Promise<void>;
+  await act(async()=>{work=props().ops.batchCleanup();});
+  const earlier=props().ops.batchCurrent;
+  setLang(lang);
+  redrawRules();
+  const current=props().ops.batchCurrent;
+  await act(async()=>{props().ops.cancelBatch();ready();await work;});
+  expect(earlier).not.toBe(t().batchChecking);
+  expect(current).toBe(t().batchChecking);
+  expect(getConfirm()).toBeNull();
+  expect(calls.filter(c=>c.startsWith("full "))).toEqual([]);
+  setLang("zh");
+});
+
+for(const mode of ["batch","single","separate"] as const){
+  it.each([false,true])("a pending "+mode+" review yields to a later window decision (closed %s)",async closed=>{
+    const {requestConfirm}=await import("../lib/confirm");
+    const {props}=state();
+    const original=vi.mocked(invoke).getMockImplementation()!;
+    let finish!:()=>void;
+    const delay=new Promise<void>(resolve=>{finish=resolve;});
+    let started=0;
+    vi.mocked(invoke).mockImplementation(async (command,args)=>{
+      if(command==="prepare_batch"||command==="review_before_uninstall"){started++;await delay;}
+      return original(command,args);
+    });
+    let work!:Promise<unknown>;
+    await act(async()=>{work=mode==="batch"?props().ops.batchCleanup():
+      mode==="single"?props().vendor.startUninstall(apps[0]!):props().vendor.openOfficialOnly(apps[0]!);});
+    expect(started).toBe(1);
+    const close=requestConfirm({title:t().closeConfirmBusy});
+    const id=getConfirm()?.id;
+    if(closed)settleConfirm(false);
+    await act(async()=>finish());
+    const shown=getConfirm()?.id;
+    await act(async()=>{settleConfirm(false);await work;await close;});
+    expect(shown).toBe(closed?undefined:id);
+    expect(calls.filter(c=>/^(full|single) /.test(c))).toEqual([]);
+  });
+}

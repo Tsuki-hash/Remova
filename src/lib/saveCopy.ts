@@ -1,7 +1,7 @@
 import type { InstalledApp } from "../types";
 import { t } from "../i18n";
 import { api, type ConfigGrant, type CopyReport } from "./api";
-import { getConfirm, requestConfirm, requestConfirmEx, settleConfirm } from "./confirm";
+import { captureConfirmIdle, getConfirm, requestConfirm, requestConfirmEx, settleConfirm } from "./confirm";
 import { formatError, sourceLabel } from "./format";
 import { toast } from "./toast";
 
@@ -71,6 +71,7 @@ export async function runCopy(kind:"config"|"member", name:string,
 
 /** The only positive outcome here is to request a fresh review. */
 export async function exportFirst(app:InstalledApp,grant:ConfigGrant,current:()=>boolean,signal?:AbortSignal) {
+  const idle=captureConfirmIdle();
   const active=()=>!signal?.aborted && current() && !getConfirm();
   let preview:Awaited<ReturnType<typeof api.previewConfigExport>> | undefined;
   let report:CopyReport|undefined;
@@ -79,7 +80,7 @@ export async function exportFirst(app:InstalledApp,grant:ConfigGrant,current:()=
   try {
     try {
       preview=await api.previewConfigExport(app,grant);
-      if (!active()) return false;
+      if (!active() || !idle()) return false;
       const {id,name,bytes}=preview;
       const L=t();
       const choice=await requestConfirmEx({title:L.exportFirst,signal,
@@ -101,7 +102,7 @@ export async function exportFirst(app:InstalledApp,grant:ConfigGrant,current:()=
       if(!preview && message===t().copyUnknown) message=t().copyStale;
     }
     const saved=report?.items[0]?.state==="saved";
-    if(!active()) {
+    if(!active() || (!preview && !idle())) {
       // Losing the right to resume this uninstall cannot revoke a completed
       // copy. Keep the receipt outside the dialog owned by a later action.
       if(submitted) {

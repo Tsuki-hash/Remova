@@ -14,7 +14,8 @@ const fullCleanup = vi.fn();
 const analyze = vi.fn();
 
 vi.mock("../lib/vendorReview", () => ({ confirmVendor: vi.fn(async () => "reviewed") }));
-vi.mock("../lib/confirm", () => ({
+vi.mock("../lib/confirm", async load => ({
+  ...await load<typeof import("../lib/confirm")>(),
   requestConfirmEx: (...a: unknown[]) => requestConfirmEx(...a),
   requestConfirm: vi.fn(),
 }));
@@ -51,7 +52,7 @@ import { toast } from "../lib/toast";
 import { api } from "../lib/api";
 
 const runBatchCleanupMock = vi.mocked(runBatchCleanup);
-import { t } from "../i18n";
+import { setLang, t } from "../i18n";
 import { appKey } from "../lib/appKey";
 
 function app(): InstalledApp {
@@ -407,7 +408,13 @@ describe("useCleanupHandlers confirm / force pipeline", () => {
     expect(labels).toEqual([expect.stringContaining(directory.path),expect.stringContaining(path.path)]);
     expect(labels[1]).toContain(t().rvScopeUser);
     expect(new Set(labels).size).toBe(2);
-    expect(approve.mock.calls[0]?.[4]).toEqual(labels);
+    const joint=approve.mock.calls[0]?.[4];
+    expect(typeof joint).toBe("function");
+    expect(typeof joint==="function" && joint()).toEqual(labels);
+    try {
+      setLang("en");
+      expect(typeof joint==="function" && joint()[0]).toBe(t().rvDirectory+" · "+directory.path);
+    } finally {setLang("zh");}
     expect(fullCleanup.mock.calls[0]?.[1]).toEqual(data.items);
   });
 

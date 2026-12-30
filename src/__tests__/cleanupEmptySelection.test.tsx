@@ -7,7 +7,8 @@ import type { CleanupFlowSetters } from "../hooks/useCleanupHandlers";
 const requestConfirmEx = vi.fn();
 const fullCleanup = vi.fn();
 
-vi.mock("../lib/confirm", () => ({
+vi.mock("../lib/confirm", async load => ({
+  ...await load<typeof import("../lib/confirm")>(),
   requestConfirmEx: (...a: unknown[]) => requestConfirmEx(...a),
   requestConfirm: vi.fn(),
 }));

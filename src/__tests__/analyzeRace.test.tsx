@@ -19,7 +19,8 @@ vi.mock("../lib/api", () => ({
   beginAssociationScan: vi.fn(async () => 1), cancelAssociationScan: vi.fn(async () => {}),
     associationScanProgress: vi.fn(async () => null) },
 }));
-vi.mock("../lib/confirm", () => ({
+vi.mock("../lib/confirm", async load => ({
+  ...await load<typeof import("../lib/confirm")>(),
   getConfirmChecked: vi.fn(),
   requestConfirmEx: vi.fn(async () => ({ ok: true, checked: true })),
   requestConfirm: vi.fn(async () => true),
