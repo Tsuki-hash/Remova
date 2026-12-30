@@ -52,6 +52,7 @@ If an update is interrupted, reopen Remova and check the version. To reinstall, 
 - 软件详情新增「只清缓存」，支持 VS Code 和 Google Chrome 的部分专属缓存。默认不选缓存，备份默认开启。按目录核验备份，失败的目录保留。中途停止时，结果会区分已核实和未核实的备份记录。逐项复核配置目录和缓存权限，可停止后续处理。解除占用前会核对原文件和进程创建时间。
 - 「损坏的安装记录」与「MSI 一致性诊断」分别展示同一批登记的目录和来源证据。两项检查共用本次扫描的产品索引，操作前重新核实原记录。读取中断时可查看本轮已核实的来源。
 - 系统痕迹可对比打开方式、协议和 COM 的本地目标。冲突和未核实记录单列。
+- 应用内更新失败后，键盘焦点会回到可用的更新按钮。
 
 - 在「清理空间 → 卸载残留」核对清理范围，在「全部工具 → 系统」查看「损坏的安装记录」和「MSI 一致性诊断」。重启保护出现异常时，按「全部工具 → 修复安装」的提示处理。
 - 普通分析和卸载后首次扫描可能预选符合条件的低风险项。强制清理、报告复扫和专项缓存清理初始为空选。
@@ -64,6 +65,7 @@ If an update is interrupted, reopen Remova and check the version. To reinstall, 
 - **Clear cache only** in app details supports verified private caches for VS Code and Google Chrome. Caches start unselected with backup on. Remova rechecks the profile and cache permissions for each removal. You can stop before the next folder. The results distinguish verified and unverified backup sessions. Remova verifies the locked file and the process creation time before stopping a process.
 - **Broken install records** and **MSI consistency diagnostics** share folder and registration evidence. Both checks reuse the same product index. Remova checks the original registration again before acting. If a scan is interrupted, you can review the sources it already checked.
 - Compare local Open with, protocol and COM targets in System traces. Conflicts and unverified entries appear separately.
+- Keyboard focus returns to an available update button if an in-app update fails.
 
 - Review cleanup targets under **Free up space → Leftovers**. Open **All tools → System** for **Broken install records** and **MSI consistency diagnostics**. If restart protection reports a problem, follow the instructions under **All tools → Repair installs**.
 - Regular analysis and the first scan after uninstall may preselect eligible low-risk items. Direct cleanup, report rescans and cache cleanup start with no selection.
