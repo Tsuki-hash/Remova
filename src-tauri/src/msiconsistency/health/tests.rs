@@ -445,3 +445,92 @@ fn diagnosis_limits_competitor_parsing_to_the_current_inventory() {
     assert_eq!(lookup_probe::PARSED.get(), 1);
     assert_eq!(lookup_probe::CALLS.take(), Some(0));
 }
+
+#[test]
+fn inventory_cancellation_precedes_rules_and_preview() {
+    let tmp = crate::test_support::TempDir::new("health-rules");
+    crate::ignore::with_test_ignore_path(tmp.join("rules.json"), || {
+        crate::ignore::save(&Default::default()).unwrap();
+        for mode in ["task", "coverage", "live"] {
+            let id = crate::scan_task::begin().unwrap();
+            let _mock = crate::apps::inventory_test_support::use_source(move || {
+                if mode == "task" {
+                    assert!(crate::scan_task::cancel(id).unwrap());
+                }
+                (
+                    vec![],
+                    if mode == "live" {
+                        ScanCompleteness::complete()
+                    } else {
+                        ScanCompleteness::cancelled(0)
+                    },
+                )
+            });
+            let before = crate::ignore::PARSES.get();
+            let mut events = 0;
+            let _ = crate::scan_task::run(id, || {
+                check(id, |_| {
+                    events += 1;
+                    assert!(crate::scan_task::cancel(id).unwrap());
+                })
+            });
+            assert!(crate::scan_task::progress(id).is_none());
+            assert_eq!(
+                (crate::ignore::PARSES.get() - before, events),
+                if mode == "live" { (1, 1) } else { (0, 0) },
+                "{mode}"
+            );
+        }
+    });
+}
+
+#[test]
+fn malformed_registrations_are_separate_from_read_errors() {
+    let tmp = crate::test_support::TempDir::new("health-sources");
+    crate::ignore::with_test_ignore_path(tmp.join("rules.json"), || {
+        for failed in [false, true] {
+            let id = crate::scan_task::begin().unwrap();
+            let _mock = crate::apps::inventory_test_support::use_source(move || {
+                let mut rows = vec![];
+                for view in ["HKCU", "HKLM64", "HKLM32"] {
+                    for i in 0..3 {
+                        let mut row = app(if i == 1 { B } else { A }, view);
+                        row.install_location.clear();
+                        if i == 1 || (view == "HKLM32" && i != 1) {
+                            row.uninstall_string.push_str(" TRANSFORMS=x.mst");
+                        }
+                        rows.push(row);
+                    }
+                }
+                (
+                    rows,
+                    if failed {
+                        ScanCompleteness::failed("HKCU".into())
+                    } else {
+                        ScanCompleteness::complete()
+                    },
+                )
+            });
+            let mut preview = None;
+            let _ = crate::scan_task::run(id, || {
+                check(id, |h| {
+                    preview = Some(h);
+                    assert!(crate::scan_task::cancel(id).unwrap());
+                })
+            });
+            let h = preview.unwrap();
+            assert_eq!(h.sources.len(), 3);
+            for s in h.sources {
+                let json = serde_json::to_value(&s).unwrap();
+                assert_eq!(s.observed, 3);
+                assert_eq!(s.stop.is_some(), failed && s.view == "HKCU");
+                let expected = if s.view == "HKLM32" {
+                    vec![1, 2, 3]
+                } else {
+                    vec![2]
+                };
+                assert_eq!(json["invalid_rows"], serde_json::json!(expected));
+            }
+        }
+    });
+}

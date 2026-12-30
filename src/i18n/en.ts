@@ -278,6 +278,8 @@ export const dict: EnDict = {
     healthPending: "Records to verify",
     healthNoMissing: "No missing install folders were confirmed. Check the MSI view for other records.",
     healthPartial: "Some sources are incomplete",
+    healthReadRows: "Rows read at positions",
+    healthFirstError: "First error at",
     healthStopped: "Stopped at",
     healthSeen: "Read",
     healthDenied: "Access limited",

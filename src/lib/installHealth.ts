@@ -1,7 +1,7 @@
 import type {BrokenInstall,ScanCompleteness} from "../types";
 
 export type DiagnosticSource={
-  name:string;view:string;observed:number;stop:{at:number;reason:string}|null;
+  name:string;view:string;observed:number;invalid_rows?:number[];stop:{at:number;reason:string}|null;
 };
 export type InstallHealth={
   backup_requires_admin?:boolean;

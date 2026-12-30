@@ -449,3 +449,42 @@ it.each(["zh","en"] as const)("distinguishes register access, change and read fa
   fireEvent.click(screen.getByText(L.assocCompare));
   expect(screen.getByRole("list").textContent).toContain(L.healthReadFailed);
 });
+
+it.each(["zh","en"] as const)("records ordinary association source labels in %s",lang=>{
+  setLang(lang);
+  const L=t();
+  for(const [first,stopped] of [[false,false],[true,false],[false,true],[true,true]] as const){
+    const sources=[{
+      kind:"applications",view:"HKCU",enumerated:10,
+      enum_limit:10,targets:2,target_limit:10,shown:0,omitted:0,display_limit:10,errors:Number(first),
+      first_error:first?{at:3,reason:"denied"}:null,stop:stopped?{at:10,reason:"limit"}:null,
+    }];
+    render(<AssociationResults pending={false} retry={vi.fn()} result={{
+      sources,orphans:[],omitted:0,completeness:{...sample.completeness,status:first||stopped?"partial":"complete"},
+      counts:{missing:0,unknown:0,present:0,used:0,conflict:0},
+      details:[],
+    }}/>);
+    const line=screen.getByText(L.assocSources).parentElement!.querySelector("div")!.textContent;
+    expect(line).toContain("HKCU");
+    expect(line.includes(L.healthDenied)).toBe(first);
+    expect(line.includes(L.assocLimit)).toBe(stopped);
+    if(first)expect(line).toContain(L.healthFirstError+" 3");
+    if(stopped)expect(line).toContain(L.healthStopped+" 10");
+    cleanup();
+  }
+});
+
+it.each(["zh","en"] as const)("keeps malformed registration rows distinct from source interruptions in %s",async lang=>{
+  setLang(lang);
+  const sources=[{name:"uninstall",view:"HKCU",observed:3,stop:null,invalid_rows:[2]},
+    {name:"uninstall",view:"HKLM32",observed:4,stop:{at:9,reason:"denied"},invalid_rows:[1,4]}];
+  mount("msi",{...sample,sources});
+  const node=(await screen.findByText(t().msiSources)).parentElement!;
+  const rows=node.querySelectorAll(":scope > div");
+  expect(rows[0]?.textContent).toContain(t().healthInvalid);
+  expect(rows[0]?.textContent).toContain("2");
+  expect(rows[0]?.textContent).not.toContain(t().healthStopped);
+  expect(rows[1]?.textContent).toContain(t().healthDenied);
+  expect(rows[1]?.textContent).toContain(t().healthInvalid);
+  expect(rows[1]?.textContent).toContain("1, 4");
+});

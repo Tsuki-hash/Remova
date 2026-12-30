@@ -70,10 +70,16 @@ export function AssociationResults({result,retry,pending}:{result:ShellAssocScan
       <summary>{L.assocSources}</summary>
       {!!sharedLimit && <div>{L.assocSharedLimit} {sharedMissing}/{sharedLimit}</div>}
       {result.sources?.map((s,i)=>{
-        const stop=s.stop??s.first_error;
+        const {stop,first_error:first}=s;
+        const errors=<>
+          {first && (first.at!==stop?.at || first.reason!==stop.reason) && <>
+            {" · "}{L.healthFirstError} {first.at} · {labels[first.reason]??L.assocUnknown}
+          </>}
+          {stop && <> · {L.healthStopped} {stop.at} · {labels[stop.reason]??L.assocUnknown}</>}
+        </>;
         if(s.kind==="installations")return <div key={i} style={{paddingBlock:3}}>
           {s.view} · {L.healthRecord} · {L.healthSeen} {s.enumerated}
-          {stop && <> · {labels[stop.reason]??L.assocUnknown} · {L.healthStopped} {stop.at}</>}
+          {errors}
         </div>;
         return <div key={i} style={{paddingBlock:3}}>
           {s.view} · {labels[s.kind]} · {L.healthSeen} {s.enumerated}/{s.enum_limit} · {L.assocTargets} {s.targets}/{s.target_limit}
@@ -82,7 +88,7 @@ export function AssociationResults({result,retry,pending}:{result:ShellAssocScan
             const independent=count-(status==="missing" ? s.shared_missing??0 : 0);
             return independent>0 && <span key={status}> · {labels[status]??L.assocUnknown} {independent}/{s.display_limit}</span>;
           })}
-          {stop && <> · {L.assocUnfinished} · {L.healthStopped} {stop.at} · {labels[stop.reason]??L.assocUnknown}</>}
+          {stop && <> · {L.assocUnfinished}</>}{errors}
         </div>;
       })}
     </details>

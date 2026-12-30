@@ -41,7 +41,7 @@ struct Entry {
 struct Facts {
     registrations: BTreeMap<String, Vec<Entry>>,
     complete: bool,
-    invalid: usize,
+    invalid: BTreeMap<String, Vec<usize>>,
     uncertain: BTreeSet<String>,
 }
 impl Facts {
@@ -53,15 +53,20 @@ impl Facts {
         let mut facts = Self {
             registrations: BTreeMap::new(),
             complete: raw.known(),
-            invalid: 0,
+            invalid: BTreeMap::new(),
             uncertain: BTreeSet::new(),
         };
         let mut paths = BTreeMap::new();
+        // Ordinals are within the successfully read rows of a view. Registry
+        // enumeration offsets cannot be reconstructed after a skipped read.
+        let mut ordinals = BTreeMap::<String, usize>::new();
         for app in raw.rows {
             if crate::scan_task::cancelled() {
                 facts.complete = false;
                 break;
             }
+            let ordinal = ordinals.entry(app.source.clone()).or_default();
+            *ordinal += 1;
             let (code, needs_proof) = match registration_product(&app) {
                 Ok(Some(p)) => p,
                 Ok(None) => continue,
@@ -71,7 +76,7 @@ impl Facts {
                     facts.uncertain.extend(
                         crate::msi_target::product_claims(&app).map(|id| id.to_ascii_uppercase()),
                     );
-                    facts.invalid += 1;
+                    facts.invalid.entry(app.source).or_default().push(*ordinal);
                     continue;
                 }
             };
@@ -127,7 +132,10 @@ impl Facts {
                 let hidden = entries.iter().any(|e| e.hidden);
                 let conflict = entries.len() > 1;
                 let sources = [
-                    known(!entries.is_empty(), self.complete && self.invalid == 0),
+                    known(
+                        !entries.is_empty(),
+                        self.complete && self.invalid.is_empty(),
+                    ),
                     known(key, keys.known()),
                     known(product, db.known()),
                 ];
@@ -189,6 +197,8 @@ struct Source {
     name: &'static str,
     view: &'static str,
     observed: usize,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    invalid_rows: Vec<usize>,
     stop: Option<Stop>,
 }
 #[derive(Serialize)]
@@ -209,7 +219,13 @@ fn check(scan_id: u32, mut publish: impl FnMut(Health)) -> Result<Health, String
     let (rows, coverage) = apps::registrations_observed(|view, stop| {
         stops.insert(view.to_owned(), stop);
     });
+    if coverage.status == ScanStatus::Cancelled || crate::scan_task::cancelled() {
+        return Err("scan:cancelled".into());
+    }
     let rules = crate::ignore::load_checked().ok();
+    if crate::scan_task::cancelled() {
+        return Err("scan:cancelled".into());
+    }
     let raw = super::uninstall_inventory((rows.clone(), coverage.clone()));
     let mut sources = vec![];
     for view in ["HKLM64", "HKLM32", "HKCU"] {
@@ -222,6 +238,7 @@ fn check(scan_id: u32, mut publish: impl FnMut(Health)) -> Result<Health, String
             name: "uninstall",
             view,
             observed,
+            invalid_rows: vec![],
             stop: failed.then(|| {
                 stops.get(view).copied().unwrap_or(Stop {
                     at: 0,
@@ -236,16 +253,10 @@ fn check(scan_id: u32, mut publish: impl FnMut(Health)) -> Result<Health, String
         }
         crate::fsutil::local_scan_exists(std::path::Path::new(path)).ok()
     });
-    if facts.invalid != 0 {
-        sources.push(Source {
-            name: "uninstall",
-            view: "",
-            observed: facts.invalid,
-            stop: Some(Stop {
-                at: 0,
-                reason: "invalid",
-            }),
-        })
+    for source in &mut sources {
+        if let Some(rows) = facts.invalid.get(source.view) {
+            source.invalid_rows.clone_from(rows);
+        }
     }
     let backup_requires_admin = !crate::sysops::is_process_elevated().unwrap_or(false);
     let preview = |keys: &Collected<String>, db: &Collected<String>, sources: &[Source]| Health {
@@ -270,20 +281,18 @@ fn check(scan_id: u32, mut publish: impl FnMut(Health)) -> Result<Health, String
     let mut views = ["HKLM64", "HKLM32"].into_iter();
     let installer = super::installer_key_codes(|root| {
         let read = crate::regscan::diagnostic_names(root, false, 10_000, || false);
-        let stop = read.stop.or_else(|| {
-            read.items
-                .iter()
-                .position(|p| super::unpack_product_code(p).is_none())
-                .map(|i| Stop {
-                    at: i as u32,
-                    reason: "invalid",
-                })
-        });
+        let invalid_rows = read
+            .items
+            .iter()
+            .enumerate()
+            .filter_map(|(i, key)| super::unpack_product_code(key).is_none().then_some(i + 1))
+            .collect();
         sources.push(Source {
             name: "installer_keys",
             view: views.next().unwrap_or_default(),
             observed: read.items.len(),
-            stop,
+            invalid_rows,
+            stop: read.stop,
         });
         read
     });
@@ -296,6 +305,7 @@ fn check(scan_id: u32, mut publish: impl FnMut(Health)) -> Result<Health, String
         name: "msi_db",
         view: "",
         observed: products.items.len(),
+        invalid_rows: vec![],
         stop: products.stop,
     });
     if crate::scan_task::cancelled() {

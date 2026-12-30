@@ -20,7 +20,7 @@ export function InstallHealthResults({data,view,change,review,refresh,busy,inter
   const count=data.products.filter(p=>p.reasons.length>0).length;
   const incomplete=data.products.reduce((total,p)=>total+(p.conflict||p.sources.includes(null)
     ?Math.max(p.records.length,1):p.records.filter(r=>r.exists===null).length),0);
-  const interrupted=data.sources.some(s=>s.stop!==null);
+  const interrupted=data.sources.some(s=>s.stop!==null || s.invalid_rows?.length);
   const {list,pageKey,controls,start,reset}=useResultPages(products.length,PAGE,view);
   return <section aria-label={L.healthSummary}>
     <nav style={{...css.toolbar,flexWrap:"wrap"}} aria-label={L.healthSummary}>
@@ -37,6 +37,7 @@ export function InstallHealthResults({data,view,change,review,refresh,busy,inter
     <details className="remova-tool-disclosure">
       <summary>{L.msiSources}</summary>
       {data.sources.map((s,i)=><div key={i}>{sources[s.name]} {s.view} · {L.healthSeen} {s.observed}
+        {!!s.invalid_rows?.length && <> · {L.healthInvalid} · {L.healthReadRows} {s.invalid_rows.join(", ")}</>}
         {s.stop && <> · {interruptions[s.stop.reason]??L.healthPartial}
           {" · "}{L.healthStopped} {s.stop.at}</>}
       </div>)}

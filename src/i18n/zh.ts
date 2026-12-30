@@ -266,6 +266,8 @@ export const dict = {
     healthPending: "待核实记录",
     healthNoMissing: "未发现可确认的安装目录缺失项。其他记录可在 MSI 诊断中查看。",
     healthPartial: "部分来源未查完",
+    healthReadRows: "已读记录序号",
+    healthFirstError: "首次异常位置",
     healthStopped: "中断位置",
     healthSeen: "已读取",
     healthDenied: "读取受限",
