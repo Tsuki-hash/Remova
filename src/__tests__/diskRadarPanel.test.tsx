@@ -126,7 +126,9 @@ describe("DiskRadarPanel", () => {
     render(<DiskRadarPanel />);
     const reload = screen.getByRole("button", { name: t().manageReload });
     expect((await screen.findByRole("alert")).textContent).toContain("drive query failed");
+    reload.focus();
     fireEvent.click(reload);
+    expect(document.activeElement?.textContent).toBe(t().diskRadarTitle);
     await screen.findByText(/scan failed/);
     expect(api.listLocalDrives).toHaveBeenCalledTimes(2);
     fireEvent.click(reload);

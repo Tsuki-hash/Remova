@@ -1,3 +1,4 @@
+import { moveReloadFocus } from "./ToolPage";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { panelWrites, usePanelWrites } from "../hooks/usePanelWrites";
 import { PageActions } from "./PageActions";
@@ -272,7 +273,7 @@ export function ManageListPage({
             aria-controls={helpId}
             onClick={() => setHelpOpen((open) => !open)}
           >{L.manageHelp}</button>}
-          <button type="button" style={css.btnGhost} disabled={locked} onClick={() => { setUncertain(false); void reload(); }}>
+          <button type="button" style={css.btnGhost} disabled={locked} onClick={event => { moveReloadFocus(event,searchRef.current); setUncertain(false); void reload(); }}>
             <ToolGlyph name="refresh" size={15} />{L.manageReload}
           </button>
         </div>

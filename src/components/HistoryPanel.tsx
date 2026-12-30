@@ -1,3 +1,4 @@
+import { moveReloadFocus } from "./ToolPage";
 import { AppStack } from "./AppStack";
 import { requestBackupSession } from "../lib/backupSessionNavigation";
 import { ToolTitle } from "./MoreToolCard";
@@ -122,7 +123,7 @@ export function HistoryPanel({
           onChange={(e) => setHistQ(e.target.value)}
         />
         {onReload && !loadError && <button type="button" style={css.btnGhost}
-          disabled={loading || mutating} onClick={onReload}>{L.manageReload}</button>}
+          disabled={loading || mutating} onClick={event=>{moveReloadFocus(event,search.current);onReload?.();}}>{L.manageReload}</button>}
         {picked?.size ? <button type="button" style={{...css.btnGhost,color:"var(--danger-text)"}}
           disabled={loading || mutating} onClick={({ currentTarget }) => {
             const ids = rows.filter(row => picked.has(row.id)).map(row => row.id);
@@ -159,7 +160,7 @@ export function HistoryPanel({
       {loading ? <p role="status" style={css.muted}>{L.loadingGeneric}</p>
         : loadError ? <div role="alert" style={{ marginTop: 12, overflowWrap: "anywhere" }}>
           <span>{loadError}</span>
-          <button style={css.btnGhost} onClick={onReload}>{L.manageReload}</button>
+          <button style={css.btnGhost} onClick={event=>{moveReloadFocus(event,search.current);onReload?.();}}>{L.manageReload}</button>
         </div> : <VirtualList
         viewportRef={viewport}
         items={units}

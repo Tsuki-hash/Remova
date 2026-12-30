@@ -34,7 +34,10 @@ it.each(["zh","en"] as const)("distinguishes an unavailable visibility check fro
   expect(screen.queryByText(L.msiUnnamed)).toBeNull();
   expect(screen.queryByText(L.backendAppIgnored)).toBeNull();
   for(const label of [L.backendAppIgnored,L.msiUnnamed,"Product 0"]){
-    fireEvent.click(screen.getByRole("button",{name:L.manageReload}));
+    const refresh=screen.getByRole("button",{name:L.manageReload});
+    refresh.focus();
+    fireEvent.click(refresh);
+    expect(document.activeElement?.textContent).toBe(L.msiTitle);
     expect(await screen.findByText(label)).toBeTruthy();
     expect(screen.queryByText(L.inventoryRules)).toBeNull();
   }

@@ -1,5 +1,5 @@
 import { SpaceReview } from "./SpaceReview";
-import { ToolPageHeader } from "./ToolPage";
+import { ToolPageHeader, useToolReload } from "./ToolPage";
 import { BackButton } from "./ui/BackButton";
 import { useEffect, useRef, useState } from "react";
 import { LocalItemIcon } from "./AppIcon";
@@ -148,6 +148,11 @@ export function DiskRadarPanel({
   };
 
   const current = drives.find((d) => d.letter === drive);
+  const {heading,reload}=useToolReload(()=>{
+    const parent=crumbs[crumbs.length-1];
+    const target=current??drives.find(d=>d.is_system)??drives[0];
+    return load(parent?.path,target?.letter,crumbs,Boolean(target?.is_system),drives.length===0);
+  });
   const listEmpty = (rows ?? []).length === 0;
   const largest = rows?.reduce<DirSizeRow | null>((best, row) => {
     if (row.aggregate || row.size_kb <= 0) return best;
@@ -162,7 +167,7 @@ export function DiskRadarPanel({
       data-scan-state={busy ? "pending" : progress?.status === "cancelled" ? "cancelled"
         : scanError || progress?.status === "failed" ? "failed" : rows === null ? "unknown"
         : partial?.omitted || partial?.capped || rows.some(row => row.capped) ? "partial" : "complete"}>
-      <ToolPageHeader tool="diskradar" title={L.diskRadarTitle}
+      <ToolPageHeader tool="diskradar" titleRef={heading} title={L.diskRadarTitle}
         headline={L.introRadar(crumbs.at(-1)?.name ?? (drive ? drive + ":" : ""))}
         hint={L.introRadarHint} art="drive"
         back={onClose && <BackButton onClick={onClose} />}>
@@ -210,13 +215,7 @@ export function DiskRadarPanel({
           <button
             style={{ ...css.btnGhost, height: 30 }}
             disabled={busy}
-            onClick={() => {
-              // Refresh re-scans what the user is looking at: the current
-              // parent in a drill-down, the drive root on the top view.
-              const parent = crumbs[crumbs.length - 1];
-              const target = current ?? drives.find(d => d.is_system) ?? drives[0];
-              void load(parent?.path, target?.letter, crumbs, Boolean(target?.is_system), drives.length === 0);
-            }}
+            onClick={reload}
             title={busy ? L.radarScanning : undefined}
           >
             {L.manageReload}

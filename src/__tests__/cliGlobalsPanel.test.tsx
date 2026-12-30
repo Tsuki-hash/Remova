@@ -77,7 +77,10 @@ it.each(["zh", "en"] as const)("rechecks Yarn backup ownership before offering w
   vi.mocked(api.cliGlobals).mockResolvedValue({ items: [], omitted: 0, notes: [], completeness: complete });
   render(<CliGlobalsPanel onClose={vi.fn()} />);
   expect(await screen.findByRole("button", { name: L.cliYarnDiscard })).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: L.manageReload }));
+  const refresh=screen.getByRole("button", { name: L.manageReload });
+  refresh.focus();
+  fireEvent.click(refresh);
+  expect(document.activeElement?.textContent).toBe(L.cliTitle);
   await waitFor(() => expect(status).toHaveBeenCalledTimes(2));
   expect(screen.queryByRole("button", { name: L.cliYarnDiscard })).toBeNull();
   await act(async () => rejectRead(new Error("relative open NTSTATUS c000050b")));

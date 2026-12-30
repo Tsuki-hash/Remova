@@ -430,3 +430,14 @@ it("keeps an uncertain startup entry locked across overlapping clicks", async ()
   expect(native.setStartupEnabled).toHaveBeenCalledWith(location,true,"listed");
   expect(await screen.findByRole("button",{name:label})).toHaveProperty("disabled",true);
 });
+
+it("moves focus to task search while reloading the task list",async()=>{
+  native.listScheduledTasks.mockResolvedValue([]);
+  render(<ManageListPage tab="tasks"/>);
+  const refresh=screen.getByRole<HTMLButtonElement>("button",{name:t().manageReload});
+  await waitFor(()=>expect(refresh.disabled).toBe(false));
+  refresh.focus();
+  fireEvent.click(refresh);
+  expect(document.activeElement).toBe(screen.getByLabelText(t().manageTaskSearch));
+  await waitFor(()=>expect(refresh.disabled).toBe(false));
+});

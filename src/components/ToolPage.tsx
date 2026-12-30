@@ -26,10 +26,14 @@ export function TaskIntro({ title, hint, art, children }: {
 }
 
 // A disabled refresh button loses focus before the read completes.
+export function moveReloadFocus(event: React.MouseEvent<HTMLButtonElement>, destination: HTMLElement|null) {
+  if(document.activeElement===event.currentTarget) destination?.focus({preventScroll:true});
+}
+
 export function useToolReload(scan: () => Promise<unknown>) {
   const heading = useRef<HTMLHeadingElement>(null);
   const reload = (event: React.MouseEvent<HTMLButtonElement>) => {
-    if (document.activeElement === event.currentTarget) heading.current?.focus();
+    moveReloadFocus(event,heading.current);
     void scan();
   };
   return { heading, reload };

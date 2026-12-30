@@ -155,7 +155,10 @@ it("refreshes normally and submits only reviewed IDs across days, names and filt
       onClearAll={vi.fn()} onClose={vi.fn()}/>;
   }
   render(<Page/>);
-  fireEvent.click(screen.getByRole("button",{name:L.manageReload}));
+  const refresh=screen.getByRole("button",{name:L.manageReload});
+  refresh.focus();
+  fireEvent.click(refresh);
+  expect(document.activeElement).toBe(screen.getByLabelText(L.historySearch));
   const picks=await screen.findAllByRole("checkbox");
   fireEvent.click(picks[2]!);
   fireEvent.change(screen.getByLabelText(L.historySearch),{target:{value:"First"}});

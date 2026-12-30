@@ -193,3 +193,20 @@ it.each(cases)("reports failed and partial inventory before a confirmed empty re
   expect(screen.queryByRole("note")).toBeNull();
   expect(scan).toHaveBeenCalledTimes(3);
 });
+
+it.each(["zh","en"] as const)("retains keyboard focus on installation refresh in %s",async lang=>{
+  setLang(lang);
+  const data={items:[],omitted:0,completeness:{status:"complete",roots_scanned:3,failed_roots:[]}};
+  let finish!:()=>void;
+  native.installVectors.mockResolvedValueOnce(data).mockImplementationOnce(()=>new Promise(resolve=>{finish=()=>resolve(data);}));
+  render(<><VectorsPanel onClose={noop}/><button>Elsewhere</button></>);
+  const refresh=screen.getByRole<HTMLButtonElement>("button",{name:t().manageReload});
+  await waitFor(()=>expect(refresh.disabled).toBe(false));
+  refresh.focus();
+  fireEvent.click(refresh);
+  expect(document.activeElement?.textContent).toBe(t().vectorsTitle);
+  const other=screen.getByText("Elsewhere");
+  other.focus();
+  await act(async()=>finish());
+  expect(document.activeElement).toBe(other);
+});

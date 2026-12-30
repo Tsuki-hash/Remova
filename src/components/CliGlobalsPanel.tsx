@@ -1,5 +1,5 @@
 import { ActionResult, actionResults } from "./ActionResult";
-import { ToolPageHeader } from "./ToolPage";
+import { ToolPageHeader, moveReloadFocus } from "./ToolPage";
 import { ToolEmpty } from "./MoreToolCard";
 import { BackButton } from "./ui/BackButton";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -469,7 +469,7 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
           </button>;
         })}
         {!loadError && !yarnError && <button type="button" disabled={inventoryLoading || busy || !!packageAction || yarnChecking || measuring !== null}
-          style={{ marginInlineStart: "auto" }} onClick={() => void reload()}>{L.manageReload}</button>}
+          style={{ marginInlineStart: "auto" }} onClick={event=>{moveReloadFocus(event,heading.current);void reload();}}>{L.manageReload}</button>}
       </div>
       {!showNpm && sel.size > 0 && <p className="remova-tool-note">{L.introOnlyNpm}</p>}
       {manager === "pnpm" && <p className="remova-tool-note">{L.cliPnpmRemoveHint}</p>}
@@ -490,7 +490,7 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
       {(loadError || yarnError) && (
         <button type="button" style={css.btnGhost}
           disabled={inventoryLoading || busy || !!packageAction || yarnChecking || measuring !== null}
-          onClick={() => void reload()}>{L.manageReload}</button>
+          onClick={event=>{moveReloadFocus(event,heading.current);void reload();}}>{L.manageReload}</button>
       )}
 
       {!result && !loadError && (

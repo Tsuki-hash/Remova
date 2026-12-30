@@ -1,4 +1,4 @@
-import { ToolPageHeader } from "./ToolPage";
+import { ToolPageHeader, useToolReload } from "./ToolPage";
 import { ToolEmpty } from "./MoreToolCard";
 import { BackButton } from "./ui/BackButton";
 import { useCallback, useEffect, useState } from "react";
@@ -86,6 +86,7 @@ export function VectorsPanel({ onClose }: { onClose: () => void }) {
       if (isCurrent(request)) setLoadError(diagnostic(e));
     }
   }, [next, isCurrent, setLoadError]);
+  const { heading, reload } = useToolReload(load);
   useEffect(() => {
     void load();
     return invalidate;
@@ -94,13 +95,13 @@ export function VectorsPanel({ onClose }: { onClose: () => void }) {
   return (
     <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }} aria-label={L.vectorsTitle}
       data-scan-state={loadError ? "failed" : result?.rulesUnavailable && result.completeness.status==="complete" ? "partial" : result?.completeness.status ?? "pending"}>
-      <ToolPageHeader tool="vectors" title={L.vectorsTitle}
+      <ToolPageHeader tool="vectors" titleRef={heading} title={L.vectorsTitle}
         headline={L.introVectors}
         hint={L.introVectorsHint} art="apps"
         back={<BackButton onClick={onClose} />}>
         <span style={css.muted}>{L.toolReadOnly}</span>
         <button type="button" style={{ ...css.btnGhost, marginLeft: "auto" }}
-          disabled={!result && !loadError} onClick={() => void load()}>{L.manageReload}</button>
+          disabled={!result && !loadError} onClick={reload}>{L.manageReload}</button>
       </ToolPageHeader>
 
       {loadError && (
@@ -158,6 +159,7 @@ export function MsiPanel({ onClose }: { onClose: () => void }) {
       if (isCurrent(request)) setLoadError(() => backendErrorText(formatError(e)));
     }
   }, [next, isCurrent, setLoadError]);
+  const { heading, reload } = useToolReload(scan);
   useEffect(() => {
     void scan();
     return invalidate;
@@ -203,13 +205,13 @@ export function MsiPanel({ onClose }: { onClose: () => void }) {
   return (
     <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }} aria-label={L.msiTitle}
       data-scan-state={loading ? "pending" : loadError ? "failed" : report?.rules_unavailable && completeness.status==="complete" ? "partial" : completeness.status}>
-      <ToolPageHeader tool="msi" title={L.msiTitle}
+      <ToolPageHeader tool="msi" titleRef={heading} title={L.msiTitle}
         headline={L.introMsi}
         hint={L.introMsiHint} art="report"
         back={<BackButton onClick={onClose} />}>
         <span style={css.muted}>{L.toolReadOnly}</span>
         <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
-          <button style={{ ...css.btnGhost, height: 28 }} disabled={loading} onClick={() => void scan()}>
+          <button style={{ ...css.btnGhost, height: 28 }} disabled={loading} onClick={reload}>
             {loading ? L.loadingGeneric : L.manageReload}
           </button>
         </div>
