@@ -8,12 +8,13 @@ import { isAppIgnored } from "../lib/ignoreApps";
 import type { IgnoreLists } from "../lib/api";
 import { useNativePathRules } from "../hooks/useRetainedPaths";
 import { visibleReport } from "../lib/reportVisibility";
+import { explainBatch, type BatchExplanation } from "../lib/batchOutcome";
 import { t } from "../i18n";
 import { cssStyles as css } from "../styles";
 
 export type BatchStatus = "ok" | "failed" | "skipped" | "reboot" | "not_run" | "review" | "unknown" | "running";
 type SkipReason = "cancelled" | "protected" | "excluded" | "no-leftovers";
-export type BatchOutcome = {detail: string} & (
+export type BatchOutcome = {detail: string; explanation?: BatchExplanation; gateSaveFailed?: boolean} & (
   { status: "skipped"; skipReason: SkipReason } |
   { status: Exclude<BatchStatus, "skipped"> }
 );
@@ -33,7 +34,6 @@ export type BatchItemResult = {
   name: string;
   historyWarning?: string;
   reviewRecordFailed?: boolean;
-  gateSaveFailed?: boolean;
   /** Preserved across residual retries, including later analyze failures. */
   officialDone?: boolean;
   uninstallReview?: number;
@@ -88,8 +88,11 @@ export function BatchSummaryPanel({
     if (row.restriction) return { ...row, detail: restrictionText(row.restriction) };
     // No collapsed row needs to read every file. A path rule can hide
     // details mentioned by the vendor, so show only independent facts here.
-    return paths.length && (row.report || row.previous) ? { ...row, detail: "" } : row;
-  }), [results, rules, label, paths]);
+    if (paths.length && (row.report || row.previous) && typeof row.explanation !== "string") {
+      return { ...row, detail: "" };
+    }
+    return row.explanation ? { ...row, detail: explainBatch(row.explanation, L) } : row;
+  }), [results, rules, label, paths, L]);
   const totals = new Map<BatchStatus, number>();
   for (const row of display) totals.set(row.status, (totals.get(row.status) ?? 0) + 1);
   const skipLabels = {
@@ -175,7 +178,7 @@ function SaveWarnings({ row }: { row: BatchItemResult }) {
   const L = t();
   return <>
     {row.historyWarning && <span style={css.muted}> · {L.cleanupHistorySaveFailed}</span>}
-    {row.gateSaveFailed && !row.detail.includes(L.rebootGateNotPersisted) &&
+    {row.gateSaveFailed &&
       <span style={css.muted}> · {L.rebootGateNotPersisted}</span>}
     {row.reviewRecordFailed && <span style={css.muted}> · {L.pendingReviewSaveFailed}</span>}
   </>;

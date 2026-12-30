@@ -4,12 +4,12 @@ import { t } from "../i18n";
 import { api, type BatchPreflight, type BatchCheck } from "./api";
 import { appKey } from "./appKey";
 import { installIdentity } from "./batchSelection";
-import { backendText, uninstallNeedsRestart } from "./backendText";
+import { uninstallNeedsRestart } from "./backendText";
 import { sourceLabel, prettyAppName } from "./format";
 import { getConfirmChecked, requestConfirmEx } from "./confirm";
 import { observedReport } from "./uninstallFeedback";
 import { beginReview, retainObservedReview } from "./resultReview";
-import { classifyOutcome, saveWarnings } from "./batchOutcome";
+import { batchDetail, classifyOutcome, saveWarnings, vendorDetail } from "./batchOutcome";
 import { toast } from "./toast";
 import { branch, exportFirst } from "./saveCopy";
 
@@ -82,7 +82,7 @@ export function applyExclusions(rows: BatchItemResult[], excluded: Exclusion[], 
     // consume the earlier receipt or change an unstarted row's eligibility.
     if (reason === "excluded") {
       if (intent !== "new") return row;
-      return {...row,status:"skipped",skipReason:"excluded",detail:"",attempt};
+      return {...row,status:"skipped",skipReason:"excluded",detail:"",explanation:undefined,attempt};
     }
     const update = {restriction:reason, detail:restrictionText(reason), attempt:attempt ?? row.attempt};
     if (reason === "unverified" && row.uninstallReview !== undefined) return {...row,...update};
@@ -114,7 +114,7 @@ export function mergeAttempt(original: BatchItemResult[], queue: InstalledApp[],
     const update = old.app && updates.get(installIdentity(old.app));
     if (!update || (old.attempt ?? 0) > attempt) return old;
     const { app, row } = update;
-    if (!row || row.key !== appKey(app)) return { ...old, status: "unknown" as const, attempt, detail: t().batchUnclear };
+    if (!row || row.key !== appKey(app)) return { ...old, status: "unknown" as const, attempt, ...batchDetail("batchUnclear") };
     if (old.status === "failed" && row.status === "not_run") return old;
     return { ...row, app, attempt, number: old.number, previous: lastExecution(old),
       historyWarning: row.historyWarning || old.historyWarning,
@@ -125,7 +125,6 @@ export function mergeAttempt(original: BatchItemResult[], queue: InstalledApp[],
 
 export function observation(row: BatchItemResult, report: FullCleanupReport | null, late: OfficialUninstallResult | null): BatchItemResult {
   if (row.status !== "unknown" || !row.app) return row;
-  const L = t();
   const observed = report ?? row.report;
   if (observed && ((report || observed.app_key) && observed.app_key !== row.key || appKey(row.app) !== row.key ||
     (row.report?.report_id && row.report.report_id !== observed.report_id))) return row;
@@ -140,7 +139,7 @@ export function observation(row: BatchItemResult, report: FullCleanupReport | nu
     const result:BatchItemResult = {
       ...row, ...saveWarnings(observed, late), status: late.reboot_initiated || uninstallNeedsRestart(late.message) ? "reboot" : late.ok ? "ok" : "review",
       officialDone: late.ok, readOnly: true, report: observed && observedReport(observed, late),
-      detail: [L.batchAfterExit, backendText(late.message)].filter(Boolean).join(" "),
+      ...vendorDetail(late.message, true),
     };
     reviewRecovered(result.report);
     return result;

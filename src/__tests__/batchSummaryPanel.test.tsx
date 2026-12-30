@@ -7,6 +7,10 @@ import { cleanup, render, screen } from "@testing-library/react";
 // rendered for real here rather than through a mock.
 import { BatchSummaryPanel, BatchProgress } from "../components/BatchPanels";
 import type { BatchItemResult } from "../components/BatchPanels";
+import { appKey } from "../lib/appKey";
+import { classifyOutcome, saveWarnings } from "../lib/batchOutcome";
+import { mergeAttempt, observation } from "../lib/batchSession";
+import type { FullCleanupReport, InstalledApp } from "../types";
 import { setLang, t } from "../i18n";
 
 function results(): BatchItemResult[] {
@@ -88,4 +92,71 @@ it("makes cancellation immediately reachable next to a long active title",()=>{
   button.click();
   expect(cancel).toHaveBeenCalledOnce();
   cleanup();
+});
+
+describe("retained batch explanations", () => {
+  afterEach(() => { cleanup(); setLang("zh"); });
+  const app = { name:"Example", source:"HKCU", registry_key:"example", publisher:"Fixture",
+    version:"2", install_location:"C:\\Fixture\\App" } as InstalledApp;
+  const key = appKey(app);
+  const pending: BatchItemResult = { key, app, name:app.name, status:"unknown", detail:"", operationId:17 };
+  const make = (reboot: boolean): FullCleanupReport => ({
+    app_name:app.name, dry_run:false, restore_point_ok:false, restore_point_msg:"",
+    app_key:key, uninstall_message:reboot ? "" : "cleanup cancelled", reboot_pending:reboot,
+    reboot_gate_persisted:!reboot, aborted:!reboot, backup_cancelled:!reboot, errors:[], deleted:0,
+    failed:0, skipped:0, item_details:[], backup_dir:"D:\\Private", uninstall_ok:reboot,
+  });
+  const direct = (report:FullCleanupReport): BatchItemResult => ({
+    key, app, name:app.name, report, ...classifyOutcome(report,{runOfficial:true,empty:false}), ...saveWarnings(report),
+  });
+  for (const lang of ["zh","en"] as const) {
+    it.each(["direct","lookup","retry","unrelated path","hidden","restricted"])(
+      "relocalizes a retained "+lang+" cancellation without replaying it (%s)", mode => {
+        setLang(lang);
+        const report=make(false);
+        const row=mode==="lookup" ? observation(pending,report,null) : direct(report);
+        if(mode==="restricted")row.restriction="expired";
+        const rows=mode==="retry"?mergeAttempt([direct(make(true))],[app],[row],2):[row];
+        const rules={ publishers:[], names:[], paths:mode==="unrelated path"?["D:\\Other"]:mode==="hidden"?[app.install_location]:[] };
+        const retry=vi.fn();
+        const scene=()=><BatchSummaryPanel results={rows} rules={rules} onRetryFailed={retry} onDismiss={vi.fn()}/>;
+        const view=render(scene());
+        const before=t();
+        setLang(lang==="zh"?"en":"zh");
+        view.rerender(scene());
+        const content=view.container.textContent;
+        expect(content).not.toContain(before.backendCleanupCancelledBackup);
+        expect(content).not.toContain("Private");
+        if(mode==="hidden" || mode==="restricted"){
+          expect(content).not.toContain(t().backendCleanupCancelledBackup);
+          expect(content).toContain(mode==="hidden"?t().backendAppIgnored:t().uninstallReviewExpired);
+        }else expect(content).toContain(t().backendCleanupCancelledBackup);
+        if(mode==="retry")expect(content.split(t().rebootGateNotPersisted)).toHaveLength(2);
+        expect(retry).not.toHaveBeenCalled();
+      });
+    it.each(["direct","lookup","vendor","counts","unknown"])(
+      "renders the latest language once for "+lang+" results (%s)", mode=>{
+        setLang(lang);
+        const report=make(true);
+        if(mode==="counts")Object.assign(report,{reboot_pending:false,reboot_gate_persisted:true,deleted:3});
+        if(mode==="unknown")Object.assign(report,{reboot_pending:false,reboot_gate_persisted:true,uninstall_message:"vendor:wait"});
+        const row=mode==="lookup"?observation(pending,report,null):mode==="vendor"?
+          observation(pending,null,{ok:true,message:"vendor:wait",had_command:true}):direct(report);
+        const rows=[row];
+        const retry=vi.fn();
+        const view=render(<BatchSummaryPanel results={rows} onRetryFailed={retry} onDismiss={vi.fn()}/>);
+        const text=()=>mode==="counts"?t().cleanupOutcome(3,0,0,0):mode==="vendor"?t().batchAfterExit:
+          mode==="unknown"?t().batchUnclear:t().backendRebootInitiated;
+        const old=text(),warning=t().rebootGateNotPersisted;
+        expect(view.container.textContent).toContain(old);
+        setLang(lang==="zh"?"en":"zh");
+        view.rerender(<BatchSummaryPanel results={rows} onRetryFailed={retry} onDismiss={vi.fn()}/>);
+        const fresh=view.container.textContent;
+        expect(fresh).not.toContain(old);
+        expect(fresh).toContain(text());
+        expect(fresh).not.toContain(warning);
+        expect(fresh.split(t().rebootGateNotPersisted)).toHaveLength(row.gateSaveFailed?2:1);
+        expect(retry).not.toHaveBeenCalled();
+      });
+  }
 });

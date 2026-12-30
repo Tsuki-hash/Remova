@@ -5,7 +5,7 @@ import { BeforeDispatch } from "./batchSelection";
 import { t } from "../i18n";
 import { formatError, prettyAppName } from "../lib/format";
 import { defaultSelectable } from "../lib/decision";
-import { classifyOutcome, saveWarnings, type DispatchContext } from "./batchOutcome";
+import { batchDetail, classifyOutcome, saveWarnings, type BatchExplanation, type DispatchContext } from "./batchOutcome";
 import { toast } from "../lib/toast";
 import type { InstalledApp, ScanResult } from "../types";
 import type { BatchItemResult } from "../components/BatchPanels";
@@ -22,6 +22,11 @@ export type BatchCallbacks = {
   canProcessApp?: (app: InstalledApp) => boolean;
   runCleanup: typeof api.fullCleanup;
 };
+
+function failureDetail(error: unknown) {
+  const reason = error instanceof Error ? error.message : String(error);
+  return batchDetail(() => formatError(reason, "cleanup"));
+}
 
 /** Never turn a revoked residual receipt into a fresh vendor attempt. */
 function reviewState(message: unknown, receipt?: number) {
@@ -58,7 +63,7 @@ export async function runBatchCleanup(
   let nextIndex = 0;
   let rebootPending = false;
   let failed = false;
-  let paused = "";
+  let paused: BatchExplanation | undefined;
   try {
     while (nextIndex < queue.length && !cb.cancelRef.current) {
       if (stopOnFailure && results.at(-1)?.status === "failed") {
@@ -76,7 +81,7 @@ export async function runBatchCleanup(
       let officialDone = receipt !== undefined;
       const skipIfIgnored = () => {
         if (cb.canProcessApp?.(app) !== false) return false;
-        results.push({ key, name: app.name, status: "skipped", skipReason: "protected", detail: L.backendAppIgnored, officialDone });
+        results.push({ key, name: app.name, status: "skipped", skipReason: "protected", ...batchDetail("backendAppIgnored"), officialDone });
         return true;
       };
       if (skipIfIgnored()) continue;
@@ -96,7 +101,7 @@ export async function runBatchCleanup(
             key,
             name: app.name,
             status: "failed",
-            detail: formatError(e, "cleanup"),
+            ...failureDetail(e),
             officialDone,
             ...(receipt !== undefined && { uninstallReview: receipt }),
           });
@@ -121,7 +126,7 @@ export async function runBatchCleanup(
         // The scan may finish before the 250 ms cancel poll reaches the
         // backend. A cancelled analysis must never start destructive cleanup.
         if (cb.cancelRef.current) {
-          results.push({ key, name: app.name, status: "skipped", skipReason: "cancelled", detail: L.batchCancelled, officialDone });
+          results.push({ key, name: app.name, status: "skipped", skipReason: "cancelled", ...batchDetail("batchCancelled"), officialDone });
           break;
         }
         if (skipIfIgnored()) continue;
@@ -156,15 +161,15 @@ export async function runBatchCleanup(
           break;
         }
         if (outcome.status === "unknown" || outcome.status === "review") {
-          paused = outcome.detail;
+          paused = outcome.explanation ?? "batchUnclear";
           break;
         }
         if (outcome.status === "skipped" && outcome.skipReason === "cancelled") break;
         if (outcome.status === "ok" || (outcome.status === "skipped" && outcome.skipReason === "no-leftovers" && report.aborted)) okKeys.add(key);
       } catch (e) {
         if (dispatched && !(e instanceof BeforeDispatch)) {
-          paused = L.batchUnclear;
-          results.push({ key, name: app.name, status: "unknown", context, dispatched, officialDone, detail: paused, readOnly: true });
+          paused = "batchUnclear";
+          results.push({ key, name: app.name, status: "unknown", context, dispatched, officialDone, ...batchDetail(paused), readOnly: true });
           break;
         }
         if (cb.cancelRef.current) {
@@ -173,7 +178,7 @@ export async function runBatchCleanup(
             name: app.name,
             status: "skipped",
             skipReason: "cancelled",
-            detail: L.batchCancelled,
+            ...batchDetail("batchCancelled"),
             officialDone,
           });
           // Results are published once after the queue stops: spreading the
@@ -184,7 +189,7 @@ export async function runBatchCleanup(
           key,
           name: app.name,
           status: "failed",
-          detail: formatError(e, "cleanup"),
+          ...failureDetail(e),
           officialDone,
           ...reviewState(e, receipt),
         });
@@ -197,13 +202,13 @@ export async function runBatchCleanup(
         key,
         name: app.name,
         status: "not_run",
-        detail: paused || (rebootPending ? L.batchReboot : failed ? L.batchStoppedAfterFailure : L.batchCancelled),
+        ...batchDetail(paused ?? (rebootPending ? "batchReboot" : failed ? "batchStoppedAfterFailure" : "batchCancelled")),
         officialDone: reviewReceipts.has(key),
       });
     }
     cb.onResults([...results]);
     if (!rebootPending) {
-      toast.info(paused || (cb.cancelRef.current ? L.batchCancelled : failed ? L.batchStoppedAfterFailure : L.batchDone));
+      toast.info(paused ? batchDetail(paused).detail : cb.cancelRef.current ? L.batchCancelled : failed ? L.batchStoppedAfterFailure : L.batchDone);
     }
     cb.onDoneKeys([...okKeys]);
     cb.onShowSummary(true);

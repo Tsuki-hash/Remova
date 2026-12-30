@@ -7,6 +7,25 @@ import {
 import { backendText, uninstallNeedsRestart } from "./backendText";
 import type { BatchOutcome } from "../components/BatchPanels";
 
+// Fixed messages carry no paths. For parameterized messages retain a pure
+// formatter, just as for persistent diagnostics. Neither one replays an action.
+export type BatchExplanation = "backendAppIgnored" | "backendCleanupCancelledBackup" |
+  "batchCancelled" | "batchReboot" | "batchUnclear" | "batchStoppedAfterFailure" | (() => string);
+
+export function explainBatch(reason: BatchExplanation, labels = t()): string {
+  return typeof reason === "string" ? labels[reason] : reason();
+}
+
+/** Toast consumers need the immediate text. The retained panel resolves it
+ * again in the current language and presents persistence warnings separately. */
+export function batchDetail(explanation: BatchExplanation) {
+  return { explanation, detail: explainBatch(explanation) };
+}
+
+export function vendorDetail(message: string, afterExit = false) {
+  return batchDetail(() => [afterExit && t().batchAfterExit, backendText(message)].filter(Boolean).join(" "));
+}
+
 /** Keep identity-free warnings independent of the delivery path. */
 export function saveWarnings(report?: FullCleanupReport, exit?: OfficialUninstallResult | null) {
   return {
@@ -21,35 +40,39 @@ export type DispatchContext = { runOfficial: boolean; empty: boolean };
 /** Delivery and later lookup describe the same operation. Recovery is read-only,
  * but that must not change a terminal result into an ambiguous one. */
 export function classifyOutcome(report: FullCleanupReport, {runOfficial, empty}: DispatchContext): BatchOutcome {
-  const L = t();
   const message = report.uninstall_message;
-  const detail = backendText(message);
   if (report.reboot_pending) {
-    return {status:"reboot", detail:[detail || L.backendRebootInitiated,
-      report.reboot_gate_persisted === false && L.rebootGateNotPersisted].filter(Boolean).join(" ")};
+    const note = batchDetail(() => backendText(message) || t().backendRebootInitiated);
+    const warning = report.reboot_gate_persisted === false;
+    return { status:"reboot", ...note, ...(warning && {
+      gateSaveFailed: true, detail: note.detail + " " + t().rebootGateNotPersisted,
+    }) };
   }
-  if (message.startsWith("vendor:") || message === "batch:running") return {status:"unknown", detail};
-  if (runOfficial && report.aborted && message.startsWith("personal:")) return {status:"review", detail};
+  if (message.startsWith("vendor:") || message === "batch:running") return {status:"unknown", ...vendorDetail(message)};
+  if (runOfficial && report.aborted && message.startsWith("personal:")) return {status:"review", ...vendorDetail(message)};
   const errors = report.errors ?? [];
   const legacyCancel = (s: string) => s === "cleanup cancelled during backup" || s === "backup metadata read cancelled";
   const backupStopped = report.backup_cancelled ?? (
     /^backup failed for \d+ item\(s\); aborted$/.test(message) &&
     errors.some(legacyCancel) && errors.every(e => legacyCancel(e) || isLegacyHistoryWarning(e)));
   if (report.aborted && (message === "cleanup cancelled" || backupStopped)) {
-    return {status:"skipped", skipReason:"cancelled", detail:backupStopped ? L.backendCleanupCancelledBackup : detail || L.batchCancelled};
+    return {status:"skipped", skipReason:"cancelled",
+      ...batchDetail(backupStopped ? "backendCleanupCancelledBackup" : () => backendText(message) || t().batchCancelled)};
   }
   const restart = uninstallNeedsRestart(message);
-  if (runOfficial && restart) return {status:"reboot", detail};
+  if (runOfficial && restart) return {status:"reboot", ...vendorDetail(message)};
   if (report.aborted && empty && !runOfficial && message === "no items" && errors.every(isLegacyHistoryWarning)) {
-    return {status:"skipped", skipReason:"no-leftovers", detail:""};
+    return {status:"skipped", skipReason:"no-leftovers", detail:"", explanation:undefined};
   }
-  if (report.aborted || (runOfficial && !report.uninstall_ok)) return {status:"failed", detail:cleanupAbortText({uninstall_message:message, errors},L)};
-  const outcome = cleanupOutcomeText(report,L);
-  const summary = restart ? detail + " " + outcome : outcome;
-  if (report.failed > 0) return {status:"failed", detail:summary};
-  if (empty && report.uninstall_ok) return {status:"ok", detail:restart ? summary : L.batchDetail(0,0)};
+  if (report.aborted || (runOfficial && !report.uninstall_ok)) {
+    return {status:"failed", ...batchDetail(() => cleanupAbortText({uninstall_message:message, errors},t()))};
+  }
+  const summary = () => (restart ? backendText(message) + " " : "") + cleanupOutcomeText(report,t());
+  if (report.failed > 0) return {status:"failed", ...batchDetail(summary)};
+  if (empty && report.uninstall_ok) return {status:"ok", ...batchDetail(restart ? summary : () => t().batchDetail(0,0))};
   if (!cleanupAccomplishedSomething(report)) {
-    return {status:"skipped", skipReason:report.skipped > 0 ? "protected" : "no-leftovers", detail:cleanupNothingText(report,L)};
+    return {status:"skipped", skipReason:report.skipped > 0 ? "protected" : "no-leftovers",
+      ...batchDetail(() => cleanupNothingText(report,t()))};
   }
-  return {status:"ok", detail:summary};
+  return {status:"ok", ...batchDetail(summary)};
 }

@@ -31,6 +31,7 @@ import { appKey, scanMatchesApp } from "../lib/appKey";
 import { backendText, uninstallNeedsRestart } from "../lib/backendText";
 import { applyExclusions, candidates, confirmAttempt, lastExecution, mergeAttempt, observation, type Session, type Intent } from "../lib/batchSession";
 import { BeforeDispatch, selectedApps, installIdentity } from "../lib/batchSelection";
+import { vendorDetail } from "../lib/batchOutcome";
 import { runBatchCleanup } from "../lib/batchEngine";
 import { cleanupAbortText, cleanupAccomplishedSomething, cleanupNothingText, cleanupOutcomeText } from "../lib/cleanupFeedback";
 import type { BatchActions, BatchItemResult } from "../components/BatchPanels";
@@ -833,7 +834,7 @@ export function useCleanupHandlers({
           update(row, { ...row, attempt: ++sequence.current, dispatched: true, operationId,
             previous: lastExecution(row), report: undefined,
             status: reboot ? "reboot" : unknown ? "unknown" : result.ok ? "ok" : "failed",
-            detail: backendText(result.message), officialDone: result.ok, uninstallReview: reboot ? undefined : result.uninstall_review,
+            ...vendorDetail(result.message), officialDone: result.ok, uninstallReview: reboot ? undefined : result.uninstall_review,
             readOnly: unknown, reviewRecordFailed: result.review_record_failed || row.reviewRecordFailed,
             gateSaveFailed: result.reboot_gate_persisted === false || row.gateSaveFailed });
           setMulti(old => {const next=new Set(old); next.delete(row.key); return next;});
