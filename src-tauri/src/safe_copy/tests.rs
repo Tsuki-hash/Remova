@@ -269,6 +269,7 @@ fn large_stream_cancel_leaves_no_candidate_or_handle() {
     let large = Source::inspect(source.path, source.name, None).unwrap();
     let elapsed = start.elapsed();
     let count = Cell::new(0usize);
+    probe::reset();
     let saving = std::time::Instant::now();
     let report = save(
         &dest,
@@ -282,6 +283,9 @@ fn large_stream_cancel_leaves_no_candidate_or_handle() {
     );
     assert_eq!(report.items[0].reason.as_deref(), Some(CANCEL));
     assert_eq!(fs::read_dir(&dest.path).unwrap().count(), 0);
+    let [created, written, renamed, kept] = probe::counts();
+    assert_eq!([created, renamed, kept], [1, 0, 0]);
+    assert!((1..1 << 30).contains(&written));
     assert_eq!(fs::metadata(&large.path).unwrap().len(), 1 << 30);
     fs::rename(&large.path, root.join("retained.bin")).unwrap();
     println!(
@@ -688,4 +692,88 @@ fn inspection_preserves_read_failures_even_when_the_owner_stops() {
             assert_eq!(result.err().as_deref(), Some(SOURCE), "{kind} {late}");
         }
     }
+}
+
+#[test]
+fn stop_during_first_copy_check() {
+    let mut extra = Vec::new();
+    for kind in ["config", "member"] {
+        for when in [
+            "entry",
+            "first-check",
+            "check-error",
+            "before-rename",
+            "normal",
+        ] {
+            let (_root, dest, src) = setup();
+            let id = "isolated-stop-check";
+            let op = Operation::begin(kind, id).unwrap();
+            let checks = Cell::new(0usize);
+            let stop = || assert!(cancel_copy(kind.into(), id.into()));
+            let verify = || {
+                let n = checks.get() + 1;
+                checks.set(n);
+                if n == 1 && matches!(when, "first-check" | "check-error") {
+                    stop();
+                    assert_eq!(probe::counts(), [0; 4]);
+                    if when == "check-error" {
+                        return Err(CHANGED.to_owned());
+                    }
+                }
+                if n == 2 && when == "before-rename" {
+                    stop();
+                }
+                Ok(())
+            };
+            probe::reset();
+            let report = op
+                .locked(|| {
+                    if when == "entry" {
+                        stop();
+                    }
+                    Ok(save_checked(
+                        &dest,
+                        std::slice::from_ref(&src),
+                        &[],
+                        verify,
+                        || Ok(()),
+                        || op.stopped(),
+                    ))
+                })
+                .unwrap();
+            let row = &report.items[0];
+            let events = probe::counts();
+            let output_count = fs::read_dir(&dest.path).unwrap().count();
+            let original = fs::read(&src.path).unwrap();
+            assert_eq!(original, b"private keys fixture");
+            assert_eq!(op.stopped(), when != "normal");
+            assert_eq!(output_count, usize::from(when == "normal"));
+            match when {
+                "normal" => {
+                    assert_eq!(row.state, State::Saved);
+                    assert_eq!(events, [1, original.len(), 1, 1]);
+                    assert_eq!(fs::read(dest.path.join(&src.name)).unwrap(), original);
+                }
+                "check-error" => {
+                    assert_eq!(row.state, State::Failed);
+                    assert_eq!(row.reason.as_deref(), Some(CHANGED));
+                    assert_eq!(events, [0; 4]);
+                }
+                _ => {
+                    assert_eq!(row.state, State::Skipped);
+                    assert_eq!(row.reason.as_deref(), Some(CANCEL));
+                    if when == "before-rename" {
+                        assert_eq!(events, [1, original.len(), 0, 0]);
+                    } else if events != [0; 4] {
+                        extra.push((kind, when, events));
+                    }
+                }
+            }
+        }
+    }
+    // Defer the assertion so that both kinds and their controls are visible.
+    assert!(
+        extra.is_empty(),
+        "temporary files after accepted stop: {extra:?}"
+    );
 }

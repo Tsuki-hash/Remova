@@ -444,6 +444,9 @@ pub(crate) fn save_checked(
             }
             preflight(dest, sources, excluded)?;
             verify()?;
+            if stop() {
+                return Err(CANCEL.into());
+            }
             let (_chain, dir) = open_dir(&dest.path)?;
             dest.check(&dir, &kept, None)?;
             let source = src.open()?;
@@ -453,6 +456,11 @@ pub(crate) fn save_checked(
             let temp_name = tmp.file_name().and_then(|s| s.to_str()).ok_or(FOLDER)?;
             if temp_name.eq_ignore_ascii_case(&src.name) {
                 return Err(FOLDER.into());
+            }
+            // Opening the source and checking its readers can also block.
+            // Observe cancellation at the first filesystem mutation.
+            if stop() {
+                return Err(CANCEL.into());
             }
             let mut file = publish::create_temporary_file(&dir, temp_name.as_ref(), READ_CONTROL.0)
                 .map_err(|_| FOLDER)?;
