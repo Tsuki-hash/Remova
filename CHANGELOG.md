@@ -51,13 +51,13 @@ If an update is interrupted, reopen Remova and check the version. To reinstall, 
 - 在「清理空间 → 系统盘空间体检」点「核对占用」，按文件标识去重。缓存目录扫描达到上限时会提示结果不完整。若清理回执丢失，会核对原操作并刷新已生成的记录。已处理的逻辑大小与卷可用空间变化分开显示。缺少独立依据时，实际释放标为未核实。
 - 软件详情新增「只清缓存」，支持 VS Code 和 Google Chrome 的部分专属缓存。默认不选缓存，备份默认开启。按目录核验备份，失败的目录保留。中途停止时，结果会区分已核实和未核实的备份记录。逐项复核配置目录和缓存权限，可停止后续处理。解除占用前会核对原文件和进程创建时间。
 - 「损坏的安装记录」与「MSI 一致性诊断」分别展示同一批登记的目录和来源证据。两项检查共用本次扫描的产品索引，操作前重新核实原记录。读取中断时可查看本轮已核实的来源。
-- 系统痕迹可对比打开方式、协议和 COM 的本地目标。冲突和未核实记录单列。
+- 系统痕迹可对比打开方式、协议和 COM 的本地目标。核对安装引用时会识别常用系统目录变量。冲突和未核实记录单列。
 - 本地偏好不可用时仍可启动和搜索。切换语言时，软件详情和批量结果会同步更新。
 - 无法保存设置时，本次会话仍按你选择的还原点、复扫和关闭方式执行。清理缓存时，确认框会使用打开时的语言说明备份选项。
 - 更新检查会忽略已过期的请求，保留随后打开的确认框。更新失败后，键盘焦点会回到可用的更新按钮。
 - 协议、打开方式和 COM 诊断会保留已读到的路径及冲突。辅助信息不完整时，不会把入口判为失效。安装诊断会区分权限不足、读取超限和登记变化。
-- 批量卸载会在每次核对时复用同一份 MSI 登记索引。等待扫描时取消，可以避免多扫一个应用。如果无法继续观察厂商卸载器，Remova 会暂停清理并提示手动核对结果。
-- 配置导出、删除损坏登记和更新提示使用显示时的语言。无法确认应用内更新条件时，请按原安装渠道手动更新。
+- 批量卸载在每次核对时分别为 MSI 和普通卸载命令建立索引。等待扫描时取消，可以避免多扫一个应用。如果无法继续观察厂商卸载器，Remova 会暂停清理和空间核对，并提示手动确认结果。
+- 预检返回时会保留后来打开的确认框。配置导出、删除损坏登记、批量进度和更新提示使用显示时的语言。无法确认应用内更新条件时，请按原安装渠道手动更新。
 - 诊断会保留路径中含逗号的安装引用，也会显示服务覆盖下的 COM 目标冲突。
 - 用键盘翻页、取消确认或停止清理时，焦点会留在当前操作区。在另存前的核对期间停止，应用会在创建临时文件前退出复制流程。
 
@@ -71,13 +71,13 @@ If an update is interrupted, reopen Remova and check the version. To reinstall, 
 - Select **Check disk usage** in the system drive overview to count each file once. Remova flags incomplete cache scans when it reaches the folder limit. If a cleanup reply is lost, Remova checks the original operation and refreshes its saved records. Logical data processed and changes in free space are shown separately. Net space freed stays unverified without independent evidence.
 - **Clear cache only** in app details supports verified private caches for VS Code and Google Chrome. Caches start unselected with backup on. Remova rechecks the profile and cache permissions for each removal. You can stop before the next folder. The results distinguish verified and unverified backup sessions. Remova verifies the locked file and the process creation time before stopping a process.
 - **Broken install records** and **MSI consistency diagnostics** share folder and registration evidence. Both checks reuse the same product index. Remova checks the original registration again before acting. If a scan is interrupted, you can review the sources it already checked.
-- Compare local Open with, protocol and COM targets in System traces. Conflicts and unverified entries appear separately.
+- Compare local Open with, protocol and COM targets in System traces. Installation references can include standard Windows folder variables. Conflicts and unverified entries appear separately.
 - You can still start Remova and search when local preferences are unavailable. Open app details and batch results follow language changes.
 - If preferences cannot be saved, your restore point, rescan and window closing choices still apply for this session. Cache cleanup explains the backup choice in the language active when confirmation opens.
 - Stale update checks leave newer dialogs alone. Keyboard focus returns to an available update button if an update fails.
 - Protocol, Open with and COM diagnostics retain known paths and conflicts. Incomplete details prevent a missing-target verdict. Installation checks distinguish access restrictions, read limits and changed records.
-- Batch uninstall indexes MSI registrations once per check. Cancelling while a scan is being reserved skips that scan. If Remova cannot monitor the vendor uninstaller, it pauses cleanup and asks you to check the result manually.
-- Export, record removal and update prompts use the language selected when they appear. If Remova cannot confirm eligibility for in-app updates, update manually through the original installation channel.
+- Batch uninstall indexes MSI registrations and vendor commands once per check. Cancelling while a scan is being reserved skips that scan. If Remova cannot monitor the vendor uninstaller, it pauses cleanup and disk measurement until the end of the session. Check the result manually.
+- Pending checks preserve newer dialogs. Export and removal prompts, batch progress and update messages use the current language. If Remova cannot confirm eligibility for in-app updates, update manually through the original installation channel.
 - Diagnostics recognize installation references with commas in their paths and show conflicting COM targets even when a service takes precedence.
 - Keyboard navigation continues across diagnostic pages, cancelled prompts and cache cleanup. Stopping a save during the initial checks prevents temporary file creation.
 

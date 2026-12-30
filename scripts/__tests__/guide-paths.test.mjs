@@ -247,3 +247,11 @@ test("update guides distinguish a disabled install button from a busy task", () 
   assert.match(en, /\*\*Download and install\*\* is disabled.*focus.*\*\*Download\*\*/i);
   assert.match(en, /remains enabled.*focus.*\*\*Download and install\*\*/i);
 });
+
+test("both guides distinguish a pending exit from a lost observer",()=>{
+  const zh=read("USAGE.md"),en=read("USAGE.en.md");
+  assert.match(zh,/无法继续观察.*手动核对.*重复卸载.*暂停清理/);
+  assert.match(en,/cannot monitor.*manually.*again.*cleanup.*paused/i);
+  assert.match(zh,/等待结果/);
+  assert.match(en,/leave Remova open/i);
+});
