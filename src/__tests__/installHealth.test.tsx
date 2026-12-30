@@ -382,3 +382,40 @@ it.each(["msi","broken"] as const)("preserves the keyboard position during a hea
   expect(vendor).not.toHaveBeenCalled();
   expect(remove).not.toHaveBeenCalled();
 });
+
+for(const initial of ["zh","en"] as const){
+  it.each(["msi","broken"] as const)("uses the current language after permission review via %s from "+initial,async entry=>{
+    setLang(initial);
+    let finish!:(v:boolean)=>void;
+    vi.spyOn(api,"isElevated").mockImplementation(()=>new Promise(done=>{finish=done;}));
+    const scoped=structuredClone({...sample,backup_requires_admin:true});
+    // Two equal visible labels require the original selection position.
+    scoped.items.push({...scoped.items[0]!,app:{...app,registry_key:key+"2"}});
+    const {remove,vendor,ask,view}=mount(entry,scoped);
+    ask.mockResolvedValue({ok:false,checked:false});
+    await press(t().healthReview);
+    await act(async()=>fireEvent.click(screen.getByText(t().brokenInstallsRemove)));
+    setLang(initial==="zh"?"en":"zh");
+    view.rerender(<BrokenInstallsPanel entry={entry} onClose={vi.fn()} onError={vi.fn()}/>);
+    await act(async()=>finish(true));
+    expect(ask).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      title:t().brokenInstallsRemove,confirmLabel:t().brokenInstallsRemove,targets:[key],
+      message:t().brokenInstallsRemoveConfirm(app.name,t().brokenInstallsTarget(app.install_location,guid)),
+      targetContext:expect.stringContaining(t().brokenSelectedPosition(1)),
+    }));
+    expect(remove).not.toHaveBeenCalled();
+    expect(vendor).not.toHaveBeenCalled();
+  });
+
+  it("shows individual registration failures in "+initial,async()=>{
+    setLang(initial);
+    const sources=["denied","limit","changed","unreadable","invalid"].map((reason,at)=>({name:"uninstall",view:"HKCU",observed:2,stop:{at,reason}}));
+    mount("msi",{...sample,sources});
+    const node=(await screen.findByText(t().msiSources)).parentElement!;
+    const expected=initial==="zh"?["登记已变化","读取失败"]:["Registration changed","Read failed"];
+    [t().healthDenied,t().assocLimit,...expected,t().healthInvalid].forEach((text,i)=>{
+      expect(node.textContent).toContain(text);
+      expect(node.textContent).toContain(String(i));
+    });
+  });
+}

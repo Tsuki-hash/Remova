@@ -13,6 +13,8 @@ export function InstallHealthResults({data,view,change,review,refresh,busy,inter
   const labels:Record<string,string>={missing_location:L.brokenInstallsMissingDir,missing_key:L.healthMissingKey,
     missing_record:L.healthMissingRecord,missing_database:L.healthMissingDatabase};
   const sources:Record<string,string>={uninstall:L.healthRecord,installer_keys:L.healthKey,msi_db:L.healthDatabase};
+  const interruptions: Record<string,string>={invalid:L.healthInvalid,denied:L.healthDenied,limit:L.assocLimit,
+    changed:L.healthChanged,unreadable:L.healthReadFailed,cancelled:L.cancelScan,timeout:L.assocTimeout};
   const columns=[L.healthRecord,L.healthKey,L.healthDatabase];
   const products=view==="msi"?data.products:data.products.filter(p=>p.records.some(r=>r.exists===false));
   const count=data.products.filter(p=>p.reasons.length>0).length;
@@ -35,7 +37,7 @@ export function InstallHealthResults({data,view,change,review,refresh,busy,inter
     <details className="remova-tool-disclosure">
       <summary>{L.msiSources}</summary>
       {data.sources.map((s,i)=><div key={i}>{sources[s.name]} {s.view} · {L.healthSeen} {s.observed}
-        {s.stop && <> · {s.stop.reason==="invalid"?L.healthInvalid:s.stop.reason==="denied"?L.healthDenied:L.healthPartial}
+        {s.stop && <> · {interruptions[s.stop.reason]??L.healthPartial}
           {" · "}{L.healthStopped} {s.stop.at}</>}
       </div>)}
       {interrupted && !interruptedRead && <button type="button" style={css.btnGhost} disabled={busy} onClick={refresh}>{L.healthRetry}</button>}

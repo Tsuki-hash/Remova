@@ -205,9 +205,9 @@ pub(crate) struct Health {
 }
 
 fn check(scan_id: u32, mut publish: impl FnMut(Health)) -> Result<Health, String> {
-    let mut failed_at = BTreeMap::new();
-    let (rows, coverage) = apps::registrations_observed(|view, at| {
-        failed_at.insert(view.to_owned(), at);
+    let mut stops = BTreeMap::new();
+    let (rows, coverage) = apps::registrations_observed(|view, stop| {
+        stops.insert(view.to_owned(), stop);
     });
     let rules = crate::ignore::load_checked().ok();
     let raw = super::uninstall_inventory((rows.clone(), coverage.clone()));
@@ -222,9 +222,11 @@ fn check(scan_id: u32, mut publish: impl FnMut(Health)) -> Result<Health, String
             name: "uninstall",
             view,
             observed,
-            stop: failed.then_some(Stop {
-                at: failed_at.get(view).copied().unwrap_or_default(),
-                reason: "denied",
+            stop: failed.then(|| {
+                stops.get(view).copied().unwrap_or(Stop {
+                    at: 0,
+                    reason: "unreadable",
+                })
             }),
         });
     }

@@ -330,6 +330,7 @@ export function BrokenInstallsPanel({
         if(checking.signal.aborted)return;
       }finally{checking.finish();}
     }
+    const L=t();
     const operation = await prepare(row,button,{
       title: L.brokenInstallsRemove,
       message: L.brokenInstallsRemoveConfirm(

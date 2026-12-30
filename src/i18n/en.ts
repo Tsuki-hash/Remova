@@ -280,6 +280,8 @@ export const dict: EnDict = {
     healthStopped: "Stopped at",
     healthSeen: "Read",
     healthDenied: "Access limited",
+    healthChanged: "Registration changed",
+    healthReadFailed: "Read failed",
     healthInvalid: "Invalid record",
     healthRetry: "Check sources again",
     healthSummary: "Installation health",

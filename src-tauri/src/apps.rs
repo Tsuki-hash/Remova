@@ -519,7 +519,7 @@ pub(crate) fn scan_install_registrations() -> (Vec<InstalledApp>, ScanCompletene
     registrations_observed(|_, _| {})
 }
 pub(crate) fn registrations_observed(
-    failed: impl FnMut(&str, u32),
+    failed: impl FnMut(&str, crate::regscan::Stop),
 ) -> (Vec<InstalledApp>, ScanCompleteness) {
     read_registrations(true, failed)
 }
@@ -530,7 +530,7 @@ pub(crate) fn desktop_registrations() -> (Vec<InstalledApp>, ScanCompleteness) {
 }
 fn read_registrations(
     include_packages: bool,
-    mut failed: impl FnMut(&str, u32),
+    mut failed: impl FnMut(&str, crate::regscan::Stop),
 ) -> (Vec<InstalledApp>, ScanCompleteness) {
     #[cfg(test)]
     if let Some(registrations) = inventory_test_support::read() {
@@ -566,12 +566,13 @@ fn read_registrations(
             |source, out| {
                 if let Some((alias, hive, sub, access)) = source {
                     let mut first = None;
-                    let complete =
-                        collect_observed(hive, sub, access, alias, out, &mut first).is_ok();
-                    if !complete {
-                        failed(alias, first.unwrap_or_default());
+                    match collect_observed(hive, sub, access, alias, out, &mut first) {
+                        Ok(()) => true,
+                        Err(error) => {
+                            failed(alias, registration_stop(first, error));
+                            false
+                        }
                     }
-                    complete
                 } else {
                     let (apps, complete) = crate::storeapps::scan_store_apps_with_completeness();
                     out.extend(apps);
@@ -899,31 +900,25 @@ fn collect_observed(
             return Err(status);
         }
 
-        let result = collect_uninstall_entries(count, out, |i| {
-            let result = (|| {
-                let mut name_buf = vec![0u16; (max_sub as usize) + 2];
-                let mut name_len = name_buf.len() as u32;
-                let st = RegEnumKeyExW(
-                    root,
-                    i,
-                    windows::core::PWSTR(name_buf.as_mut_ptr()),
-                    &mut name_len,
-                    None,
-                    windows::core::PWSTR::null(),
-                    None,
-                    None,
-                );
-                if st != ERROR_SUCCESS {
-                    return Err(st);
-                }
-                name_buf.truncate(name_len as usize);
-                let key_name = String::from_utf16_lossy(&name_buf);
-                read_uninstall_entry(hive, sub, access, alias, &key_name, max_val)
-            })();
-            if result.is_err() {
-                first.get_or_insert(i);
+        let result = collect_uninstall_entries(count, out, first, |i| {
+            let mut name_buf = vec![0u16; (max_sub as usize) + 2];
+            let mut name_len = name_buf.len() as u32;
+            let st = RegEnumKeyExW(
+                root,
+                i,
+                windows::core::PWSTR(name_buf.as_mut_ptr()),
+                &mut name_len,
+                None,
+                windows::core::PWSTR::null(),
+                None,
+                None,
+            );
+            if st != ERROR_SUCCESS {
+                return Err(st);
             }
-            result
+            name_buf.truncate(name_len as usize);
+            let key_name = String::from_utf16_lossy(&name_buf);
+            read_uninstall_entry(hive, sub, access, alias, &key_name, max_val)
         });
         let _ = RegCloseKey(root);
         result
@@ -931,9 +926,25 @@ fn collect_observed(
 }
 
 #[cfg(windows)]
+fn registration_stop(first: Option<u32>, error: WIN32_ERROR) -> crate::regscan::Stop {
+    use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_KEY_DELETED};
+    let reason = match error {
+        ERROR_ACCESS_DENIED => "denied",
+        ERROR_MORE_DATA => "limit",
+        ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND | ERROR_KEY_DELETED => "changed",
+        _ => "unreadable",
+    };
+    crate::regscan::Stop {
+        at: first.unwrap_or_default(),
+        reason,
+    }
+}
+
+#[cfg(windows)]
 fn collect_uninstall_entries(
     count: u32,
     out: &mut Vec<InstalledApp>,
+    first: &mut Option<u32>,
     mut read: impl FnMut(u32) -> Result<InstalledApp, WIN32_ERROR>,
 ) -> Result<(), WIN32_ERROR> {
     let mut first_error = None;
@@ -944,6 +955,7 @@ fn collect_uninstall_entries(
         match read(i) {
             Ok(app) => out.push(app),
             Err(error) => {
+                first.get_or_insert(i);
                 first_error.get_or_insert(error);
             }
         }
@@ -1489,6 +1501,50 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn registration_failures_keep_the_first_position_reason_and_readable_siblings() {
+        use windows::Win32::Foundation::{
+            ERROR_ACCESS_DENIED, ERROR_INVALID_DATA, ERROR_KEY_DELETED,
+        };
+        for (error, expected) in [
+            (ERROR_ACCESS_DENIED, "denied"),
+            (ERROR_MORE_DATA, "limit"),
+            (ERROR_FILE_NOT_FOUND, "changed"),
+            (ERROR_PATH_NOT_FOUND, "changed"),
+            (ERROR_KEY_DELETED, "changed"),
+            (ERROR_INVALID_DATA, "unreadable"),
+        ] {
+            for position in [0, 1, 2] {
+                let mut rows = vec![];
+                let mut first = None;
+                let failure = collect_uninstall_entries(5, &mut rows, &mut first, |index| {
+                    if index == position || index == 3 {
+                        Err(if index == position {
+                            error
+                        } else {
+                            ERROR_ACCESS_DENIED
+                        })
+                    } else {
+                        Ok(sample_app(&index.to_string(), "", "fixture.exe"))
+                    }
+                })
+                .unwrap_err();
+                let stop = registration_stop(first, failure);
+                assert_eq!(stop.reason, expected);
+                assert_eq!(stop.at, position);
+                assert_eq!(
+                    rows.iter().map(|r| r.name.clone()).collect::<Vec<_>>(),
+                    (0..5)
+                        .filter(|&i| i != position && i != 3)
+                        .map(|i| i.to_string())
+                        .collect::<Vec<_>>()
+                );
+            }
+            assert_eq!(registration_stop(None, error).at, 0);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn unreadable_uninstall_entry_marks_its_root_partial_without_discarding_other_rows() {
         use crate::scan_contract::ScanStatus;
         use windows::Win32::Foundation::ERROR_ACCESS_DENIED;
@@ -1497,7 +1553,7 @@ mod tests {
             if ok {
                 return true;
             }
-            collect_uninstall_entries(3, rows, |index| match index {
+            collect_uninstall_entries(3, rows, &mut None, |index| match index {
                 0 => Ok(sample_app("", "", "")),
                 1 => Err(ERROR_ACCESS_DENIED),
                 _ => Ok(sample_app("Readable sibling", "", "sibling.exe")),

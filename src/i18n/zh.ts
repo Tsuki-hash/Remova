@@ -268,6 +268,8 @@ export const dict = {
     healthStopped: "中断位置",
     healthSeen: "已读取",
     healthDenied: "读取受限",
+    healthChanged: "登记已变化",
+    healthReadFailed: "读取失败",
     healthInvalid: "无效记录",
     healthRetry: "重新检查来源",
     healthSummary: "安装状态",
