@@ -88,6 +88,8 @@ export function formatError(e: unknown, ctx: ErrorContext = "invoke"): string {
   if (raw === "ai:recipient_changed") return L.aiRecipientChanged;
   if (raw === "ai:filter_target_changed") return L.filterTargetChanged;
   if (raw === "cache:rescan") return L.specialtyCleanupRescan;
+  if (raw === "migrate:reminder_changed") return L.pendingMoveChanged;
+  if (raw === "migrate:reminder_save_failed") return L.pendingMoveSaveFailed;
   if (raw === "ignore:changed") return L.ignoreSuggestionsChanged;
   if (raw === "inventory:rules") return L.inventoryRules;
   if (raw === "restore:changed") return L.memberStale;

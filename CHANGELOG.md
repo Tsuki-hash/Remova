@@ -45,6 +45,7 @@ If an update is interrupted, reopen Remova and check the installed version. Use 
 - 「专项缓存清理」和「安装包与更新缓存」会显示执行状态，清理结果会在自动刷新期间继续显示。
 - 「系统盘空间体检」「可再生缓存清理」和目录检查中的清理入口会保留结果，可以查看未完整清理的目录。
 - 在「清理空间 → 卸载残留」清理时，页面会显示执行状态，报错后仍可查看原因。
+- 「操作提醒」说明了卸载复查、迁移和备份提醒的用途。回滚完成后显示原目录已恢复。只剩副本时可移除单条提醒，两边目录和迁移收据会保留。
 
 ### English 1.6.2
 
@@ -53,6 +54,7 @@ If an update is interrupted, reopen Remova and check the installed version. Use 
 - **Tool cache cleanup** and **Installers & update caches** show progress and keep the result visible during the automatic refresh.
 - **System drive space overview**, **Regenerable cache cleanup**, and folder inspection show cleanup results, including directories that could not be fully cleaned.
 - **Free up space → Leftovers** shows cleanup progress and keeps the reason visible if the cleanup request fails.
+- **Operation reminders** explains uninstall follow-ups, migrations, and backup reminders. Completed rollbacks show that the original folder was restored. You can dismiss a copy-only reminder while keeping both folders and the migration receipt.
 
 ## [1.6.1] - 2026-12-30
 

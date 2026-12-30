@@ -80,6 +80,98 @@ fn identity_filename((volume, file): (u32, u64)) -> String {
     receipt_filename(&format!("directory:{volume}:{file}"))
 }
 
+fn reminder_root(root: &Path) -> PathBuf {
+    root.with_file_name("migration-reminders")
+}
+
+// Reminder metadata never participates in migration authorization. Bind it
+// to the published receipt version, so replacing that receipt retires it.
+#[cfg(windows)]
+#[derive(Serialize, Deserialize)]
+struct CopyReminder {
+    revision: String,
+    source_restored: bool,
+    dismissed: bool,
+}
+
+#[cfg(windows)]
+impl CopyReminder {
+    fn read(root: &Path, saved: &Receipt) -> io::Result<(PathBuf, Self)> {
+        use std::os::windows::fs::MetadataExt;
+
+        let name = identity_filename(saved.target_id);
+        let primary = root.join(&name);
+        let pins = match fsutil::pin_local_scan_path(&primary) {
+            Ok(pins) => pins,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                fsutil::pin_local_scan_path(&root.join(receipt_filename(&saved.target)))?
+            }
+            Err(error) => return Err(error),
+        };
+        let pin = pins.last().ok_or_else(|| io::Error::other(UNVERIFIED))?;
+        let metadata = fsutil::pin_metadata(pin)?;
+        if !metadata.is_file()
+            || !saved.complete
+            || saved.cleanup_pending
+            || saved.transition.is_some()
+        {
+            return Err(io::Error::other(UNVERIFIED));
+        }
+        // The listing has already resolved and parsed the authoritative
+        // receipt. Only its filesystem revision is needed for display here.
+        let (volume, file) = pin.file_identity()?;
+        let modified = metadata.last_write_time();
+        let revision = format!("{volume}-{file}-{modified}");
+        let note = reminder_root(root).join(name);
+        let existing = fsutil::read_local_scan_text_with_limit(&note, 2048)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Self>(&text).ok())
+            .filter(|entry| entry.revision == revision);
+        Ok((
+            note,
+            existing.unwrap_or(Self {
+                revision,
+                source_restored: saved.restored,
+                dismissed: false,
+            }),
+        ))
+    }
+
+    fn save(&self, path: &Path) -> io::Result<()> {
+        let parent = path.parent().ok_or_else(|| io::Error::other(UNVERIFIED))?;
+        let _pins = fsutil::create_dirs_pinned(parent)?;
+        fsutil::write_index_record(path, &serde_json::to_vec(self)?, true)
+    }
+}
+
+#[cfg(windows)]
+pub(super) fn dismiss_copy_reminder(
+    source: &Path,
+    target: &Path,
+    revision: &str,
+) -> Result<(), String> {
+    let _guard = crate::executor::CLEANUP_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let changed = || "migrate:reminder_changed".to_owned();
+    let saved = Receipt::load(source, target).ok_or_else(changed)?;
+    if saved.transition.is_some() || super::state_of(source, target) != MigrationState::Copied {
+        return Err(changed());
+    }
+    let root = receipt_root(target).map_err(|_| changed())?;
+    let (path, mut reminder) = CopyReminder::read(&root, &saved).map_err(|_| changed())?;
+    if reminder.revision != revision {
+        return Err(changed());
+    }
+    if !reminder.dismissed {
+        reminder.dismissed = true;
+        reminder
+            .save(&path)
+            .map_err(|_| "migrate:reminder_save_failed".to_owned())?;
+    }
+    Ok(())
+}
+
 fn comparison_key(path: &str) -> String {
     migration_path_key(Path::new(path))
 }
@@ -253,11 +345,27 @@ fn pending_entries(
             state,
             MigrationState::Absent | MigrationState::Idle | MigrationState::Finished
         ) {
+            #[cfg(windows)]
+            let reminder = if state == MigrationState::Copied && saved.transition.is_none() {
+                CopyReminder::read(root, &saved)
+                    .ok()
+                    .map(|(_, reminder)| reminder)
+            } else {
+                None
+            };
+            #[cfg(windows)]
+            if reminder.as_ref().is_some_and(|entry| entry.dismissed) {
+                return;
+            }
             result.entries.push(PendingMigration {
                 manual_only,
                 source: saved.source,
                 target: saved.target,
                 state,
+                #[cfg(windows)]
+                source_restored: reminder.as_ref().is_some_and(|entry| entry.source_restored),
+                #[cfg(windows)]
+                copy_reminder: reminder.map(|entry| entry.revision),
             });
         }
     };
@@ -419,6 +527,79 @@ fn pending_receipts_include_verified_copy_and_flag_unreadable_entries() {
             && entry.target == expected_current_path(&idle_target)
             && entry.source == expected_current_path(&idle_source)
     }));
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn rollback_copy_reminder_is_separate_from_the_receipt_and_scoped_to_its_revision() {
+    let tmp = crate::test_support::TempDir::new("dismiss-migration-reminder");
+    let source = tmp.subdir("source");
+    let target = tmp.subdir("target");
+    let other_target = tmp.subdir("other");
+    for directory in [&source, &target] {
+        std::fs::write(directory.join("keep.txt"), b"same data").unwrap();
+    }
+    let mut copy = Receipt::new(&source, &target).unwrap();
+    copy.complete = true;
+    copy.save(&target).unwrap();
+    let other_source = tmp.subdir("other-source");
+    Receipt::new(&other_source, &other_target)
+        .unwrap()
+        .save(&other_target)
+        .unwrap();
+    let root = receipt_root(&target).unwrap();
+    let first = pending_at(&root)
+        .unwrap()
+        .entries
+        .into_iter()
+        .find(|entry| entry.state == MigrationState::Copied)
+        .unwrap();
+    assert!(!first.source_restored);
+    let first_revision = first.copy_reminder.unwrap();
+
+    copy.clone().complete_rollback(&target).unwrap();
+    let restored = pending_at(&root)
+        .unwrap()
+        .entries
+        .into_iter()
+        .find(|entry| entry.state == MigrationState::Copied)
+        .unwrap();
+    assert!(restored.source_restored);
+    assert!(
+        !Receipt::load(&source, &target).unwrap().restored,
+        "a nonempty target remains reserved"
+    );
+    let revision = restored.copy_reminder.unwrap();
+    assert_ne!(first_revision, revision);
+    assert!(dismiss_copy_reminder(&source, &target, &first_revision).is_err());
+    assert!(dismiss_copy_reminder(&other_source, &other_target, &revision).is_err());
+
+    let receipt_path = root.join(identity_filename(copy.target_id));
+    let before = std::fs::read(&receipt_path).unwrap();
+    dismiss_copy_reminder(&source, &target, &revision).unwrap();
+    dismiss_copy_reminder(&source, &target, &revision).unwrap();
+    assert_eq!(std::fs::read(&receipt_path).unwrap(), before);
+    for directory in [&source, &target] {
+        assert_eq!(
+            std::fs::read(directory.join("keep.txt")).unwrap(),
+            b"same data"
+        );
+    }
+    let remaining = pending_at(&root).unwrap().entries;
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].state, MigrationState::CopyPending);
+    assert!(remaining[0].copy_reminder.is_none());
+
+    copy.save(&target).unwrap();
+    let fresh = pending_at(&root)
+        .unwrap()
+        .entries
+        .into_iter()
+        .find(|entry| entry.state == MigrationState::Copied)
+        .unwrap();
+    assert!(!fresh.source_restored);
+    assert_ne!(fresh.copy_reminder.as_deref(), Some(revision.as_str()));
+    assert!(dismiss_copy_reminder(&source, &target, &revision).is_err());
 }
 
 #[cfg(all(test, windows))]
@@ -2371,7 +2552,9 @@ impl Scope {
 
     fn outside_store(source: &Path, target: &Path, root: &Path) -> Result<Self, &'static str> {
         let scope = Self::new(source, target);
-        if scope.overlaps(&super::Location::read(root)) {
+        if scope.overlaps(&super::Location::read(root))
+            || scope.overlaps(&super::Location::read(&reminder_root(root)))
+        {
             return Err("migration_record_store");
         }
         Ok(scope)
@@ -2879,7 +3062,19 @@ impl Receipt {
     #[cfg(windows)]
     pub(super) fn complete_rollback(mut self, target: &Path) -> io::Result<()> {
         self.restored = std::fs::read_dir(target).is_ok_and(|mut entries| entries.next().is_none());
-        self.complete_transition(target)
+        self.transition = None;
+        self.save(target)?;
+        let note = receipt_root(target)
+            .and_then(|root| CopyReminder::read(&root, &self))
+            .and_then(|(path, mut reminder)| {
+                reminder.source_restored = true;
+                reminder.dismissed = false;
+                reminder.save(&path)
+            });
+        if note.is_err() {
+            eprintln!("migration reminder: could not record the completed rollback");
+        }
+        Ok(())
     }
 
     pub(super) fn save(&self, target: &Path) -> io::Result<()> {

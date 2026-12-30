@@ -34,7 +34,7 @@ export function ToolDirectory({ space, drive, items, onShortcut, active, searchR
     open("inspector", L.homeByWindow, L.toolsWindowHint),
     open("inventory", L.inventoryTitle, L.appsChangesHint),
     open("inspect", L.spaceFiles, L.spaceFilesHint),
-    open("pending", L.homePending, L.pendingReviewTitle),
+    open("pending", L.homePending, L.introPendingHint),
     open("batch", L.batchHistory, L.batchOpen),
     open("filter", L.smartFilter, L.appsFilterHint),
     open("startup", L.navStartup, L.bootHint),
@@ -48,6 +48,7 @@ export function ToolDirectory({ space, drive, items, onShortcut, active, searchR
     vectors: L.legacyVectors, firewall: L.legacyFirewall, cliglobals: L.cliTitle,
     broken: L.moreSectionInstallHealth, inspect: L.toolboxFileTools, traces: [L.moreSectionTraces,L.assocSearch].join(" "),
     settings: L.toolboxHelp, monitor: L.monitorInstallHint, ignore: L.ignoreAlias, diskradar: L.diskAlias,
+    pending: L.legacyPending,
   };
   const hints: Partial<Record<ToolId, string>> = {
     toolcache: L.spaceCacheHint, installers: L.spaceInstallerHint,

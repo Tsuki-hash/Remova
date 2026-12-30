@@ -24,6 +24,7 @@ const COMMAND_KEYS = [
   "rebootGateStatus",
   "pendingUninstallReviews",
   "checkPendingUninstallReview",
+  "dismissMigrationReminder",
   "dismissPendingUninstallReview",
   "resetCorruptUninstallReviews",
   "clearCorruptRebootGate",
@@ -280,6 +281,14 @@ describe("api IPC contract", () => {
       ["migrate_rollback", { source, target, recoverInterrupted: true }],
       ["migrate_rollback", { source, target }],
     ]);
+  });
+
+  it("sends both migration paths and the observed receipt revision to dismiss a reminder", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce(undefined);
+    const source = "C:\\source";
+    const target = "D:\\target";
+    await api.dismissMigrationReminder(source, target, "observed-receipt");
+    expect(invoke).toHaveBeenLastCalledWith("dismiss_migration_reminder", { source, target, revision: "observed-receipt" });
   });
 
   it("preserves write direction, session, request and selected rows at the IPC boundary", async () => {

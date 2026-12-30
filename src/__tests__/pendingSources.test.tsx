@@ -11,12 +11,56 @@ import { notifyHistoryChanged } from "../lib/historyRevision";
 vi.mock("../lib/api", () => ({api:{
   backupSessions:vi.fn(async()=>[]), pendingMigrations:vi.fn(async()=>({entries:[],incomplete:false})),
   pendingUninstallReviews:vi.fn(async()=>[]), rebootGateStatus:vi.fn(async()=>"clear"),
-  clearCorruptRebootGate:vi.fn()
+  clearCorruptRebootGate:vi.fn(), dismissMigrationReminder:vi.fn(async()=>{})
 }}));
 afterEach(()=>{cleanup(); vi.clearAllMocks();});
 const inbox = <PendingTasks inline monitoring={false} busy={false} monitorRecovery={null}
   onClose={vi.fn()} onGoOrphans={vi.fn()} onOpenTool={vi.fn()} />;
 const home = <HomeReminders revision={0} open={vi.fn()} />;
+
+it("explains a restored source consistently and removes only the selected copy reminder", async () => {
+  const L = t();
+  const source = "C:\\Fixture\\Source";
+  const target = "D:\\Fixture\\Copy";
+  const copied = { source, target, state: "copied" as const, source_restored: true, copy_reminder: "fixture-copy" };
+  const recovery = { source: "C:\\Fixture\\Interrupted", target: "D:\\Fixture\\Recovery", state: "recovery_pending" as const };
+  const reads = vi.mocked(api.pendingMigrations);
+  reads.mockResolvedValueOnce({ entries: [copied], incomplete: false })
+    .mockResolvedValueOnce({ entries: [copied, recovery], incomplete: false })
+    .mockResolvedValueOnce({ entries: [recovery], incomplete: false });
+  const view = render(home);
+  const homeStatus = await screen.findByText(/原目录已恢复/).catch(() => null);
+  expect.soft(homeStatus).toBeTruthy();
+  view.rerender(inbox);
+  const row = await screen.findByText(`${source} → ${target}`);
+  expect.soft(row.parentElement?.textContent).toContain("原目录已恢复");
+  expect.soft(screen.queryByText(L.pendingMoveCopied)).toBeNull();
+  expect(screen.getByText(L.pendingMoveRecover)).toBeTruthy();
+  const dismiss = screen.getByRole("button", { name: `${L.pendingReviewDismiss} ${source}` });
+  expect(screen.getAllByRole("button", { name: /移除提醒/ })).toHaveLength(1);
+  vi.mocked(api.dismissMigrationReminder).mockImplementationOnce(() => watchPendingWrite("dismiss_migration_reminder", Promise.resolve()));
+  fireEvent.click(dismiss);
+  await waitFor(() => expect(api.dismissMigrationReminder).toHaveBeenCalledExactlyOnceWith(source, target, "fixture-copy"));
+  await waitFor(() => expect(screen.queryByText(`${source} → ${target}`)).toBeNull());
+  expect(screen.getByText(L.pendingMoveDismissed)).toBeTruthy();
+  expect(screen.getByText(L.pendingMoveRecover)).toBeTruthy();
+});
+
+it("shows a changed migration after dismissal fails and keeps the recovery action", async () => {
+  const L = t();
+  const move = { source: "C:\\Fixture\\First", target: "D:\\Fixture\\Second", copy_reminder: "old-receipt" };
+  vi.mocked(api.pendingMigrations).mockResolvedValueOnce({ entries: [{ ...move, state: "copied" }], incomplete: false })
+    .mockResolvedValueOnce({ entries: [{ ...move, state: "cutover" }], incomplete: false });
+  vi.mocked(api.dismissMigrationReminder).mockImplementationOnce(() =>
+    watchPendingWrite("dismiss_migration_reminder", Promise.reject(new Error("migrate:reminder_changed"))));
+  render(inbox);
+  fireEvent.click(await screen.findByRole("button", { name: `${L.pendingReviewDismiss} ${move.source}` }));
+  expect(await screen.findByText(L.pendingMoveChanged)).toBeTruthy();
+  expect(await screen.findByText(L.pendingMoveCutover)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: `${L.pendingReviewDismiss} ${move.source}` })).toBeNull();
+  expect(screen.getByRole("button", { name: `${L.pendingOpenMove} ${move.source}` })).toBeTruthy();
+  expect(screen.queryByText(L.pendingMoveDismissed)).toBeNull();
+});
 
 it("shares pending work across home, inbox and back until a revision or refresh",async()=>{
   let reject!: (e: Error) => void;

@@ -1,6 +1,7 @@
 import { space } from "./spaceMeter";
 import { useMemo, useSyncExternalStore } from "react";
-import type { IgnoreLists } from "./api";
+import type { IgnoreLists, PendingMigration } from "./api";
+import type { Strings } from "../i18n";
 import { getHistoryRevision, subscribeHistoryRevision } from "./historyRevision";
 
 const changesPending = new Set([
@@ -9,8 +10,20 @@ const changesPending = new Set([
   "remove_npm_globals", "delete_firewall_rules",
   "reset_corrupt_uninstall_reviews", "dismiss_pending_uninstall_review", "clear_corrupt_reboot_gate",
   "run_official_uninstall", "delete_backup_session", "restore_session_by_name", "migrate_copy",
-  "migrate_cutover", "migrate_finish", "migrate_rollback", "cleanup_broken_install",
+  "migrate_cutover", "migrate_finish", "migrate_rollback", "dismiss_migration_reminder", "cleanup_broken_install",
 ]);
+
+export function migrationReminderText(move: PendingMigration, labels: Strings) {
+  if (move.manual_only) return labels.pendingMoveManualVolume;
+  switch (move.state) {
+    case "copy_pending": return labels.pendingMoveCopyPending;
+    case "copied": return move.source_restored ? labels.pendingMoveRestored : labels.pendingMoveCopied;
+    case "cutover": return labels.pendingMoveCutover;
+    case "cleanup_pending": return labels.pendingMoveCleanup;
+    case "recovery_pending": return labels.pendingMoveRecover;
+    default: return labels.pendingMoveCheck;
+  }
+}
 let generation = 0;
 const listeners = new Set<() => void>();
 const subscribe = (fn: () => void) => {

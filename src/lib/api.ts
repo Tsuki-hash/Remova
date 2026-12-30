@@ -176,6 +176,15 @@ function invoke<T>(command: string, args?: Record<string, unknown>, readOnly = f
 
 export type PendingUninstallReview = { id: number; name: string; version: string; hidden?: boolean };
 export type PendingUninstallReviewStatus = "awaiting_restart" | "installed" | "removed" | "unverified";
+
+export type PendingMigration = {
+  source: string;
+  target: string;
+  state: MigrationState;
+  manual_only?: boolean;
+  source_restored?: boolean;
+  copy_reminder?: string | null;
+};
 type BrokenInstallInventory = InventoryScan<BrokenInstall> | BrokenInstall[];
 type ProductFamilyInventory = (InventoryScan<ProductFamily> & {rules_unavailable?: boolean}) | ProductFamily[];
 
@@ -420,7 +429,9 @@ export const api = {
     invoke<MigrationRollbackReport>("migrate_rollback", { source, target, recoverInterrupted: true }),
   migrateStatus: (source: string, target: string) =>
     invoke<MigrationStatus>("migrate_status", { source, target }),
-  pendingMigrations: () => invoke<{ entries: { source: string; target: string; state: MigrationState; manual_only?: boolean }[]; incomplete: boolean }>("list_pending_migrations"),
+  pendingMigrations: () => invoke<{ entries: PendingMigration[]; incomplete: boolean }>("list_pending_migrations"),
+  dismissMigrationReminder: (source: string, target: string, revision: string) =>
+    invoke<void>("dismiss_migration_reminder", { source, target, revision }),
   installVectors: (signal?: AbortSignal) => panelRead(signal, scanId => invoke<ProductFamilyInventory>("scan_install_vectors", { scanId })),
   msiConsistency: (signal?: AbortSignal) => panelRead(signal, scanId => invoke<MsiConsistencyReport>("scan_msi_consistency", { scanId })),
   cliResidue: () => invoke<CliResidueReport>("scan_cli_residue"),

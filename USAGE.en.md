@@ -28,7 +28,9 @@ If an update fails after keyboard confirmation and the window stays open, focus 
 
 ## Find apps
 
-New profiles start on **Uninstall apps**. Existing startup choices are preserved. Change the startup page under **Settings & help → General**. Home shows common tasks, recent cleanup and pending tasks. Press **Ctrl + K** to search all tools.
+New profiles start on **Uninstall apps**. Existing startup choices are preserved. Change the startup page under **Settings & help → General**. Home shows common tools, recent cleanup, and operation reminders. Press **Ctrl + K** to search all tools.
+
+**Operation reminders** shows uninstall follow-ups, folder migrations to resume or recover, and backups nearing expiry. If the original folder is in place and the migration only left a destination copy, select **Dismiss reminder** to close the reminder and keep both folders and the migration receipt.
 
 ### Search by name, window or file
 

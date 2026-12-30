@@ -144,6 +144,10 @@ pub struct PendingMigration {
     pub source: String,
     pub target: String,
     pub state: MigrationState,
+    #[cfg(windows)]
+    pub source_restored: bool,
+    #[cfg(windows)]
+    pub copy_reminder: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -154,6 +158,22 @@ pub struct PendingMigrations {
 
 pub fn pending_migrations() -> Result<PendingMigrations, String> {
     receipt::pending().map_err(|error| error.to_string())
+}
+
+pub fn dismiss_migration_reminder(
+    source: &str,
+    target: &str,
+    revision: &str,
+) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        receipt::dismiss_copy_reminder(Path::new(source), Path::new(target), revision)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (source, target, revision);
+        Err("directory migration requires Windows".into())
+    }
 }
 
 use copy_operation::{cancelled as copy_cancelled, CANCELLED};

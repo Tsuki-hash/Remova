@@ -1936,6 +1936,20 @@ async fn list_pending_migrations() -> Result<migrate::PendingMigrations, String>
         .map_err(|e| e.to_string())?
 }
 
+/// Dismiss the reminder for a verified copy, preserving the migration receipt.
+#[tauri::command]
+async fn dismiss_migration_reminder(
+    source: String,
+    target: String,
+    revision: String,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        migrate::dismiss_migration_reminder(&source, &target, &revision)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 /// Portable-app candidates from firewall rules x install records (read-only).
 #[tauri::command]
 async fn scan_portable_candidates(
@@ -2494,6 +2508,7 @@ pub fn run() {
         // `migrate_rollback`
         // `migrate_status`
         // `list_pending_migrations`
+        // `dismiss_migration_reminder`
         // `cancel_migrate_copy`
         // `scan_install_vectors`
         // `scan_msi_consistency`
@@ -2640,6 +2655,7 @@ pub fn run() {
             migrate_rollback,
             migrate_status,
             list_pending_migrations,
+            dismiss_migration_reminder,
             cancel_migrate_copy,
             scan_install_vectors,
             scan_msi_consistency,

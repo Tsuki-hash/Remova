@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { t } from "../i18n";
 import { readReviews } from "./PendingUninstallReviews";
-import { usePendingScope } from "../lib/pendingSources";
+import { migrationReminderText, usePendingScope } from "../lib/pendingSources";
 import { useActivityRead, useTaskSources } from "../lib/activityReads";
 import { ToolGlyph, type ToolIconName } from "./ToolIcons";
 
@@ -31,7 +31,8 @@ export function HomeReminders({ rules, ignoredNames, disabled, monitoring, recov
     rows.push(["refresh", hidden ? L.backendAppIgnored : item.name, L.homeRecheck]);
     if (rows.length >= 2) break;
   }
-  if (snapshot.migrations.length) rows.push(["migrate", L.toolboxMigrate, L.pendingMoveCheck]);
+  const move = snapshot.migrations.find(item => item.state !== "copied") ?? snapshot.migrations[0];
+  if (move) rows.push(["migrate", L.toolboxMigrate, move.manual_only ? L.pendingMoveCheck : migrationReminderText(move, L)]);
   if (snapshot.backupCount) rows.push(["shield", L.restore, L.pendingExpiringBackup(snapshot.backupCount)]);
   return <>
     {rows.slice(0, 2).map(([icon, title, hint], index) =>

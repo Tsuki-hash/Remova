@@ -650,6 +650,13 @@ it.each(["打开方式","协议","open with","open-with","protocol","COM"])("fin
   expect(screen.getByText(t().tracesTitle).closest("button")).toBeTruthy();
 });
 
+it("finds the operation reminders by their previous name", () => {
+  const L = t();
+  mountMore(false);
+  fireEvent.change(screen.getByLabelText(L.moreSearchTools), { target: { value: L.legacyPending } });
+  expect(screen.getByRole("button", { name: new RegExp(L.homePending) })).toBeTruthy();
+});
+
 function VaultRecords({visible=true}:{visible?:boolean}) {
   const restore=useMoreRestore(props.onError);
   return <><ConfirmHost/>{visible && <MorePage {...props} restore={restore} area="records"/>}</>;
