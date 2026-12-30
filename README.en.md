@@ -62,7 +62,7 @@ Remova requires [Microsoft Edge WebView2](https://developer.microsoft.com/en-us/
 
 **Version 1.6.1 is in development.** You can save the default shortcut file from VS Code or Notepad++ before uninstalling, or retrieve one verified file from a backup. Clear selected private caches for VS Code and Google Chrome, check disk usage without double counting and compare conflicting installation records and file associations. [See supported cases and limits](./USAGE.en.md#uninstall-and-cleanup).
 
-If Remova cannot save your preferences, you can still change languages and filter apps for this session. The next launch may use your last saved settings or the defaults.
+If Remova cannot save your preferences, you can still change languages and filter apps. Your restore point, rescan and window closing choices also apply for this session. The next launch may use your last saved settings or the defaults.
 
 **Check how the app was installed before clearing its cache.** Per-user apps require standard permissions for cache cleanup. Safety Vault backups require administrator access, so keep those files if you need a backup.
 

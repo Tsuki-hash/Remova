@@ -1,3 +1,5 @@
+import { operationPreference } from "./optionalPreferences";
+
 /**
  * Windows restore point before a real cleanup. Default ON, matching the Rust
  * `#[serde(default = "default_true")]` on `FullCleanupOptions::restore_point`.
@@ -11,18 +13,7 @@
  */
 const KEY = "remova_restore_point";
 
-export function loadRestorePointPref(): boolean {
-  try {
-    return localStorage.getItem(KEY) !== "0";
-  } catch {
-    return true;
-  }
-}
-
-export function saveRestorePointPref(on: boolean): void {
-  try {
-    localStorage.setItem(KEY, on ? "1" : "0");
-  } catch {
-    /* ignore */
-  }
-}
+const setting = operationPreference<boolean>(KEY, true, value => value !== "0");
+export const loadRestorePointPref = setting.load;
+export const saveRestorePointPref = setting.save;
+export const subscribeRestorePointPref = setting.subscribe;

@@ -1,9 +1,9 @@
-import { useCallback, useMemo, useReducer } from "react";
+import { useCallback, useLayoutEffect, useMemo, useReducer } from "react";
 import type { CloseMode } from "../lib/closeMode";
 import type { NavId, ThemePreference } from "../lib/theme";
 import type { UninstallStage } from "../components/UninstallStageBar";
 import type { UpdateInfo } from "../lib/updateCheck";
-import { saveCloseMode } from "../lib/closeMode";
+import { loadCloseMode, saveCloseMode, subscribeCloseMode } from "../lib/closeMode";
 import { currentLang, setLang } from "../i18n";
 import { initialShellState, shellReducer } from "./reducers/shell";
 
@@ -19,10 +19,11 @@ export function useShellState() {
     // Startup follows the explicit launch preference, independently of navigation.
     dispatch({ type: "nav/set", nav: n });
   }, []);
-  const persistCloseMode = useCallback((m: CloseMode) => {
-    saveCloseMode(m);
-    dispatch({ type: "closeMode/set", value: m });
-  }, []);
+  // The first-close dialog and the settings page update the same choice.
+  useLayoutEffect(() => subscribeCloseMode(() => {
+    dispatch({ type: "closeMode/set", value: loadCloseMode() });
+  }), []);
+  const persistCloseMode = saveCloseMode;
   const toggleDetail = useCallback(() => dispatch({ type: "detail/toggle" }), []);
   const openCheckup = useCallback(() => dispatch({ type: "checkup/open" }), []);
   const closeCheckup = useCallback(() => dispatch({ type: "checkup/close" }), []);

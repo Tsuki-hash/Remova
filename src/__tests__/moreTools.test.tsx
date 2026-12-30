@@ -3,6 +3,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { useMoreTools } from "../hooks/useMoreTools";
 import type { InstalledApp } from "../types";
+import { loadRestorePointPref, saveRestorePointPref } from "../lib/restorePointPref";
+import { loadRescanAfterUninstall, saveRescanAfterUninstall } from "../lib/rescanPref";
+import { loadCloseMode, clearCloseMode, saveCloseMode } from "../lib/closeMode";
+import { useShellState } from "../hooks/useShellState";
 import { toast } from "../lib/toast";
 
 vi.mock("../lib/toast", () => ({ toast: { info: vi.fn() } }));
@@ -72,4 +76,42 @@ it("does not steal focus back to an opener that was removed", () => {
   act(() => result.current.setOpenTool(null));
   expect(document.activeElement).toBe(fallback);
   fallback.remove();
+});
+
+it.each(["normal","write","read"])("keeps visible operation settings and execution in sync (%s)",mode=>{
+  saveRestorePointPref(false);
+  saveRescanAfterUninstall(false);
+  clearCloseMode();
+  const options={selected:null,onGoSoftware:vi.fn()};
+  const first=renderHook(()=>useMoreTools(options));
+  const shell=renderHook(()=>useShellState());
+  try {
+    if(mode!=="normal")vi.spyOn(Storage.prototype,mode==="write"?"setItem":"getItem")
+      .mockImplementation(()=>{throw new DOMException("blocked","SecurityError");});
+    act(()=>{
+      first.result.current.toggleRestorePoint();
+      first.result.current.toggleRescan();
+      saveCloseMode("tray");
+    });
+    expect(loadRestorePointPref()).toBe(true);
+    expect(loadRescanAfterUninstall()).toBe(true);
+    expect(first.result.current.restorePointOn).toBe(true);
+    expect(shell.result.current.closeMode).toBe("tray");
+    expect(loadCloseMode()).toBe("tray");
+    const second=renderHook(()=>useMoreTools(options));
+    act(()=>{
+      second.result.current.toggleRescan();
+      second.result.current.toggleRestorePoint();
+      shell.result.current.actions.persistCloseMode("quit");
+    });
+    expect([loadRestorePointPref(),loadRescanAfterUninstall(),loadCloseMode()]).toEqual([false,false,"quit"]);
+    expect([first.result.current.restorePointOn,first.result.current.rescanOn]).toEqual([false,false]);
+    expect([second.result.current.restorePointOn,second.result.current.rescanOn]).toEqual([false,false]);
+  } finally {
+    cleanup();
+    vi.restoreAllMocks();
+    saveRestorePointPref(true);
+    saveRescanAfterUninstall(true);
+    clearCloseMode();
+  }
 });

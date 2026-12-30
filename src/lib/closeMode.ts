@@ -1,3 +1,5 @@
+import { operationPreference } from "./optionalPreferences";
+
 /** Close-to-tray vs quit policy (persisted locally). */
 
 export type CloseMode = "tray" | "quit";
@@ -7,29 +9,16 @@ const KEY = "remova_close_mode";
 let quitIntent = false;
 
 /** null = user has not saved a preference yet (ask on close). */
-export function loadCloseMode(): CloseMode | null {
-  try {
-    const v = localStorage.getItem(KEY);
-    return v === "quit" ? "quit" : v === "tray" ? "tray" : null;
-  } catch {
-    return null;
-  }
-}
-
+const choice = operationPreference<CloseMode | null>(KEY, null,
+  value => value === "quit" || value === "tray" ? value : null);
+export const loadCloseMode = choice.load;
+export const subscribeCloseMode = choice.subscribe;
 export function saveCloseMode(mode: CloseMode) {
-  try {
-    localStorage.setItem(KEY, mode);
-  } catch {
- // ignore
-  }
+  choice.save(mode);
 }
 
 export function clearCloseMode() {
-  try {
-    localStorage.removeItem(KEY);
-  } catch {
- // ignore
-  }
+  choice.save(null);
 }
 
 /** X / menu already chose quit — onCloseRequested must destroy, not re-ask. */

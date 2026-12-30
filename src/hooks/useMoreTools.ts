@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "../lib/toast";
 import { t } from "../i18n";
 import type { InstalledApp } from "../types";
 import type { ToolId } from "../components/MoreToolCard";
-import { loadRescanAfterUninstall, saveRescanAfterUninstall } from "../lib/rescanPref";
-import { loadRestorePointPref, saveRestorePointPref } from "../lib/restorePointPref";
+import { loadRescanAfterUninstall, saveRescanAfterUninstall, subscribeRescan } from "../lib/rescanPref";
+import { loadRestorePointPref, saveRestorePointPref, subscribeRestorePointPref } from "../lib/restorePointPref";
 
 /** More-page tool chrome: open panel + prefs + selection gate. */
 export function useMoreTools(opts: {
@@ -14,8 +14,8 @@ export function useMoreTools(opts: {
 }) {
   const { selected, onGoSoftware } = opts;
   const [openTool, setOpenTool] = useState<ToolId | null>(opts.initialTool ?? null);
-  const [rescanOn, setRescanOn] = useState(() => loadRescanAfterUninstall());
-  const [restorePointOn, setRestorePointOn] = useState(() => loadRestorePointPref());
+  const rescanOn = useSyncExternalStore(subscribeRescan, loadRescanAfterUninstall);
+  const restorePointOn = useSyncExternalStore(subscribeRestorePointPref, loadRestorePointPref);
   // The element that opened the panel. Closing it must put keyboard focus back
   // where the user was, or the next Tab starts from the top of the page.
   const openerRef = useRef<HTMLElement | null>(null);
@@ -55,21 +55,8 @@ export function useMoreTools(opts: {
 
   const toggleTool = useCallback((id: ToolId) => openFromTrigger(id, { toggle: true }), [openFromTrigger]);
 
-  const toggleRescan = useCallback(() => {
-    setRescanOn((v) => {
-      const next = !v;
-      saveRescanAfterUninstall(next);
-      return next;
-    });
-  }, []);
-
-  const toggleRestorePoint = useCallback(() => {
-    setRestorePointOn((v) => {
-      const next = !v;
-      saveRestorePointPref(next);
-      return next;
-    });
-  }, []);
+  const toggleRescan = useCallback(() => saveRescanAfterUninstall(!loadRescanAfterUninstall()), []);
+  const toggleRestorePoint = useCallback(() => saveRestorePointPref(!loadRestorePointPref()), []);
 
   return {
     openTool,
@@ -77,7 +64,6 @@ export function useMoreTools(opts: {
     openFromTrigger,
     rescanOn,
     restorePointOn,
-    setRescanOn,
     requireSelection,
     toggleTool,
     toggleRescan,
