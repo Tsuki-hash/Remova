@@ -42,6 +42,12 @@ trait Probe {
     fn names(&self, root: &str, values: bool, deadline: Instant)
         -> crate::regscan::Reading<String>;
     fn value(&self, key: &str, name: &str) -> Result<Option<Value>, &'static str>;
+    fn read_value(&self, key: &str, name: &str) -> Result<Option<Value>, &'static str> {
+        if crate::scan_task::cancelled() {
+            return Err("cancelled");
+        }
+        self.value(key, name)
+    }
     fn target(&self, path: &str) -> Option<bool>;
     fn owners(&self) -> Owners;
 }
@@ -116,6 +122,7 @@ struct Candidate {
     alternate: Option<String>,
     reason: Option<&'static str>,
     identity: Option<String>,
+    read_error: Option<&'static str>,
 }
 impl Candidate {
     fn unknown(class: &'static str, key: &str, why: &'static str) -> Self {
@@ -126,6 +133,7 @@ impl Candidate {
             alternate: None,
             reason: Some(why),
             identity: None,
+            read_error: None,
         }
     }
     fn resolve(
@@ -143,6 +151,7 @@ impl Candidate {
                 alternate: None,
                 reason: None,
                 identity,
+                read_error: None,
             },
             Err(why) => Self::unknown(class, key, why),
         }
@@ -222,6 +231,17 @@ impl Inventory {
                     Candidate::unknown(kind, &format!(r"{root}\{entry}"), reason)
                 }
             };
+            if crate::scan_task::cancelled() {
+                info.stop = Some(Stop {
+                    at,
+                    reason: "cancelled",
+                });
+                break;
+            }
+            if let Some(reason) = candidate.read_error {
+                info.errors += 1;
+                info.first_error.get_or_insert(Stop { at, reason });
+            }
             bytes = bytes.saturating_add(
                 entry.len()
                     + candidate.key.len()

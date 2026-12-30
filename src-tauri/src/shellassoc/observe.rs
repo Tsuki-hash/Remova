@@ -130,10 +130,10 @@ pub(super) fn direct(raw: &str, command: bool) -> Result<String, &'static str> {
 }
 
 fn service(probe: &impl Probe, key: &str) -> Result<bool, &'static str> {
-    if probe.value(key, "LocalService")?.is_some() {
+    if probe.read_value(key, "LocalService")?.is_some() {
         return Ok(true);
     }
-    let Some(id) = probe.value(key, "AppID")? else {
+    let Some(id) = probe.read_value(key, "AppID")? else {
         return Ok(false);
     };
     let id = crate::msiconsistency::normalize_product_code(&id.text).ok_or("ambiguous")?;
@@ -141,7 +141,7 @@ fn service(probe: &impl Probe, key: &str) -> Result<bool, &'static str> {
     // merged Classes views. Never infer absence from just the CLSID view.
     for view in VIEWS {
         if probe
-            .value(
+            .read_value(
                 &format!(r"{view}\Software\Classes\AppID\{id}"),
                 "LocalService",
             )?
@@ -168,17 +168,21 @@ pub(super) fn read(
             return Ok(None);
         }
         let key = format!(r"{base}\LocalServer32");
-        let cmd = probe.value(&key, "")?;
-        let server = probe.value(&key, "ServerExecutable")?;
-        if cmd.is_none()
-            && server.is_none()
-            && probe.value(&base, "AppID")?.is_none()
-            && probe.value(&base, "LocalService")?.is_none()
-        {
-            return Ok(None);
-        }
-        let override_service = service(probe, &base)?;
-        if cmd.is_none() && server.is_none() && !override_service {
+        // Each value is independent evidence. Preserve a readable target
+        // even when a sibling value or the service override cannot be read.
+        let cmd = probe.read_value(&key, "");
+        let server = probe.read_value(&key, "ServerExecutable");
+        let service = service(probe, &base);
+        let error = cmd
+            .as_ref()
+            .err()
+            .or(server.as_ref().err())
+            .or(service.as_ref().err())
+            .copied();
+        let cmd = cmd.ok().flatten();
+        let server = server.ok().flatten();
+        let override_service = service.unwrap_or(false);
+        if cmd.is_none() && server.is_none() && !override_service && error.is_none() {
             return Ok(None);
         }
         let mut item = match cmd {
@@ -187,7 +191,10 @@ pub(super) fn read(
         };
         if let Some(server) = server {
             match direct(&server.text, false) {
-                Ok(target) if !target.eq_ignore_ascii_case(&item.target) => {
+                Ok(target)
+                    if crate::inventory::normalized(&target)
+                        != crate::inventory::normalized(&item.target) =>
+                {
                     if !item.target.is_empty() {
                         item.reason = Some("conflict")
                     }
@@ -197,23 +204,26 @@ pub(super) fn read(
                 _ => {}
             }
         }
-        if override_service {
-            item.reason = Some("service")
-        }
+        item.read_error = error;
+        item.reason = if override_service {
+            Some("service")
+        } else {
+            error.or(item.reason)
+        };
         return Ok(Some(item));
     }
     let class = if kind == "applications" {
         "applications"
-    } else if probe.value(&base, "URL Protocol")?.is_some() {
+    } else if probe.read_value(&base, "URL Protocol")?.is_some() {
         "url_protocol"
     } else {
         "open_command"
     };
     let key = format!(r"{base}\shell\open\command");
-    let command = probe.value(&key, "")?;
-    let indirect = probe.value(&key, "DelegateExecute")?.is_some()
+    let command = probe.read_value(&key, "")?;
+    let indirect = probe.read_value(&key, "DelegateExecute")?.is_some()
         || probe
-            .value(&format!(r"{base}\shell\open\ddeexec"), "")?
+            .read_value(&format!(r"{base}\shell\open\ddeexec"), "")?
             .is_some();
     let Some(command) = command else {
         return Ok(if indirect {

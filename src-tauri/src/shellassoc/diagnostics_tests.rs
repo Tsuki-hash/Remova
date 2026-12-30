@@ -9,6 +9,8 @@ const NEW: &str = r"C:\Fixture\New.exe";
 
 #[derive(Default)]
 struct Fixture {
+    stop_read: Option<(u32, usize)>,
+    reads: std::cell::Cell<usize>,
     names: BTreeMap<String, Vec<String>>,
     values: BTreeMap<(String, String), Result<Value, &'static str>>,
     incomplete: Option<String>,
@@ -66,6 +68,12 @@ impl Probe for Fixture {
         crate::regscan::Reading { items, stop }
     }
     fn value(&self, key: &str, name: &str) -> Result<Option<Value>, &'static str> {
+        self.reads.set(self.reads.get() + 1);
+        if let Some((id, at)) = self.stop_read {
+            if self.reads.get() == at {
+                assert!(crate::scan_task::cancel(id).unwrap());
+            }
+        }
         self.values
             .get(&(key.into(), name.into()))
             .cloned()
@@ -568,6 +576,119 @@ fn service_target_evidence_survives_cross_view_order_and_identical_paths() {
             assert_eq!(entry.origins[0].reason, Some("service"));
             assert_eq!(entry.origins[0].alternate.is_some(), expected == "conflict");
             assert!(report.orphans.is_empty());
+            assert!(f.seen.borrow().is_empty());
+        }
+    }
+}
+
+#[test]
+fn com_read_errors_preserve_independent_target_evidence() {
+    for fault in [
+        "none",
+        "service",
+        "invalid",
+        "denied",
+        "default",
+        "alternate",
+    ] {
+        let mut f = Fixture::default();
+        let base = f.com(A, OLD);
+        let local = format!(r"{base}\LocalServer32");
+        f.put(&local, "ServerExecutable", NEW, A);
+        f.put(
+            &base,
+            "AppID",
+            if fault == "invalid" { "invalid" } else { B },
+            "app",
+        );
+        let service = format!(r"HKCU32\Software\Classes\AppID\{B}");
+        match fault {
+            "service" => f.put(&service, "LocalService", "svc", "host"),
+            "denied" => {
+                f.values
+                    .insert((service, "LocalService".into()), Err("denied"));
+            }
+            "default" => {
+                f.values.insert((local, String::new()), Err("denied"));
+            }
+            "alternate" => {
+                f.values
+                    .insert((local, "ServerExecutable".into()), Err("denied"));
+            }
+            _ => {}
+        }
+        let result = f.run();
+        let origin = &result.details[0].origins[0];
+        let two = !matches!(fault, "default" | "alternate");
+        assert_eq!(result.counts.conflict, u32::from(two), "{fault}");
+        assert_eq!(result.counts.unknown, u32::from(!two));
+        assert_eq!(origin.target, if fault == "default" { "" } else { OLD });
+        assert_eq!(
+            origin.alternate.as_deref(),
+            (fault != "alternate").then_some(NEW)
+        );
+        assert_eq!(
+            origin.reason,
+            Some(match fault {
+                "none" => "conflict",
+                "service" => "service",
+                "invalid" => "ambiguous",
+                _ => "denied",
+            })
+        );
+        let errors = result.sources.iter().map(|s| s.errors).sum::<u32>();
+        assert_eq!(errors, u32::from(!matches!(fault, "none" | "service")));
+        assert!(result.orphans.is_empty());
+        assert!(f.seen.borrow().is_empty());
+    }
+}
+
+#[test]
+fn com_path_equality_uses_the_same_rules_within_and_across_views() {
+    for (cmd, exe) in [
+        (OLD, r"C:\Fixture\OLD.EXE"),
+        (r"C:\Fixture\Édit.exe", r"C:\Fixture\édit.exe"),
+    ] {
+        for service in [false, true] {
+            let mut f = Fixture::default();
+            let key = f.com(A, cmd);
+            f.put(&format!(r"{key}\LocalServer32"), "ServerExecutable", exe, A);
+            if service {
+                f.put(&key, "LocalService", "svc", "local");
+            }
+            let report = f.run();
+            let row = &report.details[0];
+            assert_eq!(row.status, if service { "unknown" } else { "missing" });
+            assert_eq!(row.origins[0].alternate, None);
+            assert_eq!(row.origins[0].reason, service.then_some("service"));
+            assert_eq!(f.seen.borrow().len(), usize::from(!service));
+        }
+    }
+}
+
+#[test]
+fn accepted_stop_skips_remaining_values_and_target_probes() {
+    for com in [false, true] {
+        let mut f = Fixture::default();
+        if com {
+            let base = f.com(A, OLD);
+            f.put(&base, "AppID", B, "id");
+        } else {
+            f.route("HKCU", "alpha", OLD, "id");
+        }
+        assert_eq!(f.run().counts.missing, 1);
+        let count = f.reads.get();
+        assert!(count > 1);
+        assert_eq!(f.seen.borrow().len(), 1);
+        for at in 1..=count {
+            let id = crate::scan_task::begin().unwrap();
+            f.stop_read = Some((id, at));
+            f.reads.set(0);
+            f.seen.borrow_mut().clear();
+            let result = crate::scan_task::run_scoped(id, "interrupted-shell", || f.run());
+            assert_eq!(result.unwrap_err(), "scan:cancelled");
+            assert!(crate::scan_task::progress(id).is_none());
+            assert_eq!(f.reads.get(), at);
             assert!(f.seen.borrow().is_empty());
         }
     }
