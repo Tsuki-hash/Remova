@@ -33,6 +33,9 @@ const native = vi.hoisted(() => ({
   regenerableLayouts: vi.fn(), deleteRegenerableLayouts: vi.fn(),
   activeReportHistoryId: vi.fn(), rebootGateStatus: vi.fn(async () => "clear"), history: vi.fn(), backupSessions: vi.fn(), pendingMigrations: vi.fn(),
   showRealSoftwarePage: false,
+  showRealDetail: false,
+  scanAppCaches: vi.fn(),
+  setTrayLanguage: vi.fn(async (_lang: string) => {}),
   showRealOrphanPage: false,
   returnToToolRoot: vi.fn(),
   drag: undefined as undefined | ((event: { payload: { type: string; paths: string[] } }) => void),
@@ -66,7 +69,7 @@ vi.mock("../lib/api", () => ({ api: {
     captured_at:1,coverage:{status:"complete",roots_scanned:4,failed_roots:[]},items:[],changes:[]})),
   closeInventory: vi.fn(async()=>{}),
   auditProfileRoot: vi.fn(async () => "C:\\Users\\Fixture"),
-  setTrayLanguage: vi.fn(async () => {}),
+  closeAppCache: vi.fn(async () => {}),
   reviewBeforeUninstall: vi.fn(async () => ({ id: "reviewed", reasons: [], locations: [], siblings: [] })),
   beginAssociationScan: vi.fn(async () => 1),
   cancelAssociationScan: vi.fn(async () => {}),
@@ -139,12 +142,15 @@ vi.mock("../components/OrphanPage", async (importOriginal) => {
     },
   };
 });
-vi.mock("../components/AppDetailPanel", () => ({
-  AppDetailPanel: (props: ComponentProps<typeof AppDetailPanel>) => {
-    pages.detail = props;
-    return <aside data-testid="detail" />;
-  },
-}));
+vi.mock("../components/AppDetailPanel", async (load) => {
+  const { AppDetailPanel: Detail } = await load<typeof import("../components/AppDetailPanel")>();
+  return {
+    AppDetailPanel: (props: ComponentProps<typeof AppDetailPanel>) => {
+      pages.detail = props;
+      return native.showRealDetail ? <Detail {...props} /> : <aside data-testid="detail" />;
+    },
+  };
+});
 
 import App from "../App";
 import * as i18n from "../i18n";
@@ -227,6 +233,7 @@ beforeEach(() => {
   for (const key of Object.keys(pages) as (keyof typeof pages)[]) pages[key] = undefined;
   native.drag = undefined;
   native.showRealSoftwarePage = false;
+  native.showRealDetail = false;
   native.showRealOrphanPage = false;
   native.listApps.mockResolvedValue(inventory(demo, other));
   native.analyze.mockResolvedValue(scan);
@@ -3338,4 +3345,76 @@ it("retiring a hidden panel never clears an unrelated error with identical text"
   act(() => { result.current.core.setError(message); });
   act(() => result.current.history.closeHistory());
   expect(result.current.core.error).toBe(message);
+});
+
+describe("optional preferences", () => {
+  it.each(["remova_cat", "remova_lang", "all", "object"])("remains interactive without %s", async key => {
+    const read = Storage.prototype.getItem;
+    const deny = () => { throw new DOMException("Read denied", "SecurityError"); };
+    if (key === "object") vi.spyOn(window, "localStorage", "get").mockImplementation(deny);
+    else vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, name) {
+      return key === "all" || key === name ? deny() : read.call(this, name);
+    });
+    render(<App />);
+    await nav("software");
+    await waitFor(() => expect(software().loading).toBe(false));
+    expect(software().category).toBe("all");
+    expect(software().filtered).toContainEqual(demo);
+    expect(document.documentElement.lang).toBe(i18n.currentLang() === "zh" ? "zh-CN" : "en");
+    expect(native.fullCleanup).not.toHaveBeenCalled();
+  });
+
+  it.each(["remova_cat", "remova_lang", "none"])("applies session choices when writes fail for %s", async key => {
+    await mount();
+    const write = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, k, value) {
+      if (key === k) throw new DOMException("Full", "QuotaExceededError");
+      write.call(this, k, value);
+    });
+    fireEvent.click(screen.getByRole("button", { name: i18n.t().langToggle }));
+    expect(document.documentElement.lang).toBe("en");
+    expect(native.setTrayLanguage).toHaveBeenLastCalledWith("en");
+    expect(screen.getByRole("button", { name: i18n.t().langToggle })).toBeTruthy();
+    act(() => software().onCategory("recent"));
+    expect(software().category).toBe("recent");
+    fireEvent.click(screen.getByRole("button", { name: i18n.t().navHome }));
+    const input = screen.getByRole("searchbox", { name: i18n.t().search });
+    fireEvent.change(input, { target: { value: demo.publisher } });
+    fireEvent.submit(input.closest("form")!);
+    await screen.findByTestId("software");
+    expect(software().q).toBe(demo.publisher);
+    expect(software().category).toBe("all");
+    expect(localStorage.getItem("remova_lang")).toBe(key === "remova_lang" ? "zh" : "en");
+    expect(localStorage.getItem("remova_cat")).toBe(key === "remova_cat" ? null : "all");
+    expect(native.officialUninstall).not.toHaveBeenCalled();
+  });
+
+  it.each(["zh", "en"] as const)("refreshes open details from %s without discarding the cache selection", async lang => {
+    native.showRealDetail = true;
+    native.scanAppCaches.mockResolvedValue({ scope: "one", profile: "C:\\Demo", rows: [
+      { id: "web", kind: "web", path: "C:\\Demo\\Cache", bytes: "20", reason: null },
+    ] });
+    i18n.setLang(lang);
+    await mount();
+    await act(async () => software().selectApp(demo));
+    const detail = within(document.querySelector<HTMLElement>("aside.software-detail")!);
+    const toggle = () => fireEvent.click(screen.getByRole("button", { name: i18n.t().langToggle }));
+    const actions = () => {
+      expect(detail.getByRole("button", { name: i18n.t().detailInspect })).toBeTruthy();
+      expect(detail.getByRole("button", { name: i18n.t().detailUninstall })).toBeTruthy();
+    };
+    actions();
+    toggle();
+    expect(i18n.currentLang()).not.toBe(lang);
+    actions();
+    fireEvent.click(detail.getByRole("button", { name: i18n.t().cacheOnlyAction }));
+    const box = (await detail.findAllByRole<HTMLInputElement>("checkbox"))[0]!;
+    fireEvent.click(box);
+    toggle();
+    actions();
+    expect(detail.getByText(i18n.t().cacheProof)).toBeTruthy();
+    expect(detail.getAllByRole<HTMLInputElement>("checkbox")[0]!.checked).toBe(true);
+    expect(native.scanAppCaches).toHaveBeenCalledOnce();
+    expect(native.officialUninstall).not.toHaveBeenCalled();
+  });
 });

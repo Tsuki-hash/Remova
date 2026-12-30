@@ -1,3 +1,4 @@
+import { readPreference, rememberPreference } from "../lib/optionalPreferences";
 /** Shared zh/en dictionary runtime for Remova UI. */
 import { dict as zh } from "./zh";
 import { dict as en } from "./en";
@@ -15,7 +16,7 @@ function applyDocumentLang(l: Lang) {
 }
 
 export function loadLang() {
-  const v = localStorage.getItem("remova_lang");
+  const v = readPreference("remova_lang");
   if (v === "en" || v === "zh") {
     lang = v;
   } else if (typeof navigator !== "undefined") {
@@ -28,7 +29,7 @@ export function loadLang() {
 
 export function setLang(l: Lang) {
   lang = l;
-  localStorage.setItem("remova_lang", l);
+  rememberPreference("remova_lang", l);
   applyDocumentLang(l);
 }
 

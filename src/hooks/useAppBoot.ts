@@ -1,3 +1,4 @@
+import { readPreference, rememberPreference } from "../lib/optionalPreferences";
 import { useEffect } from "react";
 import { api } from "../lib/api";
 import { formatError } from "../lib/format";
@@ -54,8 +55,8 @@ export function useAppBoot({
       try {
         const d=await api.diskUsage();
         if (generation!==token) return;
-        const drive=(d.drive || localStorage.getItem("remova_disk_drive") || "C:").slice(0,2).toUpperCase();
-        localStorage.setItem("remova_disk_drive",drive);
+        const drive=(d.drive || readPreference("remova_disk_drive") || "C:").slice(0,2).toUpperCase();
+        rememberPreference("remova_disk_drive",drive);
         onDiskUsage?.({ ...d, drive });
         setDisk(`${drive} ${d.free_gb.toFixed(1)} / ${d.total_gb.toFixed(0)} GB`);
       } catch { if (generation===token) { onDiskUsage?.(null); setDisk(""); } }

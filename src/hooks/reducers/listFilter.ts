@@ -1,3 +1,4 @@
+import { readPreference } from "../../lib/optionalPreferences";
 import type { CategoryId, SortCol } from "../../lib/categories";
 
 export type { CategoryId };
@@ -18,7 +19,7 @@ export type ListFilterAction =
   | { type: "category/set"; value: CategoryId };
 
 function loadCategory(): CategoryId {
-  const v = localStorage.getItem("remova_cat");
+  const v = readPreference("remova_cat");
   return v === "desktop" || v === "store" || v === "large" || v === "recent" ? v : "all";
 }
 

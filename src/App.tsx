@@ -1,3 +1,4 @@
+import { rememberPreference } from "./lib/optionalPreferences";
 import { SearchBox } from "./components/ui/SearchBox";
 import { api, type DiskUsage, type IgnoreLists } from "./lib/api";
 import { useBackupSessionRequest } from "./lib/backupSessionNavigation";
@@ -349,7 +350,7 @@ export default function App() {
     (id: "all" | "desktop" | "store" | "large" | "recent") => {
       setCategoryState(id);
       setCopilotList(null);
-      localStorage.setItem("remova_cat", id);
+      rememberPreference("remova_cat", id);
     },
     [setCategoryState, setCopilotList],
   );
@@ -936,6 +937,7 @@ export default function App() {
     () =>
       selected ? (
         <AppDetailPanel
+          labels={L}
           app={selected}
           sizeText={formatAppSize(selected)}
           uninstalling={uninstallingKey === appKey(selected)}
@@ -952,6 +954,7 @@ export default function App() {
         />
       ) : null,
     [
+      L,
       selected,
       formatAppSize,
       uninstallingKey,

@@ -512,3 +512,26 @@ describe("checkUpdateNow flows", () => {
     expect(openPath).not.toHaveBeenCalled();
   });
 });
+
+it.each(["read", "write", "native", "normal"])("separates disk sampling from preference failure: %s", async mode => {
+  vi.clearAllMocks();
+  listApps.mockResolvedValue(inventory());
+  checkLatestRelease.mockResolvedValue({ ok: false });
+  const disk = vi.mocked(api.diskUsage);
+  const unavailable = () => { throw new DOMException("Unavailable", "SecurityError"); };
+  if (mode === "read") vi.spyOn(Storage.prototype, "getItem").mockImplementation(unavailable);
+  if (mode === "write") vi.spyOn(Storage.prototype, "setItem").mockImplementation(unavailable);
+  if (mode === "native") disk.mockRejectedValueOnce(new Error("No disk"));
+  else disk.mockResolvedValueOnce({ drive: mode === "read" ? "" : "D:", free_gb: 18, total_gb: 200 });
+  const spies = bootSpies();
+  const view = mountBoot(spies);
+  try {
+    await vi.waitFor(() => expect(spies.setDisk).toHaveBeenCalled());
+    expect(spies.setDisk).toHaveBeenLastCalledWith(mode === "native" ? "" :
+      (mode === "read" ? "C:" : "D:") + " 18.0 / 200 GB");
+    expect(disk).toHaveBeenCalledOnce();
+  } finally {
+    view.unmount();
+    vi.restoreAllMocks();
+  }
+});

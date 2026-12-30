@@ -25,6 +25,7 @@ import "./SoftwareDetails.css";
 export type UninstallMode = "official" | "deep" | "force";
 
 type Props = {
+  labels?: ReturnType<typeof t>;
   app: InstalledApp;
   sizeText: string;
   uninstalling: boolean;
@@ -40,6 +41,7 @@ type Props = {
 
 /** Fixed right-hand detail column (not a modal drawer). */
 export function AppDetailPanel({
+  labels: L = t(),
   app,
   sizeText,
   uninstalling,
@@ -52,7 +54,6 @@ export function AppDetailPanel({
   onOpenPath,
   onDrillDown,
 }: Props) {
-  const L = t();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const menuBtnRef = useRef<HTMLButtonElement | null>(null);
