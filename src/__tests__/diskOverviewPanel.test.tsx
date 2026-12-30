@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
+import "./spaceSession";
 // Disk-space overview: volume shape, junction ledger with dead links,
 // triage actions, regenerable cleanup, and on-demand DISM analysis.
 import { afterEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { DiskOverviewPanel } from "../components/DiskOverviewPanel";
+import { DiskOverviewPanel, RegenerableCacheHint } from "../components/DiskOverviewPanel";
 import { api } from "../lib/api";
 import { requestConfirmEx } from "../lib/confirm";
 import { toast } from "../lib/toast";
@@ -183,7 +184,10 @@ it("opens regenerable caches alone without collecting other volumes or selecting
   expect(api.junctionLedger).not.toHaveBeenCalled();
   expect(screen.queryByRole("tab")).toBeNull();
   fireEvent.click(choice);
-  fireEvent.click(screen.getByRole("button", { name: t().manageReload }));
+  const refresh=screen.getByRole("button", { name: t().manageReload });
+  refresh.focus();
+  fireEvent.click(refresh);
+  expect(document.activeElement?.textContent).toBe(t().spaceRegen);
   await waitFor(() => expect(api.regenerableLayouts).toHaveBeenCalledTimes(2));
   expect(await screen.findByRole("checkbox", { name: "C:\\Windows\\Temp" })).toHaveProperty("checked", false);
   expect(api.deleteRegenerableLayouts).not.toHaveBeenCalled();
@@ -869,4 +873,36 @@ it.each(["overview","standalone","radar"] as const)("refreshes each live %s read
     expect(count()).toEqual(before.map(n=>n+1));
     view.unmount();vi.clearAllMocks();
   }
+});
+
+it("holds disk reads after an unconfirmed vendor exit uncertainty in disk overview",async()=>{
+ const {space}=await import("../lib/spaceMeter");
+ mockLoads();
+ render(<DiskOverviewPanel onClose={vi.fn()}/>);
+ const count=()=>[api.regenerableLayouts,api.listLocalDrives,api.junctionLedger,api.spaceTriage].map(f=>vi.mocked(f).mock.calls.length);
+ await waitFor(()=>expect(vi.mocked(api.spaceTriage).mock.calls.length).toBeGreaterThan(0));
+ const before=count();
+ let end!:()=>void;
+ await act(async()=>{end=space.write();});
+ const during=count();
+ await act(async()=>{space.vendorUnconfirmed();end();});
+ const after=count();
+ expect(during).toEqual(before);
+ expect(after).toEqual(before);
+ cleanup();
+ render(<DiskOverviewPanel onClose={vi.fn()}/>);
+ await act(async()=>{const end=space.write();end();});
+ expect(count()).toEqual(before);
+ expect(document.body.textContent).toContain(t().vendorUnavailable);
+});
+
+it("explains a paused directory check without offering a futile retry",async()=>{
+  const {space}=await import("../lib/spaceMeter");
+  mockLoads();
+  space.vendorUnconfirmed();
+  const n=vi.mocked(api.regenerableLayouts).mock.calls.length;
+  render(<RegenerableCacheHint path="C:\Fixture" onOpen={vi.fn()}/>);
+  expect(screen.getByRole("status").textContent).toContain(t().vendorUnavailable);
+  expect(screen.queryByRole("button")).toBeNull();
+  expect(vi.mocked(api.regenerableLayouts).mock.calls).toHaveLength(n);
 });

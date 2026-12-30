@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import "./spaceSession";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useSizeEstimate } from "../hooks/useSizeEstimate";
@@ -194,4 +195,23 @@ it("coalesces progress publishes instead of one per path", async () => {
   // The counter itself is still exact — only the publishing was throttled.
   expect(view.result.current.sizeProgress).toEqual({ done: 0, total: 0 });
   expect(view.result.current.sizeOf(list[0]!)).toBe(10);
+});
+
+it("retires cached sizes until a vendor exit is confirmed",async()=>{
+  const {space}=await import("../lib/spaceMeter");
+  const list=[apps[0]!];
+  const {result,unmount}=renderHook(()=>useSizeEstimate(list,false));
+  await waitFor(()=>expect(complete).toHaveLength(1));
+  await act(async()=>complete[0]!({kb:1,capped:false}));
+  expect(result.current.sizeOf(list[0]!)).toBe(1);
+  let finish!:()=>void;
+  await act(async()=>{finish=space.write();});
+  expect(result.current.sizeOf(list[0]!)).toBe(0);
+  await act(async()=>{space.vendorUnconfirmed();finish();});
+  unmount();
+  const fresh=renderHook(()=>useSizeEstimate(list,false));
+  await act(async()=>{const release=space.write();release();});
+  expect(complete).toHaveLength(1);
+  expect(fresh.result.current.estimating).toBe(false);
+  expect(fresh.result.current.sizeOf(list[0]!)).toBe(0);
 });

@@ -45,69 +45,75 @@ export function processedLabel(p:Processed,markdown=false){
 }
 
 type Snapshot={batch?:MeterBatch; selected:ReadonlySet<number>; last?:number; reading:boolean; writing:boolean; unresolved:boolean; failed:boolean};
-// A lost vendor handle cannot produce a reliable exit in this session.
-// Retiring the poll and ordinary write leases must not clear this state.
-let unresolved=false;
-const empty=():Snapshot=>({selected:new Set(),reading:false,writing:false,failed:false,unresolved});
-const listeners=new Set<()=>void>();
-let state=empty();
-let reader:AbortController|undefined;
-let changes=0,writers=0;
-const update=(next:Snapshot)=>{state=next;for(const fn of listeners)fn();};
-function reset(){
-  const active=reader;
-  reader=undefined;
-  active?.abort();
-}
-// Only the compact membership groups outlive a panel. The native identity
-// map is dropped as soon as the scan returns. Never accumulate observations.
-export const space={
-  subscribe(this:void,fn:()=>void){listeners.add(fn);return ()=>{listeners.delete(fn);};},
-  get:()=>state,
-  revision:()=>changes,
-  write(){
-    const last=state.batch?.observed ?? state.last;
-    writers++; changes++;
-    reset();
-    update({...empty(),last,writing:true});
-    let done=false;
-    return ()=>{
-      if(done)return;
-      done=true;
-      if(--writers===0){changes++;update({...state,writing:false});}
-    };
-  },
-  vendorUnconfirmed(){
-    if(unresolved)return;
-    unresolved=true;
-    space.invalidate();
-  },
-  invalidate(){
-    changes++;
-    reset();
-    update({...empty(),last:state.batch?.observed ?? state.last,writing:writers>0});
-  },
-  clear(this:void){reset();update({...empty(),writing:writers>0});},
-  toggle(i:number){
-    if(!state.batch?.roots[i]?.selectable)return;
-    const selected=new Set(state.selected);
-    if(selected.has(i))selected.delete(i);else selected.add(i);
-    update({...state,selected});
-  },
-  async read(start:(signal:AbortSignal)=>Promise<MeterBatch>){
-    if(writers||reader||unresolved)return;
-    const request=new AbortController();
-    reader=request;
-    const revision=changes;
-    update({...empty(),reading:true,last:state.batch?.observed??state.last});
-    try {
-      const batch=await start(request.signal);
-      if(reader===request && revision===changes)update({...empty(),batch});
-    }catch(error){
-      if((error instanceof Error?error.message:error)==="vendor:unavailable")space.vendorUnconfirmed();
-      if(reader===request && !request.signal.aborted)update({...state,reading:false,failed:true});
-    }finally{
-      if(reader===request)reader=undefined;
-    }
+export function createSpaceSession(){
+  // A lost vendor handle cannot produce a reliable exit in this session.
+  // Retiring the poll and ordinary write leases must not clear this state.
+  let unresolved=false;
+  const empty=():Snapshot=>({selected:new Set(),reading:false,writing:false,failed:false,unresolved});
+  const listeners=new Set<()=>void>();
+  let state=empty();
+  let reader:AbortController|undefined;
+  let changes=0,writers=0;
+  const update=(next:Snapshot)=>{state=next;for(const fn of listeners)fn();};
+  function reset(){
+    const active=reader;
+    reader=undefined;
+    active?.abort();
   }
-};
+  // Only the compact membership groups outlive a panel. The native identity
+  // map is dropped as soon as the scan returns. Never accumulate observations.
+  const space={
+    paused:()=>unresolved || writers>0,
+    subscribe(this:void,fn:()=>void){listeners.add(fn);return ()=>{listeners.delete(fn);};},
+    get:()=>state,
+    revision:()=>changes,
+    write(){
+      const last=state.batch?.observed ?? state.last;
+      writers++; changes++;
+      reset();
+      update({...empty(),last,writing:true});
+      let done=false;
+      return ()=>{
+        if(done)return;
+        done=true;
+        if(--writers===0){changes++;update({...state,writing:false});}
+      };
+    },
+    vendorUnconfirmed(){
+      if(unresolved)return;
+      unresolved=true;
+      space.invalidate();
+    },
+    invalidate(){
+      changes++;
+      reset();
+      update({...empty(),last:state.batch?.observed ?? state.last,writing:writers>0});
+    },
+    clear(this:void){reset();update({...empty(),writing:writers>0});},
+    toggle(i:number){
+      if(!state.batch?.roots[i]?.selectable)return;
+      const selected=new Set(state.selected);
+      if(selected.has(i))selected.delete(i);else selected.add(i);
+      update({...state,selected});
+    },
+    async read(start:(signal:AbortSignal)=>Promise<MeterBatch>){
+      if(space.paused()||reader)return;
+      const request=new AbortController();
+      reader=request;
+      const revision=changes;
+      update({...empty(),reading:true,last:state.batch?.observed??state.last});
+      try {
+        const batch=await start(request.signal);
+        if(reader===request && revision===changes)update({...empty(),batch});
+      }catch(error){
+        if((error instanceof Error?error.message:error)==="vendor:unavailable")space.vendorUnconfirmed();
+        if(reader===request && !request.signal.aborted)update({...state,reading:false,failed:true});
+      }finally{
+        if(reader===request)reader=undefined;
+      }
+    }
+  };
+  return space;
+}
+
+export const space=createSpaceSession();

@@ -1,6 +1,6 @@
 import { space,volumeLabel } from "../lib/spaceMeter";
 import { SpaceReview } from "./SpaceReview";
-import { ToolPageHeader } from "./ToolPage";
+import { ToolPageHeader, useToolReload } from "./ToolPage";
 import { BackButton } from "./ui/BackButton";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { panelWrites, usePanelWrites } from "../hooks/usePanelWrites";
@@ -92,8 +92,9 @@ const cacheWrites = panelWrites<{before:number}>();
 function sharePendingScan<T>(scan: () => Promise<T>) {
   let pending: Promise<T> | undefined;
   let revision = "";
+  const generation=()=>cacheWrites.revision()+":"+space.revision();
   const run = () => {
-    const current = cacheWrites.revision()+":"+space.revision();
+    const current = generation();
     if (pending && revision === current) return pending;
     revision = current;
     const request = Promise.resolve(scan()).finally(() => {
@@ -102,7 +103,7 @@ function sharePendingScan<T>(scan: () => Promise<T>) {
     pending = request;
     return request;
   };
-  return Object.assign(run, { pending: () => pending });
+  return Object.assign(run, { pending: () => revision===generation()?pending:undefined });
 }
 
 const scanVolumes = sharePendingScan(api.listLocalDrives);
@@ -133,7 +134,10 @@ function useDiskScan<T>(scan: (() => Promise<T>) | null) {
     // The IPC can finish before the panel disposes its selection. Only the
     // last notification may start a scan for that dispatch.
     const dispatched=cacheWrites.snapshot().progress;
-    if (space.get().writing || (dispatched && dispatched.before!==disk)) {setState({data:null,pending:true,error:null});return;}
+    if (space.paused() || (dispatched && dispatched.before!==disk)) {
+      setState({data:null,pending:!space.get().unresolved,error:null});
+      return;
+    }
     const id = next();
     setState({ data: null, pending: true, error: null });
     try {
@@ -147,6 +151,7 @@ function useDiskScan<T>(scan: (() => Promise<T>) | null) {
     void reload();
     return invalidate;
   }, [invalidate, reload]);
+  if(scan && space.get().unresolved) return {data:null,pending:false,error:t().vendorUnavailable,reload};
   return { ...state, error: state.error === null ? null : formatError(state.error), reload };
 }
 
@@ -174,6 +179,7 @@ export function RegenerableCacheHint({ path, onOpen }: {
   const L = t();
   const scan = useRegenerableScan(path, true);
   const item = scan.data?.items.find(item => item.path === (scan.data?.resolved_path ?? path));
+  if (space.get().unresolved) return <p role="status" className="remova-tool-note">{L.vendorUnavailable}</p>;
   if (scan.pending) return <p role="status" className="remova-tool-note">{L.diskRadarCacheChecking}</p>;
   if (scan.error || scan.data?.unverified) return <p className="remova-tool-note">
     <span role="status">{L.diskRadarCacheCheckFailed}</span>{" "}
@@ -234,6 +240,8 @@ export function DiskOverviewPanel({
   const focused = focusCachePath !== undefined;
   const cacheOnly = focused || Boolean(initialCleanup);
   const [tab, setTab] = useState<OverviewTab>(cacheOnly ? "cleanup" : "overview");
+  const paused = useSyncExternalStore(space.subscribe,space.paused);
+  const unconfirmed=useSyncExternalStore(space.subscribe,space.get).unresolved;
   const volumeScan = useDiskScan(cacheOnly ? null : scanVolumes);
   const junctionScan = useDiskScan(cacheOnly ? null : scanJunctions);
   const triageScan = useDiskScan(cacheOnly ? null : scanDirectories);
@@ -256,13 +264,26 @@ export function DiskOverviewPanel({
   }, [endReview, regenScan.data, retire]);
   const regenBusy = writes.busy;
   // Row selection, bulk selection and dispatch share the same snapshot.
-  const selectionLocked = !active || tab !== "cleanup" || regenBusy || regenScan.pending;
+  const {heading,reload}=useToolReload(()=>{
+    setRegenSel(new Set());
+    return regenScan.reload();
+  });
+  const selectionLocked = paused || !active || tab !== "cleanup" || regenBusy || regenScan.pending;
   const [dismChecking, setDismChecking] = useState(false);
   const [dismBusy, setDismBusy] = useState(() => Boolean(scanComponentStore.pending()));
   const [dism, setDism] = useState<ComponentStoreAnalysis | null>(null);
   /** Reason the latest analysis failed; keeps the result area honest. */
   const [dismError, setDismError] = useState<string | null>(null);
   const { next: nextDism, isCurrent: isCurrentDism, invalidate: invalidateDism } = useRequestSeq();
+
+  useLayoutEffect(()=>{
+    if(!paused)return;
+    invalidateDism();
+    setDism(null);
+    setDismError(null);
+    setDismBusy(false);
+    setDismChecking(false);
+  },[paused,invalidateDism]);
 
   const cacheScan = { ...regenScan, label: L.diskOverviewStepCaches };
   const scans = cacheOnly ? [cacheScan] : [
@@ -297,11 +318,13 @@ export function DiskOverviewPanel({
   }, [active, cacheOnly, tab]);
 
   const receiveDism = useCallback(async (request?: Promise<ComponentStoreAnalysis>, signal?: AbortSignal) => {
+    if(space.paused())return;
+    const disk=space.revision();
     const id = nextDism();
     try {
       if (!request) {
         const needsRestart = await isKnownNonElevated();
-        if (!isCurrentDism(id) || !signal || signal.aborted) return;
+        if (!isCurrentDism(id) || !signal || signal.aborted || disk!==space.revision()) return;
         if (needsRestart) {
           await offerElevatedRestart(t().diskOverviewElevateHint, signal);
           return;
@@ -317,7 +340,7 @@ export function DiskOverviewPanel({
         setDismError(null);
       }
       const result = await request;
-      if (isCurrentDism(id)) setDism(result);
+      if (isCurrentDism(id) && disk===space.revision()) setDism(result);
     } catch (e) {
       if (!isCurrentDism(id)) return;
       const strings = t();
@@ -348,7 +371,7 @@ export function DiskOverviewPanel({
   }, [cacheOnly, invalidateDism, receiveDism]);
 
   const runDism = () => {
-    if (dismChecking || dismBusy || !visit.current) return;
+    if (space.paused() || dismChecking || dismBusy || !visit.current) return;
     setDismChecking(true);
     void receiveDism(undefined, visit.current.signal);
   };
@@ -479,16 +502,17 @@ export function DiskOverviewPanel({
   return (
     <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }} aria-label={cacheOnly ? L.regenTitle : L.diskOverviewTitle} data-scan-state={scanState}>
       {focused ? <>
-        <code style={{ overflowWrap: "anywhere" }}>{focusCachePath}</code>
+        <code ref={heading} tabIndex={-1} style={{ overflowWrap: "anywhere" }}>{focusCachePath}</code>
         <p className="remova-tool-note">{L.diskRadarCachePreview}</p>
-      </> : <ToolPageHeader tool="diskoverview" title={cacheOnly ? L.spaceRegen : L.diskOverviewTitle}
+      </> : <ToolPageHeader tool="diskoverview" titleRef={heading} title={cacheOnly ? L.spaceRegen : L.diskOverviewTitle}
         headline={cacheOnly ? L.introRegen : L.introDisk}
         hint={cacheOnly ? L.introRegenHint : L.diskOverviewHint} art="drive"
         back={<BackButton onClick={onClose} />}>
-        {cacheOnly && <button type="button" style={css.btnGhost} disabled={regenBusy || regenScan.pending}
-          onClick={() => { setRegenSel(new Set()); void regenScan.reload(); }}>{L.manageReload}</button>}
+        {cacheOnly && <button type="button" style={css.btnGhost} disabled={paused || regenBusy || regenScan.pending}
+          onClick={reload}>{L.manageReload}</button>}
       </ToolPageHeader>}
       <SpaceReview start={!cacheOnly} path={focusCachePath}/>
+      {cacheOnly && unconfirmed && <p role="status">{L.vendorUnavailable}</p>}
 
       {pending.length > 0 && (
         <div style={{ padding: "8px 10px", borderRadius: 8, background: "var(--surface-2)", marginBottom: 8 }}>
@@ -503,10 +527,10 @@ export function DiskOverviewPanel({
 
       {unverified > 0 && <p role="alert" style={{color: "var(--warn-ink)"}}>
         {L.regenUnverified(unverified)}{" "}
-        {(!cacheOnly || focused) && <button type="button" style={css.btnGhost} disabled={regenBusy || regenScan.pending}
-          onClick={()=>{setRegenSel(new Set()); void regenScan.reload();}}>{L.manageReload}</button>}
+        {(!cacheOnly || focused) && <button type="button" style={css.btnGhost} disabled={paused || regenBusy || regenScan.pending}
+          onClick={reload}>{L.manageReload}</button>}
       </p>}
-      {failed.length > 0 && (
+      {!unconfirmed && failed.length > 0 && (
         <div style={{ marginBottom: 8, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
           <div role="alert" style={{ color: "var(--danger-text)" }}>
             {L.diskOverviewLoadFailed} · {failed.map(scan => `${scan.label} (${scan.error})`).join(" · ")}
@@ -869,7 +893,7 @@ export function DiskOverviewPanel({
             <button
               type="button"
               style={{ ...css.btn, height: 32, opacity: dismChecking || dismBusy ? 0.5 : 1 }}
-              disabled={dismBusy}
+              disabled={paused || dismBusy}
               aria-disabled={dismChecking || undefined}
               aria-describedby="disk-overview-dism-hint"
               onClick={() => void runDism()}

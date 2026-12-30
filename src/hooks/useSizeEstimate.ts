@@ -28,6 +28,7 @@ export function useSizeEstimate(apps: InstalledApp[], loading: boolean) {
   const sizeOf = useCallback(
     (a: InstalledApp): number => {
       if (a.estimated_size_kb > 0) return a.estimated_size_kb;
+      if(space.paused() || cachedAt.current!==space.revision()) return 0;
       const path = sizeEstimatePath(a);
       return (
         sizeMap[path]?.kb ??
@@ -41,6 +42,7 @@ export function useSizeEstimate(apps: InstalledApp[], loading: boolean) {
   const formatAppSize = useCallback(
     (a: InstalledApp): string => {
       if (a.estimated_size_kb > 0) return formatSize(a.estimated_size_kb);
+      if(space.paused() || cachedAt.current!==space.revision()) return "—";
       const path = sizeEstimatePath(a);
       const est =
         sizeMap[path] ??
@@ -61,7 +63,11 @@ export function useSizeEstimate(apps: InstalledApp[], loading: boolean) {
       sizeCache.current.clear();
       setSizeMap({});
     }
-    if(space.get().writing) return;
+    if(space.paused()) {
+      setEstimating(false);
+      setSizeProgress({done:0,total:0});
+      return;
+    }
     const groups = new Map<string, string[]>();
     for (const a of apps) {
       const path = sizeEstimatePath(a);
@@ -112,7 +118,7 @@ export function useSizeEstimate(apps: InstalledApp[], loading: boolean) {
 
     void (async () => {
       const begin = nativeLifecycle.current.then(async () => {
-        if (!disposed && !run.cancelled) await api.beginSizeEstimate();
+        if (!disposed && !run.cancelled && !space.paused() && disk===space.revision()) await api.beginSizeEstimate();
       }).catch(() => {});
       nativeLifecycle.current = begin;
       await begin;

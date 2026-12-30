@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import "./spaceSession";
 // A cleanup that finishes while the home page is on screen has to show the new
 // record. The native command appends the history entry before it answers, so
 // the IPC wrapper announces the write once the command resolves — for every
@@ -193,6 +194,11 @@ it.each(["single","combined","both"])("stops lost-reply inspection without a ven
   const {space}=await import("../lib/spaceMeter");
   const {getToasts,toast}=await import("../lib/toast");
   const {t}=await import("../i18n");
+  expect(space.get().unresolved).toBe(false);
+  const initial=vi.fn(async()=>({id:"before",volume:"C:",observed:1,bytes:"16",visited:1,groups:[],roots:[],gaps:[]}));
+  await space.read(initial);
+  expect(initial).toHaveBeenCalledOnce();
+  expect(space.get().batch?.id).toBe("before");
   const id=mode==="single"?401:mode==="combined"?402:403;
   const message="vendor:unavailable";
   vi.useFakeTimers();
@@ -214,6 +220,7 @@ it.each(["single","combined","both"])("stops lost-reply inspection without a ven
     const count=(name:string)=>invoke.mock.calls.filter(([cmd])=>cmd===name).length;
     expect(count("run_official_uninstall")+count("run_full_cleanup")).toBe(1);
     expect(count("inspect_cleanup_request")).toBe(1);
+    expect(space.get().unresolved).toBe(true);
     expect(space.get().writing).toBe(false);
     expect(space.get().batch).toBeUndefined();
     const read=vi.fn(async()=>({id:"synthetic",volume:"C:",observed:1,bytes:"16",visited:1,groups:[],roots:[],gaps:[]}));
