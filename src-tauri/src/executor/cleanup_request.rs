@@ -205,22 +205,28 @@ mod tests {
 
     #[test]
     fn a_cancelled_cleanup_leaves_an_unrelated_lock_holder_alone() {
-        let _guard = super::super::CLEANUP_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let id = begin().unwrap();
-        let request = CleanupRequest::claim(id).unwrap();
-        let (entered, waiting) = std::sync::mpsc::channel();
-        let worker = std::thread::spawn(move || {
-            request.run(|| {
-                entered.send(()).unwrap();
-                super::super::wait_for_cleanup_lock(super::super::cleanup_cancelled).is_none()
-            })
-        });
-        waiting.recv().unwrap();
-        assert!(cancel(id));
-        assert!(worker.join().unwrap());
-        assert!(!cancel(id));
-        assert!(!super::super::cleanup_cancelled());
+        for queued in [false, true] {
+            let held = super::super::CLEANUP_LOCK
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let id = begin().unwrap();
+            let request = CleanupRequest::claim(id).unwrap();
+            let cancelled = crate::test_support::cancel_during_wait(
+                held,
+                queued,
+                Duration::from_secs(5),
+                move || {
+                    request.run(|| {
+                        super::super::wait_for_cleanup_lock(super::super::cleanup_cancelled)
+                            .is_none()
+                    })
+                },
+                || assert!(cancel(id)),
+            );
+            assert!(cancelled);
+            assert!(!cancel(id));
+            assert!(CleanupRequest::claim(id).is_err());
+            assert!(!super::super::cleanup_cancelled());
+        }
     }
 }

@@ -295,51 +295,53 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn cancelling_a_queued_copy_keeps_the_other_copy_and_its_files() {
-        use std::sync::mpsc;
+        for queued in [false, true] {
+            let fixture = crate::test_support::TempDir::new("migration_copy_requests");
+            let first_source = fixture.subdir("first-source");
+            let first_target = fixture.join("first-target");
+            let second_source = fixture.subdir("second-source");
+            let second_target = fixture.join("second-target");
+            std::fs::write(first_source.join("data"), b"first").unwrap();
+            std::fs::write(second_source.join("data"), b"second").unwrap();
+            let begin_pair = |source: &std::path::Path, target: &std::path::Path| {
+                begin(source.display().to_string(), target.display().to_string()).unwrap()
+            };
+            let first_id = begin_pair(&first_source, &first_target);
+            let second_id = begin_pair(&second_source, &second_target);
+            let first = Operation::claim(first_id).unwrap();
+            let second = Operation::claim(second_id).unwrap();
+            assert_eq!(
+                Operation::claim(second_id).err().as_deref(),
+                Some(COPY_BUSY)
+            );
 
-        let fixture = crate::test_support::TempDir::new("migration_copy_requests");
-        let first_source = fixture.subdir("first-source");
-        let first_target = fixture.join("first-target");
-        let second_source = fixture.subdir("second-source");
-        let second_target = fixture.join("second-target");
-        std::fs::write(first_source.join("data"), b"first").unwrap();
-        std::fs::write(second_source.join("data"), b"second").unwrap();
-        let begin_pair = |source: &std::path::Path, target: &std::path::Path| {
-            begin(source.display().to_string(), target.display().to_string()).unwrap()
-        };
-        let first_id = begin_pair(&first_source, &first_target);
-        let second_id = begin_pair(&second_source, &second_target);
-        let first = Operation::claim(first_id).unwrap();
-        let second = Operation::claim(second_id).unwrap();
-        assert_eq!(
-            Operation::claim(second_id).err().as_deref(),
-            Some(COPY_BUSY)
-        );
+            let lock = crate::executor::CLEANUP_LOCK.lock().unwrap();
+            let first_worker = std::thread::spawn(move || first.run());
+            let outcome = crate::test_support::cancel_during_wait(
+                lock,
+                queued,
+                Duration::from_secs(5),
+                move || second.run(),
+                || cancel(second_id).unwrap(),
+            );
+            assert_eq!(outcome.unwrap_err(), CANCELLED);
+            assert!(Operation::claim(second_id).is_err());
+            assert!(first_worker.join().unwrap().is_ok());
+            assert_eq!(std::fs::read(first_target.join("data")).unwrap(), b"first");
+            assert_eq!(
+                std::fs::read(second_source.join("data")).unwrap(),
+                b"second"
+            );
+            assert!(!second_target.exists());
 
-        let lock = crate::executor::CLEANUP_LOCK.lock().unwrap();
-        let first_worker = std::thread::spawn(move || first.run());
-        let (done, result) = mpsc::channel();
-        let second_worker = std::thread::spawn(move || done.send(second.run()).unwrap());
-        cancel(second_id).unwrap();
-        let queued = result.recv_timeout(Duration::from_secs(5));
-        drop(lock);
-        assert_eq!(queued.unwrap().unwrap_err(), CANCELLED);
-        second_worker.join().unwrap();
-        assert!(first_worker.join().unwrap().is_ok());
-        assert_eq!(std::fs::read(first_target.join("data")).unwrap(), b"first");
-        assert_eq!(
-            std::fs::read(second_source.join("data")).unwrap(),
-            b"second"
-        );
-        assert!(!second_target.exists());
-
-        let retry_id = begin_pair(&second_source, &second_target);
-        cancel(first_id).unwrap();
-        cancel(second_id).unwrap();
-        Operation::claim(retry_id).unwrap().run().unwrap();
-        assert_eq!(
-            std::fs::read(second_target.join("data")).unwrap(),
-            b"second"
-        );
+            let retry_id = begin_pair(&second_source, &second_target);
+            cancel(first_id).unwrap();
+            cancel(second_id).unwrap();
+            Operation::claim(retry_id).unwrap().run().unwrap();
+            assert_eq!(
+                std::fs::read(second_target.join("data")).unwrap(),
+                b"second"
+            );
+        }
     }
 }

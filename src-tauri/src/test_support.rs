@@ -630,3 +630,65 @@ pub(crate) mod io_failure {
         Ok(())
     }
 }
+
+/// Run just this test with fresh process-wide state. Verify the exact filter
+/// actually ran its body, even if the test is renamed or moved.
+pub(crate) fn isolated(run: impl FnOnce()) {
+    const KEY: &str = "REMOVA_TEST_ONLY_CHILD";
+    let thread = std::thread::current();
+    let name = thread.name().unwrap();
+    if std::env::var(KEY).as_deref() == Ok(name) {
+        run();
+        println!("completed {name}");
+        return;
+    }
+    let result = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--nocapture"])
+        .env(KEY, name)
+        .output()
+        .unwrap();
+    let output = String::from_utf8_lossy(&result.stdout);
+    assert!(
+        result.status.success() && output.contains(&format!("completed {name}")),
+        "{output}\n{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+/// Test pre-cancel separately from cancellation at a real WouldBlock.
+/// Keep the unrelated holder locked until after the bounded result check.
+pub(crate) fn cancel_during_wait<T: Send + 'static>(
+    held: MutexGuard<'static, ()>,
+    queued: bool,
+    timeout: std::time::Duration,
+    work: impl FnOnce() -> T + Send + 'static,
+    cancel: impl FnOnce(),
+) -> T {
+    use crate::executor::FIRST_WAIT;
+    use std::{sync::mpsc::channel, time::Duration};
+    let (entered, ready) = channel();
+    let (resume, proceed) = channel();
+    let (done, result) = channel();
+    let worker = std::thread::spawn(move || {
+        if queued {
+            FIRST_WAIT.set(Some(Box::new(move || entered.send(()).unwrap())));
+        } else {
+            FIRST_WAIT.set(Some(Box::new(|| panic!("pre-cancel reached contention"))));
+            entered.send(()).unwrap();
+            proceed.recv_timeout(Duration::from_secs(5)).unwrap();
+        }
+        let value = work();
+        assert_eq!(FIRST_WAIT.take().is_none(), queued);
+        let _ = done.send(value);
+    });
+    let arrived = ready.recv_timeout(Duration::from_secs(5));
+    cancel();
+    if !queued {
+        let _ = resume.send(());
+    }
+    let before_unlock = result.recv_timeout(timeout);
+    drop(held);
+    worker.join().unwrap();
+    arrived.unwrap();
+    before_unlock.unwrap()
+}

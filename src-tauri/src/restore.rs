@@ -1763,31 +1763,30 @@ mod tests {
     #[test]
     fn a_cancelled_restore_leaves_the_cleanup_queue_before_the_lock_releases() {
         use std::sync::atomic::{AtomicBool, Ordering};
-        use std::sync::{mpsc, Arc};
-
-        let held = crate::executor::CLEANUP_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let flag = Arc::new(AtomicBool::new(false));
-        let worker_flag = flag.clone();
-        let (started, waiting) = mpsc::channel();
-        let (finished, result) = mpsc::channel();
-        let worker = std::thread::spawn(move || {
-            let outcome = crate::executor::with_operation_cancellation(worker_flag, || {
-                started.send(()).unwrap();
-                restore_session(Path::new("unopened-restore-fixture"))
-            });
-            let _ = finished.send(outcome);
-        });
-        waiting.recv().unwrap();
-        flag.store(true, Ordering::Release);
-        let before_unlock = result.recv_timeout(std::time::Duration::from_millis(500));
-        drop(held);
-        worker.join().unwrap();
-        assert_eq!(
-            before_unlock.unwrap().unwrap_err(),
-            "restore cancelled before any changes"
-        );
+        use std::sync::Arc;
+        for queued in [false, true] {
+            let fixture = crate::test_support::TempDir::new("queued_restore");
+            let path = fixture.join("unopened-restore-fixture");
+            let target = path.clone();
+            let held = crate::executor::CLEANUP_LOCK
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let flag = Arc::new(AtomicBool::new(false));
+            let worker_flag = flag.clone();
+            let outcome = crate::test_support::cancel_during_wait(
+                held,
+                queued,
+                std::time::Duration::from_millis(500),
+                move || {
+                    crate::executor::with_operation_cancellation(worker_flag, || {
+                        restore_session(&target)
+                    })
+                },
+                || flag.store(true, Ordering::Release),
+            );
+            assert_eq!(outcome.unwrap_err(), "restore cancelled before any changes");
+            assert!(!path.exists());
+        }
     }
 
     /// `backup_batch` creates the session directory and then can return

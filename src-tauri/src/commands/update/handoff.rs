@@ -152,6 +152,10 @@ mod tests {
     }
     #[test]
     fn changed_eligibility_or_active_work_never_launches_or_reuses_a_payload() {
+        crate::test_support::isolated(check_update_handoff);
+    }
+
+    fn check_update_handoff() {
         use std::cell::Cell;
         let calls = Cell::new(0);
         let launch = |bytes: &[u8]| {
@@ -167,12 +171,23 @@ mod tests {
             );
             assert_eq!(consume(&payload, || Ok(()), launch).unwrap_err(), STALE);
         }
-        let lock = crate::executor::CLEANUP_LOCK.lock().unwrap();
-        assert_eq!(
-            consume(&Mutex::new(Some(vec![])), || Ok(()), launch).unwrap_err(),
-            BUSY
-        );
-        drop(lock);
+        let blocked = Mutex::new(Some(b"fixture".to_vec()));
+        std::thread::scope(|scope| {
+            let (locked, ready) = std::sync::mpsc::channel();
+            let (release, waiting) = std::sync::mpsc::channel();
+            scope.spawn(move || {
+                let _held = crate::executor::CLEANUP_LOCK.lock().unwrap();
+                locked.send(()).unwrap();
+                waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+            });
+            ready.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert_eq!(
+                consume(&blocked, || panic!("busy handoff"), launch).unwrap_err(),
+                BUSY
+            );
+            release.send(()).unwrap();
+        });
+        assert_eq!(consume(&blocked, || Ok(()), launch).unwrap_err(), STALE);
         assert_eq!(calls.get(), 0);
         let payload = Mutex::new(Some(b"fixture".to_vec()));
         consume(&payload, || Ok(()), launch).unwrap();
