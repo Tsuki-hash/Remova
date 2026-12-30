@@ -819,20 +819,51 @@ fn later_service_is_visible_despite_an_incomplete_appid_view() {
 
 #[test]
 fn owner_paths_resolve_local_variables_only_for_read_only_evidence() {
-    for field in ["none", "dir", "icon", "ordinary", "quiet", "unknown"] {
+    for (field, pattern, expected) in [
+        ("none", "", "missing"),
+        ("dir", r"%SystemDrive%\Fixture\Brand, Team", "used"),
+        ("icon", r"%SystemDrive%\Fixture\Brand, Team\Old.exe", "used"),
+        (
+            "ordinary",
+            r"%SystemDrive%\Fixture\Brand, Team\Old.exe",
+            "used",
+        ),
+        (
+            "quiet",
+            r"%SystemDrive%\Fixture\Brand, Team\Old.exe",
+            "used",
+        ),
+        (
+            "icon",
+            r"%REMOVA_TEST_UNSET%\Fixture\Brand, Team\Old.exe",
+            "unknown",
+        ),
+        ("icon", r"@:\Fixture\.\Brand, Team\Old.exe", "used"),
+        ("ordinary", r"@:\Fixture\\Brand, Team\Old.exe", "used"),
+        ("quiet", r"@:\Fixture\Brand, Team\.\Old.exe", "used"),
+        ("dir", r"@:\Fixture\\.\Brand, Team", "used"),
+        ("icon", r"@:\Fixture\Brand, Team\%IMAGE%.exe", "unknown"),
+        ("dir", r"@:\Fixture\Brand, %EDITION%", "unknown"),
+        ("dir", r"@:\Fixture\%DIR%", "unknown"),
+        (
+            "icon",
+            r"@:\Fixture\%BRAND%, %EDITION%\O%REST%.exe",
+            "unknown",
+        ),
+        ("icon", r"@:\Fixture\Other\%VAR%\Old.exe", "missing"),
+        ("icon", r"@:\Fixture\Brand, %VAR%\Old.dll", "missing"),
+        ("dir", r"@:\Fixture\Other%BRAND%", "missing"),
+        ("dir", r"@:\Fixture\Brand", "missing"),
+    ] {
         let drive = std::env::var("SystemDrive").unwrap();
         let path = format!(r"{drive}\Fixture\Brand, Team\Old.exe");
-        let image = if field == "unknown" {
-            r"%REMOVA_TEST_UNSET%\Fixture\Brand, Team\Old.exe"
-        } else {
-            r"%SystemDrive%\Fixture\Brand, Team\Old.exe"
-        };
+        let image = pattern.replace("@:", &drive);
         let app = crate::apps::InstalledApp {
             name: "Fixture Editor".into(),
             version: "1".into(),
             publisher: "Fixture".into(),
             install_location: if field == "dir" {
-                r"%SystemDrive%\Fixture\Brand, Team".into()
+                image.clone()
             } else {
                 String::new()
             },
@@ -851,7 +882,7 @@ fn owner_paths_resolve_local_variables_only_for_read_only_evidence() {
                 .into(),
             estimated_size_kb: 1,
             install_date: String::new(),
-            display_icon: if field == "icon" || field == "unknown" {
+            display_icon: if field == "icon" {
                 format!(r#""{image}",-1"#)
             } else {
                 String::new()
@@ -883,23 +914,18 @@ fn owner_paths_resolve_local_variables_only_for_read_only_evidence() {
         let r = f.run();
         assert_eq!(r.details.len(), 5);
         assert_eq!(
-            r.counts.missing,
-            if field == "none" { 5 } else { 1 },
-            "{field}"
-        );
-        assert_eq!(
-            r.counts.unknown,
-            if field == "unknown" { 4 } else { 0 },
-            "{field}"
-        );
-        assert_eq!(
-            r.counts.used,
-            if matches!(field, "unknown" | "none") {
-                0
-            } else {
-                4
+            (
+                r.counts.missing,
+                r.counts.unknown,
+                r.counts.used,
+                r.orphans.len()
+            ),
+            match expected {
+                "used" => (1, 0, 4, 1),
+                "unknown" => (1, 4, 0, 1),
+                _ => (5, 0, 0, 5),
             },
-            "{field}"
+            "{field}: {pattern}"
         );
         f.route("HKLM32", "edit", NEW, "peer");
         assert_eq!(f.run().counts.conflict, 1);

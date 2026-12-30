@@ -74,50 +74,69 @@ impl Owners {
     // This index is read-only. Resolve standard folder variables only in
     // registration paths. Never substitute data in the command being tested.
     fn registration_path(&mut self, raw: &str, directory: bool) {
-        let path = raw.trim().trim_matches('"');
-        let expanded;
-        let path = if path.contains('%') {
-            let parts = path.split('%').collect::<Vec<_>>();
-            if parts.len() > 2 && parts.len() % 2 == 1 {
-                if parts.iter().skip(1).step_by(2).all(|v| {
-                    matches!(
-                        v.to_ascii_lowercase().as_str(),
-                        "systemdrive"
-                            | "systemroot"
-                            | "windir"
-                            | "programfiles"
-                            | "programfiles(x86)"
-                            | "programw6432"
-                            | "commonprogramfiles"
-                            | "commonprogramfiles(x86)"
-                            | "commonprogramw6432"
-                            | "programdata"
-                            | "allusersprofile"
-                            | "userprofile"
-                            | "localappdata"
-                            | "appdata"
-                            | "public"
-                    )
-                }) {
-                    expanded = crate::regops::expand_env_string(path);
-                    expanded.as_str()
-                } else {
-                    path
-                }
+        let raw = raw.trim().trim_matches('"').replace('/', "\\");
+        if raw.starts_with('\\') || raw.split('\\').any(|part| part == "..") {
+            return;
+        }
+        let mut path = String::new();
+        let mut remaining = raw.as_str();
+        while let Some((prefix, tail)) = remaining.split_once('%') {
+            let Some((name, rest)) = tail.split_once('%') else {
+                break;
+            };
+            path.push_str(prefix);
+            let variable = format!("%{name}%");
+            if matches!(
+                name.to_ascii_lowercase().as_str(),
+                "systemdrive"
+                    | "systemroot"
+                    | "windir"
+                    | "programfiles"
+                    | "programfiles(x86)"
+                    | "programw6432"
+                    | "commonprogramfiles"
+                    | "commonprogramfiles(x86)"
+                    | "commonprogramw6432"
+                    | "programdata"
+                    | "allusersprofile"
+                    | "userprofile"
+                    | "localappdata"
+                    | "appdata"
+                    | "public"
+            ) {
+                path.push_str(&crate::regops::expand_env_string(&variable));
             } else {
-                path
+                path.push_str(&variable);
             }
-        } else {
-            path
-        };
-        if let Some((_, tail)) = path.rsplit_once('%') {
-            if let Some(suffix) = tail.strip_prefix(['\\', '/']).filter(|p| !p.is_empty()) {
-                let index = if directory {
-                    &mut self.possible_roots
-                } else {
-                    &mut self.possible_images
+            remaining = rest;
+        }
+        path.push_str(remaining);
+        let path = path.replace('/', "\\");
+        if path.starts_with('\\') || path.split('\\').any(|part| part == "..") {
+            return;
+        }
+        let cleaned = path
+            .split('\\')
+            .filter(|part| !part.is_empty() && *part != ".")
+            .collect::<Vec<_>>()
+            .join("\\");
+        let path = cleaned.as_str();
+        if path.matches('%').count() >= 2 {
+            // Unknown variables may span components. Keep every literal,
+            // including the drive and the text on either side of the variable.
+            let key = crate::inventory::normalized(path);
+            let mut parts = vec![];
+            let mut rest = key.as_str();
+            while let Some((prefix, tail)) = rest.split_once('%') {
+                let Some((_, after)) = tail.split_once('%') else {
+                    break;
                 };
-                index.insert(crate::inventory::normalized(suffix));
+                parts.push(prefix.to_owned());
+                rest = after;
+            }
+            parts.push(rest.to_owned());
+            if parts.iter().any(|part| !part.is_empty()) {
+                self.possible.insert((directory, parts));
             }
         } else if directory {
             if let Some(dir) = crate::fsutil::local_drive_candidate(path).filter(|p| p.len() > 3) {

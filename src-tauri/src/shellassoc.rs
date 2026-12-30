@@ -25,33 +25,48 @@ const VIEWS: [&str; 4] = ["HKCU", "HKCU32", "HKLM64", "HKLM32"];
 struct Owners {
     images: HashSet<String>,
     roots: HashSet<String>,
-    possible_images: HashSet<String>,
-    possible_roots: HashSet<String>,
+    possible: HashSet<(bool, Vec<String>)>,
     failures: Vec<Source>,
     incomplete: bool,
 }
 impl Owners {
     fn uncertain(&self, target: &str) -> bool {
-        if self.possible_images.is_empty() && self.possible_roots.is_empty() {
+        fn matches(candidate: &str, parts: &[String]) -> bool {
+            let Some((prefix, rest)) = parts.split_first() else {
+                return false;
+            };
+            let Some((suffix, middle)) = rest.split_last() else {
+                return false;
+            };
+            let Some(mut tail) = candidate
+                .strip_prefix(prefix)
+                .and_then(|s| s.strip_suffix(suffix))
+            else {
+                return false;
+            };
+            for part in middle {
+                let Some((_, rest)) = tail.split_once(part.as_str()) else {
+                    return false;
+                };
+                tail = rest;
+            }
+            true
+        }
+        if self.possible.is_empty() {
             return false;
         }
         let key = crate::inventory::normalized(target);
-        // Only match whole trailing components after an unresolved variable.
-        for (i, _) in key.match_indices('\\') {
-            let suffix = &key[i + 1..];
-            if self.possible_images.contains(suffix) {
-                return true;
-            }
-            if !self.possible_roots.is_empty()
-                && Path::new(suffix)
+        self.possible.iter().any(|(directory, parts)| {
+            if *directory {
+                Path::new(&key)
                     .ancestors()
+                    .skip(1)
                     .filter_map(Path::to_str)
-                    .any(|p| self.possible_roots.contains(p))
-            {
-                return true;
+                    .any(|p| matches(p, parts))
+            } else {
+                matches(&key, parts)
             }
-        }
-        false
+        })
     }
     fn references(&self, target: &str) -> bool {
         let key = crate::inventory::normalized(target);
