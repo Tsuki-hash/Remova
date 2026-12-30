@@ -255,3 +255,15 @@ test("both guides distinguish a pending exit from a lost observer",()=>{
   assert.match(zh,/等待结果/);
   assert.match(en,/leave Remova open/i);
 });
+
+test("uninstall guides explain when to rescan and how to review a receipt",()=>{
+  for(const path of ["USAGE.md","docs/USER-GUIDE.md"]){
+    if(path.startsWith("docs/")&&!existsSync(file(path)))continue;
+    const guide=read(path);
+    assert.match(guide,/勾选.*成功.*重启.*回执.*自动.*扫描/);
+    assert.match(guide,/取消勾选.*本次会话的卸载复查.*重新扫描该应用.*手动勾选/);
+  }
+  const en=read("USAGE.en.md");
+  assert.match(en,/selected.*success.*restart.*receipt.*automatic/i);
+  assert.match(en,/unchecked.*Rescan this app.*select.*manually/i);
+});

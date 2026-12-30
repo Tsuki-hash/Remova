@@ -50,9 +50,11 @@ New profiles start on **Uninstall apps**. Existing startup choices are preserved
 | Action | What happens after confirmation |
 |---|---|
 | Vendor uninstall only | Runs the app’s own uninstaller. |
-| Step-by-step uninstall | Runs the uninstaller, verifies removal of the Windows registration, then scans for leftovers. Review the selection and backup choice before cleaning. |
+| Step-by-step uninstall | Runs the uninstaller and verifies removal of the Windows registration. Follow the rescan instructions below and confirm cleanup separately. |
 | Combined uninstall and cleanup | If requested, backs up eligible selected leftovers first. A failed backup stops the operation before launch. After verified removal, cleanup proceeds on the remaining eligible selection without another prompt. |
 | Force clean leftovers | Skips the vendor uninstaller and starts with nothing selected. Review each item carefully. Removal may leave the app unusable. |
+
+With **Rescan after uninstall** selected, a successful uninstall that needs no restart and returns a valid receipt triggers an automatic scan. If you leave the option unchecked or receive a delayed success, open **Uninstall reviews in this session** on the uninstall page. For a valid record, click **Rescan this app**, select leftovers manually and review the backup option. If a restart is required, restart first.
 
 ### Save shortcuts or keep the app installed
 

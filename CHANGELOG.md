@@ -57,7 +57,8 @@ If an update is interrupted, reopen Remova and check the version. To reinstall, 
 - 更新检查会忽略已过期的请求，保留随后打开的确认框。更新失败后，键盘焦点会回到可用的更新按钮。
 - 协议、打开方式和 COM 诊断会保留已读到的路径及冲突。辅助信息不完整时，不会把入口判为失效。安装诊断会区分权限不足、读取超限和登记变化。
 - 批量卸载在每次核对时分别为 MSI 和普通卸载命令建立索引。等待扫描时取消，可以避免多扫一个应用。如果无法继续观察厂商卸载器，Remova 会暂停清理和空间核对，并提示手动确认结果。
-- 预检返回时会保留后来打开的确认框。配置导出、删除损坏登记、批量进度和更新提示使用显示时的语言。无法确认应用内更新条件时，请按原安装渠道手动更新。
+- 失效入口诊断会核对等价的本地路径，区分未核实的变量。来源详情分别显示无效记录、首次异常和中断位置。
+- 预检返回时会保留后来打开的确认框。刷新列表时保留键盘焦点。安装变更、配置导出、删除损坏登记、批量进度和更新提示使用显示时的语言。无法确认应用内更新条件时，请按原安装渠道手动更新。
 - 诊断会保留路径中含逗号的安装引用，也会显示服务覆盖下的 COM 目标冲突。
 - 用键盘翻页、取消确认或停止清理时，焦点会留在当前操作区。在另存前的核对期间停止，应用会在创建临时文件前退出复制流程。
 
@@ -77,7 +78,8 @@ If an update is interrupted, reopen Remova and check the version. To reinstall, 
 - Stale update checks leave newer dialogs alone. Keyboard focus returns to an available update button if an update fails.
 - Protocol, Open with and COM diagnostics retain known paths and conflicts. Incomplete details prevent a missing-target verdict. Installation checks distinguish access restrictions, read limits and changed records.
 - Batch uninstall indexes MSI registrations and vendor commands once per check. Cancelling while a scan is being reserved skips that scan. If Remova cannot monitor the vendor uninstaller, it pauses cleanup and disk measurement until the end of the session. Check the result manually.
-- Pending checks preserve newer dialogs. Export and removal prompts, batch progress and update messages use the current language. If Remova cannot confirm eligibility for in-app updates, update manually through the original installation channel.
+- Entry diagnostics recognize equivalent local paths and flag unresolved variables for review. Source details distinguish invalid records, the first error and the point where a scan stopped.
+- Pending checks preserve newer dialogs. Keyboard focus stays on the page during a refresh. Installation changes, export and removal prompts, batch progress and update messages use the current language. If Remova cannot confirm eligibility for in-app updates, update manually through the original installation channel.
 - Diagnostics recognize installation references with commas in their paths and show conflicting COM targets even when a service takes precedence.
 - Keyboard navigation continues across diagnostic pages, cancelled prompts and cache cleanup. Stopping a save during the initial checks prevents temporary file creation.
 
