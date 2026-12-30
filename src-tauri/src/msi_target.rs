@@ -296,6 +296,7 @@ pub(crate) fn removal_product(app: &InstalledApp) -> Result<Option<String>, ()> 
 #[cfg(test)]
 pub(crate) mod lookup_probe {
     thread_local! {
+      pub(crate) static PEER_IDENTITIES:std::cell::Cell<usize>=const {std::cell::Cell::new(0)};
       pub(crate) static VENDOR_PARSED:std::cell::Cell<usize>=const {std::cell::Cell::new(0)};
       pub(crate) static PARSED:std::cell::Cell<usize>=const {std::cell::Cell::new(0)};
       pub(crate) static NEXT:std::cell::Cell<Option<u32>>=const{std::cell::Cell::new(None)};
@@ -435,6 +436,24 @@ pub(crate) fn companion(
     app: &InstalledApp,
     rows: Option<&[InstalledApp]>,
 ) -> Result<Vec<String>, ()> {
+    let fresh;
+    let rows = if let Some(rows) = rows {
+        rows
+    } else {
+        let (raw, status) = crate::apps::scan_install_registrations();
+        if status.status != crate::scan_contract::ScanStatus::Complete
+            || !status.failed_roots.is_empty()
+        {
+            return Err(());
+        }
+        fresh = raw;
+        &fresh
+    };
+    companion_in(app, &Snapshot::new(rows))
+}
+
+fn companion_in(app: &InstalledApp, snapshot: &Snapshot<'_>) -> Result<Vec<String>, ()> {
+    let rows = snapshot.rows;
     use std::path::Path;
     let mut images = Vec::new();
     let mut quiet = Vec::new();
@@ -461,19 +480,6 @@ pub(crate) fn companion(
         images.push((argv[0].clone(), leaf.file_identity().map_err(|_| ())?));
         quiet = argv;
     }
-    let fresh;
-    let rows = if let Some(rows) = rows {
-        rows
-    } else {
-        let (raw, status) = crate::apps::scan_install_registrations();
-        if status.status != crate::scan_contract::ScanStatus::Complete
-            || !status.failed_roots.is_empty()
-        {
-            return Err(());
-        }
-        fresh = raw;
-        &fresh
-    };
     if !rows
         .iter()
         .any(|r| crate::protection::same_registration(app, r))
@@ -491,24 +497,8 @@ pub(crate) fn companion(
         if !chain.contains(&id) || chain.last() != Some(&file) || others.verify(&image).is_err() {
             return Err(());
         }
-        for row in rows {
-            if crate::protection::same_registration(app, row)
-                || crate::inventory::duplicate_views(app, row)
-            {
-                continue;
-            }
-            for command in [&row.uninstall_string, &row.quiet_uninstall_string] {
-                let Some(exe) = split(command).and_then(|v| v.into_iter().next()) else {
-                    continue;
-                };
-                if exe.eq_ignore_ascii_case(&image)
-                    || (Path::new(&exe).is_absolute()
-                        && crate::fsutil::path_id_chain(Path::new(&exe))
-                            .is_ok_and(|ids| ids.last() == Some(&file)))
-                {
-                    return Err(());
-                }
-            }
+        if !snapshot.exclusive_image(app, &image, file) {
+            return Err(());
         }
     }
     Ok(quiet)

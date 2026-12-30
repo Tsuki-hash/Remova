@@ -16,10 +16,19 @@ struct Index {
 type VendorTargets = HashMap<Vec<String>, Vec<(usize, String)>>;
 type ImageId = (u32, u64);
 
+// Different ordinary and silent programs need an argument-independent
+// ownership check. An alternate argument list must not hide a shared file.
+#[derive(Default)]
+struct ImageOwners {
+    paths: HashMap<String, Vec<usize>>,
+    files: HashMap<ImageId, Vec<usize>>,
+}
+
 pub(crate) struct Snapshot<'a> {
     pub(crate) rows: &'a [InstalledApp],
     index: OnceCell<Option<Index>>,
     vendor_targets: OnceCell<Option<VendorTargets>>,
+    owners: OnceCell<Option<ImageOwners>>,
     images: RefCell<HashMap<String, Option<ImageId>>>,
 }
 
@@ -29,6 +38,7 @@ impl<'a> Snapshot<'a> {
             rows,
             index: OnceCell::new(),
             vendor_targets: OnceCell::new(),
+            owners: OnceCell::new(),
             images: RefCell::default(),
         }
     }
@@ -148,7 +158,47 @@ impl<'a> Snapshot<'a> {
                 if !file.is_absolute() {
                     return None;
                 }
+                #[cfg(test)]
+                super::lookup_probe::PEER_IDENTITIES
+                    .set(super::lookup_probe::PEER_IDENTITIES.get() + 1);
                 crate::fsutil::path_id_chain(file).ok()?.last().copied()
+            })
+    }
+
+    pub(super) fn exclusive_image(&self, app: &InstalledApp, image: &str, file: ImageId) -> bool {
+        let Some(owners) = self.owners.get_or_init(|| {
+            let mut owners = ImageOwners::default();
+            for (row, exe) in self.vendor_index()?.values().flatten() {
+                if cancelled() {
+                    return None;
+                }
+                owners
+                    .paths
+                    .entry(exe.to_ascii_lowercase())
+                    .or_default()
+                    .push(*row);
+                if std::path::Path::new(exe).is_absolute() {
+                    if let Some(id) = self.image_id(exe) {
+                        owners.files.entry(id).or_default().push(*row);
+                    }
+                }
+            }
+            Some(owners)
+        }) else {
+            return false;
+        };
+        let mut related = owners
+            .paths
+            .get(&image.to_ascii_lowercase())
+            .into_iter()
+            .chain(owners.files.get(&file))
+            .flatten();
+        !cancelled()
+            && related.all(|&i| {
+                let peer = &self.rows[i];
+                !cancelled()
+                    && (crate::protection::same_registration(app, peer)
+                        || crate::inventory::duplicate_views(app, peer))
             })
     }
 
@@ -200,7 +250,7 @@ impl<'a> Snapshot<'a> {
                 self.permits(app, &id, false) && !cancelled() && super::unique_context(&id, app)
             }
             Ok(None) => self.permits_vendor(app),
-            Err(()) => super::verify(app, Some(self.rows)).is_ok(),
+            Err(()) => super::companion_in(app, self).is_ok(),
         }
     }
 }

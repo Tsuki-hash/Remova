@@ -529,6 +529,76 @@ mod tests {
         });
     }
 
+    #[test]
+    fn paired_preflight_counts_all_images_once() {
+        crate::test_support::isolated(|| {
+            for n in [4usize, 8] {
+                let work = crate::test_support::TempDir::new("paired-registrations");
+                let apps = (0..n)
+                    .map(|i| {
+                        let folder = work.subdir(&format!("sample-{i}"));
+                        let uninstall = folder.join("remove.exe");
+                        let silent = folder.join("helper.exe");
+                        for p in [&uninstall, &silent] {
+                            std::fs::write(p, b"inert").unwrap();
+                        }
+                        InstalledApp {
+                            registry_key: format!("HKCU\\Fixture{i}"),
+                            name: format!("Owner {i}"),
+                            install_location: folder.display().to_string(),
+                            uninstall_string: format!("\"{}\"", uninstall.display()),
+                            quiet_uninstall_string: format!("\"{}\" /S", silent.display()),
+                            ..sample_app()
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                let targets = apps
+                    .iter()
+                    .map(|app| Target {
+                        app: app.clone(),
+                        receipt: None,
+                    })
+                    .collect::<Vec<_>>();
+
+                for reverse in [false, true] {
+                    let mut rows = apps.clone();
+                    if reverse {
+                        rows.reverse();
+                    }
+                    let _guard = inventory_test_support::use_source(move || {
+                        (rows.clone(), ScanCompleteness::complete())
+                    });
+                    use crate::msi_target::lookup_probe::{PEER_IDENTITIES, VENDOR_PARSED};
+                    VENDOR_PARSED.set(0);
+                    PEER_IDENTITIES.set(0);
+                    let (states, stamps) = preflight_states(&targets, &Default::default()).unwrap();
+                    assert!(stamps.iter().all(Option::is_some));
+                    assert_eq!(states, vec!["ready"; n]);
+                    assert_eq!((VENDOR_PARSED.get(), PEER_IDENTITIES.get()), (2 * n, 2 * n));
+                }
+                let mut peer = apps[1].clone();
+                let alias = work.join("other.exe");
+                std::fs::hard_link(
+                    std::path::Path::new(&apps[0].install_location).join("helper.exe"),
+                    &alias,
+                )
+                .unwrap();
+                peer.quiet_uninstall_string = format!("\"{}\" --different", alias.display());
+                let mut rows = apps.clone();
+                rows[1] = peer;
+                let _guard = inventory_test_support::use_source(move || {
+                    (rows.clone(), ScanCompleteness::complete())
+                });
+                let (states, _) = preflight_states(&targets[..1], &Default::default()).unwrap();
+                assert_ne!(states[0], "ready");
+                std::fs::remove_file(&alias).unwrap();
+                std::fs::write(&alias, b"replacement").unwrap();
+                let (states, _) = preflight_states(&targets[..1], &Default::default()).unwrap();
+                assert_eq!(states[0], "ready");
+            }
+        });
+    }
+
     fn msi_fixture(size: usize, count: usize) -> (Vec<InstalledApp>, Vec<Target>) {
         let rows = (0..size)
             .map(|i| {
