@@ -2466,6 +2466,7 @@ pub fn run() {
         // `close_config_export`
         // `cancel_copy`
         // `list_backup_members`
+        // `search_backup_members`
         // `retrieve_backup_file`
         // `close_backup_members`
         // `measure_space`
@@ -2615,6 +2616,7 @@ pub fn run() {
             config_export::close_config_export,
             safe_copy::cancel_copy,
             restore::members::list_backup_members,
+            restore::members::search_backup_members,
             restore::members::retrieve_backup_file,
             restore::members::close_backup_members,
             space_meter::measure_space,

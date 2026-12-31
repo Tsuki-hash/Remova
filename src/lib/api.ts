@@ -146,6 +146,7 @@ export type AssociationScanProgress = {
   work?: { completed: number; total: number; unit: "roots" | "folders" };
 };
 export type BackupMember = { id:string; relative:string; directory:boolean; bytes:number|null };
+export type MemberSearchPage = { items: BackupMember[]; page: number; total: number };
 export type MemberPage = { items:BackupMember[]; next:string|null };
 export type RestorePreview = {
   review_version?: string;
@@ -505,6 +506,8 @@ export const api = {
   backupSessions: () => invoke<BackupSession[]>("list_backup_sessions"),
   listBackupMembers: (version:string,parent:string|undefined,cursor:string|undefined,signal:AbortSignal) =>
     panelRead(signal,scanId=>invoke<MemberPage>("list_backup_members",{version,parent,cursor,scanId})),
+  searchBackupMembers: (version: string, query: string, page: number, signal: AbortSignal) =>
+    panelRead(signal, scanId => invoke<MemberSearchPage>("search_backup_members", { version, query, page, scanId }, true)),
   closeBackupMembers: (version:string) => invoke<void>("close_backup_members",{version}),
   retrieveBackupFile: (version:string,member:string,operationId:string) =>
     invoke<CopyReport>("retrieve_backup_file",{version,member,operationId}),

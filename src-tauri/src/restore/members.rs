@@ -107,6 +107,28 @@ fn hold(session: &Path) -> Result<Held, Error> {
     })
 }
 
+/// One parent at a time, scoped to a single response. Inspect each leaf
+/// relative to its pinned parent without opening file contents. Never shared
+/// with the writer, which reopens and verifies the entire selected member.
+#[derive(Default)]
+struct PageReader {
+    parent: PathBuf,
+    pins: Vec<fsutil::DirPin>,
+}
+impl PageReader {
+    fn bytes(&mut self, path: &Path) -> Option<u64> {
+        fsutil::validate_local_scan_path(path).ok()?;
+        let parent = path.parent()?;
+        if parent.as_os_str() != self.parent.as_os_str() {
+            self.pins = fsutil::pin_local_scan_path(parent).ok()?;
+            self.parent = parent.to_owned();
+        }
+        let pin = fsutil::inspect_child(self.pins.last()?, path.file_name()?, false).ok()?;
+        let metadata = fsutil::pin_metadata(&pin).ok()?;
+        metadata.is_file().then_some(metadata.len())
+    }
+}
+
 struct Node {
     grant: std::sync::OnceLock<String>,
     key: String,
@@ -138,6 +160,24 @@ struct Member {
 pub(crate) struct Page {
     items: Vec<Member>,
     next: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct SearchPage {
+    items: Vec<Member>,
+    page: usize,
+    total: usize,
+}
+
+fn normalize_query(query: &str) -> Result<String, Error> {
+    if query.len() > 512
+        || query.chars().count() > 128
+        || query.chars().any(char::is_control)
+        || query.trim().is_empty()
+    {
+        return Err("member:query".into());
+    }
+    Ok(query.trim().replace('\\', "/").to_lowercase())
 }
 
 static INDEXES: Mutex<VecDeque<Arc<Index>>> = Mutex::new(VecDeque::new());
@@ -418,6 +458,86 @@ impl Index {
         }
         Ok(pos)
     }
+    fn member(&self, n: usize, reader: &mut PageReader) -> Result<Member, Error> {
+        let row = &self.nodes[n];
+        let directory = row.digest.is_none();
+        let bytes = if directory {
+            None
+        } else {
+            reader.bytes(&self.session.join(&row.key))
+        };
+        if row.grant.get().is_none() {
+            let _ = row.grant.set(inventory::token()?);
+        }
+        let grant = row.grant.get().ok_or(STALE)?;
+        Ok(Member {
+            id: format!("{grant}:{n}"),
+            relative: row.relative.clone(),
+            directory,
+            bytes,
+        })
+    }
+
+    fn active(&self) -> Result<(), Error> {
+        self.live()?;
+        if self.claimed.load(Ordering::Acquire) || !std::ptr::eq(lookup(&self.id)?.as_ref(), self) {
+            return Err(STALE.into());
+        }
+        Ok(())
+    }
+
+    fn matching(
+        &self,
+        needle: &str,
+        offset: usize,
+        stop: &impl Fn() -> bool,
+    ) -> Result<(Vec<usize>, usize), Error> {
+        let mut positions = Vec::with_capacity(PAGE);
+        let mut total = 0;
+        for (i, node) in self.nodes.iter().enumerate() {
+            if stop() {
+                return Err("scan:cancelled".into());
+            }
+            if i % 256 == 0 {
+                self.deadline()?;
+            }
+            if node.digest.is_some() && node.relative.to_lowercase().contains(needle) {
+                if total >= offset && positions.len() < PAGE {
+                    positions.push(i);
+                }
+                total += 1;
+            }
+        }
+        if offset > 0 && positions.is_empty() {
+            return Err("member:page".into());
+        }
+        Ok((positions, total))
+    }
+
+    fn search(
+        &self,
+        query: &str,
+        page: usize,
+        stop: impl Fn() -> bool,
+    ) -> Result<SearchPage, Error> {
+        let needle = normalize_query(query)?;
+        let offset = page.checked_mul(PAGE).ok_or("member:page")?;
+        self.active()?;
+        let _held = self.check()?;
+        let mut reader = PageReader::default();
+        let (positions, total) = self.matching(&needle, offset, &stop)?;
+        self.active()?;
+        let mut items = Vec::with_capacity(positions.len());
+        for n in positions {
+            if stop() {
+                return Err("scan:cancelled".into());
+            }
+            items.push(self.member(n, &mut reader)?);
+        }
+        self.active()?;
+        Ok(SearchPage { items, total, page })
+    }
+
     fn page(
         &self,
         parent: Option<&str>,
@@ -425,6 +545,7 @@ impl Index {
         stop: impl Fn() -> bool,
     ) -> Result<Page, Error> {
         let _held = self.check()?;
+        let mut reader = PageReader::default();
         let children = if let Some(token) = parent {
             let node = &self.nodes[self.node(token)?];
             if node.digest.is_some() {
@@ -453,28 +574,9 @@ impl Index {
             if stop() {
                 return Err("scan:cancelled".into());
             }
-            let row = &self.nodes[n];
-            let directory = row.digest.is_none();
-            let bytes = if directory {
-                None
-            } else {
-                fsutil::scan_path_metadata(&self.session.join(&row.key))
-                    .ok()
-                    .filter(|m| m.is_file())
-                    .map(|m| m.len())
-            };
-            if row.grant.get().is_none() {
-                let _ = row.grant.set(inventory::token()?);
-            }
-            let grant = row.grant.get().ok_or(STALE)?;
-            items.push(Member {
-                id: format!("{grant}:{n}"),
-                relative: row.relative.clone(),
-                directory,
-                bytes,
-            });
+            items.push(self.member(n, &mut reader)?);
         }
-        self.live()?;
+        self.active()?;
         let end = offset + items.len();
         let next = if end < children.len() {
             items.last().map(|item| item.id.clone())
@@ -483,6 +585,22 @@ impl Index {
         };
         Ok(Page { items, next })
     }
+}
+
+#[tauri::command]
+pub(crate) async fn search_backup_members(
+    version: String,
+    query: String,
+    page: usize,
+    scan_id: u32,
+) -> Result<SearchPage, Error> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::scan_task::run(scan_id, || {
+            lookup(&version)?.search(&query, page, crate::scan_task::cancelled)
+        })
+    })
+    .await
+    .map_err(|_| STALE)??
 }
 
 #[tauri::command]

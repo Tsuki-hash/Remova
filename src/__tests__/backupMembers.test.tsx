@@ -338,3 +338,65 @@ for(const lang of ["zh","en"] as const) {
     expect(copy).toHaveBeenCalledTimes(phase==="save"?2:1);
   });
 }
+
+it("waits for composition, ignores late results and restores the original directory page", async () => {
+  const L=t();
+  const root={id:"dir",relative:"data",directory:true,bytes:null};
+  const file={id:"a",relative:"data/local.json",directory:false,bytes:1};
+  const list=vi.spyOn(api,"listBackupMembers").mockResolvedValueOnce({items:[root],next:null})
+    .mockResolvedValueOnce({items:[file],next:"last"}).mockResolvedValue({items:[file],next:null});
+  let finish!:()=>void;
+  const search=vi.spyOn(api,"searchBackupMembers").mockImplementationOnce(()=>new Promise(done=>{
+    finish=()=>done({items:[{...file,relative:"stale.json"}],page:0,total:1});
+  })).mockResolvedValueOnce({items:[{...file,relative:"另一个/中文.json"}],page:0,total:201})
+    .mockResolvedValueOnce({items:[{...file,id:"last",relative:"末页/中文.json"}],page:1,total:201});
+  render(<RestorePanel {...props}/>);
+  fireEvent.click(screen.getByText(L.memberBrowse));
+  fireEvent.click(await screen.findByText("data"));
+  fireEvent.click(await screen.findByText(L.memberNext));
+  await screen.findByText(file.relative);
+  const box=screen.getByRole("searchbox");
+  fireEvent.compositionStart(box);
+  fireEvent.change(box,{target:{value:"中"}});
+  fireEvent.keyDown(box,{key:"Enter",isComposing:true});
+  expect(search).not.toHaveBeenCalled();
+  fireEvent.compositionEnd(box);
+  await waitFor(()=>expect(search).toHaveBeenCalledOnce());
+  fireEvent.change(box,{target:{value:"中文"}});
+  fireEvent.keyDown(box,{key:"Enter"});
+  await screen.findByText("另一个/中文.json");
+  await act(async()=>finish());
+  expect(screen.queryByText("stale.json")).toBeNull();
+  expect(search.mock.calls[0]![3].aborted).toBe(true);
+  fireEvent.click(screen.getByText(L.memberNext));
+  await screen.findByText("末页/中文.json");
+  expect(search).toHaveBeenLastCalledWith("preview-v1","中文",1,expect.any(AbortSignal));
+  fireEvent.keyDown(box,{key:"Escape"});
+  await screen.findByText(file.relative);
+  expect(list).toHaveBeenLastCalledWith("preview-v1","dir","last",expect.any(AbortSignal));
+});
+
+it("rejects too many scalars without truncation and only saves a selected search member", async () => {
+  const L=t();
+  const file={id:"match",relative:"nested/empty.txt",directory:false,bytes:0};
+  vi.spyOn(api,"listBackupMembers").mockResolvedValue({items:[],next:null});
+  const search=vi.spyOn(api,"searchBackupMembers").mockResolvedValue({page:0,total:2,items:[file,
+    {...file,id:"unknown",relative:"other/empty.txt",bytes:null}]});
+  const retrieve=vi.spyOn(api,"retrieveBackupFile").mockResolvedValue({folder:"D:\\Out",items:[{name:"empty.txt",state:"saved"}]});
+  render(<><RestorePanel {...props}/><ConfirmHost/></>);
+  fireEvent.click(screen.getByText(L.memberBrowse));
+  const box=await screen.findByRole("searchbox");
+  fireEvent.change(box,{target:{value:"😀".repeat(129)}});
+  fireEvent.keyDown(box,{key:"Enter"});
+  expect(search).not.toHaveBeenCalled();
+  fireEvent.change(box,{target:{value:"empty"}});
+  fireEvent.keyDown(box,{key:"Enter"});
+  const get=await screen.findByLabelText(L.memberGet+" · "+file.relative);
+  expect(screen.getByLabelText(L.memberGet+" · other/empty.txt").hasAttribute("disabled")).toBe(true);
+  fireEvent.click(get);
+  await act(async()=>settleConfirm(false));
+  expect(retrieve).not.toHaveBeenCalled();
+  fireEvent.click(get);
+  await act(async()=>settleConfirm(true));
+  expect(retrieve).toHaveBeenCalledExactlyOnceWith("preview-v1","match",expect.any(String));
+});

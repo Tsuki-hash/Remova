@@ -61,6 +61,9 @@ function handleKeyDown(event: KeyboardEvent) {
   const top = topDialog();
   if (!top) return;
   if (event.key === "Escape") {
+    // A non-empty search inside the top dialog owns its first Escape.
+    if (event.isComposing || (event.target instanceof HTMLInputElement && event.target.dataset.escapeClear &&
+        event.target.value && top.element.contains(event.target))) return;
     event.preventDefault();
     event.stopPropagation();
     if (!event.repeat) top.escape();

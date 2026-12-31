@@ -181,7 +181,7 @@ describe("update slot vs read-only commands", () => {
     for (const command of ["preview_restore_session", "list_installed_apps", "list_local_drives", "list_top_dir_sizes", "list_dir_children", "begin_window_inspection", "close_window_inspection", "list_visible_windows", "pick_window", "window_candidate_icon", "inspect_window_target", "window_folder_references", "window_startup_entries", "compare_installations", "compare_install_inventory", "close_leftover_locator", "close_inventory", "app_icon_data", "estimate_dir_size_kb", "list_startup_items", "list_services", "list_scheduled_tasks", "verify_cleanup_report", "review_registry_sources", "prepare_batch", "inspect_cleanup_request"]) {
       await expect(trackNativeCall(async () => "apps", command)).resolves.toBe("apps");
     }
-    for (const command of ["match_previous_install", "scan_orphan_leftovers", "take_pending_analyze", "analyze_associations", "begin_association_scan"]) {
+    for (const command of ["search_backup_members", "match_pending_install", "match_previous_install", "scan_orphan_leftovers", "take_pending_analyze", "analyze_associations", "begin_association_scan"]) {
       await expect(trackNativeCall(async () => 1, command)).rejects.toThrow(UPDATE_BUSY);
     }
     await expect(trackNativeCall(async () => 1, "delete_cleanup_history")).rejects.toThrow(UPDATE_BUSY);
@@ -242,4 +242,26 @@ it("each read-only panel owns its reservation and releases failed dispatches", a
     await expect(read(new AbortController().signal)).rejects.toThrow("dispatch failed");
     expect(native).toHaveBeenLastCalledWith("cancel_association_scan", {scanId:64});
   }
+});
+
+it("reserves a cancellable search and keeps update handoff blocked until its native reply", async () => {
+  const native = vi.mocked(invoke);
+  native.mockClear();
+  let finish!: () => void;
+  native.mockResolvedValueOnce(76).mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve({ items: [], total: 0, page: 0 });
+  })).mockResolvedValueOnce(true);
+  const owner = new AbortController();
+  const search = api.searchBackupMembers("version", "sample", 0, owner.signal);
+  await vi.waitFor(() => expect(native).toHaveBeenCalledWith("search_backup_members",
+    { scanId: 76, version: "version", query: "sample", page: 0 }));
+  expect(acquireUpdateSlot()).toBeNull();
+  expect(hasPendingNativeWrites()).toBe(false);
+  owner.abort();
+  expect(native).toHaveBeenLastCalledWith("cancel_association_scan", { scanId: 76 });
+  finish();
+  await expect(search).rejects.toThrow("scan:cancelled");
+  const release = acquireUpdateSlot();
+  expect(release).not.toBeNull();
+  release?.();
 });

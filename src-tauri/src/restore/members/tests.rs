@@ -43,7 +43,14 @@ fn retrieve_only_the_201st_member_without_changing_restore_eligibility() {
                     .page(branch.as_deref(), page.next.as_deref(), || false)
                     .unwrap();
                 assert_eq!(last.items.len(), 1);
-                let member = &last.items[0];
+                let result = list.search(" SAmple- ", 1, || false).unwrap();
+                assert_eq!(result.page, 1);
+                assert_eq!(result.total, if folders { 202 } else { 201 });
+                let member = result
+                    .items
+                    .iter()
+                    .find(|m| m.id == last.items[0].id)
+                    .unwrap();
                 assert_eq!(member.bytes, Some(8));
                 let original = dir
                     .parent()
@@ -425,9 +432,18 @@ fn a_matching_basename_in_another_folder_never_substitutes_for_the_selection() {
                 .subdir("vault/original/right")
                 .join("sample-000000.txt");
             fs::write(&original, b"new").unwrap();
+            let matches = list.search("000000.TXT", 0, || false).unwrap();
+            assert_eq!(matches.total, 2);
+            let right = list.search(r"right\sample", 0, || false).unwrap();
+            assert_eq!(right.total, 1);
+            assert_eq!(right.items[0].relative, "right/sample-000000.txt");
             for branch in page.items {
                 let child = list.page(Some(&branch.id), None, || false).unwrap();
-                let row = &child.items[0];
+                let row = matches
+                    .items
+                    .iter()
+                    .find(|row| row.id == child.items[0].id)
+                    .unwrap();
                 let leaf = "sample-000000.txt";
                 let expected: &[u8] = match row.relative.as_str() {
                     "left/sample-000000.txt" => b"item-0",
@@ -814,4 +830,141 @@ fn restore_preserves_staging_failure_before_late_stop() {
 #[test]
 fn restore_preserves_publication_failure_before_late_stop() {
     stop_during_restore_failure("publish");
+}
+
+#[test]
+fn member_search_counts_only_files_bounds_pages_and_rejects_retired_indexes() {
+    for count in [1, 199, 200, 201, 400, 401] {
+        fixture(false, false, count, |_, _, id, _| {
+            let list = lookup(id).unwrap();
+            assert_eq!(list.search("*.txt", 0, || false).unwrap().total, 0);
+            assert!(list.search("*.txt", 1, || false).is_err());
+            assert!(list.nodes.iter().all(|n| n.grant.get().is_none()));
+            let mut unique = std::collections::HashSet::new();
+            for page in 0..count.div_ceil(PAGE) {
+                let result = list.search(".TxT", page, || false).unwrap();
+                assert_eq!(result.total, count);
+                assert_eq!(result.items.len(), (count - page * PAGE).min(PAGE));
+                for row in result.items {
+                    assert_eq!(row.relative, format!("sample-{:06}.txt", unique.len()));
+                    assert!(!row.directory && unique.insert(row.id));
+                }
+                assert_eq!(
+                    list.nodes
+                        .iter()
+                        .filter(|n| n.grant.get().is_some())
+                        .count(),
+                    unique.len()
+                );
+            }
+            assert_eq!(unique.len(), count);
+            assert_eq!(
+                list.search("txt", count.div_ceil(PAGE), || false)
+                    .err()
+                    .unwrap(),
+                "member:page"
+            );
+            assert!(list.search("txt", usize::MAX, || false).is_err());
+            assert_eq!(
+                list.search("txt", 0, || true).err().unwrap(),
+                "scan:cancelled"
+            );
+            list.claimed.store(true, Ordering::Release);
+            assert!(list.search("txt", 0, || false).is_err());
+            list.claimed.store(false, Ordering::Release);
+            let closed = std::cell::Cell::new(false);
+            assert_eq!(
+                list.search("txt", 0, || {
+                    if !closed.replace(true) {
+                        close_backup_members(id.to_owned());
+                    }
+                    false
+                })
+                .err()
+                .unwrap(),
+                STALE
+            );
+        });
+    }
+}
+
+#[test]
+fn literal_search_validates_the_original_scalars_before_normalizing() {
+    assert_eq!(normalize_query(r"  中文\A B.*  ").unwrap(), "中文/a b.*");
+    assert!(normalize_query(&"😀".repeat(128)).is_ok());
+    for value in [
+        "😀".repeat(129),
+        " ".repeat(128) + "x",
+        "   ".into(),
+        "\tx".into(),
+        "a\u{7f}".into(),
+    ] {
+        assert_eq!(normalize_query(&value).err().unwrap(), "member:query");
+    }
+}
+
+#[test]
+#[ignore = "local timing with 10,000 synthetic files"]
+fn measure_member_search() {
+    fixture(true, false, 9_999, |_, _, id, _| {
+        // Add a common display label to precisely 201 files without changing
+        // any sealed key or probing a path constructed from the search term.
+        {
+            let mut indexes = INDEXES.lock().unwrap();
+            let list =
+                Arc::get_mut(indexes.iter_mut().find(|index| index.id == id).unwrap()).unwrap();
+            for node in list
+                .nodes
+                .iter_mut()
+                .filter(|n| n.digest.is_some())
+                .take(201)
+            {
+                node.relative.insert_str(0, "group/");
+            }
+        }
+        let list = lookup(id).unwrap();
+        for (q, page, count) in [
+            ("none", 0, 0),
+            ("right/", 0, 1),
+            ("group/", 0, 201),
+            ("group/", 1, 201),
+            (".txt", 0, 10000),
+            (".txt", 1, 10000),
+        ] {
+            let mut pure = vec![];
+            let mut whole = vec![];
+            for n in 0..33 {
+                let start = Instant::now();
+                let (_, total) = list.matching(q, page * PAGE, &|| false).unwrap();
+                assert_eq!(total, count);
+                let first = start.elapsed().as_micros();
+                let start = Instant::now();
+                let response = list.search(q, page, || false).unwrap();
+                let elapsed = start.elapsed().as_micros();
+                assert_eq!(response.total, count);
+                assert_eq!(response.items.len(), (count - page * PAGE).min(PAGE));
+                if n >= 3 {
+                    pure.push(first);
+                    whole.push(elapsed);
+                }
+            }
+            println!("count={count} page={page} matching_us={pure:?} full_us={whole:?}");
+        }
+    });
+}
+
+#[test]
+fn page_reader_rechecks_each_leaf_and_cannot_use_a_previous_parent_after_failure() {
+    let temp = TempDir::new("member-page");
+    let first = temp.subdir("original");
+    let second = temp.subdir("different");
+    fs::write(first.join("same"), b"").unwrap();
+    fs::write(second.join("same"), b"abc").unwrap();
+    let mut reader = PageReader::default();
+    assert_eq!(reader.bytes(&first.join("same")), Some(0));
+    assert_eq!(reader.bytes(&first.join("missing")), None);
+    assert_eq!(reader.bytes(&temp.join("missing/same")), None);
+    assert_eq!(reader.bytes(&second.join("same")), Some(3));
+    assert_eq!(reader.bytes(&first.join("same")), Some(0));
+    assert_eq!(reader.bytes(&first), None);
 }

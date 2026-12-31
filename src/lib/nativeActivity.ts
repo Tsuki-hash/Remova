@@ -59,7 +59,7 @@ const READ_ONLY_COMMANDS = new Set([
 // They must finish before an update starts, and cannot start at handoff.
 // Unlike disk writes they do not require a busy-exit prompt or block navigation.
 const GUARDED_READS = new Set([
-  "match_pending_install", "match_previous_install", "begin_association_scan", "analyze_associations", "run_cleanup_dry_run",
+  "search_backup_members", "match_pending_install", "match_previous_install", "begin_association_scan", "analyze_associations", "run_cleanup_dry_run",
   "begin_size_estimate", "cancel_size_estimate", "cancel_restore_preview",
   "migrate_status", "install_monitor_status", "audit_profile_root",
   "scan_junction_ledger", "analyze_component_store", "scan_space_triage", "measure_space",
