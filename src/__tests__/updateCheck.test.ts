@@ -132,3 +132,30 @@ it.each(["type", "environment", "rate_limited", "assets", "elevated", "registrat
     expect(api.openPath).not.toHaveBeenCalled();
   },
 );
+
+it("shares only an in-flight discovery and releases it on failure before retry", async () => {
+  const { trackNativeCall, updateSlotAvailable } = await import("../lib/nativeActivity");
+  let settle!: () => void;
+  const github = vi.mocked(api.checkGithubLatest);
+  github.mockClear();
+  github.mockImplementation(() => trackNativeCall(
+    () => new Promise((_, reject) => { settle = () => reject(new Error("update:network")); }),
+    "check_github_latest",
+  ));
+  const startup = checkLatestRelease();
+  const manual = checkLatestRelease();
+  expect.soft(github).toHaveBeenCalledTimes(1);
+  expect(updateSlotAvailable()).toBe(false);
+  settle();
+  expect(await manual).toEqual({ok: false, reason: "update:network"});
+  expect(github).toHaveBeenCalledTimes(1);
+  expect(await startup).toEqual(await manual);
+  expect(updateSlotAvailable()).toBe(true);
+  github.mockResolvedValue({ version: "2.0.0", url: RELEASES_URL, update_assets_available: true });
+  vi.mocked(api.onlineUpdateSupported).mockResolvedValue(true);
+  const [first, repeated] = await Promise.all([checkLatestRelease(), checkLatestRelease()]);
+  expect(github).toHaveBeenCalledTimes(2);
+  expect(first.ok && first.info?.installInApp).toBe(true);
+  expect(first).toEqual(repeated);
+  expect(updateSlotAvailable()).toBe(true);
+});

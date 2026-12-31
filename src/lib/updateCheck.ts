@@ -17,7 +17,16 @@ export type UpdateCheckResult =
 export const RELEASES_URL = "https://github.com/Tsuki-hash/Remova/releases";
 
 /** Fetch latest release; always report *why* a check failed (never a silent null). */
-export async function checkLatestRelease(): Promise<UpdateCheckResult> {
+let checking: Promise<UpdateCheckResult> | undefined;
+
+export function checkLatestRelease(): Promise<UpdateCheckResult> {
+  // Startup and manual requests share only the active read. Each caller
+  // retains its own presentation generation, and a later retry reads afresh.
+  checking ??= discoverLatestRelease().finally(() => { checking = undefined; });
+  return checking;
+}
+
+async function discoverLatestRelease(): Promise<UpdateCheckResult> {
   try {
     const raw = await api.checkGithubLatest();
     if (!raw?.version) {

@@ -196,6 +196,9 @@ it.each(["zh","en"] as const)("distinguishes check, download, verification and l
   try {
     const messages=["check_failed","download_failed","verification_failed","launch_failed"].map(stage=>updateErrorMessage("update:"+stage));
     expect(new Set(messages).size).toBe(4);
+    const { t } = await import("../i18n");
+    expect(updateErrorMessage("update:assets")).toBe(t().updateAssetsUnavailable);
+    expect(updateErrorMessage("update:rate_limited")).toBe(t().versionRateLimited);
     for(const msg of messages) expect(msg).not.toContain("update:");
   } finally {setLang("zh");}
 });

@@ -18,6 +18,18 @@ struct Verified {
 }
 impl Resource for Verified {}
 
+fn release_error(version: &str, release: &LatestReleaseInfo) -> &'static str {
+    if release.version != version {
+        return STALE;
+    }
+    match release.manual_reason {
+        Some("rate_limited") => "update:rate_limited",
+        Some("assets") => "update:assets",
+        Some(_) => MANUAL,
+        None => STALE,
+    }
+}
+
 fn matches_release(
     base: &str,
     version: &str,
@@ -113,7 +125,7 @@ pub async fn download_for(
         update.download_url.as_str(),
         &release,
     ) {
-        return Err(STALE.into());
+        return Err(release_error(version, &release).into());
     }
     update.timeout = Some(Duration::from_secs(600));
     // The locked plugin verifies the signature and the signed version before returning bytes.
@@ -173,6 +185,16 @@ pub fn dispatch_to(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn refresh_distinguishes_same_version_rate_limit_and_missing_assets() {
+        let mut release = super::super::release_info_from_tag("v1.6.2").unwrap();
+        assert_eq!(release_error("1.6.2", &release), "update:rate_limited");
+        assert_eq!(release_error("1.6.1", &release), STALE);
+        release.manual_reason = Some("assets");
+        assert_eq!(release_error("1.6.2", &release), "update:assets");
+        release.manual_reason = None;
+        assert_eq!(release_error("1.6.2", &release), STALE);
+    }
     #[test]
     fn errors_distinguish_transfer_and_verification() {
         assert_eq!(

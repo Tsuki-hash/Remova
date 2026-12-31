@@ -88,7 +88,7 @@ fn eligibility(app: &tauri::AppHandle) -> Result<(), &'static str> {
             .0
             .get("updater")
             .unwrap_or(&serde_json::Value::Null),
-        crate::is_elevated().ok(),
+        crate::sysops::is_process_elevated().ok(),
         std::env::current_exe().ok().as_deref(),
         || {
             (
@@ -530,11 +530,17 @@ mod tests {
         assert!(!is_nsis_install(&dir));
     }
 
+    #[cfg(windows)]
     #[test]
     fn registered_copy_only() {
         let tmp = temp_nsis_dir("registration");
         let registered = tmp.subdir("custom path");
         let copy = tmp.subdir("copy");
+        // TEMP may be an 8.3 alias. Setup validates its stored long spelling
+        // against the final path of the uninstaller, independently of TEMP.
+        let registered =
+            std::path::PathBuf::from(crate::fsutil::long_path_form(&registered).unwrap());
+        let copy = std::path::PathBuf::from(crate::fsutil::long_path_form(&copy).unwrap());
         for dir in [&registered, &copy] {
             std::fs::write(dir.join("uninstall.exe"), nsis_uninstaller(84_992)).unwrap();
             std::fs::write(dir.join("remova.exe"), "fixture").unwrap();
@@ -557,6 +563,11 @@ mod tests {
             .is_ok()
         };
         assert!(check(&registered, Some(&registered)));
+        if let Some(alias) = crate::fsutil::short_path_form(&registered) {
+            if !alias.eq_ignore_ascii_case(&registered.to_string_lossy()) {
+                assert!(!check(&registered, Some(Path::new(&alias))));
+            }
+        }
         assert!(!check(&copy, Some(&registered)));
         assert!(!check(&registered, None));
         assert!(!check(&registered, Some(&copy)));

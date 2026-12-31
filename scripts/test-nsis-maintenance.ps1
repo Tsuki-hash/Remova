@@ -62,7 +62,9 @@ function Invoke-Setup([string]$Exe, [string]$Arguments, [int]$Expected = 0) {
     } finally { $process.Dispose() }
 }
 
-$parent = (Resolve-Path -LiteralPath ([IO.Path]::GetTempPath())).Path
+# The runner can use a short TEMP alias. Record the same expanded folder
+# spelling that setup resolves from the installed uninstaller handle.
+$parent = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
 $labName = 'RemovaSetupFixture-' + [guid]::NewGuid().ToString('N')
 $product = if ($UpdaterAssets) {
     $UpdaterAssets = (Resolve-Path -LiteralPath $UpdaterAssets).Path
@@ -290,6 +292,9 @@ server.listen(0, "127.0.0.1", () => fs.writeFileSync("port", String(server.addre
             Start-Sleep -Milliseconds 200
         }
         Assert-Installed $nextVersion
+        # An equal-version check must first pass the full installed-layout gate.
+        & $Probe $port $publicKey 'equal' $install $product
+        if ($LASTEXITCODE -ne 0) { throw 'The upgraded copy cannot check for another update.' }
         if ((Get-Content -Raw -LiteralPath $binary) -cne 'upgraded fixture') {
             throw 'Upgrade did not replace the installed program.'
         }

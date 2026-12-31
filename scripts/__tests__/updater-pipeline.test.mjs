@@ -6,10 +6,8 @@ const read = path => readFileSync(new URL("../../" + path, import.meta.url), "ut
 
 test("the loopback installer exercises the desktop resource and handoff path", () => {
   const probe = read("src-tauri/examples/update_install_fixture.rs");
-  const command = read("src-tauri/src/commands/update/handoff.rs");
   for (const name of ["download_for", "dispatch_to"]) {
     assert.match(probe, new RegExp("\\b" + name + "\\("));
-    assert.match(command, new RegExp("\\b" + name + "\\(", "g"));
   }
   assert.match(probe, /resources_table\(\)/);
   assert.match(probe, /evaluate_install\(/);
@@ -25,4 +23,28 @@ test("the installer consumes the exact channel bytes written by its hook", () =>
   assert.ok(script.includes('StrCmpS $7 "' + token + '" 0 remova_invalid_update'));
   assert.ok(script.includes('StrCmp $6 "' + Buffer.byteLength(token) + '" 0 remova_invalid_update'));
   assert.ok(read("src-tauri/src/commands/update/nsis.rs").includes('= "' + token + '";'));
+});
+
+test("production entry points preserve unknown elevation and use shared handoff", () => {
+  const update = read("src-tauri/src/commands/update.rs");
+  const handoff = read("src-tauri/src/commands/update/handoff.rs");
+  const body = (text, name) => text.split("fn " + name + "(")[1].split("\n}")[0];
+  assert.match(body(update, "eligibility"), /sysops::is_process_elevated\(\)\.ok\(\)/);
+  const calls = [
+    ["download_verified_update", "download_for"],
+    ["install_verified_update", "dispatch_to"],
+  ];
+  for (const [name, callee] of calls) {
+    const invokes = source => body(source, name).includes(callee + "(");
+    assert.ok(invokes(handoff));
+    assert.ok(!invokes(handoff.replace(callee + "(", "other(")));
+  }
+});
+
+test("the installed upgrade passes the same eligibility gate again before removal", () => {
+  const script = read("scripts/test-nsis-maintenance.ps1");
+  const section = script.split("Assert-Installed $nextVersion")[1];
+  assert.match(section, /& \$Probe \$port \$publicKey 'equal' \$install \$product/);
+  assert.match(section, /if \(\$LASTEXITCODE -ne 0\)/);
+  assert.match(script, /\$parent = \[IO\.Path\]::GetFullPath\(\[IO\.Path\]::GetTempPath\(\)\)/);
 });
