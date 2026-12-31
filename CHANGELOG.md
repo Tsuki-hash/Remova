@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-## [1.6.3] - Unreleased
+## [1.6.3] - 2026-12-31
 
 本版提供未签名 Windows 安装包。Windows 可能显示发布者或 SmartScreen 提示。
 
@@ -50,6 +50,8 @@ If an update is interrupted, reopen Remova and check the version. Use a package 
 - 从操作提醒重新打开迁移时，会重新核对所选目录。键盘移除批量选择或关闭工具结果后，焦点留在操作区。
 - 清理期间重开专项缓存、安装包或磁盘体检页面，仍能查看本次结果。孤立项清理结束后，页面会单独显示复扫进度。
 - 移除卸载复查提醒失败时保留核实结果。写入异常中断时会提示重启并核对操作记录。
+- 重复打开 Remova 时，只有主窗口所在的进程会清理过期备份。
+- 离开页面后完成的另存和取回操作会合并显示。可逐条查看结果、打开所在文件夹或关闭通知。
 
 ### English 1.6.3
 
@@ -63,6 +65,8 @@ If an update is interrupted, reopen Remova and check the version. Use a package 
 - Reopening a migration reminder checks the selected paths again. Keyboard focus stays in the tool after removing a batch selection or dismissing a result.
 - Reopening a cache, installer or disk cleanup view during cleanup keeps the result visible. Orphan cleanup shows the follow-up scan separately.
 - If a reminder cannot be removed, the uninstall check result stays visible. If a write is interrupted, Remova prompts you to restart and check Activity.
+- Opening Remova again no longer starts a second cleanup of expired backups.
+- Exports and file retrievals that finish after you leave the page share one notification. You can review each result, open its folder or dismiss it.
 
 ## [1.6.2] - 2026-12-31
 
