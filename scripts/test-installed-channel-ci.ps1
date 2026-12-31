@@ -21,10 +21,20 @@ Copy-Item -LiteralPath $Installer -Destination "$stage/candidate.exe"
 foreach ($file in 'test-machine-navigation.ps1','test-installed-channel-user.ps1','acceptance/installed-channel.ps1') {
     Copy-Item -LiteralPath "$PSScriptRoot/$file" -Destination $stage
 }
-# Last published per-user installer affected by manual-only detection.
-$previous = '377967e921d23951edc5a1d286cdaceeb48f41073b4b064fe1e1e106b7a0e8b2'
-Invoke-WebRequest 'https://github.com/Tsuki-hash/Remova/releases/download/v1.6.2/Remova_1.6.2_x64-setup.exe' -OutFile "$stage/previous.exe" -MaximumRetryCount 2
-if ((Get-FileHash -LiteralPath "$stage/previous.exe").Hash -ine $previous) { throw 'Unexpected previous installer.' }
+. "$PSScriptRoot/acceptance/installed-channel.ps1"
+. "$PSScriptRoot/test-machine-install.ps1"
+$manual, $previous = Get-UpgradeSources $version
+foreach ($source in $manual, $previous) {
+    foreach ($kind in 'exe', 'msi', 'zip') {
+        $asset = $source[$kind]
+        if (!$asset) { continue }
+        $path = Join-Path $stage $asset.name
+        $url = "https://github.com/Tsuki-hash/Remova/releases/download/v$($source.version)/$($asset.name)"
+        Invoke-WebRequest $url -OutFile $path -MaximumRetryCount 2
+        if ((Get-FileHash -LiteralPath $path).Hash -ine $asset.hash) { throw "Unexpected source $($asset.name)." }
+        Write-Host "Verified $($asset.name) $($asset.hash)"
+    }
+}
 $bundle = Split-Path -Parent $Installer
 $msi = Join-Path $bundle "Remova_$($version)_x64_zh-CN.msi"
 $portable = Join-Path $bundle "Remova_$($version)_x64-portable.zip"
@@ -33,31 +43,54 @@ if ((Test-Path -LiteralPath $machine) -or (Test-Path 'HKLM:\Software\remova\Remo
 if ((Get-FileHash $msi).Hash -ine $References.msi.package_sha256 -or
     (Get-FileHash $portable).Hash -ine $References.portable.package_sha256) { throw 'Unexpected distribution input.' }
 Copy-Item -LiteralPath $portable -Destination "$stage/portable.zip"
-function Test-MachineUpgrade {
-    . "$PSScriptRoot/acceptance/installed-channel.ps1"
-    . "$PSScriptRoot/test-machine-install.ps1"
-    $oldMsi = Join-Path $stage 'previous.msi'
-    Invoke-WebRequest 'https://github.com/Tsuki-hash/Remova/releases/download/v1.6.2/Remova_1.6.2_x64_zh-CN.msi' -OutFile $oldMsi -MaximumRetryCount 2
-    if ((Get-FileHash $oldMsi).Hash -ine '9f83a4df9ea3ed3e0761470c3e5651fb3045524a02d7cfe5fae77b8807000d46') { throw 'Unexpected previous MSI.' }
-    foreach ($package in $oldMsi, $msi) {
-        $directory = if ($package -eq $oldMsi) { $machine } else {
-            if ((Get-FileHash -LiteralPath $package).Hash -ine $References.msi.package_sha256) { throw 'Machine installer changed.' }
-            $null
-        }
-        $arguments = Get-MachineSetupArguments /i $package -InstallDir $directory
-        $exitCode = Invoke-ChannelProcess "$env:SystemRoot/System32/msiexec.exe" $arguments 180000 'MSI installation'
-        if ($exitCode -ne 0) { throw "MSI $([IO.Path]::GetFileName($package)) failed with exit code $exitCode." }
-        $record = Get-ItemPropertyValue -LiteralPath 'HKLM:\Software\remova\Remova\MSI' -Name InstallDir
-        if ($record.TrimEnd('\') -ine $machine) { throw 'Machine upgrade changed the installation directory.' }
-    }
-    if ((Get-FileHash "$machine/remova.exe").Hash -ine $References.msi.executable_sha256) { throw 'Unexpected MSI executable.' }
+$template = (Get-Item -LiteralPath "$PSScriptRoot/../src-tauri/windows/PORTABLE.txt").FullName
+Assert-PortableLayout (Join-Path $stage $previous.zip.name) $previous.version $template
+Assert-PortableLayout $portable $version $template
+
+function Install-MachineBuild($Package, $Digest, $ExpectedVersion, $Payload, $Directory) {
+    if ((Get-FileHash -LiteralPath $Package).Hash -ine $Digest) { throw 'Machine installer changed.' }
+    $arguments = Get-MachineSetupArguments /i $Package -InstallDir $Directory
+    $exitCode = Invoke-ChannelProcess "$env:SystemRoot/System32/msiexec.exe" $arguments 180000 'MSI installation'
+    if ($exitCode -ne 0) { throw "MSI $ExpectedVersion failed with exit code $exitCode." }
+    $record = Get-ItemPropertyValue -LiteralPath 'HKLM:\Software\remova\Remova\MSI' -Name InstallDir
+    if ($record.TrimEnd('\') -ine $machine) { throw 'Machine upgrade changed the installation directory.' }
+    $file = Get-Item -LiteralPath "$machine/remova.exe"
+    if ($file.VersionInfo.ProductVersion -notin @($ExpectedVersion, "$ExpectedVersion.0")) { throw 'Unexpected MSI version.' }
+    $actual = (Get-FileHash -LiteralPath $file.FullName).Hash
+    if ($Payload -and $actual -ine $Payload) { throw 'Unexpected MSI executable.' }
+    Write-Host "Installed MSI $ExpectedVersion $actual"
 }
-@{previous=$previous; package=$PackageHash; executable=$ExeHash; version=$version; signed=($UpdateMode -ceq 'true')
+function Install-SourceMsi($Source) {
+    Install-MachineBuild (Join-Path $stage $Source.msi.name) $Source.msi.hash $Source.version $Source.msi.executable $machine
+}
+function Update-TestMsi {
+    Install-MachineBuild $msi $References.msi.package_sha256 $version $References.msi.executable_sha256 $null
+}
+function Reset-TestMsi {
+    # Only the candidate just installed by this job can be removed.
+    $key = 'HKLM:\Software\remova\Remova\MSI'
+    if ((Get-ItemPropertyValue -LiteralPath $key -Name InstallDir).TrimEnd('\') -ine $machine -or
+        (Get-FileHash -LiteralPath "$machine/remova.exe").Hash -ine $References.msi.executable_sha256 -or
+        (Get-FileHash -LiteralPath $msi).Hash -ine $References.msi.package_sha256) { throw 'Machine fixture changed.' }
+    $arguments = Get-MachineSetupArguments /x $msi
+    $code = Invoke-ChannelProcess "$env:SystemRoot/System32/msiexec.exe" $arguments 180000 'MSI fixture reset'
+    if ($code -ne 0 -or (Test-Path -LiteralPath "$machine/remova.exe") -or
+        (Get-ItemPropertyValue -LiteralPath $key -Name InstallDir -ErrorAction SilentlyContinue)) {
+        throw 'Cannot isolate the second machine upgrade.'
+    }
+}
+@{manual=$manual; previous=$previous; package=$PackageHash; executable=$ExeHash; version=$version; signed=($UpdateMode -ceq 'true')
     machine=$machine; msi=$References.msi.executable_sha256; portable=$References.portable.executable_sha256; zip=$References.portable.package_sha256} |
     ConvertTo-Json | Set-Content -LiteralPath "$stage/inputs.json"
 $output = (New-Item -ItemType Directory -Path "$stage/output").FullName
-foreach ($scenario in 'fresh', 'upgrade', 'other') {
-    if ($scenario -eq 'other') { Test-MachineUpgrade }
+foreach ($scenario in 'fresh', 'upgrade', 'upgrade163', 'other') {
+    if ($scenario -eq 'upgrade163') {
+        Install-SourceMsi $manual
+        Update-TestMsi
+        Reset-TestMsi
+        Install-SourceMsi $previous
+    }
+    if ($scenario -eq 'other') { Update-TestMsi }
     $name = 'RemovaTest' + [guid]::NewGuid().ToString('N').Substring(0,8)
     $password = ConvertTo-SecureString (([guid]::NewGuid().ToString('N')) + '!aB7') -AsPlainText -Force
     $account = New-LocalUser -Name $name -Password $password -Description 'Disposable installed updater verification'
@@ -85,6 +118,7 @@ foreach ($scenario in 'fresh', 'upgrade', 'other') {
                 $expected = if ($UpdateMode -ceq 'true') { 'msi=46 portable=47' } else { 'msi=43 portable=43' }
             }
             if ($process.ExitCode -ne 0 -or !$log.Contains("Installed $scenario $version $expected") -or
+                ($scenario -eq 'upgrade163' -and !$log.Contains("Verified $($previous.version) exe=40 msi=46 portable=47")) -or
                 ($scenario -eq 'upgrade' -and $UpdateMode -ceq 'true' -and !$log.Contains("Update-mode reinstall $expected"))) {
                 throw "Installed update check failed for $scenario."
             }

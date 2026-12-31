@@ -18,9 +18,12 @@ test("the installed channel gate runs after packaging and before publishing any 
   assert.ok(ci.indexOf("test-installed-channel-ci.ps1") > ci.indexOf("npm run smoke:portable"));
   const parent = readFileSync(join(root, "scripts/test-installed-channel-ci.ps1"), "utf8");
   assert.match(parent, /github-hosted/);
+  assert.match(parent, /Get-UpgradeSources \$version/);
+  assert.match(parent, /Assert-PortableLayout/);
+  assert.match(parent, /'upgrade163'/);
   assert.match(parent, /-LoadUserProfile/);
   assert.match(parent, /'fresh', 'upgrade'/);
-  assert.match(parent, /377967e921d23951edc5a1d286cdaceeb48f41073b4b064fe1e1e106b7a0e8b2/);
+  assert.match(readFileSync(join(root,"scripts/acceptance/installed-channel.ps1"),"utf8"), /377967e921d23951edc5a1d286cdaceeb48f41073b4b064fe1e1e106b7a0e8b2/);
 });
 
 test("each packaged channel uses an independent native probe in a disposable account", () => {
@@ -33,7 +36,7 @@ test("each packaged channel uses an independent native probe in a disposable acc
   }
   const parent=read("scripts/test-installed-channel-ci.ps1");
   const worker=read("scripts/test-installed-channel-user.ps1");
-  assert.match(parent,/9f83a4df9ea3ed3e0761470c3e5651fb3045524a02d7cfe5fae77b8807000d46/);
+  assert.match(readFileSync(join(root,"scripts/acceptance/installed-channel.ps1"),"utf8"), /9f83a4df9ea3ed3e0761470c3e5651fb3045524a02d7cfe5fae77b8807000d46/);
   assert.match(parent,/msiexec\.exe/);
   for (const channel of ["msi","portable"]) {
     assert.ok(parent.includes("$References."+channel+".executable_sha256"));
@@ -136,5 +139,80 @@ foreach ($file in 'previous.msi','candidate package.msi') {
   assert.equal(run.status,0,run.stdout+run.stderr);
   for(const script of [helper,join(root,"scripts/test-installed-channel-ci.ps1")]){
     assert.match(readFileSync(script,"utf8"),/\$arguments = Get-MachineSetupArguments /);
+  }
+});
+
+test("the upgrade sources bind each older version to the matching Windows packages", t => {
+  const work = mkdtempSync(join(tmpdir(), "remova-sources-"));
+  t.after(() => rmSync(work, { recursive:true, force:true }));
+  const harness = join(work, "sources.ps1");
+  writeFileSync(harness, String.raw`
+param($Source)
+$ErrorActionPreference = 'Stop'
+. $Source
+foreach ($target in '1.6.2','1.6.3','1.5.99') {
+    $rejected = $false
+    try { $null = Get-UpgradeSources $target } catch { $rejected = $true }
+    if (!$rejected) { throw "Target $target must be newer than every source" }
+}
+$rows = @(Get-UpgradeSources '1.6.4')
+if ($rows.Count -ne 2 -or $rows[0].version -cne '1.6.2' -or $rows[1].version -cne '1.6.3') { throw 'Unexpected upgrade matrix' }
+$rows | ConvertTo-Json -Depth 5
+`);
+  const source=join(root,"scripts/acceptance/installed-channel.ps1");
+  const result=spawnSync("pwsh",["-NoProfile","-NonInteractive","-File",harness,source],{encoding:"utf8"});
+  assert.equal(result.status,0,result.stdout+result.stderr);
+  const [manual,previous]=JSON.parse(result.stdout);
+  assert.equal(manual.exe.hash,"377967e921d23951edc5a1d286cdaceeb48f41073b4b064fe1e1e106b7a0e8b2");
+  assert.equal(manual.msi.hash,"9f83a4df9ea3ed3e0761470c3e5651fb3045524a02d7cfe5fae77b8807000d46");
+  for (const [channel,suffix,hash] of [
+    ["exe","-setup.exe","9bb605deaaeb5c4234176393d8969edbe51afb09736c4ff0508662a685451180"],
+    ["msi","_zh-CN.msi","f4a921181bb560ef9c0ecd5d5b485f68472bd89f6cf5569aaa1ab23931720cb3"],
+    ["zip","-portable.zip","273f4f4af5ba7b8847736819822eb297c217cfd1d0eddf7c91ce9f195a4a8248"],
+  ]) {
+    assert.equal(previous[channel].name,"Remova_1.6.3_x64"+suffix);
+    assert.equal(previous[channel].hash,hash);
+    assert.match(previous[channel].executable,/^[a-f0-9]{64}$/);
+  }
+});
+
+test("portable checks use the versioned four-file layout and reject wrong notices and extra files", t => {
+  const dir=mkdtempSync(join(tmpdir(),"remova-layout-"));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const harness=join(dir,"layout.ps1");
+  writeFileSync(harness,String.raw`
+param($Source, $Template)
+$ErrorActionPreference='Stop'
+. $Source
+$stage=New-Item -ItemType Directory -Path "$PSScriptRoot/fixture"
+$zip="$PSScriptRoot/fixture.zip"
+foreach ($file in 'Remova.exe','LICENSE','THIRD-PARTY-NOTICES.md') {
+    [IO.File]::WriteAllText((Join-Path $stage $file),'fixture')
+}
+[IO.File]::WriteAllText((Join-Path $stage 'PORTABLE.txt'), ([IO.File]::ReadAllText($Template) -replace '\r\n', [char]10).Replace('{version}','1.6.3'))
+[IO.Compression.ZipFile]::CreateFromDirectory($stage.FullName, $zip)
+Assert-PortableLayout $zip '1.6.3' $Template
+function Assert-Rejected($ZipFile, $Version) {
+    try { Assert-PortableLayout $ZipFile $Version $Template } catch { return }
+    throw 'Unexpected portable layout was accepted.'
+}
+Assert-Rejected $zip '1.6.4'
+[IO.File]::WriteAllText((Join-Path $stage 'extra.txt'),'fixture')
+$other="$PSScriptRoot/extra.zip"
+[IO.Compression.ZipFile]::CreateFromDirectory($stage.FullName, $other)
+Assert-Rejected $other '1.6.3'
+`);
+  const run=spawnSync("pwsh",["-NoProfile","-NonInteractive","-File",harness,
+    join(root,"scripts/acceptance/installed-channel.ps1"),join(root,"src-tauri/windows/PORTABLE.txt")],
+    {encoding:"utf8",timeout:30000});
+  assert.equal(run.status,0,run.stdout+run.stderr);
+});
+
+test("both installed channel scripts parse as PowerShell", () => {
+  for (const file of ["scripts/test-installed-channel-ci.ps1","scripts/test-installed-channel-user.ps1"]) {
+    const command = "$issues=$null; $null=[Management.Automation.Language.Parser]::ParseFile((Resolve-Path '"+file+"'),[ref]$null,[ref]$issues); if($issues){throw ($issues | Out-String)}";
+    const run = spawnSync("pwsh",["-NoProfile","-NonInteractive","-Command",command],
+      {cwd:root,encoding:"utf8",timeout:30000});
+    assert.equal(run.status,0,run.stdout+run.stderr);
   }
 });

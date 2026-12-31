@@ -1,7 +1,7 @@
 # Worker for a newly created, non-administrative account on the packaging runner.
 param(
     [Parameter(Mandatory)][string]$Sid,
-    [Parameter(Mandatory)][ValidateSet('fresh','upgrade','other')][string]$Scenario
+    [Parameter(Mandatory)][ValidateSet('fresh','upgrade','upgrade163','other')][string]$Scenario
 )
 $ErrorActionPreference = 'Stop'
 $log = Join-Path $PSScriptRoot "output/$Scenario.log"
@@ -18,17 +18,18 @@ try {
     Initialize-TestUserEnvironment
     $env:TEMP = $env:TMP = [IO.Directory]::CreateDirectory((Join-Path $env:LOCALAPPDATA 'Temp')).FullName
     $folder = Join-Path $env:LOCALAPPDATA 'Remova Channel Test'
+    if ($Scenario -eq 'upgrade163') { $folder = Join-Path $env:LOCALAPPDATA 'Remova 升级测试' }
     $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Remova'
     if ((Test-Path -LiteralPath $folder) -or (Test-Path -LiteralPath $key) -or
         (Test-Path -LiteralPath 'HKCU:\Software\remova\Remova')) { throw 'Expected a new profile.' }
     $inputs = Get-Content -Raw -LiteralPath "$PSScriptRoot/inputs.json" | ConvertFrom-Json
+    function Assert-Probe($Exe, $Hash, $Expected) {
+        if ((Get-FileHash $Exe).Hash -ine $Hash) { throw 'Unexpected installed executable.' }
+        $actual = Get-InstalledChannel $Exe
+        if ($actual -ne $Expected) { throw "Expected status $Expected, got $actual on $Exe." }
+        $actual
+    }
     if ($Scenario -eq 'other') {
-        function Assert-Probe($Exe, $Hash, $Expected) {
-            if ((Get-FileHash $Exe).Hash -ine $Hash) { throw 'Unexpected installed executable.' }
-            $actual = Get-InstalledChannel $Exe
-            if ($actual -ne $Expected) { throw "Expected status $Expected, got $actual on $Exe." }
-            $actual
-        }
         $installed = Join-Path $inputs.machine 'remova.exe'
         $msi = Assert-Probe $installed $inputs.msi $(if ($inputs.signed) {46} else {43})
         $copy = Join-Path $env:LOCALAPPDATA 'Remova.exe'
@@ -59,12 +60,33 @@ try {
         if ($actual -notin @($Version, "$Version.0")) { throw "Unexpected product version $actual." }
     }
     $manual = @('/S', '/NS', "/D=$folder")
+    $options = $manual
     if ($Scenario -eq 'upgrade') {
-        Install-CheckedPackage 'previous.exe' $inputs.previous '1.6.2' $manual
+        $source = $inputs.manual
+        Install-CheckedPackage $source.exe.name $source.exe.hash $source.version $manual
     }
-    Install-CheckedPackage 'candidate.exe' $inputs.package $inputs.version $manual
+    if ($Scenario -eq 'upgrade163') {
+        $source = $inputs.previous
+        $machine = Join-Path $inputs.machine 'remova.exe'
+        $null = Assert-Probe $machine $source.msi.executable 46
+        $archive = Join-Path $PSScriptRoot $source.zip.name
+        if ((Get-FileHash -LiteralPath $archive).Hash -ine $source.zip.hash) { throw 'Source ZIP changed.' }
+        $portableDir = Join-Path $env:LOCALAPPDATA 'Remova Portable'
+        Expand-Archive -LiteralPath $archive -DestinationPath $portableDir
+        $portableApp = Join-Path $portableDir 'Remova.exe'
+        $null = Assert-Probe $portableApp $source.zip.executable 47
+        Install-CheckedPackage $source.exe.name $source.exe.hash $source.version $manual
+        $null = Assert-Probe "$folder/remova.exe" $source.exe.executable 40
+        $options = @('/S','/NS','/UPDATE')
+    }
+    Install-CheckedPackage 'candidate.exe' $inputs.package $inputs.version $options
     $result = Assert-InstalledChannel $folder $inputs.executable $inputs.signed
     "Installed $Scenario $($inputs.version) $result" | Set-Content -LiteralPath $log
+    if ($Scenario -eq 'upgrade163') {
+        $null = Assert-Probe $machine $source.msi.executable 46
+        $null = Assert-Probe $portableApp $source.zip.executable 47
+        "Verified $($source.version) exe=40 msi=46 portable=47" | Add-Content -LiteralPath $log
+    }
     if ($inputs.signed -and $Scenario -eq 'upgrade') {
         # Exercise the actual updater's directory selection without starting the UI.
         Install-CheckedPackage 'candidate.exe' $inputs.package $inputs.version @('/S','/NS','/UPDATE')
