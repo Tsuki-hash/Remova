@@ -33,10 +33,10 @@ afterEach(() => {
 async function begin(onCheckUpdate = vi.fn()) {
   const busyRef = { current: false };
   const L = t();
-  const scene = (blocked = false, update: typeof info | null = info) => <>
+  const scene = (blocked = false, update: typeof info | null = info, pending = false) => <>
     <ConfirmHost />
     <button>Other task</button>
-    <ShellFooter updateInfo={update} busyRef={busyRef} updateBlocked={blocked} onCheckUpdate={onCheckUpdate} />
+    <ShellFooter updateInfo={update} busyRef={busyRef} updateBlocked={blocked} checkingUpdate={pending} onCheckUpdate={onCheckUpdate} />
   </>;
   const view = render(scene());
   const opener = screen.getByRole("button", { name: L.versionInstall + " v" + info.version });
@@ -50,7 +50,7 @@ async function begin(onCheckUpdate = vi.fn()) {
     button.focus();
     await act(async () => { fireEvent.click(button); });
   };
-  return { opener, manual, other, confirm, show: (blocked = false, update?: typeof info | null) => view.rerender(scene(blocked, update)) };
+  return { opener, manual, other, confirm, show: (blocked = false, update?: typeof info | null, pending = false) => view.rerender(scene(blocked, update, pending)) };
 }
 
 for (const lang of ["zh", "en"] as const) {
@@ -342,4 +342,53 @@ it("does not recommend waiting or a manual install after an interrupted writer",
   vi.mocked(api.downloadVerifiedUpdate).mockRejectedValueOnce("cleanup:interrupted");
   await confirm();
   expect(getToasts().at(-1)?.message).toBe(t().writerInterrupted);
+});
+
+for (const lang of ["zh","en"] as const) {
+  it.each(["same","new","empty","failed"])("freezes old links during a refresh in "+lang+" (%s)", async mode => {
+    setLang(lang);
+    const busyRef={current:false};
+    const page=(data:typeof info|null,pending:boolean)=><><ConfirmHost/>
+      <ShellFooter updateInfo={data} busyRef={busyRef} checkingUpdate={pending}/></>;
+    const view=render(page(info,true));
+    const L=t();
+    for(const label of [L.versionDownload,L.versionInstall]){
+      await act(async()=>fireEvent.click(screen.getByRole("button",{name:label+" v"+info.version})));
+    }
+    expect(api.openPath).not.toHaveBeenCalled();
+    expect(api.onlineUpdateSupported).not.toHaveBeenCalled();
+    expect(getConfirm()).toBeNull();
+    const next=mode==="empty"?null:mode==="failed"?info:{...info,version:mode==="new"?"2.1.0":info.version};
+    view.rerender(page(next,false));
+    if(next) {
+      const opener=screen.getByRole("button",{name:L.versionInstall+" v"+next.version});
+      await act(async()=>fireEvent.click(opener));
+      expect(getConfirm()).toBeTruthy();
+    }else expect(screen.queryByText(L.versionDownload+" v"+info.version)).toBeNull();
+  });
+  it.each(["new","empty","away","blocked"])("keeps focus after a retry in "+lang+" (%s)",async mode=>{
+    setLang(lang);
+    vi.mocked(check).mockResolvedValueOnce(null);
+    const {confirm,show,other}=await begin();
+    await confirm();
+    const recheck=screen.getByRole("button",{name:t().versionCheck});
+    expect(document.activeElement).toBe(recheck);
+    fireEvent.click(recheck);
+    if(mode==="away")other.focus();
+    show(mode==="blocked", mode==="empty"?null:{...info,version:"2.0.2"});
+    expect(document.activeElement).toBe(mode==="away"?other:mode==="empty"?recheck:screen.getByRole("button",{
+      name:(mode==="blocked"?t().versionDownload:t().versionInstall)+" v2.0.2"
+    }));
+  });
+}
+
+it("waits for the new action to become usable before handing back focus",async()=>{
+  vi.mocked(check).mockResolvedValueOnce(null);
+  const {confirm,show}=await begin();
+  await confirm();
+  fireEvent.click(screen.getByRole("button",{name:t().versionCheck}));
+  const next={...info,version:"2.0.3"};
+  show(false,next,true);
+  show(false,next,false);
+  expect(document.activeElement).toBe(screen.getByRole("button",{name:t().versionInstall+" v2.0.3"}));
 });

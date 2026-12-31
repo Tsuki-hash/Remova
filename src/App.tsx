@@ -34,7 +34,7 @@ import { usePendingAnalyze, useDragDropAnalyze } from "./hooks/useAppNavAssist";
 import { useCleanupHandlers } from "./hooks/useCleanupHandlers";
 import { useAnalyzeFlow, useVisibleSuggestions, type AnalyzeOptions } from "./hooks/useAnalyzeFlow";
 import { ORPHAN_SCAN_STAGES, ScanProgressBar } from "./components/ScanProgressBar";
-import { useAppBoot } from "./hooks/useAppBoot";
+import { useAppBoot, useUpdateActions } from "./hooks/useAppBoot";
 import { useAiPanelState } from "./hooks/useAiPanelState";
 import { useSystemThemeFollow } from "./hooks/useSystemThemeFollow";
 import { useShellState } from "./hooks/useShellState";
@@ -741,17 +741,7 @@ export default function App() {
     busyRef,
   });
 
-  const [checkingUpdate, setCheckingUpdate] = useState(false);
-  const manualCheck = useRef(false);
-  const checkUpdate = () => {
-    if (manualCheck.current) return;
-    manualCheck.current = true;
-    setCheckingUpdate(true);
-    void requestUpdate().finally(() => {
-      manualCheck.current = false;
-      setCheckingUpdate(false);
-    });
-  };
+  const { checkingUpdate, checkUpdate, updateOperationRef } = useUpdateActions(requestUpdate);
 
  // language loads once on mount; the theme effect only applies
  // the theme — switching themes must not rebuild every copy object.
@@ -1130,6 +1120,7 @@ export default function App() {
         footer={
           <ShellFooter
             updateInfo={updateInfo}
+            updateOperationRef={updateOperationRef}
             checkingUpdate={checkingUpdate}
             onCheckUpdate={checkUpdate}
             busyRef={busyRef}

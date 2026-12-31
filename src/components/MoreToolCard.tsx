@@ -40,7 +40,7 @@ export type ToolItem = {
   badge?: string;
   disabled?: boolean;
   directAction?: boolean;
-  pending?: boolean;
+  pendingText?: string;
 };
 
 const icons = {
@@ -84,6 +84,7 @@ export function ToolCard({
   quick?: boolean;
   primary?: boolean;
 }) {
+  const description = item.pendingText ?? item.desc;
   return (
     <button
       disabled={item.disabled}
@@ -91,14 +92,14 @@ export function ToolCard({
       data-quick={quick || undefined}
       data-primary={primary || undefined}
       type="button"
-      title={quick ? undefined : item.desc}
+      title={quick ? undefined : description}
       aria-label={item.title}
-      aria-description={item.badge ? `${item.desc} · ${item.badge}` : item.desc}
+      aria-description={item.badge ? `${description} · ${item.badge}` : description}
       aria-expanded={item.directAction ? undefined : active}
       aria-controls={active ? "remova-more-tool-panel" : undefined}
-      aria-disabled={item.pending || undefined}
-      aria-busy={item.pending || undefined}
-      onClick={item.pending ? undefined : item.action}
+      aria-disabled={!!item.pendingText || undefined}
+      aria-busy={!!item.pendingText || undefined}
+      onClick={item.pendingText ? undefined : item.action}
     >
       <ToolIcon tool={item.id} large={quick} />
       <span className="remova-tool-label">
@@ -120,7 +121,7 @@ export function ToolCard({
             </span>
           )}
         </span>
-        {quick && <span className="remova-tool-description">{item.desc}</span>}
+        {quick && <span className="remova-tool-description">{description}</span>}
       </span>
       <ToolGlyph name="arrow" size={16} />
     </button>

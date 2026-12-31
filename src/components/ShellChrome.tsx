@@ -3,7 +3,7 @@ import { openUpdateDownload } from "../lib/updateCheck";
 import { manualUpdateMessage } from "../lib/format";
 import { ToolGlyph } from "./ToolIcons";
 import { t } from "../i18n";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import {
   installUpdate,
   progressAnnouncement,
@@ -67,6 +67,7 @@ export function ShellStatus({
 
 export function ShellFooter({
   updateInfo,
+  updateOperationRef,
   checkingUpdate,
   onCheckUpdate,
   selectedCount,
@@ -80,6 +81,7 @@ export function ShellFooter({
 }: {
   updateInfo: UpdateInfo | null;
   checkingUpdate?: boolean;
+  updateOperationRef?: {current: "check" | AbortController | null};
   onCheckUpdate?: () => void;
   selectedCount?: number;
   totalCount?: number;
@@ -93,9 +95,9 @@ export function ShellFooter({
 }) {
   const L = t();
   const { next: nextDownload, isCurrent: isCurrentDownload, invalidate: invalidateDownload } = useRequestSeq();
-  useLayoutEffect(() => invalidateDownload, [updateInfo, invalidateDownload]);
+  useLayoutEffect(() => invalidateDownload, [updateInfo, checkingUpdate, invalidateDownload]);
   const [expired, setExpired] = useState<UpdateInfo | null>(null);
-  const stale = !!updateInfo && expired === updateInfo;
+  const stale = !!expired && (!updateInfo || expired === updateInfo);
   const checkRef = useRef<HTMLButtonElement>(null);
   const [progress, setProgress] = useState<UpdateProgress | null>(null);
   const blockedReasonId = useId();
@@ -108,9 +110,25 @@ export function ShellFooter({
   useLayoutEffect(() => () => {
     const pending = installing.current;
     installing.current = null;
+    if (pending && updateOperationRef?.current === pending) updateOperationRef.current = null;
     pending?.abort();
-  }, [updateInfo, busyRef]);
+  }, [updateInfo, busyRef, updateOperationRef]);
   const downloadRef = useRef<HTMLButtonElement>(null);
+  const installRef = useRef<HTMLButtonElement>(null);
+  const replaceFocusedCheck = useRef(false);
+  const registerCheck = useCallback((node: HTMLButtonElement | null) => {
+    if (!node && checkRef.current) {
+      replaceFocusedCheck.current = document.activeElement === checkRef.current;
+    }
+    checkRef.current = node;
+  }, []);
+  useLayoutEffect(() => {
+    if (!replaceFocusedCheck.current || checkingUpdate) return;
+    replaceFocusedCheck.current = false;
+    if (document.activeElement !== document.body || document.querySelector('[aria-modal="true"], dialog[open]')) return;
+    const install = installRef.current;
+    (install && !install.disabled ? install : downloadRef.current)?.focus();
+  }, [stale, updateInfo, checkingUpdate]);
   const [returnFocus, setReturnFocus] = useState<{ opener: HTMLButtonElement; release: UpdateInfo } | null>(null);
   // The progress overlay disables its opener before the dialog can remember it.
   // Restore only after the controls have settled, without overriding another view.
@@ -128,9 +146,10 @@ export function ShellFooter({
   const blocked = useRef(false);
   blocked.current = Boolean(updateBlocked);
   const onInstall = async (opener: HTMLButtonElement) => {
-    if (!updateInfo || !busyRef || installing.current) return;
+    if (!updateInfo || !busyRef || installing.current || checkingUpdate || updateOperationRef?.current) return;
     const hadFocus = opener.ownerDocument.activeElement === opener;
     const attempt = new AbortController();
+    if (updateOperationRef) updateOperationRef.current = attempt;
     installing.current = attempt;
     try {
       await installUpdate(updateInfo, busyRef, () => blocked.current, setProgress, attempt.signal);
@@ -158,6 +177,7 @@ export function ShellFooter({
         }
       }
     } finally {
+      if (updateOperationRef?.current === attempt) updateOperationRef.current = null;
       if (installing.current === attempt) {
         installing.current = null;
         if (hadFocus) setReturnFocus({ opener, release: updateInfo });
@@ -197,14 +217,15 @@ export function ShellFooter({
         </div>
       )}
       {checkingUpdate && <span role="status" aria-label={L.versionCheck}>{L.versionChecking}</span>}
-      {stale && <button type="button" ref={checkRef} style={linkBtn}
+      {stale && <button type="button" ref={registerCheck} style={linkBtn}
         aria-disabled={checkingUpdate || undefined} onClick={checkingUpdate ? undefined : onCheckUpdate}>
         {L.versionCheck}
       </button>}
       {!stale && updateInfo?.installInApp && busyRef && (
         <button
           style={disabledReason ? { ...linkBtn, opacity: 0.55, cursor: "not-allowed" } : linkBtn}
-          disabled={!!progress || updateBlocked}
+          ref={installRef}
+          disabled={!!progress || updateBlocked || checkingUpdate}
           title={disabledReason}
           aria-describedby={disabledReason ? blockedReasonId : undefined}
           onClick={event => void onInstall(event.currentTarget)}
@@ -218,11 +239,12 @@ export function ShellFooter({
       {!stale && updateInfo && (
         <button
           ref={downloadRef}
-          disabled={!!progress}
+          disabled={!!progress || checkingUpdate}
           style={linkBtn}
           title={updateInfo.installInApp ? L.versionDownloadHint : manualUpdateMessage(updateInfo.manualReason)}
           aria-description={updateInfo.installInApp ? undefined : manualUpdateMessage(updateInfo.manualReason)}
           onClick={() => {
+            if (checkingUpdate || updateOperationRef?.current === "check") return;
             const id = nextDownload();
             const current = () => isCurrentDownload(id);
             void openUpdateDownload(updateInfo, current).catch(() => {

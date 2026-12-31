@@ -1,5 +1,5 @@
 import { readPreference, rememberPreference } from "../lib/optionalPreferences";
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { formatError, manualUpdateMessage } from "../lib/format";
 import { diagnostic, type Diagnostic } from "./useDiagnostic";
@@ -216,6 +216,26 @@ function announceUpdate(info: UpdateInfo, label: string, level: "info" | "succes
   const title = `${label}: v${info.version}`;
   if (info.installInApp) toast[level](title);
   else toast[level](title, { detail: manualUpdateMessage(info.manualReason) });
+}
+
+/** Keep the catalog and footer on the same check or install attempt. */
+export function useUpdateActions(requestUpdate: () => Promise<void>) {
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const updateOperationRef = useRef<"check" | AbortController | null>(null);
+  const checkUpdate = () => {
+    if (updateOperationRef.current === "check") return;
+    if (updateOperationRef.current) {
+      toast.info(t().taskBusy);
+      return;
+    }
+    updateOperationRef.current = "check";
+    setCheckingUpdate(true);
+    void requestUpdate().finally(() => {
+      updateOperationRef.current = null;
+      setCheckingUpdate(false);
+    });
+  };
+  return { checkingUpdate, checkUpdate, updateOperationRef };
 }
 
 /** Manual update check from toolbox. */

@@ -466,8 +466,8 @@ export function MorePage({
       id: "releases",
       directAction: true,
       title: L.versionCheck,
-      desc: checkingUpdate ? L.versionChecking : L.versionCheckHint,
-      pending: checkingUpdate,
+      desc: L.versionCheckHint,
+      pendingText: checkingUpdate ? L.versionChecking : undefined,
       action: onCheckUpdate,
     },
     {

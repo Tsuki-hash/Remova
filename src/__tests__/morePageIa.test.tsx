@@ -2,7 +2,10 @@
 // More-page information architecture: five groups and a labelled search.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { useRef } from "react";
+import { useRef, useState } from "react";
+import { checkUpdateNow, useUpdateActions } from "../hooks/useAppBoot";
+import type { UpdateInfo } from "../lib/updateCheck";
+import { ShellFooter } from "../components/ShellChrome";
 import { MorePage, type MorePageHandle } from "../components/MorePage";
 import { Sidebar } from "../components/Shell";
 import { ConfirmHost } from "../components/ui/ConfirmHost";
@@ -15,6 +18,8 @@ import { getConfirm, settleConfirm } from "../lib/confirm";
 vi.mock("../lib/api", () => ({
   api: {
     openPath: vi.fn().mockResolvedValue(undefined),
+    checkGithubLatest: vi.fn(),
+    onlineUpdateSupported: vi.fn(async () => true),
     rebootGateStatus: vi.fn().mockResolvedValue("clear"),
     backupSessions: vi.fn().mockResolvedValue([]),
     history: vi.fn().mockResolvedValue([]),
@@ -802,4 +807,73 @@ it.each(["A","C"])("reopens migration %s from reminders after editing the source
   expect(reads).toHaveBeenLastCalledWith(source,target);
   expect(screen.queryByRole("button", {name:t().migrateFinish})).toBeNull();
   expect(screen.getByDisplayValue(source)).toBeTruthy();
+});
+
+it.each(["zh","en"] as const)("keeps the update search result during a check in %s", lang => {
+  setLang(lang);
+  const L=t();
+  function Page({pending}:{pending:boolean}) {
+    const restore=useMoreRestore(props.onError);
+    return <MorePage {...props} restore={restore} checkingUpdate={pending}/>;
+  }
+  const page=render(<Page pending={false}/>);
+  fireEvent.change(screen.getByLabelText(L.moreSearchTools), {target:{value:L.versionCheckHint}});
+  const button=screen.getByRole("button",{name:L.versionCheck});
+  button.focus();
+  fireEvent.click(button);
+  page.rerender(<Page pending/>);
+  expect(document.activeElement).toBe(button);
+  expect(button).toHaveProperty("isConnected",true);
+  expect(button.textContent).toContain(L.versionChecking);
+  fireEvent.click(button);
+  expect(props.onCheckUpdate).toHaveBeenCalledOnce();
+  page.rerender(<Page pending={false}/>);
+  expect(document.activeElement).toBe(button);
+});
+
+it.each(["same","different","empty","offline"])("coordinates the real catalog and footer across a delayed %s response", async mode => {
+  const version="9.0.0";
+  const url="https://example.test/setup";
+  const L=t();
+  let finish!:()=>void;
+  vi.mocked(api.checkGithubLatest).mockImplementationOnce(()=>new Promise((resolve,reject)=>{
+    finish=()=>mode==="offline"?reject(new Error("offline")):resolve(mode==="empty"?null:{
+      version:mode==="same"?version:"9.0.1",url,update_assets_available:true
+    });
+  }));
+  function Page({catalog}:{catalog:boolean}){
+    const restore=useMoreRestore(props.onError);
+    const busy=useRef(false);
+    const [info,setInfo]=useState<UpdateInfo|null>({version,url,installInApp:true});
+    const {checkingUpdate,checkUpdate,updateOperationRef}=useUpdateActions(()=>checkUpdateNow(setInfo,t));
+    return <>
+      <ConfirmHost/>
+      {catalog&&<MorePage {...props} restore={restore} checkingUpdate={checkingUpdate} onCheckUpdate={checkUpdate}/>}
+      <ShellFooter updateInfo={info} busyRef={busy} checkingUpdate={checkingUpdate}
+        onCheckUpdate={checkUpdate} updateOperationRef={updateOperationRef}/>
+    </>;
+  }
+  const view=render(<Page catalog/>);
+  fireEvent.click(screen.getByRole("button",{name:L.toolGroupRecords}));
+  fireEvent.click(screen.getByRole("button",{name:L.versionCheck}));
+  view.rerender(<Page catalog={false}/>);
+  for(const label of [L.versionInstall,L.versionDownload]){
+    fireEvent.click(screen.getByRole("button",{name:label+" v"+version}));
+  }
+  expect(api.openPath).not.toHaveBeenCalled();
+  expect(api.onlineUpdateSupported).not.toHaveBeenCalled();
+  expect(api.checkGithubLatest).toHaveBeenCalledOnce();
+  await act(async()=>finish());
+  expect(screen.queryByText(L.versionChecking)).toBeNull();
+  if(mode==="empty")expect(screen.queryByText(L.versionDownload+" v"+version)).toBeNull();
+  else {
+    const name=L.versionInstall+" v"+(mode==="different"?"9.0.1":version);
+    await act(async()=>fireEvent.click(screen.getByRole("button",{name})));
+    expect(getConfirm()).toBeTruthy();
+    view.rerender(<Page catalog/>);
+    fireEvent.click(screen.getByRole("button",{name:L.toolGroupRecords}));
+    fireEvent.click(screen.getByRole("button",{name:L.versionCheck}));
+    expect(api.checkGithubLatest).toHaveBeenCalledOnce();
+    expect(getConfirm()).toBeTruthy();
+  }
 });
