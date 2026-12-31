@@ -9,6 +9,9 @@ fn fixture(
     run: impl FnOnce(&TempDir, &Path, &str, &str),
 ) {
     let _env = crate::backup::lock_backup_env();
+    // Copy preflight also reads the pending scans. Follow the order used
+    // by safe_copy and retire this fixture's scans before releasing the vault.
+    let _scans = crate::scan_allow::test_lock();
     let root = TempDir::new("vault-member");
     crate::backup::apply_private_acl(&root).unwrap();
     let store = root.subdir("vault");
@@ -454,8 +457,18 @@ fn a_matching_basename_in_another_folder_never_substitutes_for_the_selection() {
                 let folder =
                     Destination::capture(output.clone(), safe_copy::account().unwrap()).unwrap();
                 let op = Operation::begin("member", id).unwrap();
+                safe_copy::probe::reset();
                 let result = retrieve(&list, &row.id, &folder, &op).unwrap();
-                assert_eq!(result.items[0].state, safe_copy::State::Saved);
+                let counts = safe_copy::probe::counts();
+                assert_eq!(
+                    result.items[0].state,
+                    safe_copy::State::Saved,
+                    "legacy={legacy} selected={} reason={:?} writes={counts:?} outputs={:?}",
+                    row.relative,
+                    result.items[0].reason,
+                    fs::read_dir(&output).unwrap().count()
+                );
+                assert_eq!(counts, [1, expected.len(), 1, 1]);
                 assert_eq!(fs::read_dir(&output).unwrap().count(), 1);
                 assert_eq!(fs::read(output.join(leaf)).unwrap(), expected);
                 assert_eq!(fs::read(&original).unwrap(), b"new");
@@ -967,4 +980,44 @@ fn page_reader_rechecks_each_leaf_and_cannot_use_a_previous_parent_after_failure
     assert_eq!(reader.bytes(&second.join("same")), Some(3));
     assert_eq!(reader.bytes(&first.join("same")), Some(0));
     assert_eq!(reader.bytes(&first), None);
+}
+
+#[test]
+fn member_exports_respect_live_scan_targets_but_not_another_test_session() {
+    use crate::scan_allow::{self, AllowScope};
+    crate::test_support::isolated(|| {
+        let root = TempDir::new("member-scan-scope");
+        crate::backup::apply_private_acl(&root).unwrap();
+        let output = root.subdir("copy");
+        for active in [true, false] {
+            fixture(false, false, 1, |_, _, id, _| {
+                let list = lookup(id).unwrap();
+                let item = list.search("txt", 0, || false).unwrap().items.remove(0);
+                let folder =
+                    Destination::capture(output.clone(), safe_copy::account().unwrap()).unwrap();
+                if active {
+                    let reviewed = scan_allow::test_item(output.to_str().unwrap());
+                    scan_allow::remember_for_test(AllowScope::Installer, &[reviewed]);
+                }
+                safe_copy::probe::reset();
+                let op = Operation::begin("member", id).unwrap();
+                let report = retrieve(&list, &item.id, &folder, &op).unwrap();
+                let reason = report.items[0].reason.as_deref();
+                let files = fs::read_dir(&output).unwrap().count();
+                let counts = safe_copy::probe::counts();
+                println!("active={active} reason={reason:?} writes={counts:?} files={files}");
+                if active {
+                    assert_eq!(reason, Some("copy:scope"));
+                    assert_eq!((counts, files), ([0; 4], 0));
+                } else {
+                    assert_eq!(report.items[0].state, safe_copy::State::Saved, "{reason:?}");
+                    assert_eq!((counts, files), ([1, 6, 1, 1], 1));
+                    assert_eq!(
+                        fs::read(output.join("sample-000000.txt")).unwrap(),
+                        b"item-0"
+                    );
+                }
+            });
+        }
+    });
 }

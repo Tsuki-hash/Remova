@@ -503,6 +503,13 @@ fn hard_linked_member_is_never_selectable() {
 
 #[test]
 fn lock_keeps_original_and_only_a_new_scan_can_retry() {
+    // The last lock report belongs to the whole process, including after
+    // the writer releases CLEANUP_LOCK and before the next diagnosis.
+    crate::test_support::isolated(check_lock_keeps_original_and_only_a_new_scan_can_retry);
+}
+
+#[cfg(windows)]
+fn check_lock_keeps_original_and_only_a_new_scan_can_retry() {
     use std::os::windows::fs::OpenOptionsExt;
     for backup in [false, true] {
         sample(true, |s| {
@@ -1267,6 +1274,15 @@ fn a_stop_during_backup_must_not_erase_independent_scope_failures() {
 
 #[test]
 fn a_cancelled_cache_waiter_cannot_retire_another_cleanups_lock_diagnosis() {
+    // The last lock report belongs to the whole process, including after
+    // the writer releases CLEANUP_LOCK and before the next diagnosis.
+    crate::test_support::isolated(
+        check_a_cancelled_cache_waiter_cannot_retire_another_cleanups_lock_diagnosis,
+    );
+}
+
+#[cfg(windows)]
+fn check_a_cancelled_cache_waiter_cannot_retire_another_cleanups_lock_diagnosis() {
     use std::os::windows::fs::OpenOptionsExt;
     for backup in [false, true] {
         sample(true, |s| {

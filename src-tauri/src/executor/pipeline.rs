@@ -4583,6 +4583,13 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn a_reviewed_lock_remains_diagnosable_after_the_backup() {
+        // The last lock report belongs to the whole process, including after
+        // the writer releases CLEANUP_LOCK and before the next diagnosis.
+        crate::test_support::isolated(check_a_reviewed_lock_remains_diagnosable_after_the_backup);
+    }
+
+    #[cfg(windows)]
+    fn check_a_reviewed_lock_remains_diagnosable_after_the_backup() {
         use std::os::windows::fs::OpenOptionsExt;
         let _owners = isolated_file_owners();
         let _lock = crate::backup::lock_backup_env();
