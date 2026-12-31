@@ -66,3 +66,31 @@ function Assert-ReleaseDownloadNotes([string]$Body, [string]$Version, [switch]$U
         $index++
     }
 }
+
+# Read-only post-edit check. Use the publication returned by release-approval.ps1
+# in Verify mode and the attachment hashes from that same verified envelope.
+function Assert-CorrectedNotes($Before, $Current, $Publication, [string]$Tag,
+    [string]$ApprovedCommit, [string]$CurrentCommit, $Hashes) {
+    if ($ApprovedCommit -cnotmatch '^[a-f0-9]{40}$' -or $ApprovedCommit -cne $CurrentCommit -or
+        !$Before.id -or $Before.id -ne $Current.id -or !$Hashes.Count) {
+        throw 'Notes correction changed the release or tag identity.'
+    }
+    foreach ($release in @($Before, $Current)) {
+        if ($release.tag_name -cne $Tag -or $release.name -cne $Publication.name -or
+            $release.draft -ne $false -or $release.prerelease -ne $Publication.prerelease -or
+            $release.assets.Count -ne $Hashes.Count) {
+            throw 'Notes correction changed release metadata or attachment count.'
+        }
+    }
+    $bodyHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData(
+        [Text.Encoding]::UTF8.GetBytes($Current.body))).ToLowerInvariant()
+    if ($Publication.body_sha256 -cne $bodyHash) { throw 'Notes correction lacks approval for the exact public body.' }
+    foreach ($name in $Hashes.Keys) {
+        $old = @($Before.assets | Where-Object name -CEQ $name)
+        $new = @($Current.assets | Where-Object name -CEQ $name)
+        if ($old.Count -ne 1 -or $new.Count -ne 1 -or !$old[0].id -or $old[0].id -ne $new[0].id -or
+            $old[0].digest -cne $new[0].digest -or $new[0].digest -cne "sha256:$($Hashes[$name])") {
+            throw "Notes correction changed an attachment or lacks a matching digest for $name."
+        }
+    }
+}

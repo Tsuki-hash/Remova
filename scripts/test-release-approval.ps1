@@ -1,6 +1,7 @@
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/acceptance/acceptance-common.ps1"
 . "$PSScriptRoot/release-notes-policy.ps1"
+& "$PSScriptRoot/test-notes-correction.ps1"
 $temp = (Resolve-Path -LiteralPath ([IO.Path]::GetTempPath())).Path
 $root = Join-Path $temp "remova-release-approval-$([guid]::NewGuid().ToString('N'))"
 New-Item -ItemType Directory -Path $root | Out-Null

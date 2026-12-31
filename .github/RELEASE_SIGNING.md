@@ -223,6 +223,12 @@ The draft contains NSIS, MSI and portable packages, `SHA256SUMS.txt` and
 
 The NSIS update manifest uses the custom target `windows-x86_64-nsis`.
 MSI and portable users retain manual updates. Existing releases cannot be overwritten.
+### Correcting published notes
+
+Keep the original approval, public release JSON, tag commit and attachment digests. Review the exact replacement body and run the same local approval and verification commands against the original files and commit. Store the new approval separately with its actual date. For an earlier correction that lacks this record, verify the current public body and record both dates. Do not rerun the publication workflow for a notes edit.
+
+After an authorized edit, read the public release and tag again. Run `Assert-CorrectedNotes` from `scripts/release-notes-policy.ps1` with the original and current release objects, the verified publication, tag, approved and current commit IDs, and asset hashes from the verified payload. Keep the readback with the approval. A differing body, release ID, tag commit or attachment requires investigation.
+
 No tags, builds or releases are triggered merely by editing these files.
 
 Run `pwsh -NoProfile -File scripts/test-release-signing-policy.ps1` to check policy
