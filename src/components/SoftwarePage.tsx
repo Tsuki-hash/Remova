@@ -147,6 +147,7 @@ export type SoftwarePageProps = import("./AiScope").NarrativeView & {
   checkupScanStatus?: ReactNode;
   checkupOrphanScan: () => void;
   onGoOrphans: () => void;
+  reviewNavigation?: import("./PendingUninstallReviews").ReviewNavigation;
   batching: boolean;
   batchIndex: number;
   batchTotal: number;
@@ -410,7 +411,7 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
         </div>
       )}
       {p.uninstallStage !== "idle" && <UninstallStageBar stage={p.uninstallStage} />}
-      <PendingUninstallReviews onEmptyFocus={() => softwareSearch.current?.focus()} compact rules={p.ignoreRules} busy={p.busy || Boolean(p.uninstallingKey)} onGoOrphans={p.onGoOrphans} />
+      <PendingUninstallReviews {...p.reviewNavigation} onEmptyFocus={() => softwareSearch.current?.focus()} compact rules={p.ignoreRules} busy={p.busy || Boolean(p.uninstallingKey)} onGoOrphans={p.onGoOrphans} />
       {visibleReviews.length > 0 && (
         <section aria-label={L.uninstallReviewList} style={{ ...css.card, maxHeight: 224, overflowY: "auto", padding: 12, marginBottom: 10, lineHeight: 1.6 }}>
           {visibleReviews.map(review => {

@@ -1,5 +1,6 @@
 //! A single-use navigation hint. Only an ordinary scan can authorize cleanup.
 use super::*;
+use crate::executor::pending_review;
 use crate::executor::reboot::{gate_status, GateStatus};
 use crate::orphans::OrphanScanResult;
 use crate::scan_allow::{self, ORPHAN_SCAN_KEY};
@@ -24,6 +25,7 @@ struct Baseline {
 
 enum Source {
     Inventory(Baseline),
+    Review(pending_review::Target),
 }
 
 struct Locator {
@@ -99,6 +101,19 @@ pub(super) fn associate(id: &str, row: usize) -> Result<Association, String> {
     })
 }
 
+pub(crate) fn pending(id: u32, reference: String) -> Result<Association, String> {
+    reset();
+    let source = Source::Review(pending_review::Target::new(id, reference)?);
+    let marker = visibility()?.1;
+    prepare(source, scope()?, marker, || Ok(())).map_err(|e| {
+        if e == STALE {
+            pending_review::STALE.into()
+        } else {
+            e
+        }
+    })
+}
+
 fn reset() {
     scan_task::publish(|| {
         if let Ok(mut pending) = PENDING.lock() {
@@ -110,6 +125,14 @@ fn reset() {
 impl Source {
     fn verify(&self, rules: &IgnoreList, raw: &[InstalledApp]) -> Result<Entry, Location> {
         match self {
+            Self::Review(target) => {
+                let app = target.verify().map_err(|_| Location::Stale)?;
+                let entry = Entry::from_app(&app);
+                if !entry.visible(rules) || occupied(&entry, raw) {
+                    return Err(Location::Stale);
+                }
+                Ok(entry)
+            }
             Self::Inventory(b) => {
                 let file = storage::path().map_err(|_| Location::Stale)?;
                 let (stamp, saved) = storage::load(&file).map_err(|_| Location::Stale)?;

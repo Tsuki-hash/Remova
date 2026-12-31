@@ -11,6 +11,9 @@ vi.mock("../lib/confirm", () => ({ requestConfirmEx: vi.fn() }));
 vi.mock("../lib/api", () => ({ api: {
   pendingUninstallReviews: vi.fn(),
   checkPendingUninstallReview: vi.fn(),
+  matchPendingInstall: vi.fn(), closeLeftoverLocator: vi.fn(async () => {}),
+  beginAssociationScan: vi.fn(async () => 77), cancelAssociationScan: vi.fn(async () => true),
+  associationScanProgress: vi.fn(async () => null),
   dismissPendingUninstallReview: vi.fn(),
   resetCorruptUninstallReviews: vi.fn(),
 } }));
@@ -59,7 +62,7 @@ it("reuses the rule projection without re-reading every rule for every pending r
 it("rechecks a saved reminder and removes it only when the user dismisses it", async () => {
   const L = t();
   const orphans = vi.fn();
-  const row = { id: 15, name: "Sample Editor", version: "1.0" };
+  const row = { review_ref: "a", id: 15, name: "Sample Editor", version: "1.0" };
   vi.mocked(api.pendingUninstallReviews).mockResolvedValue([row]);
   vi.mocked(api.checkPendingUninstallReview)
     .mockResolvedValueOnce("awaiting_restart")
@@ -81,7 +84,7 @@ it("rechecks a saved reminder and removes it only when the user dismisses it", a
   expect(api.dismissPendingUninstallReview).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: L.pendingReviewDismiss }));
   await waitFor(() => expect(screen.queryByText("Sample Editor · 1.0")).toBeNull());
-  expect(api.dismissPendingUninstallReview).toHaveBeenCalledWith(row.id);
+  expect(api.dismissPendingUninstallReview).toHaveBeenCalledWith(row.id, row.review_ref);
 });
 
 it("drops previous identities immediately while rules change and restores them after undo",async()=>{
@@ -128,4 +131,27 @@ it.each([false, true])("preserves a verified status after a failed dismissal and
   screen.getByText("Outside").focus();
   await waitFor(() => expect(screen.queryByText("Two · 1")).toBeNull());
   expect(document.activeElement).toBe(screen.getByText("Outside"));
+});
+
+it("checks exact reminder versions and hands off only verified locations without dismissing", async () => {
+  const row = { id: 7, name: "Preview", version: "1", review_ref: "original", has_location: true };
+  vi.mocked(api.pendingUninstallReviews).mockResolvedValue([row]);
+  vi.mocked(api.checkPendingUninstallReview).mockResolvedValue("removed");
+  vi.mocked(api.matchPendingInstall).mockResolvedValue({ match: { candidate_id: "hint" } });
+  const locate = vi.fn();
+  const props = { busy: false, onGoOrphans: vi.fn(), onLocate: locate };
+  const page = render(<PendingUninstallReviews {...props} />);
+  fireEvent.click(await screen.findByText(t().pendingReviewCheck));
+  fireEvent.click(await screen.findByText(t().pendingLocate));
+  await waitFor(() => expect(locate).toHaveBeenCalledWith("hint", "original"));
+  expect(api.checkPendingUninstallReview).toHaveBeenCalledWith(7, "original");
+  expect(api.matchPendingInstall).toHaveBeenCalledWith(7, "original", 77);
+  expect(api.dismissPendingUninstallReview).not.toHaveBeenCalled();
+  vi.mocked(api.pendingUninstallReviews).mockResolvedValue([{ ...row, review_ref: "new", version: "2" }]);
+  page.rerender(<PendingUninstallReviews {...props} busy />);
+  page.rerender(<PendingUninstallReviews {...props} />);
+  await screen.findByText("Preview · 2");
+  expect(screen.queryByText(t().pendingLocate)).toBeNull();
+  fireEvent.click(screen.getByText(t().pendingReviewDismiss));
+  expect(api.dismissPendingUninstallReview).toHaveBeenCalledWith(7, "new");
 });

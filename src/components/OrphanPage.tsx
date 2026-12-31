@@ -309,7 +309,7 @@ export function OrphanPage({
           </button>
         </div>
         {request && <div>
-          <button disabled={phase === "cleaning"} onClick={onReturn}>← {L.backInventory}</button>
+          <button disabled={phase === "cleaning"} onClick={onReturn}>← {request.source === "review" ? L.backReview : L.backInventory}</button>
           {typeof location === "string" && <p role="status">{location === "no_match" ? L.inventoryNoMatch :
             location === "incomplete" ? L.inventoryIncomplete : location === "occupied" ? L.inventoryOccupied :
             location === "cancelled" ? L.scanCancelledIncomplete : L.locatorStale}</p>}
@@ -368,7 +368,7 @@ export function OrphanPage({
               <OrphanOriginGroups
                 key={scopeRevision}
                 focusKey={typeof location === "object" ? location.key : undefined}
-                focusLabel={L.locatedInventory}
+                focusLabel={request?.source === "review" ? L.locatedReview : L.locatedInventory}
                 groups={groups}
                 compact
                 selectedPaths={selected}

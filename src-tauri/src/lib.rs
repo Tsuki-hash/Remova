@@ -2257,15 +2257,31 @@ async fn list_pending_uninstall_reviews(
 #[tauri::command]
 async fn check_pending_uninstall_review(
     id: u32,
+    review_ref: String,
 ) -> Result<executor::pending_review::ReviewStatus, String> {
-    tauri::async_runtime::spawn_blocking(move || executor::pending_review::check(id))
+    tauri::async_runtime::spawn_blocking(move || executor::pending_review::check(id, &review_ref))
         .await
         .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
-async fn dismiss_pending_uninstall_review(id: u32) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || executor::pending_review::dismiss(id))
+async fn match_pending_install(
+    id: u32,
+    review_ref: String,
+    scan_id: u32,
+) -> Result<inventory::Association, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        scan_task::run_scoped(scan_id, "inventory-match", || {
+            inventory::locator::pending(id, review_ref)
+        })
+    })
+    .await
+    .map_err(|_| "pending_review:unavailable")??
+}
+
+#[tauri::command]
+async fn dismiss_pending_uninstall_review(id: u32, review_ref: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || executor::pending_review::dismiss(id, &review_ref))
         .await
         .map_err(|error| error.to_string())?
 }
@@ -2576,6 +2592,7 @@ pub fn run() {
         // `reboot_gate_status`
         // `list_pending_uninstall_reviews`
         // `check_pending_uninstall_review`
+        // `match_pending_install`
         // `dismiss_pending_uninstall_review`
         // `reset_corrupt_uninstall_reviews`
         // `clear_corrupt_reboot_gate`
@@ -2724,6 +2741,7 @@ pub fn run() {
             reboot_gate_status,
             list_pending_uninstall_reviews,
             check_pending_uninstall_review,
+            match_pending_install,
             dismiss_pending_uninstall_review,
             reset_corrupt_uninstall_reviews,
             clear_corrupt_reboot_gate,

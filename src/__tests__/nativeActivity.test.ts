@@ -25,6 +25,7 @@ const foregroundReads: [string, () => Promise<unknown>][] = [
   ["diagnose_locked_path", () => api.diagnoseLockedPath("sample")],
   ["deep_registry_check", () => api.deepRegistryCheck("sample")],
   ["suggest_ignore_rules", () => api.suggestIgnoreRules("sample", [])],
+  ["match_pending_install", () => api.matchPendingInstall(1, "ref", 2)],
   ["match_previous_install", () => api.matchPrevious("session", 1, 2)],
   ["scan_orphan_leftovers", api.orphanScan],
   ["begin_association_scan", api.beginAssociationScan],

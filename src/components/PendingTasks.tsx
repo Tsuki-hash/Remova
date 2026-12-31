@@ -13,7 +13,7 @@ import type { ToolboxRequest } from "./MorePage";
 import { PendingUninstallReviews } from "./PendingUninstallReviews";
 import "./TaskHome.css";
 
-export function PendingTasks({ inline = false, busy, monitoring, monitorRecovery, onClose, onOpenTool, onGoOrphans, rules }: {
+export function PendingTasks({ inline = false, busy, monitoring, monitorRecovery, onClose, onOpenTool, onGoOrphans, rules, reviewNavigation }: {
   inline?: boolean;
   rules?: import("../lib/api").IgnoreLists;
   busy: boolean;
@@ -22,6 +22,7 @@ export function PendingTasks({ inline = false, busy, monitoring, monitorRecovery
   onClose: () => void;
   onOpenTool: (request: ToolboxRequest) => void;
   onGoOrphans: () => void;
+  reviewNavigation?: import("./PendingUninstallReviews").ReviewNavigation;
 }) {
   const L = t();
   const sources = new Set<string>();
@@ -86,7 +87,7 @@ export function PendingTasks({ inline = false, busy, monitoring, monitorRecovery
         {snapshot.gate === "unknown" && <p role="alert">{L.rebootGateUnknown}</p>}
         {snapshot.gate === "corrupt" && <div role="alert"><strong>{L.rebootGateCorruptTitle}</strong>
           <p>{L.pendingGateRepair}</p></div>}
-        <PendingUninstallReviews onEmptyFocus={() => refreshButton.current?.focus()} rules={rules} busy={busy} onGoOrphans={onGoOrphans} />
+        <PendingUninstallReviews {...reviewNavigation} onEmptyFocus={() => refreshButton.current?.focus()} rules={rules} busy={busy} onGoOrphans={onGoOrphans} />
         {trackPending && (
           <div className="remova-inbox-item">
             <div><strong>{L.monitorInstall}</strong><p>{monitoring ? L.pendingTrackingActive

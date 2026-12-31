@@ -174,7 +174,7 @@ function invoke<T>(command: string, args?: Record<string, unknown>, readOnly = f
   return watchPendingWrite(command,call);
 }
 
-export type PendingUninstallReview = { id: number; name: string; version: string; hidden?: boolean };
+export type PendingUninstallReview = { review_ref?: string; has_location?: boolean; id: number; name: string; version: string; hidden?: boolean };
 export type PendingUninstallReviewStatus = "awaiting_restart" | "installed" | "removed" | "unverified";
 
 export type PendingMigration = {
@@ -295,10 +295,14 @@ export const api = {
   cancelCleanup: (operationId: number) => invoke<boolean>("cancel_cleanup", { operationId }),
   rebootGateStatus: () => invoke<string>("reboot_gate_status"),
   pendingUninstallReviews: () => invoke<PendingUninstallReview[]>("list_pending_uninstall_reviews"),
-  checkPendingUninstallReview: (id: number) => invoke<PendingUninstallReviewStatus>("check_pending_uninstall_review", { id }),
+  checkPendingUninstallReview: (id: number, reviewRef: string | undefined) =>
+    invoke<PendingUninstallReviewStatus>("check_pending_uninstall_review", { id, reviewRef }),
+  matchPendingInstall: (id: number, reviewRef: string, scanId: number) =>
+    invoke<PreviousMatch>("match_pending_install", { id, reviewRef, scanId }, true),
   resetCorruptUninstallReviews: (approved: boolean) =>
     invoke<boolean>("reset_corrupt_uninstall_reviews", { approved }),
-  dismissPendingUninstallReview: (id: number) => invoke<void>("dismiss_pending_uninstall_review", { id }),
+  dismissPendingUninstallReview: (id: number, reviewRef: string | undefined) =>
+    invoke<void>("dismiss_pending_uninstall_review", { id, reviewRef }),
   // True only when the damaged file was archived. False means no archive was needed.
   clearCorruptRebootGate: () => invoke<boolean>("clear_corrupt_reboot_gate"),
   listApps: () => invoke<InstalledAppsSnapshot>("list_installed_apps"),

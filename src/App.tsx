@@ -125,7 +125,8 @@ export default function App() {
   const [showInspector, setShowInspector] = useState(false);
   const [showInventory, setShowInventory] = useState(false);
   const [anchor, setAnchor] = useState<InventoryAnchor>();
-  const [trip, setTrip] = useState<{ request: LeftoverRequest; from: NavId; anchor?: InventoryAnchor }>();
+  const [trip, setTrip] = useState<{ request: LeftoverRequest; from: NavId; anchor?: InventoryAnchor; review?: string }>();
+  const [reviewReturn, setReviewReturn] = useState<string>();
   const [rawOrphanReport, setOrphanReport] = useState<FullCleanupReport | null>(null);
   const coreSetReport = useCallback((value: CleanupReport | FullCleanupReport | null, expected?: FullCleanupReport) => {
     if (value && "deleted" in value && !value.dry_run && !reviewSessionFor(value)) startReportReview(value);
@@ -181,11 +182,12 @@ export default function App() {
     savedRules.current = true;
     if (!initial) {
       setAnchor(undefined);
-      setTrip(current => current && { from: current.from, request: { source: "inventory", id: "" } });
+      setReviewReturn(undefined);
+      setTrip(current => current && { from: current.from, request: { source: current.request.source, id: "" } });
     }
     coreSetIgnoreLists(lists);
     setRuleStatus("ready");
-  }, [coreSetIgnoreLists, setRuleStatus, setTrip, setAnchor]);
+  }, [coreSetIgnoreLists, setRuleStatus, setTrip, setAnchor, setReviewReturn]);
   useEffect(() => {
     if (ruleStatus !== "retry") return;
     let live = true;
@@ -1095,12 +1097,22 @@ export default function App() {
     L,
   });
 
+  const reviewNavigation = useMemo(() => ({
+    onLocate(id: string, review: string) {
+      setTrip({ request: { id, source: "review" }, from: nav, review });
+      setPendingOpen(false);
+      goNav("orphans");
+    },
+    returnRef: reviewReturn,
+    onReturned: () => setReviewReturn(undefined),
+  }), [nav, goNav, reviewReturn]);
+
   return (
     <>
       <ConfirmHost />
       <CloseChoiceHost />
       <ToastHost />
-      {pendingOpen && <PendingTasks
+      {pendingOpen && <PendingTasks reviewNavigation={reviewNavigation}
         rules={ignoreRules}
         busy={workspaceBusy}
         monitoring={monitoring}
@@ -1254,8 +1266,17 @@ export default function App() {
                 if (!trip) return;
                 setAnchor(trip.anchor);
                 setTrip(undefined);
-                goNav(trip.from);
-                setShowInventory(true);
+                if (trip.request.source === "inventory") {
+                  goNav(trip.from);
+                  setShowInventory(true);
+                } else {
+                  setReviewReturn(trip.review);
+                  if (trip.from === "records") openHomeTool({ tool: "pending" });
+                  else {
+                    goNav(trip.from);
+                    if (trip.from === "home") setPendingOpen(true);
+                  }
+                }
               }}
               lastReport={orphanReport}
               onLastReport={(r: FullCleanupReport) => {
@@ -1298,7 +1319,7 @@ export default function App() {
                 }
               }}
               batchCount={batchResults.length}
-              pendingContent={<PendingTasks inline rules={ignoreRules} busy={workspaceBusy}
+              pendingContent={<PendingTasks reviewNavigation={reviewNavigation} inline rules={ignoreRules} busy={workspaceBusy}
                 monitoring={monitoring} monitorRecovery={monitorRecovery}
                 onClose={() => setPendingOpen(false)} onOpenTool={openHomeTool} onGoOrphans={() => goNav("orphans")} />}
               batchContent={onDismiss => !batching && <BatchSummaryPanel
@@ -1360,6 +1381,7 @@ export default function App() {
               <ScanProgressBar progress={scanProgress} onCancel={cancelScan} />
               <SoftwarePage
                 {...softwareProps}
+                reviewNavigation={reviewNavigation}
                 onShowInspector={openInspector}
                 onOpenMonitor={() => openHomeTool({ tool: "monitor" })}
                 onInspectFolder={() => { if (!taskNavigationBlocked()) setInspection({path: ""}); }}

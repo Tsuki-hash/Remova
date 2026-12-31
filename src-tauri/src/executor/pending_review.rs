@@ -14,7 +14,21 @@ const MAX_RECORDS: usize = 32;
 const MAX_BYTES: usize = 512 * 1024;
 const UNAVAILABLE: &str = "pending_review:unavailable";
 const CORRUPT: &str = "pending_review:corrupt";
-static FILE: Mutex<()> = Mutex::new(());
+pub(crate) const STALE: &str = "pending_review:stale";
+
+struct Generation {
+    identity: (u64, [u8; 16]),
+    digest: String,
+    account: String,
+    rules: String,
+    tokens: Vec<String>,
+}
+
+// Only the current projection is retained. Every committed mutation discards it.
+static FILE: Mutex<Option<Generation>> = Mutex::new(None);
+
+#[cfg(test)]
+thread_local! { static TEST_PROFILE: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) }; }
 
 #[derive(Deserialize, Serialize)]
 struct Reminder {
@@ -54,11 +68,19 @@ impl Reminder {
 struct Reminders {
     sequence: u32,
     rows: Vec<Reminder>,
+    #[serde(skip)]
+    identity: (u64, [u8; 16]),
+    #[serde(skip)]
+    digest: String,
+    #[serde(skip)]
+    tokens: Vec<String>,
 }
 
 #[derive(Serialize)]
 pub(crate) struct PendingReview {
     hidden: bool,
+    review_ref: String,
+    has_location: bool,
     id: u32,
     name: String,
     version: String,
@@ -74,6 +96,10 @@ pub(crate) enum ReviewStatus {
 }
 
 fn profile_file() -> Result<PathBuf, String> {
+    #[cfg(test)]
+    if let Some(path) = TEST_PROFILE.with(|f| f.borrow().clone()) {
+        return Ok(path);
+    }
     #[cfg(windows)]
     if let Some(root) =
         crate::sysops::lookup_known_folder(&windows::Win32::UI::Shell::FOLDERID_LocalAppData)
@@ -95,11 +121,18 @@ fn load(path: &Path) -> Result<Reminders, String> {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Reminders::default()),
         Err(_) => return Err(UNAVAILABLE.into()),
     };
+    let identity = fsutil::object_identity(&file).map_err(|_| UNAVAILABLE)?;
     let mut bytes = Vec::new();
     file.take((MAX_BYTES + 1) as u64)
         .read_to_end(&mut bytes)
         .map_err(|_| UNAVAILABLE)?;
-    decode(&bytes)
+    let mut state = decode(&bytes)?;
+    state.identity = identity;
+    state.digest = crate::path_seal::map_digest(&bytes);
+    if state.digest.is_empty() {
+        return Err(UNAVAILABLE.into());
+    }
+    Ok(state)
 }
 
 fn decode(bytes: &[u8]) -> Result<Reminders, String> {
@@ -107,7 +140,8 @@ fn decode(bytes: &[u8]) -> Result<Reminders, String> {
         return Err(CORRUPT.into());
     }
     let saved: Reminders = serde_json::from_slice(bytes).map_err(|_| CORRUPT)?;
-    if saved.rows.len() > MAX_RECORDS {
+    let mut ids = std::collections::HashSet::new();
+    if saved.rows.len() > MAX_RECORDS || saved.rows.iter().any(|r| !ids.insert(r.id)) {
         return Err(CORRUPT.into());
     }
     Ok(saved)
@@ -115,7 +149,7 @@ fn decode(bytes: &[u8]) -> Result<Reminders, String> {
 
 #[cfg(windows)]
 fn quarantine_corrupt(path: &Path) -> Result<bool, String> {
-    let _lock = FILE.lock().map_err(|_| UNAVAILABLE)?;
+    let mut generation = FILE.lock().map_err(|_| UNAVAILABLE)?;
     let mut snapshot = match fsutil::PinnedLocalDeleteTree::with_rename_security(path, 1) {
         Ok(snapshot) => snapshot,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
@@ -138,6 +172,7 @@ fn quarantine_corrupt(path: &Path) -> Result<bool, String> {
         &archive,
     )
     .map_err(|_| UNAVAILABLE)?;
+    *generation = None;
     Ok(true)
 }
 
@@ -155,16 +190,26 @@ fn transact(
     path: &Path,
     change: impl FnOnce(&mut Reminders) -> Result<(), String>,
 ) -> Result<(), String> {
-    let _lock = FILE.lock().map_err(|_| UNAVAILABLE)?;
+    let mut generation = FILE.lock().map_err(|_| UNAVAILABLE)?;
     let parent = path.parent().ok_or(UNAVAILABLE)?;
     let _pins = fsutil::create_dirs_pinned(parent).map_err(|_| UNAVAILABLE)?;
     let mut state = load(path)?;
     change(&mut state)?;
+    commit(path, &state, &mut generation)
+}
+
+fn commit(
+    path: &Path,
+    state: &Reminders,
+    generation: &mut Option<Generation>,
+) -> Result<(), String> {
     let json = serde_json::to_vec(&state).map_err(|_| UNAVAILABLE)?;
     if json.len() > MAX_BYTES {
         return Err(UNAVAILABLE.into());
     }
-    fsutil::write_bytes_atomic(path, &json).map_err(|_| UNAVAILABLE.into())
+    fsutil::write_bytes_atomic(path, &json).map_err(|_| UNAVAILABLE)?;
+    *generation = None;
+    Ok(())
 }
 
 fn save(path: &Path, scanned: &ScannedApp, boot: Option<String>) -> Result<(), String> {
@@ -206,19 +251,69 @@ pub(super) fn remember(scanned: &ScannedApp) -> Result<(), String> {
     save(&profile_file()?, scanned, reboot::system_boot_id())
 }
 
+fn snapshot(
+    path: &Path,
+    generation: &mut Option<Generation>,
+) -> Result<(Reminders, crate::ignore::IgnoreList), String> {
+    let (rules, marker) = crate::inventory::visibility().map_err(|_| UNAVAILABLE)?;
+    let account = crate::sysops::current_user_sid().ok_or(UNAVAILABLE)?;
+    let mut saved = match load(path) {
+        Ok(saved) => saved,
+        Err(error) => {
+            *generation = None;
+            return Err(error);
+        }
+    };
+    if !generation.as_ref().is_some_and(|g| {
+        g.identity == saved.identity
+            && g.digest == saved.digest
+            && g.account == account
+            && g.rules == marker
+    }) {
+        *generation = None;
+        let tokens = saved
+            .rows
+            .iter()
+            .map(|_| crate::inventory::token())
+            .collect::<Result<Vec<_>, _>>()?;
+        *generation = Some(Generation {
+            identity: saved.identity,
+            digest: saved.digest.clone(),
+            account,
+            rules: marker,
+            tokens,
+        });
+    }
+    saved
+        .tokens
+        .clone_from(&generation.as_ref().ok_or(UNAVAILABLE)?.tokens);
+    Ok((saved, rules))
+}
+
+fn index(saved: &Reminders, id: u32, reference: &str) -> Result<usize, String> {
+    saved
+        .rows
+        .iter()
+        .zip(&saved.tokens)
+        .position(|(row, token)| row.id == id && token == reference)
+        .ok_or_else(|| STALE.into())
+}
+
 pub(crate) fn list() -> Result<Vec<PendingReview>, String> {
-    let _lock = FILE.lock().map_err(|_| UNAVAILABLE)?;
-    Ok(public_rows(
-        load(&profile_file()?)?,
-        &crate::ignore::load_checked()?,
-    ))
+    list_at(&profile_file()?)
+}
+fn list_at(path: &Path) -> Result<Vec<PendingReview>, String> {
+    let mut generation = FILE.lock().map_err(|_| UNAVAILABLE)?;
+    let (saved, rules) = snapshot(path, &mut generation)?;
+    Ok(public_rows(saved, &rules))
 }
 
 fn public_rows(reminders: Reminders, rules: &crate::ignore::IgnoreList) -> Vec<PendingReview> {
     reminders
         .rows
         .into_iter()
-        .map(|row| {
+        .enumerate()
+        .map(|(i, row)| {
             let hidden = crate::ignore::is_app_ignored(
                 rules,
                 &row.name,
@@ -227,6 +322,8 @@ fn public_rows(reminders: Reminders, rules: &crate::ignore::IgnoreList) -> Vec<P
             );
             PendingReview {
                 id: row.id,
+                review_ref: reminders.tokens.get(i).cloned().unwrap_or_default(),
+                has_location: !hidden && !row.install_location.trim().is_empty(),
                 hidden,
                 name: if hidden { String::new() } else { row.name },
                 version: if hidden { String::new() } else { row.version },
@@ -235,11 +332,16 @@ fn public_rows(reminders: Reminders, rules: &crate::ignore::IgnoreList) -> Vec<P
         .collect()
 }
 
-pub(crate) fn dismiss(id: u32) -> Result<(), String> {
-    transact(&profile_file()?, |state| {
-        state.rows.retain(|row| row.id != id);
-        Ok(())
-    })
+pub(crate) fn dismiss(id: u32, reference: &str) -> Result<(), String> {
+    dismiss_at(&profile_file()?, id, reference)
+}
+
+fn dismiss_at(path: &Path, id: u32, reference: &str) -> Result<(), String> {
+    let mut generation = FILE.lock().map_err(|_| UNAVAILABLE)?;
+    let (mut saved, _) = snapshot(path, &mut generation)?;
+    let i = index(&saved, id, reference)?;
+    saved.rows.remove(i);
+    commit(path, &saved, &mut generation)
 }
 
 fn inspect(
@@ -298,29 +400,89 @@ fn review_registration(scanned: &ScannedApp) -> RegistrationState {
     state
 }
 
-pub(crate) fn check(id: u32) -> Result<ReviewStatus, String> {
-    let saved = {
-        let _lock = FILE.lock().map_err(|_| UNAVAILABLE)?;
-        load(&profile_file()?)?
-            .rows
-            .into_iter()
-            .find(|row| row.id == id)
-            .ok_or(UNAVAILABLE)?
-    };
-    Ok(inspect(
-        saved.boot.as_deref(),
-        reboot::system_boot_id().as_deref(),
+fn visible(id: u32, reference: &str) -> Result<Reminder, String> {
+    let mut generation = FILE.lock().map_err(|_| UNAVAILABLE)?;
+    let (mut saved, rules) = snapshot(&profile_file()?, &mut generation)?;
+    let i = index(&saved, id, reference)?;
+    let row = saved.rows.swap_remove(i);
+    if crate::ignore::is_app_ignored(&rules, &row.name, &row.publisher, &row.install_location) {
+        return Err(STALE.into());
+    }
+    Ok(row)
+}
+
+fn valid_boot(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()) && id.bytes().any(|b| b != b'0')
+}
+
+fn status(saved: &Reminder, boot: Option<&str>) -> ReviewStatus {
+    let prior = saved
+        .boot
+        .as_deref()
+        .filter(|value| valid_boot(value))
+        .map(str::to_ascii_lowercase);
+    inspect(
+        prior.as_deref(),
+        boot.filter(|value| valid_boot(value)),
         reboot::gate_status(),
         || review_registration(&saved.scanned()),
-    ))
+    )
+}
+
+pub(crate) fn check(id: u32, reference: &str) -> Result<ReviewStatus, String> {
+    let saved = visible(id, reference)?;
+    let boot = reboot::system_boot_id();
+    let result = status(&saved, boot.as_deref());
+    visible(id, reference)?;
+    if boot != reboot::system_boot_id() {
+        return Err(STALE.into());
+    }
+    Ok(result)
+}
+
+pub(crate) struct Target {
+    id: u32,
+    reference: String,
+    boot: String,
+}
+
+impl Target {
+    pub(crate) fn new(id: u32, reference: String) -> Result<Self, String> {
+        let boot = reboot::system_boot_id()
+            .filter(|value| valid_boot(value))
+            .ok_or(STALE)?;
+        Ok(Self {
+            id,
+            reference,
+            boot,
+        })
+    }
+
+    pub(crate) fn verify(&self) -> Result<InstalledApp, String> {
+        let row = visible(self.id, &self.reference)?;
+        if row.install_location.trim().is_empty()
+            || status(&row, Some(&self.boot)) != ReviewStatus::Removed
+            || reboot::system_boot_id().as_ref() != Some(&self.boot)
+            || reboot::gate_status() != GateStatus::Clear
+        {
+            return Err(STALE.into());
+        }
+        visible(self.id, &self.reference)?;
+        Ok(row.scanned().app)
+    }
 }
 
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
 
+    // Production has one active profile. Independent fixture files must not
+    // replace another test's process-wide reminder projection.
+    static PROFILE: Mutex<()> = Mutex::new(());
+
     #[test]
     fn quarantine_preserves_invalid_bytes_and_the_next_reminder_can_be_saved() {
+        let _profile = PROFILE.lock().unwrap_or_else(|e| e.into_inner());
         let temp = crate::test_support::TempDir::new("pending_review_quarantine");
         let path = temp.path().join("reviews.json");
         let valid = br#"{"sequence":0,"rows":[]}"#;
@@ -431,6 +593,7 @@ mod tests {
 
     #[test]
     fn local_reminder_survives_reads_without_carrying_uninstall_commands() {
+        let _profile = PROFILE.lock().unwrap_or_else(|e| e.into_inner());
         let lab = crate::test_support::TempDir::new("pending_review");
         let path = lab.join("review.json");
         assert!(load(&path).unwrap().rows.is_empty());
@@ -454,6 +617,23 @@ mod tests {
         save(&path, &scanned, Some("new".into())).unwrap();
         assert_eq!(load(&path).unwrap().rows[0].id, 2);
         assert_eq!(load(&path).unwrap().rows.len(), 1);
+        let original = std::fs::read(&path).unwrap();
+        crate::ignore::with_test_ignore_path(lab.join("rules.json"), || {
+            let first = list_at(&path).unwrap().remove(0);
+            assert!(first.has_location && !first.review_ref.is_empty());
+            assert_eq!(first.review_ref, list_at(&path).unwrap()[0].review_ref);
+            assert!(dismiss_at(&path, first.id, "wrong").is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), original);
+            fsutil::write_bytes_atomic(&path, &original).unwrap();
+            let next = list_at(&path).unwrap().remove(0);
+            assert_ne!(first.review_ref, next.review_ref);
+            assert!(dismiss_at(&path, first.id, &first.review_ref).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), original);
+            dismiss_at(&path, next.id, &next.review_ref).unwrap();
+            assert!(list_at(&path).unwrap().is_empty());
+            assert!(dismiss_at(&path, next.id, &next.review_ref).is_err());
+            fsutil::write_bytes_atomic(&path, &original).unwrap();
+        });
         let mut sibling = scanned.clone();
         sibling.app.source = "HKLM32".into();
         sibling.app.registry_key = r"HKLM32\Software\Other".into();
@@ -481,11 +661,74 @@ mod tests {
             let rows = public_rows(load(&path).unwrap(), &rules);
             assert_eq!(rows.len(), 2);
             let masked = rows.iter().find(|row| row.id == 2).unwrap();
-            assert!(masked.name.is_empty() && masked.version.is_empty());
+            assert!(masked.name.is_empty() && masked.version.is_empty() && !masked.has_location);
             assert_eq!(rows.iter().any(|row| row.version == "9"), index != 0);
         }
         assert!(public_rows(load(&path).unwrap(), &Default::default())
             .iter()
             .any(|r| r.name == "Demo" && r.version == "2"));
+    }
+
+    #[test]
+    fn restarted_reminder_locates_without_inventory_and_does_not_dismiss() {
+        let _profile = PROFILE.lock().unwrap_or_else(|e| e.into_inner());
+        use crate::inventory::{locator, Association};
+        let _lock = crate::scan_allow::test_lock();
+        let dir = crate::test_support::TempDir::new("review-location");
+        let root = dir.subdir("Program Files");
+        let _roots = crate::orphans::use_test_roots(vec![root]);
+        let folder = dir.subdir("Program Files/ReviewTarget");
+        let sentinel = folder.join("program.exe");
+        std::fs::write(&sentinel, b"retain").unwrap();
+        let file = dir.join("private/reviews.json");
+        TEST_PROFILE.with(|f| f.replace(Some(file.clone())));
+        let _source = crate::apps::inventory_test_support::use_source(|| {
+            (
+                vec![],
+                crate::scan_contract::ScanCompleteness {
+                    roots_scanned: 4,
+                    ..Default::default()
+                },
+            )
+        });
+        crate::ignore::with_test_ignore_path(dir.join("rules.json"), || {
+            let app=Reminder{id:0,boot:None,name:"ReviewTarget".into(),version:"1".into(),publisher:"Example".into(),
+                source:"HKCU".into(), registry_key:r"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\RemovaReviewFixtureNeverInstalled".into(),
+                install_location:folder.display().to_string(),aliases:vec![]}.scanned();
+            let current = reboot::system_boot_id().unwrap();
+            for (boot, status) in [
+                (current, ReviewStatus::AwaitingRestart),
+                ("bad".into(), ReviewStatus::Unverified),
+            ] {
+                save(&file, &app, Some(boot)).unwrap();
+                let row = list().unwrap().remove(0);
+                assert_eq!(check(row.id, &row.review_ref).unwrap(), status);
+                assert!(locator::pending(row.id, row.review_ref).is_err());
+            }
+            save(&file, &app, Some("1234567890abcdef1234567890abcdef".into())).unwrap();
+            let row = list().unwrap().remove(0);
+            assert_eq!(
+                check(row.id, &row.review_ref).unwrap(),
+                ReviewStatus::Removed
+            );
+            let prepare = || match locator::pending(row.id, row.review_ref.clone()).unwrap() {
+                Association::Match { candidate_id } => candidate_id,
+                _ => panic!("no match"),
+            };
+            let scan = locator::scan(Some(&prepare()), false);
+            assert_eq!(
+                scan.location,
+                Some(locator::Location::Located { item_index: 0 })
+            );
+            assert_eq!(list().unwrap().len(), 1);
+            let late = prepare();
+            dismiss(row.id, &row.review_ref).unwrap();
+            assert_eq!(
+                locator::scan(Some(&late), false).location,
+                Some(locator::Location::Stale)
+            );
+            assert_eq!(std::fs::read(&sentinel).unwrap(), b"retain");
+        });
+        TEST_PROFILE.with(|f| f.take());
     }
 }
