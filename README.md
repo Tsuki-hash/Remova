@@ -23,7 +23,7 @@ Remova 是一款开源的 Windows 卸载工具。它会说明文件为什么被�
 
 ## 下载安装
 
-**[下载最新正式版](https://github.com/Tsuki-hash/Remova/releases/latest)**　Windows 10 / 11（x64） · [1.6.2 发行说明](https://github.com/Tsuki-hash/Remova/releases/tag/v1.6.2)
+**[下载最新正式版](https://github.com/Tsuki-hash/Remova/releases/latest)**　Windows 10 / 11（x64） · [1.6.3 发行说明](https://github.com/Tsuki-hash/Remova/releases/tag/v1.6.3)
 
 | 选择 | 下载文件 | 适用场景 |
 |---|---|---|
@@ -60,7 +60,7 @@ Remova 需要 [Microsoft Edge WebView2](https://developer.microsoft.com/en-us/mi
 
 [详细操作步骤](./USAGE.md) · [升级、降级与恢复](./RECOVERY.md)
 
-**1.6.2 已发布。** 清理时能看到执行状态，列表刷新期间保留结果。「操作提醒」说明了卸载复查、目录迁移和备份提醒的用途。目录回滚后只剩副本时，可移除提醒并保留文件和迁移收据。[查看发行说明](https://github.com/Tsuki-hash/Remova/releases/tag/v1.6.2)。
+**1.6.3 已发布。** 当前用户 EXE、全机 MSI 和便携 ZIP 都能在应用内安装后续签名更新。清理期间切换页面，返回后仍能查看本次结果。[查看发行说明](https://github.com/Tsuki-hash/Remova/releases/tag/v1.6.3)。
 
 卸载前可另存 VS Code 或 Notepad++ 的默认快捷键文件，也可从已验证的备份单独取回文件。「只清缓存」支持核实 VS Code 和 Google Chrome 的部分专属缓存。体检可去重，安装诊断和打开方式检查可对比各来源。[查看操作与限制](./USAGE.md#卸载与清理)。
 
