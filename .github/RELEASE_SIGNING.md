@@ -229,6 +229,26 @@ Keep the original approval, public release JSON, tag commit and attachment diges
 
 After an authorized edit, read the public release and tag again. Run `Assert-CorrectedNotes` from `scripts/release-notes-policy.ps1` with the original and current release objects, the verified publication, tag, approved and current commit IDs, and asset hashes from the verified payload. Keep the readback with the approval. A differing body, release ID, tag commit or attachment requires investigation.
 
+For a read-only check, use the original release object in `$before`, the verified attachment directory in `$bundle`, and the new approval JSON string in `$approval`. Set `$mode` to the original updater setting (`'true'` or `'false'`). Use the approved tag and commit. Supply the same extraction tools used for approval if they are outside the default locations.
+
+```powershell
+$repo = 'Tsuki-hash/Remova'
+$publicKey = (gh variable get RELEASE_APPROVAL_PUBLIC_KEY --repo $repo) -join [Environment]::NewLine
+if ($LASTEXITCODE -ne 0 -or !$publicKey) { throw 'Missing approval public key.' }
+$publication = & ./scripts/release-approval.ps1 -Tag $tag -Commit $commit `
+    -BundleDir $bundle -Repository $repo -UpdaterEnabled $mode `
+    -ApprovalJson $approval -PublicKeyPem $publicKey
+$payload = [Text.Encoding]::UTF8.GetString(
+    [Convert]::FromBase64String(($approval | ConvertFrom-Json).payload)
+) | ConvertFrom-Json -AsHashtable
+$current = gh api "repos/$repo/releases/tags/$tag" | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { throw 'Cannot read release.' }
+$currentCommit = gh api "repos/$repo/commits/$tag" --jq '.sha'
+if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve tag.' }
+. ./scripts/release-notes-policy.ps1
+Assert-CorrectedNotes $before $current $publication $tag $commit $currentCommit $payload.assets
+```
+
 No tags, builds or releases are triggered merely by editing these files.
 
 Run `pwsh -NoProfile -File scripts/test-release-signing-policy.ps1` to check policy

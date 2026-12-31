@@ -293,3 +293,12 @@ test("launch record instructions accept omission and require a matching pair whe
   assert.doesNotMatch(local,/until both launch records/i);
   assert.match(read("scripts/release-approval.ps1"),/if \(\$verified\.Count -ne 0\)/);
 });
+
+test("manual update links and read-only approval verification are documented", () => {
+  assert.match(read("USAGE.en.md"), /installer directly.*release page.*SHA256SUMS\.txt/i);
+  assert.match(read("USAGE.md"), /直接下载.*发布页.*SHA256SUMS\.txt/);
+  const notes = read(".github/RELEASE_SIGNING.md").split("### Correcting published notes")[1];
+  assert.match(notes, /-ApprovalJson \$approval -PublicKeyPem \$publicKey/);
+  assert.match(notes, /Assert-CorrectedNotes \$before \$current \$publication \$tag \$commit \$currentCommit \$payload.assets/);
+  assert.doesNotMatch(notes.split("```powershell")[1].split("```")[0], /-PrivateKeyPath|workflow run|--method/);
+});
