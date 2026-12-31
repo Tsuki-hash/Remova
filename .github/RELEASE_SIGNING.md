@@ -40,16 +40,18 @@ plaintext copy. Never include signing material in logs or build artifacts.
 
 ### Transition from manual downloads
 
-The 1.6.0 installers remain manual downloads. For the first release with an
-embedded updater key, copy the [bilingual transition notice](UPDATER_NOTICE.md)
-into that version's CHANGELOG section after the download verification steps.
+Versions through 1.6.2 require a manual upgrade. The 1.6.1 and 1.6.2 clients
+can misidentify a per-user installation even with the update key present.
+Use the [bilingual transition notice](UPDATER_NOTICE.md) after the download
+verification steps for 1.6.3 and later releases with signed updates.
 Keep the Windows installer warning that does not promise manual updates for
 every channel. The update switch controls future tag builds. Keep it unchanged
 from the tag build through approval and publication. CI checks the announcement
 against the configured mode without reading signing credentials.
 
-Verify the initial manual upgrade from 1.6.0 in a disposable standard Windows
-account. Check both the original directory and the NSIS marker. MSI, portable
+Verify manual upgrades from 1.6.0 (no key) and 1.6.2 (key present) in
+disposable standard Windows accounts. Check both the original directory
+and the NSIS marker. MSI, portable
 and elevated sessions must retain the manual path. Check the real in-app
 transition once a higher version signed with the same key is available.
 The test fixture exercises this sequence with a temporary key.
