@@ -239,6 +239,8 @@ test("1.6.1 guides identify both save paths, optional backup and read-only diagn
 test("update guides distinguish a disabled install button from a busy task", () => {
   const zh = read("USAGE.md");
   const en = read("USAGE.en.md");
+  assert.match(zh, /版本.*变化.*焦点.*「检查更新」/);
+  assert.match(en, /version.*changes.*focus.*\*\*Check for updates\*\*/i);
   assert.match(zh, /「下载并安装」已禁用.*焦点.*「去下载」/);
   assert.match(zh, /仍可用.*焦点.*「下载并安装」/);
   assert.match(en, /\*\*Download and install\*\* is disabled.*focus.*\*\*Download\*\*/i);
@@ -301,4 +303,15 @@ test("manual update links and read-only approval verification are documented", (
   assert.match(notes, /-ApprovalJson \$approval -PublicKeyPem \$publicKey/);
   assert.match(notes, /Assert-CorrectedNotes \$before \$current \$publication \$tag \$commit \$currentCommit \$payload.assets/);
   assert.doesNotMatch(notes.split("```powershell")[1].split("```")[0], /-PrivateKeyPath|workflow run|--method/);
+});
+
+test("recovery keeps migration reminder metadata separate from copy receipts", () => {
+  const list = read("RECOVERY.md").split("## 4.")[1].split("## 5.")[0];
+  for(const folder of ["migration-reminders","migration-copies"]) {
+    assert.ok(list.includes("%LOCALAPPDATA%\\Remova\\"+folder+"\\"));
+  }
+});
+test("release dates agree with the published record", () => {
+  const published = read("RELEASE-STATUS.md").match(/## 1\.6\.2 \(published ([\d-]+)\)/)[1];
+  assert.ok(read("CHANGELOG.md").includes("## [1.6.2] - "+published));
 });

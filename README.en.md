@@ -68,7 +68,7 @@ If Remova cannot save your preferences, you can still change languages and filte
 
 **Check how the app was installed before clearing its cache.** Per-user apps require standard permissions for cache cleanup. Safety Vault backups require administrator access, so keep those files if you need a backup.
 
-To upgrade the per-user EXE from 1.6.2 or earlier to 1.6.3, verify and install the EXE once under the same Windows account without elevation. Start Remova from its original installation folder to install later signed updates in the app. If a manual download is needed, the update check explains why. Continue updating machine-wide MSI and portable ZIP installations manually with the same package type.
+To upgrade the per-user EXE from 1.6.2 or earlier to 1.6.3, verify and install the EXE once under the same Windows account without elevation. Start Remova from its original installation folder to install later signed updates in the app. If a manual download is needed, the update check explains why. Check again if the release changes during confirmation. Continue updating machine-wide MSI and portable ZIP installations manually with the same package type.
 
 ## Safety and privacy
 

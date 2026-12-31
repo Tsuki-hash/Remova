@@ -43,8 +43,11 @@ If an update is interrupted, reopen Remova and check the version. Use a package 
 #### 修复
 
 - 修复 Remova 将正常的当前用户 EXE 安装识别为仅支持网页下载的问题。更新前会核对原安装目录和安装包，避免从副本更新另一处安装。
+- 检查更新时显示进度。确认期间版本变化时，旧下载入口会替换为「检查更新」。
 - 检查更新会说明需要手动下载的原因，点击「去下载」才打开浏览器。下载、校验和启动安装失败时分别提示。
 - 迁移回滚后，详情和操作提醒会区分保留的副本与等待切换的目录。移除提醒失败后可继续用键盘操作，刷新成功后清除旧提示。
+- 部分清理后，专项缓存和安装包列表会移除已删项。单应用缓存只清理一部分时，历史记录会显示数量和原因。
+- 从操作提醒重新打开迁移时，会重新核对所选目录。键盘移除批量选择或关闭工具结果后，焦点留在操作区。
 - 清理期间重开专项缓存、安装包或磁盘体检页面，仍能查看本次结果。孤立项清理结束后，页面会单独显示复扫进度。
 - 移除卸载复查提醒失败时保留核实结果。写入异常中断时会提示重启并核对操作记录。
 
@@ -53,12 +56,15 @@ If an update is interrupted, reopen Remova and check the version. Use a package 
 #### Fixed
 
 - Fixed valid per-user EXE installations being sent to the release page during update checks. Remova checks the registered folder and package before updating, so running a copy cannot update a different installation.
+- Update checks show progress. If the release changes during confirmation, check again before downloading.
 - Update checks explain when a manual download is needed. The browser opens only after you choose **Download**. Separate messages identify download, verification and setup failures.
 - After a migration rollback, details and reminders distinguish retained copies from folders awaiting a switch. Keyboard focus returns after a failed removal, and refreshing clears outdated errors.
+- Cache and installer lists drop deleted items after a partial cleanup. History shows how many items were removed and why a single-app cleanup stopped.
+- Reopening a migration reminder checks the selected paths again. Keyboard focus stays in the tool after removing a batch selection or dismissing a result.
 - Reopening a cache, installer or disk cleanup view during cleanup keeps the result visible. Orphan cleanup shows the follow-up scan separately.
 - If a reminder cannot be removed, the uninstall check result stays visible. If a write is interrupted, Remova prompts you to restart and check Activity.
 
-## [1.6.2] - 2026-12-30
+## [1.6.2] - 2026-12-31
 
 本版提供未签名 Windows 安装包。Windows 可能显示发布者或 SmartScreen 提示。
 

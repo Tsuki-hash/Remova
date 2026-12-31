@@ -61,6 +61,7 @@
    - `%PROGRAMDATA%\Remova\` 下的历史、忽略名单和备份会话；
    - `%PROGRAMDATA%\migrations\ledger.jsonl` 迁移台账；
    - 当前 Windows 用户的 `%LOCALAPPDATA%\Remova\ai-config.json` 和 `%LOCALAPPDATA%\Remova\migration-copies\`，分别保存 AI 设置和续拷收据。使用另一管理员账户提权时，请核对实际操作账户的 LocalAppData。续拷收据与原有目标目录身份绑定；
+   - 同一账户下的 `%LOCALAPPDATA%\Remova\migration-reminders\` 保存移除提醒及副本状态，需与 `migration-copies` 一起保留。旧版无法识别状态或收据发生变化时，提醒可能重新出现。请先核对源目录和目标目录，勿据提醒删除副本。
    - `%LOCALAPPDATA%\app.remova.desktop` 中的 WebView2 用户数据，包括便携应用登记、磁盘雷达基线和启动页设置；
    - 目录迁移涉及的目标盘数据；
    - 迁移源旁仍存在的 `<源>.bak` 或 `<源>.bak.cleanup` 目录。
