@@ -4369,6 +4369,7 @@ mod tests {
     #[test]
     fn migration_stages_within_the_protected_destination_directory() {
         let tmp = crate::test_support::TempDir::new("migration_protected_staging");
+        let _records = receipt::TestReceipts::under(tmp.path());
         let src = tmp.subdir("source");
         let parent = tmp.subdir("parent");
         let tgt = tmp.subdir("parent/target");
@@ -4384,7 +4385,19 @@ mod tests {
         std::fs::write(src.join("fixture"), b"fixture").unwrap();
         copy_phase(src.to_str().unwrap(), tgt.to_str().unwrap()).unwrap();
         assert!(files_equal(&src.join("fixture"), &tgt.join("fixture")).unwrap());
-        assert_eq!(std::fs::read_dir(&parent).unwrap().count(), 2); // target and synthetic receipt root
+        // Neither staging payloads nor metadata belong next to the protected target.
+        let contents: Vec<_> = std::fs::read_dir(&parent)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(contents, [tgt]);
+        assert_eq!(std::fs::read_dir(tmp.join("receipts")).unwrap().count(), 1);
+        assert_eq!(
+            std::fs::read_dir(tmp.join("migration-reminders"))
+                .unwrap()
+                .count(),
+            1
+        );
     }
 
     #[cfg(windows)]

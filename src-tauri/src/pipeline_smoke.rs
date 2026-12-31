@@ -1,6 +1,5 @@
 //! Full-pipeline smoke test: dry-run →backup →delete →restore.
-//! Uses a temp directory only; never touches real uninstall keys or ProgramData backup root
-//! except through explicit session paths we create under temp.
+//! Keep the application, backup, seal store and ignore file in one disposable directory.
 
 use std::fs;
 use std::path::PathBuf;
@@ -10,10 +9,6 @@ use crate::executor::{
     run_cleanup_dry, run_cleanup_dry_for_app, run_full_cleanup, FullCleanupOptions,
 };
 use crate::scanner::{CleanupItem, Confidence, Evidence, ItemKind, RiskLevel};
-
-fn tmp_root() -> crate::test_support::TempDir {
-    crate::test_support::TempDir::new("pipeline")
-}
 
 fn fake_app(name: &str, loc: &str) -> InstalledApp {
     InstalledApp {
@@ -61,7 +56,19 @@ fn file_item(path: &str) -> CleanupItem {
 fn pipeline_dry_run_backup_delete_restore() {
     // Serialize with prune test: both mutate REMOVA_BACKUP_DIR.
     let _guard = crate::backup::lock_backup_env();
-    let root = tmp_root();
+    let fixture = crate::test_support::TempDir::new("pipeline");
+    // TEMP can include 8.3 aliases outside the profile component. The
+    // positive case must use the real spelling throughout backup and restore.
+    #[cfg(windows)]
+    let root = PathBuf::from(crate::fsutil::long_path_form(fixture.path()).unwrap());
+    #[cfg(not(windows))]
+    let root = fixture.path();
+    crate::ignore::with_test_ignore_path(root.join("ignore.json"), || {
+        exercise_pipeline(&root);
+    });
+}
+
+fn exercise_pipeline(root: &std::path::Path) {
     let _seal_store = crate::path_seal::TestStore::new(root.join("seals"));
     let bak = root.join("Backup");
     fs::create_dir_all(&bak).unwrap();
@@ -81,9 +88,10 @@ fn pipeline_dry_run_backup_delete_restore() {
     // 1) Dry-run (app-aware policy gate): planned, nothing deleted
     let dry = run_cleanup_dry_for_app(&app, &items);
     assert!(dry.dry_run);
-    assert_eq!(dry.deleted_planned, 1);
+    assert_eq!(dry.deleted_planned, 1, "{dry:?}");
     assert_eq!(dry.skipped, 0);
     assert!(app_dir.exists(), "dry-run must not delete");
+    assert_eq!(fs::read_dir(&bak).unwrap().count(), 0);
 
     // 2) Full cleanup with backup (skip official uninstaller —no uninstall string)
     let report = run_full_cleanup(
@@ -102,8 +110,11 @@ fn pipeline_dry_run_backup_delete_restore() {
         },
     );
     assert!(!report.aborted, "cleanup aborted: {:?}", report.errors);
-    assert_eq!(report.deleted, 1);
+    assert_eq!(report.deleted, 1, "{report:?}");
     assert_eq!(report.failed, 0);
+    assert!(report.backup_verified, "{report:?}");
+    assert_eq!(report.item_details.len(), 1);
+    assert_eq!(report.item_details[0].path, loc);
     assert!(!app_dir.exists(), "dir should be deleted after cleanup");
     assert!(
         !report.backup_dir.is_empty(),
@@ -112,6 +123,8 @@ fn pipeline_dry_run_backup_delete_restore() {
 
     // 3) Restore from the recorded session
     let session = PathBuf::from(&report.backup_dir);
+    assert_eq!(session.parent(), Some(bak.as_path()));
+    assert_eq!(fs::read_dir(&bak).unwrap().count(), 1);
     assert!(
         session.is_dir(),
         "backup session missing: {}",
@@ -119,14 +132,14 @@ fn pipeline_dry_run_backup_delete_restore() {
     );
     let msgs = crate::restore::restore_session(&session).expect("restore failed");
     assert!(msgs.iter().any(|m| m.contains("restored")));
-    assert!(app_dir.join("bin").join("app.bin").exists(), "bin restored");
+    assert_eq!(
+        fs::read(app_dir.join("bin/app.bin")).unwrap(),
+        b"fake-binary"
+    );
     assert_eq!(
         fs::read_to_string(app_dir.join("readme.txt")).unwrap(),
         "hello remova"
     );
-
-    // cleanup temp (and the session we created under ProgramData for this smoke run)
-    let _ = fs::remove_dir_all(&session);
 }
 
 #[test]

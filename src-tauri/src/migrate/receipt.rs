@@ -38,10 +38,10 @@ thread_local! {
 // Production keeps a single receipt directory per account, independent
 // of the destination. Share one isolated fixture across nested paths too.
 #[cfg(all(test, windows))]
-struct TestReceipts(Option<PathBuf>);
+pub(super) struct TestReceipts(Option<PathBuf>);
 #[cfg(all(test, windows))]
 impl TestReceipts {
-    fn under(root: &Path) -> Self {
+    pub(super) fn under(root: &Path) -> Self {
         Self(FIXTURE_ROOT.replace(Some(root.join("receipts"))))
     }
 }
