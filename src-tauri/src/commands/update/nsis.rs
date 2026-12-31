@@ -1,4 +1,4 @@
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 
@@ -9,8 +9,12 @@ pub(crate) fn is_nsis_install(dir: &Path) -> bool {
     let uninstaller = dir.join("uninstall.exe");
     uninstaller.is_file()
         && File::open(uninstaller).is_ok_and(|mut file| check_uninstaller(&mut file).is_some())
-        && fs::read_to_string(dir.join(".remova-install-channel"))
-            .is_ok_and(|marker| marker.trim() == INSTALL_CHANNEL)
+        && File::open(dir.join(".remova-install-channel")).is_ok_and(|mut marker| {
+            let mut bytes = [0; INSTALL_CHANNEL.len()];
+            marker.read_exact(&mut bytes).is_ok()
+                && bytes == INSTALL_CHANNEL.as_bytes()
+                && matches!(marker.read(&mut [0]), Ok(0))
+        })
 }
 
 fn read_at<const N: usize>(file: &mut File, offset: u64) -> io::Result<[u8; N]> {

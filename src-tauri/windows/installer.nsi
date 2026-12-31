@@ -578,9 +578,13 @@ Function .onInit
       ClearErrors
       FileOpen $5 "$4\.remova-install-channel" r
       IfErrors remova_invalid_update
-      FileRead $5 $6
+      FileSeek $5 0 END $6
+      FileSeek $5 0 SET
+      FileRead $5 $7 20
       FileClose $5
-      StrCmp $6 "nsis-current-user-v1" 0 remova_invalid_update
+      IfErrors remova_invalid_update
+      StrCmp $6 "20" 0 remova_invalid_update
+      StrCmpS $7 "nsis-current-user-v1" 0 remova_invalid_update
       StrCpy $INSTDIR $4
       Goto remova_update_verified
       remova_invalid_update:

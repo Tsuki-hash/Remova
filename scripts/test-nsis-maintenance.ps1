@@ -229,19 +229,21 @@ function Test-Updater([string]$Probe, [string]$Node, [string]$CurrentVersion, [s
     $web = @'
 const http = require("node:http");
 const fs = require("node:fs");
-const assets = new Map([["/asset.exe", "asset.exe"], ["/modified.exe", "modified.exe"]]);
+const assets = new Map();
 for (const outcome of ["equal", "older", "truncated", "reject", "mismatch", "install"]) {
   const manifest = "release-" + outcome + ".json";
   assets.set("/" + manifest, manifest);
 }
 const server = http.createServer((req, res) => {
   if (req.method === "GET" && req.url === "/release-offline.json") return req.socket.destroy();
-  if (req.method === "GET" && req.url === "/truncated.exe") {
+  const packagePath = req.url.match(/^\/(install|reject|mismatch|truncated)\/download\/v([\d.]+)\/Remova_\2_x64-setup\.exe$/);
+  const outcome = packagePath?.[1];
+  if (req.method === "GET" && outcome === "truncated") {
     const bytes = fs.readFileSync("asset.exe");
     res.writeHead(200, { "Content-Length": bytes.length, "Connection": "close" });
     return res.end(bytes.subarray(0, Math.floor(bytes.length / 2)));
   }
-  const file = assets.get(req.url);
+  const file = outcome ? (outcome === "reject" ? "modified.exe" : "asset.exe") : assets.get(req.url);
   if (req.method !== "GET" || !file || !fs.existsSync(file)) return res.writeHead(404).end();
   res.setHeader("Content-Length", fs.statSync(file).size);
   fs.createReadStream(file).pipe(res);
@@ -263,18 +265,18 @@ server.listen(0, "127.0.0.1", () => fs.writeFileSync("port", String(server.addre
         Copy-Item -LiteralPath $next -Destination $modified
         [IO.File]::AppendAllText($modified, 'changed after signing')
         foreach ($case in @(
-            @{ Outcome = 'offline'; Version = $nextVersion; Asset = 'asset.exe' },
-            @{ Outcome = 'older'; Version = '0.0.1'; Asset = 'asset.exe' },
-            @{ Outcome = 'truncated'; Version = $nextVersion; Asset = 'truncated.exe' },
-            @{ Outcome = 'equal'; Version = $currentVersion; Asset = 'asset.exe' },
-            @{ Outcome = 'reject'; Version = $nextVersion; Asset = 'modified.exe' },
-            @{ Outcome = 'mismatch'; Version = "$($parts.Major).$($parts.Minor).$($parts.Build + 2)"; Asset = 'asset.exe' },
-            @{ Outcome = 'install'; Version = $nextVersion; Asset = 'asset.exe' }
+            @{ Outcome = 'offline'; Version = $nextVersion },
+            @{ Outcome = 'older'; Version = '0.0.1' },
+            @{ Outcome = 'truncated'; Version = $nextVersion },
+            @{ Outcome = 'equal'; Version = $currentVersion },
+            @{ Outcome = 'reject'; Version = $nextVersion },
+            @{ Outcome = 'mismatch'; Version = "$($parts.Major).$($parts.Minor).$($parts.Build + 2)" },
+            @{ Outcome = 'install'; Version = $nextVersion }
         )) {
             @{ version = $case.Version; platforms = @{ 'windows-x86_64-nsis' = @{
-                url = "http://127.0.0.1:${port}/$($case.Asset)"; signature = $signature
+                url = "http://127.0.0.1:${port}/$($case.Outcome)/download/v$($case.Version)/Remova_$($case.Version)_x64-setup.exe"; signature = $signature
             } } } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $lab ("release-{0}.json" -f $case.Outcome)) -Encoding utf8NoBOM
-            & $Probe $port $publicKey $case.Outcome $install
+            & $Probe $port $publicKey $case.Outcome $install $product
             if ($LASTEXITCODE -ne 0) { throw "Updater probe failed: $($case.Outcome) (exit $LASTEXITCODE)." }
             if ($case.Outcome -ne 'install') {
                 Assert-Installed $currentVersion
@@ -415,6 +417,14 @@ SectionEnd
         Set-Item -LiteralPath $appKey -Value $install
         Set-ItemProperty -LiteralPath $uninstallKey -Name 'UninstallString' -Value $validCommand
         Set-ItemProperty -LiteralPath $uninstallKey -Name 'MainBinaryName' -Value '..\keep.txt'
+        $markerPath = Join-Path $install '.remova-install-channel'
+        $channel = [IO.File]::ReadAllText($markerPath)
+        foreach ($invalidMarker in @('', "$channel`n", "$channel`r`n", " $channel", $channel.ToUpperInvariant(), "$channel`0", ($channel + (' ' * 65536)))) {
+            [IO.File]::WriteAllText($markerPath, $invalidMarker)
+            Invoke-Setup $current '/S /NS /UPDATE' 5
+            Assert-Installed '1.4.0'
+        }
+        [IO.File]::WriteAllText($markerPath, $channel)
         Invoke-Setup $current '/S /NS /UPDATE'
         Assert-Installed '1.4.1'
         if ((Get-Item -LiteralPath $appKey).GetValue('') -ine $install) {

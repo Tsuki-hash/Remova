@@ -1,9 +1,10 @@
 //! Only the checker is exposed by the updater plugin. The payload and
 //! its verifier stay together on the native side through handoff.
-use super::{check_github_latest, online_update_supported, LatestReleaseInfo};
+use super::{check_github_latest, online_update_supported, setup_url, LatestReleaseInfo};
+use crate::constants::GITHUB_RELEASES_PAGE;
 use std::{sync::Mutex, time::Duration};
 use tauri::{Manager, Resource, ResourceId, Webview};
-use tauri_plugin_updater::Update;
+use tauri_plugin_updater::{Error, Update};
 
 const MANUAL: &str = "update:manual_only_env";
 const STALE: &str = "update:version_changed";
@@ -17,17 +18,19 @@ struct Verified {
 }
 impl Resource for Verified {}
 
-fn matches_release(version: &str, target: &str, url: &str, release: &LatestReleaseInfo) -> bool {
+fn matches_release(
+    base: &str,
+    version: &str,
+    target: &str,
+    url: &str,
+    release: &LatestReleaseInfo,
+) -> bool {
     !version.is_empty()
         && target == TARGET
         && release.update_assets_available
         && release.version == version
         && release.download_url.as_deref() == Some(url)
-        && url
-            == format!(
-                "{}/download/v{version}/Remova_{version}_x64-setup.exe",
-                crate::constants::GITHUB_RELEASES_PAGE
-            )
+        && url == setup_url(base, version)
 }
 
 fn require_current(webview: &Webview) -> Result<(), String> {
@@ -47,10 +50,52 @@ pub async fn download_verified_update(
     version: String,
     progress: tauri::ipc::Channel<(usize, Option<u64>)>,
 ) -> Result<ResourceId, String> {
+    require_current(&webview)?;
+    let app = webview.app_handle().clone();
+    download_for(
+        &webview,
+        rid,
+        &version,
+        GITHUB_RELEASES_PAGE,
+        async move {
+            check_github_latest(app)
+                .await?
+                .ok_or_else(|| FAILED.to_string())
+        },
+        || require_current(&webview),
+        |count, total| {
+            let _ = progress.send((count, total));
+        },
+    )
+    .await
+}
+
+fn download_error(error: Error) -> String {
+    match error {
+        Error::Minisign(_)
+        | Error::Base64(_)
+        | Error::SignatureUtf8(_)
+        | Error::SignedVersionMismatch { .. }
+        | Error::MissingSignedVersion => "update:verification_failed",
+        _ => "update:download_failed",
+    }
+    .into()
+}
+
+/// The release source is supplied by native code, never by the webview.
+pub async fn download_for(
+    webview: &Webview,
+    rid: ResourceId,
+    version: &str,
+    base: &str,
+    fresh: impl std::future::Future<Output = Result<LatestReleaseInfo, String>>,
+    eligible: impl Fn() -> Result<(), String>,
+    progress: impl FnMut(usize, Option<u64>),
+) -> Result<ResourceId, String> {
     static DOWNLOAD: std::sync::LazyLock<tauri::async_runtime::Mutex<()>> =
         std::sync::LazyLock::new(Default::default);
     let _guard = DOWNLOAD.try_lock().map_err(|_| BUSY)?;
-    require_current(&webview)?;
+    eligible()?;
     let mut update = (*webview
         .resources_table()
         .get::<Update>(rid)
@@ -59,29 +104,24 @@ pub async fn download_verified_update(
     if update.version != version || update.signature.trim().is_empty() {
         return Err(STALE.into());
     }
-    let release = check_github_latest().await?.ok_or(FAILED)?;
+    let release = fresh.await?;
+    eligible()?;
     if !matches_release(
-        &version,
+        base,
+        version,
         &update.target,
         update.download_url.as_str(),
         &release,
     ) {
         return Err(STALE.into());
     }
-    require_current(&webview)?;
     update.timeout = Some(Duration::from_secs(600));
-    // The locked plugin verifies both the signature and the signed version
-    // before returning the bytes. No webview-provided bytes are accepted.
+    // The locked plugin verifies the signature and the signed version before returning bytes.
     let bytes = update
-        .download(
-            |count, total| {
-                let _ = progress.send((count, total));
-            },
-            || {},
-        )
+        .download(progress, || {})
         .await
-        .map_err(|_| FAILED)?;
-    require_current(&webview)?;
+        .map_err(download_error)?;
+    eligible()?;
     Ok(webview.resources_table().add(Verified {
         update,
         bytes: Mutex::new(Some(bytes)),
@@ -103,20 +143,47 @@ fn consume<T>(
 
 #[tauri::command]
 pub async fn install_verified_update(webview: Webview, rid: ResourceId) -> Result<(), String> {
+    dispatch_to(
+        &webview,
+        rid,
+        || require_current(&webview),
+        |update, signed| {
+            update
+                .install(signed)
+                .map_err(|_| "update:launch_failed".into())
+        },
+    )
+}
+
+pub fn dispatch_to(
+    webview: &Webview,
+    rid: ResourceId,
+    eligible: impl FnOnce() -> Result<(), String>,
+    launch: impl FnOnce(&Update, &[u8]) -> Result<(), String>,
+) -> Result<(), String> {
     let payload = webview
         .resources_table()
         .get::<Verified>(rid)
         .map_err(|_| STALE)?;
-    consume(
-        &payload.bytes,
-        || require_current(&webview),
-        |signed| payload.update.install(signed).map_err(|_| FAILED.into()),
-    )
+    consume(&payload.bytes, eligible, |signed| {
+        launch(&payload.update, signed)
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn errors_distinguish_transfer_and_verification() {
+        assert_eq!(
+            download_error(Error::MissingSignedVersion),
+            "update:verification_failed"
+        );
+        assert_eq!(
+            download_error(Error::Network("private".into())),
+            "update:download_failed"
+        );
+    }
     #[test]
     fn bound_payload_requires_matching_release_target_and_file() {
         let url = format!(
@@ -128,27 +195,54 @@ mod tests {
             url: String::new(),
             download_url: Some(url.clone()),
             update_assets_available: true,
+            manual_reason: None,
         };
-        assert!(matches_release("1.6.1", TARGET, &url, &release));
-        assert!(!matches_release("1.6.0", TARGET, &url, &release));
+        assert!(matches_release(
+            GITHUB_RELEASES_PAGE,
+            "1.6.1",
+            TARGET,
+            &url,
+            &release
+        ));
         assert!(!matches_release(
+            GITHUB_RELEASES_PAGE,
+            "1.6.0",
+            TARGET,
+            &url,
+            &release
+        ));
+        assert!(!matches_release(
+            GITHUB_RELEASES_PAGE,
             "1.6.1",
             "windows-x86_64-msi",
             &url,
             &release
         ));
         assert!(!matches_release(
+            GITHUB_RELEASES_PAGE,
             "1.6.1",
             TARGET,
             &url.replace("setup.exe", "setup.exe.sig"),
             &release
         ));
         release.update_assets_available = false;
-        assert!(!matches_release("1.6.1", TARGET, &url, &release));
+        assert!(!matches_release(
+            GITHUB_RELEASES_PAGE,
+            "1.6.1",
+            TARGET,
+            &url,
+            &release
+        ));
         release.update_assets_available = true;
         let elsewhere = url.replace("/Remova/", "/Different/");
         release.download_url = Some(elsewhere.clone());
-        assert!(!matches_release("1.6.1", TARGET, &elsewhere, &release));
+        assert!(!matches_release(
+            GITHUB_RELEASES_PAGE,
+            "1.6.1",
+            TARGET,
+            &elsewhere,
+            &release
+        ));
     }
     #[test]
     fn changed_eligibility_or_active_work_never_launches_or_reuses_a_payload() {
