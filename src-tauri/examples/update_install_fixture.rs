@@ -4,6 +4,7 @@
 use remova_lib::commands::update::{
     discover_release, evaluate_install,
     handoff::{dispatch_to, download_for},
+    Channel,
 };
 #[cfg(windows)]
 use tauri::Manager;
@@ -137,7 +138,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             serde_json::json!({"name":file, "browser_download_url":format!("{base}/download/v{version}/{file}")}));
         let index = serde_json::json!({"tag_name":format!("v{version}"),"assets":assets});
         let fresh = || async {
-            discover_release(&base, &index, evaluate(true, false))
+            discover_release(&base, &index, evaluate(true, false).map(|()| Channel::Nsis))
                 .ok_or_else(|| "missing release".to_string())
         };
         let rid = view.resources_table().add(update.clone());

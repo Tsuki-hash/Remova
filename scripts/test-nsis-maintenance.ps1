@@ -202,8 +202,11 @@ function New-UpdaterAssets([string]$Node, [string]$CurrentVersion, [string]$Next
     $password = 'temporary-installer-fixture'
     $null = & $Node $signer signer generate --ci --password $password --write-keys $key 2>&1
     if ($LASTEXITCODE -ne 0) { throw "Could not generate a temporary updater key (exit $LASTEXITCODE)." }
-    $null = & $Node $signer signer sign --private-key-path $key --password $password --app-version $NextVersion $next 2>&1
+    $canonical = Join-Path $lab "Remova_$($NextVersion)_x64-setup.exe"
+    Copy-Item -LiteralPath $next -Destination $canonical
+    $null = & $Node $signer signer sign --private-key-path $key --password $password --app-version $NextVersion $canonical 2>&1
     if ($LASTEXITCODE -ne 0) { throw "Could not sign the updater fixture (exit $LASTEXITCODE)." }
+    Copy-Item -LiteralPath "$canonical.sig" -Destination "$next.sig"
 }
 
 function Test-Updater([string]$Probe, [string]$Node, [string]$CurrentVersion, [string]$NextVersion) {

@@ -27,15 +27,9 @@ foreach ($doc in @('LICENSE', 'THIRD-PARTY-NOTICES.md')) {
     }
     Copy-Item -LiteralPath $src -Destination (Join-Path $stage $doc)
 }
-# Include portable runtime and backup instructions.
-@"
-Remova $ver portable (x64)
-- Double-click Remova.exe (no install). Prefer NSIS/MSI for Start menu entry.
-- Runtime: Microsoft Edge WebView2 Runtime must already be installed (Windows 10/11 usually include it).
-  If the app fails to start, install WebView2 from Microsoft and retry.
-- Backups: %PROGRAMDATA%\Remova\Backup
-- Version in this package: $ver
-"@ | Set-Content -Path (Join-Path $stage "PORTABLE.txt") -Encoding utf8
+# Use the same versioned marker as the native portable updater.
+$template = [IO.File]::ReadAllText((Join-Path $root 'src-tauri/windows/PORTABLE.txt'))
+[IO.File]::WriteAllText((Join-Path $stage 'PORTABLE.txt'), $template.Replace("`r`n","`n").Replace('{version}', $ver))
 $zip = Join-Path $outDir "Remova_${ver}_x64-portable.zip"
 if (Test-Path $zip) { Remove-Item $zip -Force }
 Compress-Archive -Path "$stage\*" -DestinationPath $zip

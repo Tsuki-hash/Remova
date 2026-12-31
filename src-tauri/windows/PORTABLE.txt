@@ -1,0 +1,7 @@
+Remova {version} portable (x64)
+- Extract all four files together. Open Remova.exe without elevation.
+- Microsoft Edge WebView2 Runtime is required.
+- In-app updates keep the previous version alongside the new files. Reopen Remova.exe after updating.
+- For manual updates, extract the verified ZIP to a new folder.
+- Backups: %PROGRAMDATA%\Remova\Backup
+- Version in this package: {version}

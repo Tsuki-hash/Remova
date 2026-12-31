@@ -1,6 +1,10 @@
 //! Update check: GitHub latest release resolved on the Rust side to avoid WebView CORS/CSP issues.
 
+mod channel;
 mod nsis;
+mod portable;
+pub use channel::Channel;
+pub(crate) use portable::capture_image;
 
 use nsis::is_nsis_install;
 
@@ -45,6 +49,16 @@ fn updater_configured(config: &serde_json::Value) -> bool {
             .is_some_and(|s| !s.trim().is_empty())
 }
 
+fn environment(config: &serde_json::Value, elevated: Option<bool>) -> Result<(), &'static str> {
+    if !updater_configured(config) || elevated.is_none() {
+        return Err("environment");
+    }
+    if elevated == Some(true) {
+        return Err("elevated");
+    }
+    Ok(())
+}
+
 /// Shared by discovery, both confirmation checks and the last native handoff.
 /// Registration is read afresh, only for eligible current-user installs.
 pub fn evaluate_install(
@@ -57,12 +71,7 @@ pub fn evaluate_install(
     if !nsis {
         return Err("type");
     }
-    if !updater_configured(config) || elevated.is_none() {
-        return Err("environment");
-    }
-    if elevated == Some(true) {
-        return Err("elevated");
-    }
+    environment(config, elevated)?;
     let exe = exe
         .filter(|p| {
             p.file_name()
@@ -82,7 +91,9 @@ pub fn evaluate_install(
 // Reserved non-zero statuses distinguish a completed check from a normal app exit.
 pub(crate) fn update_channel_exit(config: &tauri::Config) -> i32 {
     match eligibility(config) {
-        Ok(()) => 40,
+        Ok(Channel::Nsis) => 40,
+        Ok(Channel::Msi) => 46,
+        Ok(Channel::Portable) => 47,
         Err("type") => match tauri::utils::platform::bundle_type() {
             None => 41,
             Some(tauri::utils::config::BundleType::Msi) => 42,
@@ -103,38 +114,41 @@ pub(crate) fn update_channel_exit(config: &tauri::Config) -> i32 {
     }
 }
 
-fn eligibility(config: &tauri::Config) -> Result<(), &'static str> {
-    evaluate_install(
-        matches!(
-            tauri::utils::platform::bundle_type(),
-            Some(tauri::utils::config::BundleType::Nsis)
-        ),
-        config
-            .plugins
-            .0
-            .get("updater")
-            .unwrap_or(&serde_json::Value::Null),
-        crate::sysops::is_process_elevated().ok(),
-        std::env::current_exe().ok().as_deref(),
-        || {
-            (
-                crate::regscan::read_string(r"HKCU\Software\remova\Remova", ""),
-                crate::regscan::read_string(
-                    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Remova",
-                    "UninstallString",
-                ),
-            )
-        },
-    )
+fn eligibility(config: &tauri::Config) -> Result<Channel, &'static str> {
+    use tauri::utils::config::BundleType;
+    let bundle = tauri::utils::platform::bundle_type();
+    let updater = config
+        .plugins
+        .0
+        .get("updater")
+        .unwrap_or(&serde_json::Value::Null);
+    let elevated = crate::sysops::is_process_elevated().ok();
+    let exe = std::env::current_exe().map_err(|_| "registration")?;
+    let channel = match bundle {
+        Some(BundleType::Msi) if channel::registered_machine(&exe) => Channel::Msi,
+        None if portable::recognized(&exe) => Channel::Portable,
+        Some(BundleType::Nsis) => Channel::Nsis,
+        _ => return Err("type"),
+    };
+    if channel != Channel::Nsis {
+        environment(updater, elevated)?;
+        return Ok(channel);
+    }
+    evaluate_install(true, updater, elevated, Some(&exe), || {
+        (
+            crate::regscan::read_string(r"HKCU\Software\remova\Remova", ""),
+            crate::regscan::read_string(
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Remova",
+                "UninstallString",
+            ),
+        )
+    })
+    .map(|()| Channel::Nsis)
 }
 
 #[tauri::command]
 pub fn online_update_supported(app: tauri::AppHandle) -> bool {
     eligibility(app.config()).is_ok()
-}
-
-fn setup_url(base: &str, version: &str) -> String {
-    format!("{base}/download/v{version}/Remova_{version}_x64-setup.exe")
 }
 
 fn listed(assets: &[serde_json::Value], url: &str) -> bool {
@@ -144,8 +158,13 @@ fn listed(assets: &[serde_json::Value], url: &str) -> bool {
     })
 }
 
-fn pick_setup_asset(base: &str, assets: &[serde_json::Value], version: &str) -> Option<String> {
-    let url = setup_url(base, version);
+fn pick_asset(
+    channel: Channel,
+    base: &str,
+    assets: &[serde_json::Value],
+    version: &str,
+) -> Option<String> {
+    let url = channel.url(base, version);
     (!version.is_empty()
         && version.bytes().all(|b| b.is_ascii_digit() || b == b'.')
         && listed(assets, &url))
@@ -153,6 +172,7 @@ fn pick_setup_asset(base: &str, assets: &[serde_json::Value], version: &str) -> 
 }
 
 fn update_assets_available(
+    channel: Channel,
     base: &str,
     assets: &[serde_json::Value],
     tag: &str,
@@ -161,7 +181,7 @@ fn update_assets_available(
     let Some(version) = tag.strip_prefix('v') else {
         return false;
     };
-    pick_setup_asset(base, assets, version).as_deref() == Some(setup)
+    pick_asset(channel, base, assets, version).as_deref() == Some(setup)
         && listed(assets, &format!("{base}/download/{tag}/latest.json"))
         && listed(assets, &format!("{setup}.sig"))
 }
@@ -169,7 +189,7 @@ fn update_assets_available(
 pub fn discover_release(
     base: &str,
     v: &serde_json::Value,
-    eligibility: Result<(), &'static str>,
+    eligibility: Result<Channel, &'static str>,
 ) -> Option<LatestReleaseInfo> {
     let raw_tag = v["tag_name"].as_str()?.trim();
     let tag = raw_tag.strip_prefix('v').unwrap_or(raw_tag);
@@ -182,11 +202,12 @@ pub fn discover_release(
         .unwrap_or_default();
     let download_url = eligibility
         .ok()
-        .and_then(|()| pick_setup_asset(base, assets, tag));
-    let ready = download_url
-        .as_deref()
-        .is_some_and(|url| update_assets_available(base, assets, raw_tag, url));
+        .and_then(|channel| pick_asset(channel, base, assets, tag));
+    let ready = download_url.as_deref().is_some_and(|url| {
+        eligibility.is_ok_and(|c| update_assets_available(c, base, assets, raw_tag, url))
+    });
     Some(LatestReleaseInfo {
+        channel: eligibility.ok(),
         version: tag.to_string(),
         url: v["html_url"].as_str().unwrap_or(base).to_string(),
         download_url,
@@ -197,6 +218,7 @@ pub fn discover_release(
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct LatestReleaseInfo {
+    pub channel: Option<Channel>,
     pub version: String,
     pub url: String,
     pub download_url: Option<String>,
@@ -227,6 +249,7 @@ fn release_info_from_tag(raw_tag: &str) -> Option<LatestReleaseInfo> {
         return None;
     }
     Some(LatestReleaseInfo {
+        channel: None,
         version: tag.to_string(),
         url: crate::constants::GITHUB_RELEASES_PAGE.to_string(),
         download_url: None,
@@ -320,18 +343,21 @@ mod tests {
             asset("Remova_1.5.3_x64-setup.exe.sig", &format!("{setup}.sig")),
         ];
         assert!(!update_assets_available(
+            Channel::Nsis,
             GITHUB_RELEASES_PAGE,
             &assets[..2],
             "v1.5.3",
             &setup
         ));
         assert!(!update_assets_available(
+            Channel::Nsis,
             GITHUB_RELEASES_PAGE,
             &assets,
             "v1.5.4",
             &setup
         ));
         assert!(update_assets_available(
+            Channel::Nsis,
             GITHUB_RELEASES_PAGE,
             &assets,
             "v1.5.3",
@@ -352,12 +378,12 @@ mod tests {
         ];
         for _ in 0..assets.len() {
             assert_eq!(
-                pick_setup_asset(GITHUB_RELEASES_PAGE, &assets, "1.5.3").as_deref(),
+                pick_asset(Channel::Nsis, GITHUB_RELEASES_PAGE, &assets, "1.5.3").as_deref(),
                 Some(setup.as_str())
             );
             assets.rotate_left(1);
         }
-        assert!(pick_setup_asset(GITHUB_RELEASES_PAGE, &assets[..2], "1.5.3").is_none());
+        assert!(pick_asset(Channel::Nsis, GITHUB_RELEASES_PAGE, &assets[..2], "1.5.3").is_none());
     }
 
     #[test]
@@ -433,17 +459,20 @@ mod tests {
             asset("Remova_1.3.0.msi", "https://x/5"), // not the NSIS exe
         ];
         assert_eq!(
-            pick_setup_asset(GITHUB_RELEASES_PAGE, &assets, "1.3.0").as_deref(),
+            pick_asset(Channel::Nsis, GITHUB_RELEASES_PAGE, &assets, "1.3.0").as_deref(),
             Some("https://github.com/Tsuki-hash/Remova/releases/download/v1.3.0/Remova_1.3.0_x64-setup.exe")
         );
         // Unanchored candidates never win by themselves.
         let loose = vec![asset("Remova-setup.exe", "https://x/1")];
         assert_eq!(
-            pick_setup_asset(GITHUB_RELEASES_PAGE, &loose, "1.3.0"),
+            pick_asset(Channel::Nsis, GITHUB_RELEASES_PAGE, &loose, "1.3.0"),
             None
         );
         // Empty version must never match anything.
-        assert_eq!(pick_setup_asset(GITHUB_RELEASES_PAGE, &assets, ""), None);
+        assert_eq!(
+            pick_asset(Channel::Nsis, GITHUB_RELEASES_PAGE, &assets, ""),
+            None
+        );
     }
 
     /// A fixture directory that removes itself on drop, including on panic.
@@ -649,7 +678,7 @@ mod tests {
             let release = discover_release(
                 GITHUB_RELEASES_PAGE,
                 &serde_json::json!({"tag_name":"v1.6.2"}),
-                result,
+                result.map(|()| Channel::Nsis),
             )
             .unwrap();
             assert_eq!(release.manual_reason, Some(reason));

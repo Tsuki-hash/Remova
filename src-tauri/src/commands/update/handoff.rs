@@ -1,6 +1,6 @@
 //! Only the checker is exposed by the updater plugin. The payload and
 //! its verifier stay together on the native side through handoff.
-use super::{check_github_latest, online_update_supported, setup_url, LatestReleaseInfo};
+use super::{check_github_latest, online_update_supported, Channel, LatestReleaseInfo};
 use crate::constants::GITHUB_RELEASES_PAGE;
 use std::{sync::Mutex, time::Duration};
 use tauri::{Manager, Resource, ResourceId, Webview};
@@ -9,6 +9,7 @@ use tauri_plugin_updater::{Error, Update};
 const MANUAL: &str = "update:manual_only_env";
 const STALE: &str = "update:version_changed";
 const BUSY: &str = "update:busy";
+#[cfg(test)]
 const TARGET: &str = "windows-x86_64-nsis";
 
 struct Verified {
@@ -37,11 +38,10 @@ fn matches_release(
     release: &LatestReleaseInfo,
 ) -> bool {
     !version.is_empty()
-        && target == TARGET
+        && Channel::from_target(target).is_some_and(|channel| url == channel.url(base, version))
         && release.update_assets_available
         && release.version == version
         && release.download_url.as_deref() == Some(url)
-        && url == setup_url(base, version)
 }
 
 fn require_current(webview: &Webview) -> Result<(), String> {
@@ -137,13 +137,16 @@ pub async fn download_for(
     }
     let release = fresh.await?;
     eligible()?;
-    if !matches_release(
-        base,
-        version,
-        &update.target,
-        update.download_url.as_str(),
-        &release,
-    ) {
+    if release.channel.is_none()
+        || release.channel != Channel::from_target(&update.target)
+        || !matches_release(
+            base,
+            version,
+            &update.target,
+            update.download_url.as_str(),
+            &release,
+        )
+    {
         return Err(release_error(version, &release).into());
     }
     update.timeout = Some(Duration::from_secs(600));
@@ -152,11 +155,31 @@ pub async fn download_for(
         .download(progress, || {})
         .await
         .map_err(download_error)?;
+    // The updater validated this signed comment, including the version.
+    // The filename also has to identify this channel, even when two
+    // different packages carry a valid signature for the same release.
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let signature = STANDARD
+        .decode(update.signature.trim())
+        .ok()
+        .and_then(|s| String::from_utf8(s).ok())
+        .and_then(|s| minisign_verify::Signature::decode(&s).ok())
+        .ok_or("update:verification_failed")?;
+    let channel = Channel::from_target(&update.target).ok_or(STALE)?;
+    if !signed_for(signature.trusted_comment(), channel, version) {
+        return Err("update:verification_failed".into());
+    }
     eligible()?;
     Ok(webview.resources_table().add(Verified {
         update,
         bytes: Mutex::new(Some(bytes)),
     }))
+}
+
+fn signed_for(comment: &str, channel: Channel, version: &str) -> bool {
+    let filename = channel.filename(version);
+    let mut fields = comment.split('\t').filter_map(|f| f.strip_prefix("file:"));
+    fields.next() == Some(filename.as_str()) && fields.next().is_none()
 }
 
 fn consume<T>(
@@ -179,6 +202,16 @@ pub async fn install_verified_update(webview: Webview, rid: ResourceId) -> Resul
         rid,
         || require_current(&webview),
         |update, signed| {
+            let channel = super::eligibility(webview.app_handle().config()).map_err(|_| MANUAL)?;
+            if update.target != channel.target() {
+                return Err(STALE.into());
+            }
+            if channel == Channel::Portable {
+                super::portable::install(signed, &update.version)
+                    .map_err(|_| "update:portable_failed".to_owned())?;
+                webview.app_handle().exit(0);
+                return Ok(());
+            }
             update
                 .install(signed)
                 .map_err(|_| "update:launch_failed".into())
@@ -245,12 +278,64 @@ mod tests {
         );
     }
     #[test]
+    fn signed_names_are_unique_and_channel_specific() {
+        for channel in [Channel::Nsis, Channel::Msi, Channel::Portable] {
+            let comment = format!(
+                "timestamp:100\tfile:{}\tversion:1.6.4",
+                channel.filename("1.6.4")
+            );
+            for other in [Channel::Nsis, Channel::Msi, Channel::Portable] {
+                assert_eq!(signed_for(&comment, other, "1.6.4"), other == channel);
+            }
+            assert!(!signed_for(&comment, channel, "1.6.5"));
+            assert!(!signed_for(
+                &format!("{comment}\tfile:unknown"),
+                channel,
+                "1.6.4"
+            ));
+            assert!(!signed_for("version:1.6.4", channel, "1.6.4"));
+        }
+    }
+
+    #[test]
+    fn every_channel_binds_its_own_url_and_rejects_every_other_payload() {
+        let base = GITHUB_RELEASES_PAGE;
+        let cases = [
+            ("windows-x86_64-msi", "x64_zh-CN.msi"),
+            ("windows-x86_64-portable", "x64-portable.zip"),
+            ("windows-x86_64-nsis", "x64-setup.exe"),
+        ];
+        for (target, suffix) in cases {
+            let mut release = super::super::release_info_from_tag("v1.6.4").unwrap();
+            let url = format!("{base}/download/v1.6.4/Remova_1.6.4_{suffix}");
+            release.download_url = Some(url.clone());
+            release.update_assets_available = true;
+            release.manual_reason = None;
+            for (requested, _) in cases {
+                assert_eq!(
+                    matches_release(base, "1.6.4", requested, &url, &release),
+                    target == requested,
+                    "{target} {requested}"
+                );
+            }
+            assert!(!matches_release(
+                base,
+                "1.6.4",
+                target,
+                &format!("{url}.sig"),
+                &release
+            ));
+        }
+    }
+
+    #[test]
     fn bound_payload_requires_matching_release_target_and_file() {
         let url = format!(
             "{}/download/v1.6.1/Remova_1.6.1_x64-setup.exe",
             crate::constants::GITHUB_RELEASES_PAGE
         );
         let mut release = LatestReleaseInfo {
+            channel: Some(Channel::Nsis),
             version: "1.6.1".into(),
             url: String::new(),
             download_url: Some(url.clone()),

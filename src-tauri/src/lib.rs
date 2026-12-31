@@ -2306,6 +2306,7 @@ fn start_maintenance() {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let context = tauri::generate_context!();
+    commands::update::capture_image();
     // Read-only channel check. No caller-supplied installation path or mode.
     if std::env::args_os().skip(1).eq(["--check-update-channel"]) {
         std::process::exit(commands::update::update_channel_exit(context.config()));
