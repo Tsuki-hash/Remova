@@ -707,9 +707,26 @@ pub(crate) fn scoped_file_id(
 }
 
 #[cfg(test)]
-pub(crate) fn test_lock() -> std::sync::MutexGuard<'static, ()> {
+pub(crate) struct TestSession {
+    _lock: std::sync::MutexGuard<'static, ()>,
+}
+
+#[cfg(test)]
+impl Drop for TestSession {
+    fn drop(&mut self) {
+        // Both tables feed pending_paths(). End the fixture's session while
+        // still holding the lock, including on panic. Keep revision IDs monotonic.
+        maps().lock().unwrap_or_else(|e| e.into_inner()).clear();
+        app_maps().lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn test_lock() -> TestSession {
     static TEST_LOCK: Mutex<()> = Mutex::new(());
-    TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    TestSession {
+        _lock: TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner()),
+    }
 }
 
 #[cfg(test)]

@@ -8,7 +8,7 @@ use std::fs;
 struct Fixture {
     _vault: crate::test_support::EnvVar,
     root: TempDir,
-    _scans: std::sync::MutexGuard<'static, ()>,
+    _scans: crate::scan_allow::TestSession,
     _env: crate::test_support::EnvLock,
 }
 
@@ -295,6 +295,53 @@ fn large_stream_cancel_leaves_no_candidate_or_handle() {
         saving.elapsed().as_millis(),
         count.get()
     );
+}
+
+#[test]
+fn previous_scan_fixtures_cannot_change_copy_failures() {
+    use crate::scan_allow::{self, AllowScope};
+    use std::os::windows::fs::OpenOptionsExt;
+
+    // A cancelled scan retains the previous scope in its own session.
+    let app = "other-analysis";
+    {
+        let _previous = scan_allow::test_lock();
+        let old = scan_allow::test_item("cancelled-scan-previous-path");
+        scan_allow::remember_for_test(AllowScope::Installer, std::slice::from_ref(&old));
+        scan_allow::remember_uninstall_items(app, &[scan_allow::test_item(r"C:\Example")]);
+        assert!(!scan_allow::pending_paths().unwrap().is_empty());
+        assert!(scan_allow::app_revision(app).is_some());
+    }
+    let (_root, dest, source) = setup();
+    let original = fs::read(&source.path).unwrap();
+    let locked = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&source.path)
+        .unwrap();
+    let attempt = || {
+        probe::reset();
+        let report = save(
+            &dest,
+            std::slice::from_ref(&source),
+            &[],
+            || Ok(()),
+            || false,
+        );
+        assert_eq!(probe::counts(), [0; 4]);
+        assert_eq!(fs::read_dir(&dest.path).unwrap().count(), 0);
+        report.items[0].reason.clone()
+    };
+    assert_eq!(attempt().as_deref(), Some(SOURCE));
+    assert!(scan_allow::pending_paths().unwrap().is_empty());
+    assert!(scan_allow::app_revision(app).is_none());
+
+    // An active scan must still reject the same operation before opening the source.
+    let active = scan_allow::test_item(dest.path.to_str().unwrap());
+    scan_allow::remember_for_test(AllowScope::Installer, &[active]);
+    assert_eq!(attempt().as_deref(), Some("copy:scope"));
+    drop(locked);
+    assert_eq!(fs::read(&source.path).unwrap(), original);
 }
 
 #[test]
