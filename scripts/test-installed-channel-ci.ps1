@@ -35,16 +35,18 @@ if ((Get-FileHash $msi).Hash -ine $References.msi.package_sha256 -or
 Copy-Item -LiteralPath $portable -Destination "$stage/portable.zip"
 function Test-MachineUpgrade {
     . "$PSScriptRoot/acceptance/installed-channel.ps1"
-    $oldMsi = "$stage/previous.msi"
+    . "$PSScriptRoot/test-machine-install.ps1"
+    $oldMsi = Join-Path $stage 'previous.msi'
     Invoke-WebRequest 'https://github.com/Tsuki-hash/Remova/releases/download/v1.6.2/Remova_1.6.2_x64_zh-CN.msi' -OutFile $oldMsi -MaximumRetryCount 2
     if ((Get-FileHash $oldMsi).Hash -ine '9f83a4df9ea3ed3e0761470c3e5651fb3045524a02d7cfe5fae77b8807000d46') { throw 'Unexpected previous MSI.' }
     foreach ($package in $oldMsi, $msi) {
-        $arguments = @('/i', ('"{0}"' -f $package), '/qn', '/norestart')
-        if ($package -eq $oldMsi) {
-            $arguments += ('INSTALLDIR="{0}"' -f $machine)
-        } elseif ((Get-FileHash $package).Hash -ine $References.msi.package_sha256) { throw 'Machine installer changed.' }
+        $directory = if ($package -eq $oldMsi) { $machine } else {
+            if ((Get-FileHash -LiteralPath $package).Hash -ine $References.msi.package_sha256) { throw 'Machine installer changed.' }
+            $null
+        }
+        $arguments = Get-MachineSetupArguments /i $package -InstallDir $directory
         $exitCode = Invoke-ChannelProcess "$env:SystemRoot/System32/msiexec.exe" $arguments 180000 'MSI installation'
-        if ($exitCode -ne 0) { throw "MSI failed with exit code $exitCode." }
+        if ($exitCode -ne 0) { throw "MSI $([IO.Path]::GetFileName($package)) failed with exit code $exitCode." }
         $record = Get-ItemPropertyValue -LiteralPath 'HKLM:\Software\remova\Remova\MSI' -Name InstallDir
         if ($record.TrimEnd('\') -ine $machine) { throw 'Machine upgrade changed the installation directory.' }
     }

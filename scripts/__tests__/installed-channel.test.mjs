@@ -100,3 +100,41 @@ foreach ($fault in 'wrong','wrong-hash','bad-marker','accept-invalid','bad-resto
     {encoding:"utf8",timeout:25000});
   assert.equal(run.status,0,run.stdout+run.stderr);
 });
+
+test("both MSI checks pass native absolute package paths to Windows Installer", {
+  skip: process.platform !== "win32",
+}, t => {
+  const dir = mkdtempSync(join(tmpdir(), "remova msi paths-"));
+  t.after(() => rmSync(dir, {recursive:true, force:true}));
+  const harness = join(dir,"arguments.ps1");
+  writeFileSync(harness, String.raw`
+param($Source)
+$ErrorActionPreference='Stop'
+. $Source
+$folder=Join-Path $PSScriptRoot 'install here'
+foreach ($file in 'previous.msi','candidate package.msi') {
+    $expected=Join-Path $PSScriptRoot $file
+    [IO.File]::WriteAllText($expected,'fixture only')
+    foreach ($path in "$PSScriptRoot/$file",$expected) {
+        $actual = @(Get-MachineSetupArguments /i $path -InstallDir $folder)
+        if ($actual.Count -ne 5 -or $actual[0] -cne '/i' -or $actual[1] -cne ('"{0}"' -f $expected) -or
+            $actual[2] -cne '/qn' -or $actual[3] -cne '/norestart' -or $actual[4] -cne ('INSTALLDIR="{0}"' -f $folder)) {
+            throw "Invalid install arguments $actual"
+        }
+        $upgrade = @(Get-MachineSetupArguments /i $path)
+        if ($upgrade.Count -ne 4 -or $upgrade[1] -cne $actual[1]) { throw 'Upgrade must reuse the registered folder.' }
+        $remove = @(Get-MachineSetupArguments /x $path "$PSScriptRoot/log.txt")
+        if ($remove.Count -ne 6 -or $remove[0] -cne '/x' -or $remove[1] -cne $actual[1] -or
+            $remove[4] -cne '/l*v' -or $remove[5] -cne ('"{0}"' -f (Join-Path $PSScriptRoot 'log.txt'))) {
+            throw "Invalid removal arguments $remove"
+        }
+    }
+}
+`);
+  const helper = join(root,"scripts/test-machine-install.ps1");
+  const run=spawnSync("pwsh",["-NoProfile","-NonInteractive","-File",harness,helper],{encoding:"utf8",timeout:15000});
+  assert.equal(run.status,0,run.stdout+run.stderr);
+  for(const script of [helper,join(root,"scripts/test-installed-channel-ci.ps1")]){
+    assert.match(readFileSync(script,"utf8"),/\$arguments = Get-MachineSetupArguments /);
+  }
+});

@@ -74,10 +74,17 @@ function Test-MachineDirectoryGuard([string]$Msi, [string]$UserFolder, [string]$
     Write-Host 'Verified wizard and silent directory decisions for the user folder, its alias and a separate target.'
 }
 
+function Get-MachineSetupArguments([string]$Verb, [string]$Msi, [string]$Log, [string]$InstallDir) {
+    # PowerShell can hash a path with mixed separators that msiexec cannot install.
+    $packagePath = (Get-Item -LiteralPath $Msi -ErrorAction Stop).FullName
+    $arguments = @($Verb, ('"{0}"' -f $packagePath), '/qn', '/norestart')
+    if ($Log) { $arguments += @('/l*v', ('"{0}"' -f [IO.Path]::GetFullPath($Log))) }
+    if ($InstallDir) { $arguments += ('INSTALLDIR="{0}"' -f [IO.Path]::GetFullPath($InstallDir)) }
+    $arguments
+}
+
 function Invoke-MachineSetup([string]$Verb, [string]$Msi, [string]$Log, [string]$InstallDir, [switch]$ExpectConflict) {
-    $arguments = @($Verb, ('"{0}"' -f $Msi), '/qn', '/norestart')
-    if ($Log) { $arguments += @('/l*v', ('"{0}"' -f $Log)) }
-    if ($InstallDir) { $arguments += ('INSTALLDIR="{0}"' -f $InstallDir) }
+    $arguments = Get-MachineSetupArguments $Verb $Msi $Log $InstallDir
     $p = Start-Process -FilePath "$env:SystemRoot/System32/msiexec.exe" -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
     try {
         if ($ExpectConflict) {
