@@ -164,8 +164,12 @@ The draft contains NSIS, MSI and portable packages, `SHA256SUMS.txt` and
    A third standard account checks the machine installation upgraded from
    1.6.2 (46), the complete portable folder (47), an unregistered MSI copy
    (42) and a missing portable marker (41). Manual builds must report 43
-   on valid distributions. The tag workflow uploads the packages, checksums, SBOM
-   and any updater assets to a draft GitHub Release.
+   on valid distributions. For the MSI upgrade, pass the custom directory
+   only to the first installer and check that the second reuses it. Use
+   native absolute paths for both packages. If Windows Installer returns
+   1619, check the path passed to msiexec even if the file hash matched.
+   The tag workflow uploads the packages, checksums, SBOM and any updater
+   assets to a draft GitHub Release.
 8. Download the draft attachments together and generate the executable reference
    with [the acceptance tools](../scripts/acceptance/README.md). Review the
    checksums, SBOM, notices, publication mode and [recovery guide](../RECOVERY.md).
