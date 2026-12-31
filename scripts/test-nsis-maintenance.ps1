@@ -274,7 +274,7 @@ server.listen(0, "127.0.0.1", () => fs.writeFileSync("port", String(server.addre
             @{ version = $case.Version; platforms = @{ 'windows-x86_64-nsis' = @{
                 url = "http://127.0.0.1:${port}/$($case.Asset)"; signature = $signature
             } } } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $lab ("release-{0}.json" -f $case.Outcome)) -Encoding utf8NoBOM
-            & $Probe $port $publicKey $case.Outcome
+            & $Probe $port $publicKey $case.Outcome $install
             if ($LASTEXITCODE -ne 0) { throw "Updater probe failed: $($case.Outcome) (exit $LASTEXITCODE)." }
             if ($case.Outcome -ne 'install') {
                 Assert-Installed $currentVersion

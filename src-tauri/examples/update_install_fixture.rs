@@ -1,14 +1,18 @@
 //! Runs the locked updater plugin against an isolated loopback installer fixture.
 
 #[cfg(windows)]
+#[path = "../src/commands/update/nsis.rs"]
+mod nsis;
+
+#[cfg(windows)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use std::time::Duration;
     use tauri_plugin_updater::UpdaterExt;
 
     let args: Vec<_> = std::env::args().skip(1).collect();
-    let [port, public_key_file, expectation] = args.as_slice() else {
+    let [port, public_key_file, expectation, install_dir] = args.as_slice() else {
         return Err(
-            "expected local port, fixture public key file and install/reject/mismatch/equal/older/offline/truncated".into(),
+            "expected local port, fixture public key file, outcome and fixture installation directory".into(),
         );
     };
     let port: u16 = port.parse()?;
@@ -19,6 +23,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
     {
         return Err("invalid fixture arguments".into());
+    }
+    if !nsis::is_nsis_install(std::path::Path::new(install_dir)) {
+        return Err("updater did not recognize the installed NSIS layout".into());
     }
     let public_key = std::fs::read_to_string(public_key_file)?;
     let mut context = tauri::generate_context!();

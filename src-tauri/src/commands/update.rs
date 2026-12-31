@@ -1,36 +1,8 @@
 //! Update check: GitHub latest release resolved on the Rust side to avoid WebView CORS/CSP issues.
 
-use std::io::Read;
+mod nsis;
 
-const INSTALL_CHANNEL: &str = "nsis-current-user-v1";
-
-const NSIS_FIRSTHEADER_MAGIC: &[u8] = b"NullsoftInst";
-
-/// Misidentification guard for the in-app updater: an NSIS install carries a
-/// real NSIS uninstaller (firstheader magic near the file head) plus our
-/// channel marker. This is NOT the trust boundary — updater payloads are
-/// signature-verified fail-closed — it only keeps portable/dev/elevated
-/// layouts from enabling the NSIS updater flow.
-fn is_nsis_install(dir: &std::path::Path) -> bool {
-    let uninstaller = dir.join("uninstall.exe");
-    if !uninstaller.is_file() {
-        return false;
-    }
-    let Ok(mut f) = std::fs::File::open(&uninstaller) else {
-        return false;
-    };
-    let mut head = vec![0u8; 65_536];
-    let n = f.read(&mut head).unwrap_or(0);
-    head.truncate(n);
-    if !head
-        .windows(NSIS_FIRSTHEADER_MAGIC.len())
-        .any(|w| w == NSIS_FIRSTHEADER_MAGIC)
-    {
-        return false;
-    }
-    std::fs::read_to_string(dir.join(".remova-install-channel"))
-        .is_ok_and(|s| s.trim() == INSTALL_CHANNEL)
-}
+use nsis::is_nsis_install;
 
 /// Pure core of `online_update_supported` (fail-closed on every input).
 fn update_support_decision(
@@ -252,6 +224,7 @@ pub mod handoff;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nsis::INSTALL_CHANNEL;
 
     fn asset(name: &str, link: &str) -> serde_json::Value {
         serde_json::json!({ "name": name, "browser_download_url": link })
@@ -333,35 +306,116 @@ mod tests {
         crate::test_support::TempDir::new(&format!("upd_{tag}"))
     }
 
+    fn nsis_uninstaller(firstheader: usize) -> Vec<u8> {
+        const PE: usize = 216;
+        const OPTIONAL: usize = PE + 24;
+        const SECTION: usize = OPTIONAL + 224;
+        const SIZE_OF_HEADERS: usize = 1024;
+        const NSIS_DATA_LEN: usize = 27_628;
+        let mut bytes = vec![0; firstheader + NSIS_DATA_LEN];
+        bytes[..2].copy_from_slice(b"MZ");
+        bytes[0x3c..0x40].copy_from_slice(&(PE as u32).to_le_bytes());
+        bytes[PE..PE + 4].copy_from_slice(b"PE\0\0");
+        bytes[PE + 4..PE + 6].copy_from_slice(&0x014cu16.to_le_bytes());
+        bytes[PE + 6..PE + 8].copy_from_slice(&1u16.to_le_bytes());
+        bytes[PE + 20..PE + 22].copy_from_slice(&224u16.to_le_bytes());
+        bytes[PE + 22..PE + 24].copy_from_slice(&0x010fu16.to_le_bytes());
+        bytes[OPTIONAL..OPTIONAL + 2].copy_from_slice(&0x010bu16.to_le_bytes());
+        bytes[OPTIONAL + 60..OPTIONAL + 64]
+            .copy_from_slice(&(SIZE_OF_HEADERS as u32).to_le_bytes());
+        bytes[SECTION + 16..SECTION + 20]
+            .copy_from_slice(&((firstheader - SIZE_OF_HEADERS) as u32).to_le_bytes());
+        bytes[SECTION + 20..SECTION + 24].copy_from_slice(&(SIZE_OF_HEADERS as u32).to_le_bytes());
+        bytes[firstheader..firstheader + 4].copy_from_slice(&1u32.to_le_bytes());
+        bytes[firstheader + 4..firstheader + 8].copy_from_slice(&0xdeadbeefu32.to_le_bytes());
+        bytes[firstheader + 8..firstheader + 20].copy_from_slice(b"NullsoftInst");
+        // The decoded NSIS header can be larger than the stored compressed data.
+        bytes[firstheader + 20..firstheader + 24].copy_from_slice(&32_298i32.to_le_bytes());
+        bytes[firstheader + 24..firstheader + 28]
+            .copy_from_slice(&(NSIS_DATA_LEN as i32).to_le_bytes());
+        bytes
+    }
+
     #[test]
-    fn is_nsis_install_requires_uninstaller_magic_and_channel_marker() {
+    fn is_nsis_install_requires_uninstaller_and_channel_marker() {
         let dir = temp_nsis_dir("nsis");
-        // No uninstaller at all.
+        let marker = dir.join(".remova-install-channel");
+        let uninstaller = dir.join("uninstall.exe");
+        std::fs::write(&marker, INSTALL_CHANNEL).unwrap();
         assert!(!is_nsis_install(&dir));
-        // Uninstaller without the NSIS firstheader magic.
-        std::fs::write(dir.join("uninstall.exe"), b"MZ fake binary").unwrap();
+        std::fs::write(&uninstaller, b"MZ....NullsoftInst....").unwrap();
         assert!(!is_nsis_install(&dir));
-        // Magic but wrong channel marker.
-        let mut stub = b"MZ".to_vec();
-        stub.extend_from_slice(b"....NullsoftInst....");
-        std::fs::write(dir.join("uninstall.exe"), &stub).unwrap();
-        std::fs::write(dir.join(".remova-install-channel"), "some-other-channel").unwrap();
+        std::fs::write(&uninstaller, nsis_uninstaller(84_992)).unwrap();
+        std::fs::remove_file(&marker).unwrap();
         assert!(!is_nsis_install(&dir));
-        // Magic + exact channel marker.
-        std::fs::write(
-            dir.join(".remova-install-channel"),
-            format!("{INSTALL_CHANNEL}\n"),
-        )
-        .unwrap();
+        std::fs::write(&marker, "some-other-channel").unwrap();
+        assert!(!is_nsis_install(&dir));
+        std::fs::write(&marker, format!("{INSTALL_CHANNEL}\n")).unwrap();
         assert!(is_nsis_install(&dir));
+    }
+
+    #[test]
+    fn recognizes_packaged_nsis_uninstallers_across_stub_sizes() {
+        let dir = temp_nsis_dir("nsis_overlay");
+        std::fs::write(dir.join(".remova-install-channel"), INSTALL_CHANNEL).unwrap();
+        // 84,992 is the PE stub size of the published 1.6.1 and 1.6.2 uninstallers.
+        for offset in [65_024, 65_536, 84_992, 256 * 1024] {
+            let mut bytes = nsis_uninstaller(offset);
+            bytes.extend_from_slice(b"trailing data");
+            std::fs::write(dir.join("uninstall.exe"), bytes).unwrap();
+            assert!(is_nsis_install(&dir), "NSIS header at {offset} bytes");
+        }
+
+        // A PE32+ stub can also leave padding between the last section and the firstheader.
+        let mut bytes = nsis_uninstaller(84_992);
+        const OPTIONAL: usize = 216 + 24;
+        const SECTION: usize = OPTIONAL + 240;
+        bytes.copy_within(OPTIONAL + 224..OPTIONAL + 224 + 40, SECTION);
+        bytes[216 + 20..216 + 22].copy_from_slice(&240u16.to_le_bytes());
+        bytes[OPTIONAL..OPTIONAL + 2].copy_from_slice(&0x020bu16.to_le_bytes());
+        bytes[SECTION + 16..SECTION + 20].copy_from_slice(&(84_992u32 - 1024 - 48).to_le_bytes());
+        std::fs::write(dir.join("uninstall.exe"), bytes).unwrap();
+        assert!(is_nsis_install(&dir));
+    }
+
+    #[test]
+    fn rejects_invalid_nsis_headers_and_rechecks_the_current_file() {
+        const OVERLAY: usize = 84_992;
+        let dir = temp_nsis_dir("invalid_nsis");
+        let uninstaller = dir.join("uninstall.exe");
+        std::fs::write(dir.join(".remova-install-channel"), INSTALL_CHANNEL).unwrap();
+        let valid = nsis_uninstaller(OVERLAY);
+
+        for (offset, replacement) in [
+            (216, 0),                 // Missing PE signature.
+            (216 + 6, 97),            // Too many PE sections.
+            (216 + 24 + 224 + 21, 0), // Section points into the PE headers.
+            (OVERLAY, 0),             // An installer, not an uninstaller.
+            (OVERLAY, 0x81),          // Unknown firstheader flags.
+            (OVERLAY + 4, 0),         // Wrong firstheader signature.
+            (OVERLAY + 23, 0x80),     // Negative decoded header length.
+            (OVERLAY + 27, 0x7f),     // Declared payload runs beyond EOF.
+        ] {
+            std::fs::write(&uninstaller, &valid).unwrap();
+            assert!(is_nsis_install(&dir));
+            let mut invalid = valid.clone();
+            invalid[offset] = replacement;
+            std::fs::write(&uninstaller, invalid).unwrap();
+            assert!(!is_nsis_install(&dir), "corrupt byte at {offset}");
+        }
+
+        std::fs::write(&uninstaller, &valid[..OVERLAY + 27]).unwrap();
+        assert!(!is_nsis_install(&dir));
+        let mut embedded = valid[..OVERLAY].to_vec();
+        embedded[4096..4124].copy_from_slice(&valid[OVERLAY..OVERLAY + 28]);
+        std::fs::write(&uninstaller, embedded).unwrap();
+        assert!(!is_nsis_install(&dir));
     }
 
     #[test]
     fn update_support_decision_fails_closed() {
         let dir = temp_nsis_dir("gate");
-        let mut stub = b"MZ".to_vec();
-        stub.extend_from_slice(b"....NullsoftInst....");
-        std::fs::write(dir.join("uninstall.exe"), &stub).unwrap();
+        std::fs::write(dir.join("uninstall.exe"), nsis_uninstaller(84_992)).unwrap();
         std::fs::write(dir.join(".remova-install-channel"), INSTALL_CHANNEL).unwrap();
         // Missing pubkey.
         assert!(!update_support_decision(None, false, Some(&dir)));

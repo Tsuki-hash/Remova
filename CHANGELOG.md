@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- 修复当前用户 EXE 安装版误走网页下载的问题。受影响的 1.6.1 和 1.6.2 用户需要手动安装一次含此修复的 EXE，才能在应用内安装后续更新。
+- Fixed the per-user EXE installation being sent to the downloads page during update checks. Affected 1.6.1 and 1.6.2 users need to install an EXE containing this fix once to receive subsequent updates in the app.
+
 ## [1.6.2] - 2026-12-30
 
 本版提供未签名 Windows 安装包。Windows 可能显示发布者或 SmartScreen 提示。
