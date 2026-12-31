@@ -106,7 +106,7 @@ export async function exportFirst(app:InstalledApp,grant:ConfigGrant,current:()=
       // Losing the right to resume this uninstall cannot revoke a completed
       // copy. Keep the receipt outside the dialog owned by a later action.
       if(submitted) {
-        const receipt={sticky:true,channel:submitted,detail:preview?.name,
+        const receipt={sticky:true,copy:true,channel:submitted,detail:preview?.name,
           action:report?.folder ? openCopyFolder(report.folder) : undefined};
         if(saved)toast.success(message,receipt);
         else toast.info(message,receipt);

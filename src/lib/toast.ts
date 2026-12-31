@@ -3,7 +3,7 @@
  */
 export type ToastKind = "success" | "error" | "info";
 
-export type ToastItem = {
+type Notice = {
   id: number;
   kind: ToastKind;
   message: string;
@@ -14,7 +14,13 @@ export type ToastItem = {
   channel?: string;
 };
 
-type ToastOptions = Omit<ToastItem,"id"|"kind"|"message"> & {ttl?:number};
+// One live card per copy history. The records never contain nested stacks.
+export type ToastItem = Notice & { copies?: readonly Notice[] };
+type ToastOptions = Omit<Notice,"id"|"kind"|"message"> & {ttl?:number; copy?:boolean};
+
+function copyStack(copies: readonly Notice[]): ToastItem {
+  return { ...copies[copies.length - 1]!, copies };
+}
 
 type Listener = () => void;
 
@@ -33,7 +39,9 @@ function push(
   opts?: ToastOptions,
 ) {
   // Replace the result of one operation without dismissing other recoveries.
+  const copies = opts?.copy ? items.find(x => x.copies)?.copies ?? [] : undefined;
   const retained = items.filter(previous => {
+    if (previous.copies) return !copies;
     const replace = opts?.channel ? previous.channel === opts.channel
       : opts?.sticky && previous.sticky && !previous.channel && previous.kind === kind
         && previous.message === message && previous.detail === opts.detail;
@@ -45,7 +53,7 @@ function push(
     id,
     kind,
     message,
-    sticky: opts?.sticky,
+    sticky: opts?.copy || opts?.sticky,
     detail: opts?.detail,
     channel: opts?.channel,
     action: opts?.action,
@@ -58,7 +66,10 @@ function push(
     cancelTimer(retained[oldest]!.id);
     retained.splice(oldest, 1);
   }
-  items = [...retained, item];
+  const current = copies ? copyStack([
+    ...copies.filter(old => !item.channel || old.channel !== item.channel), item,
+  ]) : item;
+  items = [...retained, current];
   if (!item.sticky) {
  // Auto-dismiss quickly (3s); sticky remains opt-in for rare blocking alerts.
     const ttl = opts?.ttl ?? 3000;
@@ -78,7 +89,11 @@ function cancelTimer(id: number) {
 
 export function dismissToast(id: number) {
   cancelTimer(id);
-  items = items.filter((i) => i.id !== id);
+  items = items.flatMap(item => {
+    if (!item.copies) return item.id === id ? [] : [item];
+    const kept = item.copies.filter(receipt => receipt.id !== id);
+    return kept.length ? [copyStack(kept)] : [];
+  });
   emit();
 }
 

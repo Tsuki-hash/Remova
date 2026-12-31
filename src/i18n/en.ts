@@ -165,6 +165,7 @@ export const dict: EnDict = {
     copyStopping: "Stopping and checking the result…",
     copySaved: "Saved a copy",
     copyExported: "Shortcuts exported. The app is still installed.",
+    copyReceipts: (count: number) => `Export results (${count})`,
     copyOpen: "Open folder",
     copyPrivate: "Choose an empty folder readable only by you and system administrators.",
     copyFolder: "The folder changed, contains files or overlaps a protected location. Choose a different empty local folder.",

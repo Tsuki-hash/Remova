@@ -265,6 +265,7 @@ it.each(["zh","en"] as const)("keeps a committed export independent of a newer p
     expect(getConfirm()?.title).toBe("Unrelated");
     const receipts=getToasts().filter(item=>item.sticky);
     expect(receipts).toHaveLength(1);
+    expect(receipts[0]?.copies).toHaveLength(1);
     expect(receipts[0]?.message).toBe(t().copyExported);
     expect(receipts[0]?.action?.label).toBe(t().copyOpen);
     expect(save).toHaveBeenCalledOnce();

@@ -153,6 +153,7 @@ export const dict = {
     copyStopping: "正在停止，等待核对结果…",
     copySaved: "已另存",
     copyExported: "快捷键已导出，软件仍在。",
+    copyReceipts: (count: number) => `导出记录 (${count})`,
     copyOpen: "打开目录",
     copyPrivate: "请选择只有本人和系统管理员可读取的空目录。",
     copyFolder: "目录已改变、非空或与受保护位置重叠。请选择其他本地空目录。",
