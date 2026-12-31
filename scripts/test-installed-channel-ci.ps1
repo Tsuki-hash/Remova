@@ -18,7 +18,10 @@ if ((Split-Path -Leaf $Installer) -cne "Remova_$($version)_x64-setup.exe" -or
 $parent = [Environment]::GetFolderPath('CommonApplicationData')
 $stage = (New-Item -ItemType Directory -Path (Join-Path $parent "remova-channel-$([guid]::NewGuid())")).FullName
 Copy-Item -LiteralPath $Installer -Destination "$stage/candidate.exe"
-foreach ($file in 'test-machine-navigation.ps1','test-installed-channel-user.ps1','acceptance/installed-channel.ps1') {
+Copy-Item -LiteralPath (Get-Command node.exe).Source -Destination "$stage/node.exe"
+$helpers = New-Item -ItemType Directory -Path "$stage/acceptance"
+Copy-Item -LiteralPath "$PSScriptRoot/acceptance/acceptance-common.ps1" -Destination $helpers.FullName
+foreach ($file in 'test-machine-navigation.ps1','test-installed-navigation.mjs','test-installed-channel-user.ps1','acceptance/installed-channel.ps1') {
     Copy-Item -LiteralPath "$PSScriptRoot/$file" -Destination $stage
 }
 . "$PSScriptRoot/acceptance/installed-channel.ps1"
@@ -81,8 +84,40 @@ function Reset-TestMsi {
 }
 @{manual=$manual; previous=$previous; package=$PackageHash; executable=$ExeHash; version=$version; signed=($UpdateMode -ceq 'true')
     machine=$machine; msi=$References.msi.executable_sha256; portable=$References.portable.executable_sha256; zip=$References.portable.package_sha256} |
-    ConvertTo-Json | Set-Content -LiteralPath "$stage/inputs.json"
+    ConvertTo-Json -Depth 5 | Set-Content -LiteralPath "$stage/inputs.json"
 $output = (New-Item -ItemType Directory -Path "$stage/output").FullName
+function Invoke-UserCheck([string]$Check) {
+    $worker = Join-Path $stage 'test-installed-channel-user.ps1'
+    $arguments = @('-NoProfile','-NonInteractive','-File',('"{0}"' -f $worker),$sid,$check)
+    $process = Start-Process -FilePath "$PSHOME/pwsh.exe" -Credential $credential -LoadUserProfile -WorkingDirectory $stage -WindowStyle Hidden -PassThru -ArgumentList $arguments
+    try {
+        if (!$process.WaitForExit(720000)) {
+            $process.Kill($true)
+            $null = $process.WaitForExit(10000)
+            throw "Timed out checking $check."
+        }
+        $log = Get-Content -Raw -LiteralPath "$output/$check.log"
+        Write-Host $log.Trim()
+        if ($check -in 'msiCandidate', 'msiRollback') {
+            if ($process.ExitCode -ne 0 -or !$log.Contains("Reopened $check with the original reminder")) {
+                throw "Machine rollback check failed for $check."
+            }
+            return
+        }
+        $expected = if ($UpdateMode -ceq 'true') { 'signed status=40/45/40' } else { 'manual status=43' }
+        if ($check -eq 'other') {
+            $expected = if ($UpdateMode -ceq 'true') { 'msi=46 portable=47' } else { 'msi=43 portable=43' }
+        }
+        if ($check -eq 'upgrade163' -and !$log.Contains('Reopened EXE and portable rollback with the original reminder')) {
+            throw 'Missing profile and rollback evidence.'
+        }
+        if ($process.ExitCode -ne 0 -or !$log.Contains("Installed $check $version $expected") -or
+            ($check -eq 'upgrade163' -and !$log.Contains("Verified $($previous.version) exe=40 msi=46 portable=47")) -or
+            ($check -eq 'upgrade' -and $UpdateMode -ceq 'true' -and !$log.Contains("Update-mode reinstall $expected"))) {
+            throw "Installed update check failed for $check."
+        }
+    } finally { $process.Dispose() }
+}
 foreach ($scenario in 'fresh', 'upgrade', 'upgrade163', 'other') {
     if ($scenario -eq 'upgrade163') {
         Install-SourceMsi $manual
@@ -102,27 +137,15 @@ foreach ($scenario in 'fresh', 'upgrade', 'upgrade163', 'other') {
         & icacls.exe $output /grant "*$($sid):(OI)(CI)(M)" | Out-Null
         if ($LASTEXITCODE) { throw 'Cannot grant access to the result directory.' }
         $credential = [pscredential]::new("$env:COMPUTERNAME\$name", $password)
-        $worker = Join-Path $stage 'test-installed-channel-user.ps1'
-        $arguments = @('-NoProfile','-NonInteractive','-File',('"{0}"' -f $worker),$sid,$scenario)
-        $process = Start-Process -FilePath "$PSHOME/pwsh.exe" -Credential $credential -LoadUserProfile -WorkingDirectory $stage -WindowStyle Hidden -PassThru -ArgumentList $arguments
-        try {
-            if (!$process.WaitForExit(480000)) {
-                $process.Kill($true)
-                $null = $process.WaitForExit(10000)
-                throw "Timed out checking $scenario."
-            }
-            $log = Get-Content -Raw -LiteralPath "$output/$scenario.log"
-            Write-Host $log.Trim()
-            $expected = if ($UpdateMode -ceq 'true') { 'signed status=40/45/40' } else { 'manual status=43' }
-            if ($scenario -eq 'other') {
-                $expected = if ($UpdateMode -ceq 'true') { 'msi=46 portable=47' } else { 'msi=43 portable=43' }
-            }
-            if ($process.ExitCode -ne 0 -or !$log.Contains("Installed $scenario $version $expected") -or
-                ($scenario -eq 'upgrade163' -and !$log.Contains("Verified $($previous.version) exe=40 msi=46 portable=47")) -or
-                ($scenario -eq 'upgrade' -and $UpdateMode -ceq 'true' -and !$log.Contains("Update-mode reinstall $expected"))) {
-                throw "Installed update check failed for $scenario."
-            }
-        } finally { $process.Dispose() }
+        Invoke-UserCheck $scenario
+        if ($scenario -eq 'upgrade163') {
+            # Keep this account and its original profile for both MSI transitions.
+            Update-TestMsi
+            Invoke-UserCheck 'msiCandidate'
+            Reset-TestMsi
+            Install-SourceMsi $previous
+            Invoke-UserCheck 'msiRollback'
+        }
     } finally {
         Remove-LocalUser -SID $account.SID
         $password.Dispose()

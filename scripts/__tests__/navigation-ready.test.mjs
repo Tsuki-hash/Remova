@@ -69,6 +69,11 @@ for (const lang of ["zh", "en"]) {
     const software = item(label("navSoftware"));
     const tools = item(label("navMore"));
     assert.equal(hasReadyNavigation([nav, software, tools]), true);
+    const sample = {role:{value:"DisclosureTriangle"}, name:{value:label("pendingReviewTitle")+" · 1"}};
+    assert.equal(hasReadyNavigation([nav, software, tools], true), false);
+    assert.equal(hasReadyNavigation([nav, software, tools, sample], true), true);
+    assert.equal(hasReadyNavigation([nav, software, tools, {...sample,ignored:true}], true), false);
+    assert.equal(hasReadyNavigation([nav, software, tools, {...sample,name:{value:label("pendingReviewTitle")+" · 11"}}], true), false);
     const group = { nodeId: "group", parentId: "nav", role: { value: "generic" } };
     assert.equal(hasReadyNavigation([nav, group, { ...software, parentId: "group" }, tools]), true);
     assert.equal(hasReadyNavigation([nav, { ...group, parentId: "group" }, { ...software, parentId: "group" }, tools]), false);

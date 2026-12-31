@@ -5,7 +5,11 @@ import { setTimeout as delay } from "node:timers/promises";
 
 // A task card can have the same caption as the sidebar. Require both controls
 // under one navigation landmark, even when WebView2 inserts grouping nodes.
-export function hasReadyNavigation(nodes = []) {
+export function hasReadyNavigation(nodes = [], requireReminder = false) {
+  // The upgrade profile has one pre-existing reminder. The heading alone
+  // also appears for empty and failed reads, so require the exact count.
+  if (requireReminder && !nodes.some(node => !node.ignored &&
+    /^(?:卸载后待复查|Uninstall follow-up)\s*·\s*1$/u.test(node.name?.value?.trim()))) return false;
   const lookup = new Map(nodes.filter(node => node.nodeId != null).map(node => [node.nodeId, node]));
   const controls = new Map();
   for (const node of nodes) {
@@ -26,7 +30,7 @@ export function hasReadyNavigation(nodes = []) {
   return false;
 }
 
-async function hasCurrentNavigation(endpoint) {
+async function hasCurrentNavigation(endpoint, requireReminder) {
   const socket = new WebSocket(endpoint);
   try {
     return await new Promise((resolve, reject) => {
@@ -37,13 +41,15 @@ async function hasCurrentNavigation(endpoint) {
         const reply = JSON.parse(data);
         if (reply.id !== 1) return;
         clearTimeout(timer);
-        resolve(hasReadyNavigation(reply.result?.nodes));
+        resolve(hasReadyNavigation(reply.result?.nodes, requireReminder));
       };
     });
   } finally { socket.close(); }
 }
 
-async function observeNavigation([profile, startTime]) {
+async function observeNavigation([profile, startTime, mode]) {
+  if (mode && mode !== "reminder") throw new Error("Unknown navigation check");
+  const requireReminder = mode === "reminder";
   if (!profile || !startTime || !Number.isFinite(Number(startTime))) throw new Error("Expected the test user's WebView directory and launch time");
   let observed = "waiting for the test user's WebView";
   const deadline = Date.now() + 55000;
@@ -64,7 +70,8 @@ async function observeNavigation([profile, startTime]) {
               endpoint.port !== port || !endpoint.pathname.startsWith("/devtools/page/")) continue;
           endpoint.hostname = "127.0.0.1";
           observed = "the Remova document is available";
-          if (await hasCurrentNavigation(endpoint)) {
+          if (await hasCurrentNavigation(endpoint, requireReminder)) {
+            if (requireReminder) console.log("The application loaded one existing uninstall reminder.");
             console.log("Remova rendered its enabled Uninstall apps and All tools navigation buttons.");
             return;
           }

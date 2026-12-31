@@ -216,3 +216,41 @@ test("both installed channel scripts parse as PowerShell", () => {
     assert.equal(run.status,0,run.stdout+run.stderr);
   }
 });
+
+test("reopens each upgraded distribution and verifies profile preservation through rollback", t => {
+  const temp=mkdtempSync(join(tmpdir(),"remova-upgrade-profile-"));
+  t.after(()=>rmSync(temp,{recursive:true,force:true}));
+  const harness=join(temp,"check.ps1");
+  writeFileSync(harness, String.raw`
+param($Helper)
+$ErrorActionPreference = "Stop"
+. $Helper
+$profileRoot = Join-Path $PSScriptRoot 'example profile'
+New-UpgradeSample $profileRoot
+Assert-UpgradeSample $profileRoot
+$file = Join-Path $profileRoot 'pending-uninstall-reviews.v1.json'
+$previous = Get-Content $file -Raw | ConvertFrom-Json
+if ($previous.sequence -ne 1 -or $previous.rows[0].name -cne 'Remova upgrade sample') { throw 'Invalid sample' }
+foreach ($change in 'overwrite','edit','missing') {
+    if ($change -eq 'edit') { [IO.File]::AppendAllText($file,' ') }
+    if ($change -eq 'missing') { Remove-Item -LiteralPath $file }
+    $caught=$false
+    try {
+        if ($change -eq 'overwrite') { New-UpgradeSample $profileRoot }
+        else { Assert-UpgradeSample $profileRoot }
+    } catch { $caught=$true }
+    if (!$caught) { throw "Accepted $change" }
+}
+`);
+  const result=spawnSync("pwsh",["-NoProfile","-NonInteractive","-File",harness,
+    join(root,"scripts/acceptance/installed-channel.ps1")],{encoding:"utf8"});
+  assert.equal(result.status,0,result.stdout+result.stderr);
+  const read=file=>readFileSync(join(root,"scripts",file),"utf8");
+  const parent=read("test-installed-channel-ci.ps1");
+  const worker=read("test-installed-channel-user.ps1");
+  assert.match(parent,/Invoke-UserCheck 'msiCandidate'[\s\S]+Reset-TestMsi[\s\S]+Install-SourceMsi \$previous[\s\S]+Invoke-UserCheck 'msiRollback'/);
+  assert.match(worker,/Test-MachineNavigation .* -CheckReminder/);
+  assert.match(worker,/Assert-UpgradeSample/);
+  assert.match(worker,/Assert-PortableSnapshot/);
+  assert.match(worker,/uninstall\.exe/);
+});

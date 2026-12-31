@@ -15,7 +15,7 @@ function Initialize-TestUserEnvironment {
     $env:HOMEPATH = $directory.FullName.Substring($env:HOMEDRIVE.Length)
 }
 
-function Test-MachineNavigation([string]$Exe, [string]$Version, [string]$Node, [string]$PrivateProfile) {
+function Test-MachineNavigation([string]$Exe, [string]$Version, [string]$Node, [string]$PrivateProfile, [switch]$CheckReminder) {
     . (Join-Path $PSScriptRoot 'acceptance/acceptance-common.ps1')
     if (Test-AcceptanceElevated) { throw 'A standard account is required for the isolated WebView check.' }
     $path = (Get-Item -LiteralPath $Exe).FullName
@@ -48,7 +48,9 @@ function Test-MachineNavigation([string]$Exe, [string]$Version, [string]$Node, [
         $process = [Diagnostics.Process]::Start($start)
         try {
             if (Get-AcceptanceProcessElevation $process) { throw 'A standard account is required.' }
-            & $Node (Join-Path $PSScriptRoot 'test-installed-navigation.mjs') $profile $time
+            $arguments = @($profile, $time)
+            if ($CheckReminder) { $arguments += 'reminder' }
+            & $Node (Join-Path $PSScriptRoot 'test-installed-navigation.mjs') @arguments
             if ($LASTEXITCODE -ne 0 -or $process.HasExited) {
                 $details = if ($process.HasExited) { "exit code $($process.ExitCode)" } else { "pid $($process.Id), window $($process.MainWindowHandle)" }
                 $browserCount = @(Get-Process -Name msedgewebview2 -ErrorAction SilentlyContinue |

@@ -106,3 +106,29 @@ function Assert-PortableLayout([string]$ArchivePath, [string]$Version, [string]$
         } finally { $marker.Dispose() }
     } finally { $archive.Dispose() }
 }
+
+# Only the temporary standard profile created for the upgrade matrix owns
+# this sample. Compare the original bytes after each launch and rollback.
+function Get-UpgradeSampleBytes {
+    $json = '{"sequence":1,"rows":[{"id":1,"boot":null,"name":"Remova upgrade sample","version":"1","publisher":"Example","source":"HKCU","registry_key":"HKCU\\Software\\RemovaTestSample","install_location":"","aliases":[]}]}'
+    return ,([Text.Encoding]::UTF8.GetBytes($json))
+}
+
+function New-UpgradeSample([string]$Directory) {
+    $folder = [IO.Directory]::CreateDirectory($Directory)
+    if ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Expected a plain test profile.' }
+    $file = Join-Path $Directory 'pending-uninstall-reviews.v1.json'
+    $stream = [IO.File]::Open($file, 'CreateNew', 'Write', 'None')
+    try {
+        $bytes = Get-UpgradeSampleBytes
+        $stream.Write($bytes, 0, $bytes.Length)
+    } finally { $stream.Dispose() }
+}
+
+function Assert-UpgradeSample([string]$Directory) {
+    $file = Join-Path $Directory 'pending-uninstall-reviews.v1.json'
+    $expected = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData((Get-UpgradeSampleBytes)))
+    if ((Get-FileHash -LiteralPath $file -ErrorAction Stop).Hash -ine $expected) {
+        throw 'The original restart reminder changed.'
+    }
+}
