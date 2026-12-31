@@ -2290,6 +2290,19 @@ fn set_tray_language(app: tauri::AppHandle, lang: String) -> Result<(), String> 
     Ok(())
 }
 
+mod instance;
+
+fn start_maintenance() {
+    // One-shot Safety Vault retention (not on list/read paths).
+    std::thread::spawn(|| {
+        let _ = restore::prune_old_sessions(crate::constants::BACKUP_RETENTION_DAYS);
+        #[cfg(windows)]
+        if let Ok(_guard) = executor::cleanup_lock() {
+            path_seal::cleanup_abandoned_stages();
+        }
+    });
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let context = tauri::generate_context!();
@@ -2297,21 +2310,18 @@ pub fn run() {
     if std::env::args_os().skip(1).eq(["--check-update-channel"]) {
         std::process::exit(commands::update::update_channel_exit(context.config()));
     }
-    // One-shot Safety Vault retention (not on list/read paths).
-    std::thread::spawn(|| {
-        let _ = restore::prune_old_sessions(crate::constants::BACKUP_RETENTION_DAYS);
-        #[cfg(windows)]
-        path_seal::cleanup_abandoned_stages();
-    });
     // The secondary process only forwards its arguments. The primary process
     // owns both startup and forwarded requests until the WebView consumes them.
     let initial_analysis = analyze_argument(std::env::args().skip(1));
     let builder = tauri::Builder::default()
         .manage(PendingAnalysis::new(initial_analysis.into_iter().collect()))
-        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_updater::Builder::new().build());
+    let builder = instance::primary(
+        builder,
+        start_maintenance,
         // Focus the existing window when a second launch happens
         // (e.g. Explorer context menu while Remova is already open).
-        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+        |app, args, _cwd| {
             let queued = if let Some(path) = analyze_argument(args.into_iter().skip(1)) {
                 app.state::<PendingAnalysis>()
                     .lock()
@@ -2329,7 +2339,9 @@ pub fn run() {
                     let _ = win.emit("pending-analyze", ());
                 }
             }
-        }))
+        },
+    );
+    let builder = builder
         .on_window_event(|window, event| {
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
                 window_inspect::reset();

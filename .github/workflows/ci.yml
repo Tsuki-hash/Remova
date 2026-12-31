@@ -209,6 +209,9 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node scripts/test-application-channels.mjs debug false
 
+      - name: verify single-instance maintenance
+        run: cargo run --manifest-path src-tauri/Cargo.toml --locked --example instance_maintenance
+
       - name: frontend dist smoke
         run: npm run smoke:dist
 
