@@ -105,3 +105,16 @@ export function resolveLocation(raw: OrphanScanResult | CleanupItem[]) {
   const key = cleanupItemKey(item);
   return items.filter(row => cleanupItemKey(row) === key).length === 1 ? { key } : "stale";
 }
+
+/** Only explicit stale errors establish that the source changed. */
+export function lookupFailure(error: unknown) {
+  const code = error instanceof Error ? error.message : String(error);
+  switch (code) {
+    case "scan:cancelled": return "cancelled";
+    case "scan:busy":
+    case "update:busy": return "busy";
+    case "inventory:stale":
+    case "pending_review:stale": return "stale";
+    default: return "incomplete";
+  }
+}

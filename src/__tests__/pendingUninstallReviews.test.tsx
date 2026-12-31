@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, expect, it, vi } from "vitest";
 import { PendingUninstallReviews } from "../components/PendingUninstallReviews";
 import { t } from "../i18n";
+import { toast } from "../lib/toast";
 import { api } from "../lib/api";
 import { requestConfirmEx } from "../lib/confirm";
 
@@ -112,7 +113,11 @@ it.each([false, true])("preserves a verified status after a failed dismissal and
   });
   render(<><button>Outside</button><PendingUninstallReviews compact={compact} busy={false} onGoOrphans={vi.fn()} /></>);
   await screen.findByText("One · 1");
-  if (compact) fireEvent.click(document.querySelector("summary")!);
+  if (compact) {
+    const summary = document.querySelector("summary")!;
+    expect(summary.tabIndex).toBe(0);
+    fireEvent.click(summary);
+  }
   fireEvent.click(screen.getAllByText(L.pendingReviewCheck)[0]!);
   await screen.findByText(L.pendingReviewRemoved);
   const first = screen.getAllByText(L.pendingReviewDismiss)[0]!;
@@ -154,4 +159,34 @@ it("checks exact reminder versions and hands off only verified locations without
   expect(screen.queryByText(t().pendingLocate)).toBeNull();
   fireEvent.click(screen.getByText(t().pendingReviewDismiss));
   expect(api.dismissPendingUninstallReview).toHaveBeenCalledWith(7, "new");
+});
+
+it("keeps the verified reminder on a busy scan and reports an unsuccessful stop", async () => {
+  const L = t();
+  const row = { id: 7, name: "Example", version: "1", review_ref: "same", has_location: true };
+  vi.mocked(api.pendingUninstallReviews).mockResolvedValue([row]);
+  vi.mocked(api.checkPendingUninstallReview).mockResolvedValue("removed");
+  let resolve!: () => void;
+  vi.mocked(api.matchPendingInstall).mockRejectedValueOnce("scan:busy")
+    .mockImplementationOnce(() => new Promise(done => { resolve = () => done("no_match"); }));
+  const failed = vi.spyOn(toast, "error").mockImplementation(() => 0);
+  try {
+    const locate = vi.fn();
+    render(<PendingUninstallReviews busy={false} onGoOrphans={vi.fn()} onLocate={locate} />);
+    fireEvent.click(await screen.findByText(L.pendingReviewCheck));
+    fireEvent.click(await screen.findByText(L.pendingLocate));
+    await waitFor(() => expect(screen.queryByText(L.inventoryScanning)).toBeNull());
+    expect.soft(screen.queryByText(L.taskBusy)).toBeTruthy();
+    expect.soft(screen.queryByText(L.locatorStale)).toBeNull();
+    fireEvent.click(screen.getByText(L.pendingLocate));
+    await waitFor(() => expect(api.matchPendingInstall).toHaveBeenCalledTimes(2));
+    vi.mocked(api.cancelAssociationScan).mockRejectedValueOnce("scan:busy").mockResolvedValueOnce(false);
+    fireEvent.click(screen.getByText(L.cancel));
+    await waitFor(() => expect(failed).toHaveBeenCalledOnce());
+    fireEvent.click(screen.getByText(L.cancel));
+    resolve();
+    await screen.findByText(L.inventoryNoMatch);
+    expect(locate).not.toHaveBeenCalled();
+    expect(api.dismissPendingUninstallReview).not.toHaveBeenCalled();
+  } finally { failed.mockRestore(); }
 });

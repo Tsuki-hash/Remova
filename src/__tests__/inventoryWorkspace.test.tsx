@@ -5,6 +5,7 @@ import { InventoryWorkspace } from "../components/InventoryWorkspace";
 import { api } from "../lib/api";
 import { getConfirm, settleConfirm } from "../lib/confirm";
 import { t } from "../i18n";
+import { toast } from "../lib/toast";
 import type { InventoryComparison } from "../types";
 
 vi.mock("../lib/api", () => ({
@@ -137,4 +138,29 @@ it("hands off one hint and restores the exact record beyond the first 50 rows", 
   render(<InventoryWorkspace {...props} anchor={{ previous: 9000, entry: item }} />);
   await waitFor(() => expect(screen.getAllByText(t().inventoryMatch)).toHaveLength(51));
   expect(document.activeElement).toBe(screen.getAllByText(t().inventoryMatch)[50]);
+});
+
+it("lets a failed stop be retried and clears the prior warning when checking again", async () => {
+  const L = t();
+  vi.mocked(api.compareInventory).mockResolvedValueOnce(comparison);
+  let resolve!: () => void;
+  vi.mocked(api.matchPrevious).mockImplementationOnce(() => new Promise(done => {
+    resolve = () => done("no_match");
+  })).mockResolvedValueOnce({ match: { candidate_id: "retry" } });
+  const failed = vi.spyOn(toast, "error").mockImplementation(() => 0);
+  try {
+    open();
+    const match = await screen.findByText(L.inventoryMatch);
+    fireEvent.click(match);
+    await waitFor(() => expect(api.matchPrevious).toHaveBeenCalledOnce());
+    vi.mocked(api.cancelAssociationScan).mockRejectedValueOnce("scan:busy");
+    await act(async () => fireEvent.click(screen.getByText(L.cancel)));
+    expect.soft(failed).toHaveBeenCalledOnce();
+    await act(async () => fireEvent.click(screen.getByText(L.cancel)));
+    await act(async () => resolve());
+    expect(screen.getByText(L.scanCancelledIncomplete)).toBeTruthy();
+    fireEvent.click(match);
+    await screen.findByText(L.inventoryMatchOk);
+    expect(screen.queryByText(L.scanCancelledIncomplete)).toBeNull();
+  } finally { failed.mockRestore(); }
 });

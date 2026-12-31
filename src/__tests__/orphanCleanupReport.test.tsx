@@ -224,3 +224,17 @@ it.each([[-1, 0], [1, 0], [0, 1]])("keeps a failed directed scan read-only (%i, 
   expect(screen.queryByLabelText(keptPath)).toBeNull();
   expect(api.orphanScan).toHaveBeenCalledOnce();
 });
+
+it.each(["scan:busy", "update:busy", "scan:cancelled", "inventory:stale", "unavailable"])(
+  "distinguishes a rejected lookup from a changed record (%s)", async code => {
+    vi.mocked(api.orphanScan).mockRejectedValueOnce(code);
+    if (code === "update:busy") setLang("en");
+    render(<OrphanPage request={{ id: "lookup", source: "review" }} onLastReport={vi.fn()} />);
+    await act(async () => {});
+    const L = t();
+    const expected = code.endsWith(":busy") ? L.taskBusy : code === "scan:cancelled" ?
+      L.scanCancelledIncomplete : code === "inventory:stale" ? L.locatorStale : L.inventoryIncomplete;
+    expect(screen.getAllByText(expected).length).toBeGreaterThan(0);
+    if (code !== "inventory:stale") expect(screen.queryByText(L.locatorStale)).toBeNull();
+    expect(api.fullCleanup).not.toHaveBeenCalled();
+  });

@@ -31,7 +31,7 @@ import { ScanCompletenessNotice } from "./ScanCompletenessNotice";
 import { loadRestorePointPref } from "../lib/restorePointPref";
 import { compareConvergence, type ConvergenceRound } from "../lib/residueConvergence";
 import { chosenItems, cleanupItemKey, summarizeCleanupPlan } from "../lib/cleanupPlan";
-import { normalizeOrphanScan, resolveLocation } from "../lib/scopedScan";
+import { lookupFailure, normalizeOrphanScan, resolveLocation } from "../lib/scopedScan";
 import { panelWrites, usePanelWrites } from "../hooks/usePanelWrites";
 import "./OrphanPage.css";
 
@@ -68,7 +68,7 @@ export function OrphanPage({
     roots_scanned: 0,
     failed_roots: ["not_scanned"],
   });
-  const [location, setLocation] = useState<ReturnType<typeof resolveLocation> | "cancelled">();
+  const [location, setLocation] = useState<ReturnType<typeof resolveLocation> | ReturnType<typeof lookupFailure>>();
   const [extended, setExtended] = useState(false);
   const scanButton = useRef<HTMLButtonElement>(null);
   const scanIntro = useRef<HTMLParagraphElement>(null);
@@ -162,7 +162,7 @@ export function OrphanPage({
     } catch (e) {
       if (!isCurrentScanRound(round)) return;
       roundsRef.current = [];
-      if (hint) setLocation(scanCancelled(e) ? "cancelled" : "stale");
+      if (hint) setLocation(lookupFailure(e));
       if (scanCancelled(e)) {
         if (!quiet) toast.info(t().scanCancelledIncomplete, { channel: ORPHAN_CHANNEL });
         return;
@@ -312,7 +312,7 @@ export function OrphanPage({
           <button disabled={phase === "cleaning"} onClick={onReturn}>← {request.source === "review" ? L.backReview : L.backInventory}</button>
           {typeof location === "string" && <p role="status">{location === "no_match" ? L.inventoryNoMatch :
             location === "incomplete" ? L.inventoryIncomplete : location === "occupied" ? L.inventoryOccupied :
-            location === "cancelled" ? L.scanCancelledIncomplete : L.locatorStale}</p>}
+            location === "busy" ? L.taskBusy : location === "cancelled" ? L.scanCancelledIncomplete : L.locatorStale}</p>}
         </div>}
         <ScanProgressBar progress={progress} onCancel={cancel} stages={ORPHAN_SCAN_STAGES} />
         {items && <ScanCompletenessNotice completeness={completeness} />}

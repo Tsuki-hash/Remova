@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { scanReservation } from "../lib/scanReservation";
+import { formatError } from "../lib/format";
+import { toast } from "../lib/toast";
 import type { AssociationScanProgress } from "../lib/api";
 import type { InstalledApp } from "../types";
 
@@ -102,5 +104,9 @@ export function useAssociationScan() {
     runReadOnly(id => receipt === undefined ? api.analyze(app, id) : api.analyze(app, id, receipt), result => result.items.length), [runReadOnly]);
   const runItems = useCallback(<T,>(work: (id: number) => Promise<T[]>) =>
     runReadOnly(work, result => result.length), [runReadOnly]);
-  return { run, runItems, runReadOnly, cancel, progress };
+  // Inline buttons have no progress panel to catch a rejected stop.
+  const cancelWithFeedback = useCallback(() => {
+    void cancel().catch(error => toast.error(formatError(error, "analyze")));
+  }, [cancel]);
+  return { run, runItems, runReadOnly, cancel, cancelWithFeedback, progress };
 }

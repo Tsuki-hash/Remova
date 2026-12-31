@@ -6,6 +6,7 @@ import { useDiagnostic } from "../hooks/useDiagnostic";
 import { scanCancelled, useAssociationScan } from "../hooks/useAssociationScan";
 import { useRequestSeq } from "../hooks/useRequestSeq";
 import { currentLang, t } from "../i18n";
+import { lookupFailure } from "../lib/scopedScan";
 import { sourceLabel } from "../lib/format";
 import { api } from "../lib/api";
 import { requestConfirm } from "../lib/confirm";
@@ -96,7 +97,7 @@ export function InventoryWorkspace({ onBack, onOrphans, onSelect, apps, backLabe
   const [match, setMatch] = useState<{ row: number; result: PreviousMatch }>();
   const [busy, setBusy] = useState<"read" | "match" | "write" | null>("read");
   const [error, setError] = useDiagnostic();
-  const { runReadOnly, cancel } = useAssociationScan();
+  const { runReadOnly, cancelWithFeedback } = useAssociationScan();
   const pending = useRef<string | null>(null);
   const restore = useRef(anchor);
   const target = useRef<HTMLButtonElement>(null);
@@ -183,6 +184,7 @@ export function InventoryWorkspace({ onBack, onOrphans, onSelect, apps, backLabe
     const seq = next();
     release();
     setBusy("match");
+    setError(null);
     setMatch(undefined);
     try {
       const result = await runReadOnly(async id => {
@@ -198,6 +200,7 @@ export function InventoryWorkspace({ onBack, onOrphans, onSelect, apps, backLabe
       if (isCurrent(seq)) {
         release();
         if (scanCancelled(e)) setError(() => t().scanCancelledIncomplete);
+        else if (lookupFailure(e) === "busy") setError(() => t().taskBusy);
         else { retire(); setView(undefined); setError(() => message(e)); }
       }
     } finally { if (isCurrent(seq)) setBusy(null); }
@@ -214,7 +217,7 @@ export function InventoryWorkspace({ onBack, onOrphans, onSelect, apps, backLabe
         <article>
           <div role="status">{busy === "write" ? L.inventoryWriting : busy === "read" ? L.inventoryBusy :
             busy === "match" ? L.inventoryScanning : ""}</div>
-          {busy === "match" && <button onClick={() => void cancel()}>{L.cancel}</button>}
+          {busy === "match" && <button onClick={cancelWithFeedback}>{L.cancel}</button>}
           {returnRow === -1 && <p role="status">{L.inventoryRefreshed}</p>}
           {error && <p role="alert" className="inspect-note">{error}</p>}
           {view && <>

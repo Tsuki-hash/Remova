@@ -3,7 +3,8 @@ import { t } from "../i18n";
 import { api, type PendingUninstallReview, type PendingUninstallReviewStatus } from "../lib/api";
 import { cssStyles as css } from "../styles";
 import { requestConfirmEx } from "../lib/confirm";
-import { scanCancelled, useAssociationScan } from "../hooks/useAssociationScan";
+import { lookupFailure } from "../lib/scopedScan";
+import { useAssociationScan } from "../hooks/useAssociationScan";
 import { toast } from "../lib/toast";
 
 import { sharePendingRead, usePendingScope } from "../lib/pendingSources";
@@ -41,7 +42,7 @@ function ReminderList({ onLocate, returnRef, onReturned, onEmptyFocus, busy, onG
   const [statuses, setStatuses] = useState<Record<string, PendingUninstallReviewStatus>>({});
   const [notice, setNotice] = useState<{ key: string; text: () => string }>();
   const [locating, setLocating] = useState(false);
-  const { runReadOnly, cancel } = useAssociationScan();
+  const { runReadOnly, cancelWithFeedback } = useAssociationScan();
   const checkButton = useRef<HTMLButtonElement>(null);
   const title = useRef<HTMLElement>(null);
   const mounted = useRef(false);
@@ -150,11 +151,13 @@ function ReminderList({ onLocate, returnRef, onReturned, onEmptyFocus, busy, onG
       }
     } catch (error) {
       if (!mounted.current) return;
-      if (scanCancelled(error)) setNotice({ key, text: () => t().scanCancelledIncomplete });
+      const reason = lookupFailure(error);
+      if (reason === "cancelled") setNotice({ key, text: () => t().scanCancelledIncomplete });
+      else if (reason === "busy") setNotice({ key, text: () => t().taskBusy });
       else {
         const status = await api.checkPendingUninstallReview(row.id, ref).catch(() => "unverified" as const);
         setStatuses(current => ({ ...current, [key]: status }));
-        setNotice({ key, text: () => String(error).includes("update:busy") ? t().taskBusy : t().locatorStale });
+        setNotice({ key, text: () => reason === "stale" ? t().locatorStale : t().inventoryIncomplete });
       }
     } finally {
       if (hint) void api.closeLeftoverLocator(hint).catch(() => {});
@@ -209,7 +212,7 @@ function ReminderList({ onLocate, returnRef, onReturned, onEmptyFocus, busy, onG
   const Container = compact && !loadError ? "details" : "section";
   return (
     <Container aria-label={L.pendingReviewTitle} style={{ ...css.card, marginBottom: 10, padding: compact ? "9px 14px" : 12 }}>
-      {compact && !loadError ? <summary ref={title} tabIndex={-1} style={{ cursor: "pointer", fontWeight: 600 }}>{L.pendingReviewTitle} · {rows.length}</summary>
+      {compact && !loadError ? <summary ref={title} style={{ cursor: "pointer", fontWeight: 600 }}>{L.pendingReviewTitle} · {rows.length}</summary>
         : <strong ref={title} tabIndex={-1}>{L.pendingReviewTitle}</strong>}
       {showEmpty && !loadError && !rows.length && <p role="status">
         {loaded ? L.pendingNoUninstallReview : busy ? L.taskBusy : L.loadingGeneric}
@@ -233,7 +236,7 @@ function ReminderList({ onLocate, returnRef, onReturned, onEmptyFocus, busy, onG
           {!hidden && <button type="button" style={css.btnGhost} disabled={busy || active !== null}
             ref={returnRef && returnRef === row.review_ref ? checkButton : undefined}
             onClick={() => void review(row, false)}>{L.pendingReviewCheck}</button>}
-          {active === row.id && locating && <button onClick={() => void cancel()}>{L.cancel}</button>}
+          {active === row.id && locating && <button onClick={cancelWithFeedback}>{L.cancel}</button>}
           {!hidden && status === "removed" && (row.has_location && row.review_ref && onLocate ?
             <button type="button" disabled={busy || active !== null} onClick={() => void locate(row)}>{L.pendingLocate}</button> :
             <button type="button" style={css.btnGhost} onClick={onGoOrphans}>{L.navOrphans}</button>)}
