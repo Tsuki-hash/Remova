@@ -4,7 +4,7 @@ import { useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { currentPendingScope, migrationReminderText, refreshPending, usePendingScope } from "../lib/pendingSources";
 import { useTaskSources } from "../lib/activityReads";
-import { useDialogFocus, dialogLayer } from "../lib/useDialogFocus";
+import { useDialogFocus, dialogLayer, releaseDialogOpener } from "../lib/useDialogFocus";
 import { api, type PendingMigration } from "../lib/api";
 import { diagnostic, useDiagnostic } from "../hooks/useDiagnostic";
 import { t } from "../i18n";
@@ -87,7 +87,12 @@ export function PendingTasks({ inline = false, busy, monitoring, monitorRecovery
         {snapshot.gate === "unknown" && <p role="alert">{L.rebootGateUnknown}</p>}
         {snapshot.gate === "corrupt" && <div role="alert"><strong>{L.rebootGateCorruptTitle}</strong>
           <p>{L.pendingGateRepair}</p></div>}
-        <PendingUninstallReviews {...reviewNavigation} onEmptyFocus={() => refreshButton.current?.focus()} rules={rules} busy={busy} onGoOrphans={onGoOrphans} />
+        <PendingUninstallReviews {...reviewNavigation}
+          onLocate={reviewNavigation?.onLocate && ((id, reference) => {
+            if (!inline) releaseDialogOpener(dialogRef.current);
+            reviewNavigation.onLocate?.(id, reference);
+          })}
+          onEmptyFocus={() => refreshButton.current?.focus()} rules={rules} busy={busy} onGoOrphans={onGoOrphans} />
         {trackPending && (
           <div className="remova-inbox-item">
             <div><strong>{L.monitorInstall}</strong><p>{monitoring ? L.pendingTrackingActive

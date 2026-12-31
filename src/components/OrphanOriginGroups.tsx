@@ -149,6 +149,7 @@ export function OrphanOriginGroups({
                       type="button"
                       style={{ ...css.btnGhost, height: 26, fontSize: 11.5, flexShrink: 0, alignSelf: "flex-start", borderColor: "transparent", color: "var(--accent-text)" }}
                       ref={located ? focus : undefined}
+                      aria-label={located ? [open ? L.orphanCollapseEvidence : L.orphanExpandEvidence, focusLabel, it.path].join(" · ") : undefined}
                       onClick={() => setOpenPath(open ? null : it.path)}
                       aria-expanded={open}
                     >

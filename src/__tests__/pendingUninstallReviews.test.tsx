@@ -190,3 +190,13 @@ it("keeps the verified reminder on a busy scan and reports an unsuccessful stop"
     expect(api.dismissPendingUninstallReview).not.toHaveBeenCalled();
   } finally { failed.mockRestore(); }
 });
+
+it("returns to a persistent control when the last reminder disappeared", async () => {
+  vi.mocked(api.pendingUninstallReviews).mockResolvedValue([]);
+  const returned = vi.fn();
+  render(<><button>Outside</button><PendingUninstallReviews busy={false} compact
+    onGoOrphans={vi.fn()} onReturned={returned} returnRef="removed"
+    onEmptyFocus={() => screen.getByText("Outside").focus()} /></>);
+  await waitFor(() => expect(returned).toHaveBeenCalledOnce());
+  expect(document.activeElement).toBe(screen.getByText("Outside"));
+});

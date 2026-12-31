@@ -54,6 +54,7 @@ vi.mock("../lib/vendorReview", async (original) => ({
 vi.mock("../lib/api", () => ({ api: {
   ...native,
   pendingUninstallReviews: vi.fn(async () => []),
+  checkPendingUninstallReview: vi.fn(), matchPendingInstall: vi.fn(),
   beginWindowInspection: vi.fn(async () => "session"),
   closeWindowInspection: vi.fn(async () => {}),
   listWindows: vi.fn(async () => ({ items: [{id:"candidate",label:"DemoHelper.exe",title:null,denied:false}], omitted:0 })),
@@ -3502,4 +3503,43 @@ it("returns from a stale restart lookup to the same software reminder", async ()
   expect(software().reviewNavigation?.returnRef).toBe("exact-row");
   act(() => software().reviewNavigation?.onReturned?.());
   expect(software().reviewNavigation?.returnRef).toBeUndefined();
+});
+
+it.each(["software", "more"] as const)("returns a sidebar lookup to its dialog over %s", async page => {
+  const L = i18n.t();
+  const { api } = await import("../lib/api");
+  const folder = "C:\\Example\\Former";
+  const row = { id: 7, name: "Old", version: "1", review_ref: "from-dialog", has_location: true };
+  vi.mocked(api.pendingUninstallReviews).mockResolvedValue([row]);
+  vi.mocked(api.checkPendingUninstallReview).mockResolvedValueOnce("removed");
+  vi.mocked(api.matchPendingInstall).mockResolvedValueOnce({ match: { candidate_id: "jump" } });
+  native.showRealOrphanPage = true;
+  native.orphanScan.mockReset().mockResolvedValueOnce({
+    items: [{ ...scan.items[0]!, path: folder }], omitted: 0, cleanup_allowed: true, scope_revision: 779,
+    location: { state: "located", item_index: 0 },
+    completeness: { status: "complete", roots_scanned: 4, failed_roots: [] },
+  });
+  try {
+    await mount();
+    if (page !== "software") await nav(page);
+    const sidebar = screen.getByRole("button", {name:L.homePending});
+    sidebar.focus();
+    fireEvent.click(sidebar);
+    const dialog = await screen.findByRole("dialog", { name: L.homePending });
+    fireEvent.click(await within(dialog).findByText(L.pendingReviewCheck));
+    const find = await within(dialog).findByText(L.pendingLocate);
+    find.focus();
+    fireEvent.click(find);
+    const label = await screen.findByText(L.locatedReview);
+    expect.soft(label.closest(".remova-orphan-item")?.contains(document.activeElement)).toBe(true);
+    expect.soft(document.activeElement?.getAttribute("aria-label")).toContain(folder);
+    fireEvent.click(screen.getByText(L.backReview, { exact: false }));
+    const restored = await screen.findByRole("dialog", { name: L.homePending });
+    const check = await within(restored).findByText(L.pendingReviewCheck);
+    await waitFor(() => expect(document.activeElement).toBe(check));
+    expect(software().reviewNavigation?.returnRef).toBeUndefined();
+    expect(native.fullCleanup).not.toHaveBeenCalled();
+  } finally {
+    vi.mocked(api.pendingUninstallReviews).mockResolvedValue([]);
+  }
 });

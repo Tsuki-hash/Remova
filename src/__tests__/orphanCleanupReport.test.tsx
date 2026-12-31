@@ -238,3 +238,18 @@ it.each(["scan:busy", "update:busy", "scan:cancelled", "inventory:stale", "unava
     if (code !== "inventory:stale") expect(screen.queryByText(L.locatorStale)).toBeNull();
     expect(api.fullCleanup).not.toHaveBeenCalled();
   });
+
+it("does not take focus back from a control chosen during the lookup", async () => {
+  let finish!: () => void;
+  vi.mocked(api.orphanScan).mockImplementationOnce(() => new Promise(done => {
+    finish = () => done({ items: [item(keptPath)], omitted: 0, completeness: complete,
+      cleanup_allowed: true, scope_revision: 72, location: { state: "located", item_index: 0 } });
+  }));
+  render(<><button>External</button><OrphanPage request={{ id: "focus", source: "review" }} onLastReport={vi.fn()} /></>);
+  await act(async () => {});
+  const chosen = screen.getByText("External");
+  chosen.focus();
+  await act(async () => finish());
+  expect(screen.getByText(t().locatedReview)).toBeTruthy();
+  expect(document.activeElement).toBe(chosen);
+});

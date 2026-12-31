@@ -27,6 +27,12 @@ export function replaceDialogOpener(opener: HTMLElement, restore: () => void) {
   if (pageFocus === opener) pageFocus = restore;
 }
 
+/** A page transition takes focus from the closing dialog. Other dialogs
+ * must still restore their own opener. */
+export function releaseDialogOpener(element: HTMLElement | null) {
+  if (dialogs.length === 1 && dialogs[0]?.element === element) pageFocus = null;
+}
+
 function topDialog() {
   return dialogs.reduce<Dialog | undefined>((top, dialog) =>
     !top || dialog.layer >= top.layer ? dialog : top, undefined);

@@ -38,6 +38,7 @@ export function PendingUninstallReviews(props: Props) {
 function ReminderList({ onLocate, returnRef, onReturned, onEmptyFocus, busy, onGoOrphans, compact, showEmpty = false, rules }: Props) {
   const L = t();
   const [rows, setRows] = useState<PendingUninstallReview[]>([]);
+  const [loadError, setLoadError] = useState<"unavailable" | "corrupt" | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [statuses, setStatuses] = useState<Record<string, PendingUninstallReviewStatus>>({});
   const [notice, setNotice] = useState<{ key: string; text: () => string }>();
@@ -53,17 +54,17 @@ function ReminderList({ onLocate, returnRef, onReturned, onEmptyFocus, busy, onG
   useLayoutEffect(() => {
     if (!returnRef || !loaded || busy) return;
     const target = checkButton.current ?? title.current;
+    const disappearing = !rows.length && !loadError && !showEmpty;
     const panel = target?.closest("details");
     if (panel) panel.open = true;
     const focus = document.activeElement;
     if (focus === document.body || focus === target?.closest('[role="dialog"]')?.querySelector("button")) {
-      if (target) target.focus();
+      if (target && !disappearing) target.focus();
       else onEmptyFocus?.();
     }
     onReturned?.();
-  }, [returnRef, loaded, busy, onReturned, onEmptyFocus]);
+  }, [returnRef, loaded, busy, onReturned, onEmptyFocus, rows.length, loadError, showEmpty]);
   const [active, setActive] = useState<number | null>(null);
-  const [loadError, setLoadError] = useState<"unavailable" | "corrupt" | null>(null);
   const [resetting, setResetting] = useState(false);
   const scope = usePendingScope(rules);
   const hiddenNames = useMemo(() => new Set(rules?.names.map(name => name.trim().toLowerCase())), [rules]);

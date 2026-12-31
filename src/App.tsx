@@ -125,8 +125,8 @@ export default function App() {
   const [showInspector, setShowInspector] = useState(false);
   const [showInventory, setShowInventory] = useState(false);
   const [anchor, setAnchor] = useState<InventoryAnchor>();
-  const [trip, setTrip] = useState<{ request: LeftoverRequest; from: NavId; anchor?: InventoryAnchor; review?: string }>();
-  const [reviewReturn, setReviewReturn] = useState<string>();
+  const [trip, setTrip] = useState<{ request: LeftoverRequest; from: NavId; anchor?: InventoryAnchor; review?: string; dialog?: boolean }>();
+  const [reviewReturn, setReviewReturn] = useState<{ reference: string; dialog: boolean }>();
   const [rawOrphanReport, setOrphanReport] = useState<FullCleanupReport | null>(null);
   const coreSetReport = useCallback((value: CleanupReport | FullCleanupReport | null, expected?: FullCleanupReport) => {
     if (value && "deleted" in value && !value.dry_run && !reviewSessionFor(value)) startReportReview(value);
@@ -183,7 +183,7 @@ export default function App() {
     if (!initial) {
       setAnchor(undefined);
       setReviewReturn(undefined);
-      setTrip(current => current && { from: current.from, request: { source: current.request.source, id: "" } });
+      setTrip(current => current && { from: current.from, dialog: current.dialog, request: { source: current.request.source, id: "" } });
     }
     coreSetIgnoreLists(lists);
     setRuleStatus("ready");
@@ -1097,22 +1097,27 @@ export default function App() {
     L,
   });
 
-  const reviewNavigation = useMemo(() => ({
-    onLocate(id: string, review: string) {
-      setTrip({ request: { id, source: "review" }, from: nav, review });
-      setPendingOpen(false);
-      goNav("orphans");
-    },
-    returnRef: reviewReturn,
-    onReturned: () => setReviewReturn(undefined),
-  }), [nav, goNav, reviewReturn]);
+  const { reviewNavigation, dialogNavigation } = useMemo(() => {
+    // The sidebar can open above any page, including an inline list.
+    // Only the originating list may consume the return reference.
+    const navigation = (dialog: boolean) => ({
+      onLocate(id: string, review: string) {
+        setTrip({ request: { id, source: "review" }, from: nav, review, dialog });
+        setPendingOpen(false);
+        goNav("orphans");
+      },
+      returnRef: reviewReturn?.dialog === dialog ? reviewReturn.reference : undefined,
+      onReturned: () => setReviewReturn(undefined),
+    });
+    return { reviewNavigation: navigation(false), dialogNavigation: navigation(true) };
+  }, [nav, goNav, reviewReturn]);
 
   return (
     <>
       <ConfirmHost />
       <CloseChoiceHost />
       <ToastHost />
-      {pendingOpen && <PendingTasks reviewNavigation={reviewNavigation}
+      {pendingOpen && <PendingTasks reviewNavigation={dialogNavigation}
         rules={ignoreRules}
         busy={workspaceBusy}
         monitoring={monitoring}
@@ -1270,11 +1275,11 @@ export default function App() {
                   goNav(trip.from);
                   setShowInventory(true);
                 } else {
-                  setReviewReturn(trip.review);
-                  if (trip.from === "records") openHomeTool({ tool: "pending" });
+                  setReviewReturn(trip.review ? { reference: trip.review, dialog: !!trip.dialog } : undefined);
+                  if (!trip.dialog && trip.from === "records") openHomeTool({ tool: "pending" });
                   else {
                     goNav(trip.from);
-                    if (trip.from === "home") setPendingOpen(true);
+                    if (trip.dialog) setPendingOpen(true);
                   }
                 }
               }}
