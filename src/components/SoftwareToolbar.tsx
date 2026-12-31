@@ -12,7 +12,7 @@ export type { CategoryId };
 
 /** Search, saved filters and explicit batch mode share the same inventory. */
 export function SoftwareToolbar({
-  searchRef,
+  searchRef, batchRef,
   compact, batchMode, stats, onClearFilter, onShowOverview, onToggleBatch, onOpenMonitor, onInspectFolder, onOpenRadar,
   q,
   category,
@@ -34,6 +34,7 @@ export function SoftwareToolbar({
   onToggleSmartFilter,
 }: {
   searchRef?: Ref<HTMLInputElement>;
+  batchRef?: Ref<HTMLButtonElement>;
   compact?: boolean;
   onClearFilter?: () => void;
   onShowOverview?: () => void;
@@ -125,7 +126,7 @@ export function SoftwareToolbar({
             <ToolGlyph name="target" />
           </button>}
         </div>
-        {onToggleBatch && <button type="button" className="page-action" aria-pressed={batchMode} onClick={onToggleBatch}>
+        {onToggleBatch && <button ref={batchRef} type="button" className="page-action" aria-pressed={batchMode} onClick={onToggleBatch}>
           {batchMode ? L.batchExit : L.batchMode}
         </button>}
         <details className="software-more" ref={menu} onKeyDown={event => {

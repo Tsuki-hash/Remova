@@ -5,7 +5,7 @@ import { selectedApps } from "../lib/batchSelection";
 import { cssStyles as css } from "../styles";
 import type { InstalledApp } from "../types";
 
-export function BatchActionBar({ apps, filtered, multi, batching, blocked, onCancelOrClear, onRemove, onStart }: {
+export function BatchActionBar({ apps, filtered, multi, batching, blocked, onCancelOrClear, onRemove, onStart, returnFocus }: {
   apps: InstalledApp[];
   filtered: InstalledApp[];
   multi: Set<string>;
@@ -14,6 +14,7 @@ export function BatchActionBar({ apps, filtered, multi, batching, blocked, onCan
   onCancelOrClear: () => void;
   onRemove: (key: string) => void;
   onStart: (includeOutside: boolean) => void;
+  returnFocus?: () => void;
 }) {
   const L = t();
   const { all, current, included, outside } = selectedApps(apps, filtered, multi);
@@ -32,14 +33,23 @@ export function BatchActionBar({ apps, filtered, multi, batching, blocked, onCan
     maxHeight: "44%", overflow: "auto", flexShrink: 0 }} aria-label={L.batchUninstall}>
     <details>
       <summary style={{cursor: "pointer", fontWeight: 600}}>{L.batchSelected(all.length, outside)}</summary>
-      {all.map(app => <div key={appKey(app)} style={{ display:"flex", gap:8, alignItems:"center", marginTop:6 }}>
+      {all.map((app,index) => <div key={appKey(app)} style={{ display:"flex", gap:8, alignItems:"center", marginTop:6 }}>
         <span style={{ flex:1, overflowWrap:"anywhere" }}>
           <b>{app.name}</b> · {app.version} · {app.source} · {app.install_location || app.registry_key}
           {!included.has(appKey(app)) && <strong> · {L.batchOutside}</strong>}
         </span>
         <button style={css.btnGhost} disabled={busy} aria-label={[L.batchRemove, app.name, app.version,
             ...(duplicates.has(app.name) ? [app.source, app.install_location, app.registry_key.split("\\").at(-1)] : [])].filter(Boolean).join(" ")}
-          onClick={() => onRemove(appKey(app))}>{L.batchRemove}</button>
+          onClick={event => {
+            const button = event.currentTarget;
+            if (document.activeElement === button) {
+              const peers = button.closest("details")?.querySelectorAll<HTMLButtonElement>("button");
+              const next = peers?.[index+1] ?? peers?.[index-1];
+              if (next) next.focus();
+              else returnFocus?.();
+            }
+            onRemove(appKey(app));
+          }}>{L.batchRemove}</button>
       </div>)}
     </details>
     <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap:"wrap", marginTop:6 }}>
@@ -52,7 +62,10 @@ export function BatchActionBar({ apps, filtered, multi, batching, blocked, onCan
       <span style={{ color: "var(--muted)", fontSize: 12 }} title={L.dangerScopeHint}>
         {count ? L.dangerScope(count) : L.batchEmptyScope}
       </span>
-      <button style={css.btnGhost} onClick={onCancelOrClear} disabled={!batching && blocked}>
+      <button style={css.btnGhost} onClick={event => {
+        if (!batching && document.activeElement === event.currentTarget) returnFocus?.();
+        onCancelOrClear();
+      }} disabled={!batching && blocked}>
         {batching ? L.batchCancel : L.batchDismiss}
       </button>
       <button data-batch-start="" style={{ ...css.btn, marginLeft: "auto", background: "var(--danger-text)", color: "var(--surface)" }}

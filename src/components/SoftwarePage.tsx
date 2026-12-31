@@ -214,6 +214,7 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
   },[filterMode]);
   const [inventoryRefreshing, setInventoryRefreshing] = useState(false);
   const inventoryRef = useRef<HTMLDivElement>(null);
+  const batchToggle = useRef<HTMLButtonElement>(null);
   const softwareSearch = useRef<HTMLInputElement>(null);
   const lastListFocus = useRef<HTMLElement | null>(null);
   const hasInventoryDetail = !p.scan && Boolean(p.selected && p.detailPanel);
@@ -344,6 +345,7 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
     <>
       <SoftwareToolbar
         searchRef={softwareSearch}
+        batchRef={batchToggle}
         stats={p.loading || p.inventoryIncomplete ? undefined : p.categoryStats ?? p.checkup}
         onShowOverview={!p.busy && !p.scan ? () => p.setCheckupOpen(true) : undefined}
         onClearFilter={p.smartFiltered ? () => p.onCategory("all") : undefined}
@@ -688,6 +690,7 @@ export const SoftwarePage = memo(function SoftwarePage(p: SoftwarePageProps) {
             />}
             {!p.batching && p.multi.size > 0 && !p.scan && (
               <BatchActionBar
+                returnFocus={() => (batchToggle.current ?? softwareSearch.current)?.focus()}
                 apps={p.apps} filtered={p.filtered} multi={p.multi} onRemove={p.toggleMulti}
                 blocked={p.loading || p.busy || !!p.inventoryIncomplete}
                 batching={p.batching}

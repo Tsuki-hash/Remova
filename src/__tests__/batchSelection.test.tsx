@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useState } from "react";
 import { BatchActionBar } from "../components/BatchActionBar";
 import { appKey } from "../lib/appKey";
 import { t } from "../i18n";
@@ -40,4 +41,20 @@ it("names each removal by location and registration even in reverse order", () =
       expect(props.onRemove).toHaveBeenLastCalledWith(appKey(a));
     }
   }
+});
+
+it.each(["first","middle","last","close","single"])("keeps a keyboard target after %s",mode=>{
+  const apps=(mode==="single"?["A"]:["A","B","C"]).map(name=>({name,registry_key:name,source:"HKCU",version:"1"} as InstalledApp));
+  function View(){
+    const [multi,change]=useState(new Set(apps.map(appKey)));
+    return <><button>Search</button>{multi.size>0&&<BatchActionBar apps={apps} filtered={apps}
+      multi={multi} batching={false} blocked={false} returnFocus={()=>screen.getByText("Search").focus()} onCancelOrClear={()=>change(new Set())}
+      onRemove={key=>change(new Set([...multi].filter(k=>k!==key)))} onStart={vi.fn()}/>}</>;
+  }
+  render(<View/>);
+  fireEvent.click(document.querySelector("summary")!);
+  const buttons=screen.getAllByText(t().batchRemove);
+  const button=mode==="close"?screen.getByText(t().batchDismiss):buttons[mode==="last"?2:mode==="middle"?1:0]!;
+  button.focus();fireEvent.click(button);
+  expect(document.activeElement).toBe(mode==="single"||mode==="close"?screen.getByText("Search"):buttons[mode==="middle"?2:1]);
 });
