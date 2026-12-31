@@ -1612,7 +1612,7 @@ it("routes the remaining home choices and dismisses pending work", async () => {
   const pending = await screen.findByRole("dialog", { name: L.homePending });
   await within(pending).findByText(L.pendingNoneOther);
   fireEvent.click(within(pending).getByRole("button", { name: L.pendingClose }));
-  fireEvent.click(screen.getByRole("button", { name: L.history }));
+  fireEvent.click(screen.getByRole("button", { name: L.homeShowHistory }));
   await screen.findByTestId("more");
   expect(more().toolRequest).toEqual({ tool: "history" });
 });

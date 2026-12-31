@@ -946,7 +946,7 @@ fn delete_planned_items_with_io<'a>(
                             message,
                         });
                     }
-                    Err(FilesystemDeleteError::PartialRemoval) => {
+                    Err(FilesystemDeleteError::PartialRemoval(_)) => {
                         failed += 1;
                         let message = crate::fsutil::RemovalInterrupted::MESSAGE;
                         errors.push(format!("{}: {message}", it.path));

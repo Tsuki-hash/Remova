@@ -10,12 +10,24 @@ import { historyDate } from "./format";
 
 type RecordLike = {
   id?: string;
+  partial_cache?: import("../types").HistoryEntry["partial_cache"];
   app_name: string;
   deleted: number;
   failed: number;
   backup_dir?: string;
   created_at?: string;
 };
+
+export function cacheHistoryDetail(row: RecordLike, L: Strings) {
+  const partial = row.partial_cache;
+  if (!partial) return "";
+  const reason = partial.reason === "changed" ? L.cacheChanged
+    : partial.reason === "locked" ? L.reportFileBusy
+    : partial.reason === "backup" ? L.cacheBackupFailed
+    : partial.reason === "stopped" ? L.cacheStopped
+    : partial.reason === "shared" ? L.cacheShared : L.cacheUncertain;
+  return L.cachePartialCount(partial.removed) + " · " + reason;
+}
 
 /** The record's time to the second, or an empty string for a legacy row. */
 export function historyWhen(raw?: string): string {
@@ -58,7 +70,7 @@ export function historyRecordDetail(
   index=historyIndex(history,L),
 ): string {
   const when = index.times.get(row) ?? historyWhen(row.created_at);
-  const parts = [when, L.histRow(row.deleted, row.failed)].filter(Boolean);
+  const parts = [when, L.histRow(row.deleted, row.failed), cacheHistoryDetail(row, L)].filter(Boolean);
   const key = detailKey(row, when);
   if ((index.counts.get(key)??0)>1) {
     const label=suffix(row,L);

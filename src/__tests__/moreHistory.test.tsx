@@ -656,3 +656,18 @@ it("retranslates a retained history read without replaying it or displacing anot
   expect(view.result.current.core.error).toBe("unrelated");
   expect(api.history).toHaveBeenCalledOnce();
 });
+
+it.each(["zh","en"] as const)("preserves partial cache progress on home and in history in %s",async lang=>{
+  setLang(lang);
+  const entry={...demoEntry,deleted:0,failed:1,partial_cache:{removed:17,reason:"changed"}};
+  vi.mocked(api.history).mockResolvedValue([entry]);
+  const noop=vi.fn();
+  render(<TaskHome onSoftware={noop} onSpace={noop} onRadar={noop} onOrphans={noop} onHistory={noop} onPending={noop}/>);
+  await screen.findByText(entry.app_name);
+  const L=t();
+  expect(document.body.textContent).toContain(L.cacheChanged);
+  expect(historyRecordDetail(entry,[entry],L)).toContain(L.cacheChanged);
+  expect(historyRecordDetail(entry,[entry],L)).toContain("17");
+  expect(historyRecordDetail(demoEntry,[demoEntry],L)).not.toContain(L.cacheChanged);
+  expect(screen.getByRole("button",{name:L.homeShowHistory})).toBeTruthy();
+});

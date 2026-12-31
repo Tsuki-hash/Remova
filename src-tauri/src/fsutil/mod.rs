@@ -2932,6 +2932,7 @@ impl PinnedLocalDeleteTree {
         self,
         check: impl FnMut() -> Result<G, E>,
         removed: impl FnMut(&Path),
+        partial: impl Fn(E) -> E,
     ) -> Result<(), E> {
         for (_, dir, pin) in &self.objects {
             verify_backed_object(pin).map_err(E::from)?;
@@ -2939,18 +2940,31 @@ impl PinnedLocalDeleteTree {
                 return Err(std::io::Error::other("shared cache member").into());
             }
         }
-        self.remove_objects(true, true, check, removed)
+        self.remove_recording(true, true, check, removed, partial)
     }
 
     fn remove_objects<E: From<std::io::Error>, G>(
+        self,
+        verify_streams: bool,
+        ignore_readonly: bool,
+        check: impl FnMut() -> Result<G, E>,
+        removed: impl FnMut(&Path),
+    ) -> Result<(), E> {
+        self.remove_recording(verify_streams, ignore_readonly, check, removed, |_| {
+            E::from(std::io::Error::other(RemovalInterrupted))
+        })
+    }
+
+    fn remove_recording<E: From<std::io::Error>, G>(
         mut self,
         verify_streams: bool,
         ignore_readonly: bool,
         mut check: impl FnMut() -> Result<G, E>,
         mut removed: impl FnMut(&Path),
+        partial: impl Fn(E) -> E,
     ) -> Result<(), E> {
         #[cfg(not(windows))]
-        let _ = (verify_streams, ignore_readonly);
+        let _ = (verify_streams, ignore_readonly, partial);
         // Every removal, including package shims, staged profiles and expired
         // sessions, must keep the original target out of personal libraries.
         // Check before each mark and again while a pending mark can be undone.
@@ -3018,7 +3032,7 @@ impl PinnedLocalDeleteTree {
                 // including I/O errors, stream checks and cancellation.
                 let approval = remove.map_err(|error| {
                     if self.objects.len() + 1 < initial {
-                        E::from(std::io::Error::other(RemovalInterrupted))
+                        partial(error)
                     } else {
                         error
                     }

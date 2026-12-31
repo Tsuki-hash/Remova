@@ -250,6 +250,7 @@ export const dict: EnDict = {
     cacheStopUnknown: "Stop request unconfirmed. Cleanup may still be running. You can try stopping it again.",
     cacheStopping: "Finishing the current item before stopping",
     cacheFinishing: "Finishing the last item",
+    cachePartialCount: (count: number) => `Partially cleaned · ${count} removed`,
     cachePartial: "Partially cleared",
     cacheStopped: "Not started",
     cacheDone: "Cleared",

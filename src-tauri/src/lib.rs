@@ -1452,6 +1452,7 @@ async fn run_full_cleanup(
             report.dry_run,
             &report.backup_dir,
             report.processed.clone(),
+            None,
         ) {
             Ok(entry) => entry,
             Err(error) => {

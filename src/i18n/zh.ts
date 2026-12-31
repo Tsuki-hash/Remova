@@ -238,6 +238,7 @@ export const dict = {
     cacheStopUnknown: "未能确认停止请求，清理可能仍在继续。可再次请求停止。",
     cacheStopping: "正在处理当前项，随后停止",
     cacheFinishing: "正在完成最后一项",
+    cachePartialCount: (count: number) => `部分清理 · 已移除 ${count} 项`,
     cachePartial: "已清理部分成员",
     cacheStopped: "未执行",
     cacheDone: "清理完成",

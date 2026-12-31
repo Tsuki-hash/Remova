@@ -107,7 +107,8 @@ fn classify(err: FilesystemDeleteError) -> &'static str {
         {
             "locked"
         }
-        FilesystemDeleteError::PartialRemoval => "unknown",
+        FilesystemDeleteError::PartialRemoval(Some(cause)) => classify(*cause),
+        FilesystemDeleteError::PartialRemoval(None) => "unknown",
         FilesystemDeleteError::BackupUnavailable(_) | FilesystemDeleteError::Unverified(_) => {
             "backup"
         }
@@ -236,7 +237,9 @@ impl Work<'_> {
             let pinned = fsutil::PinnedLocalDeleteTree::with_entry_limit(path, tree.members.len())
                 .map_err(|e| classify(e.into()))?;
             pinned.check_reviewed(tree).map_err(|_| "changed")?;
-            pinned.remove_cache_members(check, record).map_err(classify)
+            pinned
+                .remove_cache_members(check, record, FilesystemDeleteError::partial)
+                .map_err(classify)
         }
     }
     fn run(&self) -> Outcome {
@@ -292,6 +295,12 @@ impl Work<'_> {
                     .and_then(|s| s.path.to_str())
                     .unwrap_or_default(),
                 Some(processed.clone()),
+                result.err().filter(|_| !removed.is_empty()).map(|reason| {
+                    crate::history::PartialCache {
+                        removed: removed.len(),
+                        reason: reason.to_owned(),
+                    }
+                }),
             )
             .is_ok();
         let (backup, unverified_backup) = match saved {

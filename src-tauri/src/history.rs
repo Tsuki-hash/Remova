@@ -9,7 +9,15 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartialCache {
+    pub removed: usize,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HistoryEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub partial_cache: Option<PartialCache>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) processed: Option<crate::space_meter::Processed>,
     /// New records persist their ID; legacy records use a snapshot-bound ID.
@@ -297,7 +305,7 @@ pub fn append(
     backup_dir: &str,
 ) -> Result<Option<HistoryEntry>, String> {
     append_measured(
-        app_name, deleted, failed, skipped, delayed, aborted, dry_run, backup_dir, None,
+        app_name, deleted, failed, skipped, delayed, aborted, dry_run, backup_dir, None, None,
     )
 }
 
@@ -312,11 +320,13 @@ pub(crate) fn append_measured(
     dry_run: bool,
     backup_dir: &str,
     processed: Option<crate::space_meter::Processed>,
+    partial_cache: Option<PartialCache>,
 ) -> Result<Option<HistoryEntry>, String> {
     if dry_run {
         return Ok(None);
     }
     let entry = HistoryEntry {
+        partial_cache,
         processed,
         id: new_history_id()?,
         app_name: app_name.into(),
@@ -701,6 +711,7 @@ mod tests {
             aborted: false,
             dry_run: false,
             backup_dir: String::new(),
+            partial_cache: None,
             processed: None,
             created_at: "1".into(),
         })
@@ -771,6 +782,7 @@ mod tests {
             aborted: false,
             dry_run: false,
             backup_dir: String::new(),
+            partial_cache: None,
             processed: None,
             created_at: "1".into(),
         };

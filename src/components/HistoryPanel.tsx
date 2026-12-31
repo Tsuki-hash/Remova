@@ -8,10 +8,11 @@ import { t } from "../i18n";
 import { VirtualList } from "./ui/VirtualList";
 import { cssStyles as css } from "../styles";
 import { processedLabel,type Processed } from "../lib/spaceMeter";
-import { historyIndex, historyRecordDetail } from "../lib/historyRecord";
+import { cacheHistoryDetail, historyIndex, historyRecordDetail } from "../lib/historyRecord";
 
 export type HistoryRow = {
   processed?:Processed;
+  partial_cache?: import("../types").HistoryEntry["partial_cache"];
   id: string;
   app_name: string;
   deleted: number;
@@ -214,6 +215,7 @@ export function HistoryPanel({
                 <div style={{ ...css.muted, fontFamily: "var(--mono)", fontSize: 11.5 }}>
                   {u.when ? `${u.when} · ` : ""}
                   {L.histRow(u.h.deleted, u.h.failed)}
+                  {u.h.partial_cache && " · " + cacheHistoryDetail(u.h, L)}
                   {typeof u.h.skipped === "number" && u.h.skipped > 0
                     ? ` · ${L.reportSkipped} ${u.h.skipped}`
                     : ""}

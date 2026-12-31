@@ -560,6 +560,7 @@ export type DirChildrenResult = {
 };
 
 export type HistoryEntry = {
+  partial_cache?: { removed: number; reason: string };
   processed?: import("./lib/spaceMeter").Processed;
   /** Persistent record ID, or a snapshot-bound ID for legacy rows. */
   id: string;

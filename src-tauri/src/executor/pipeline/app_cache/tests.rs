@@ -344,8 +344,19 @@ fn a_committed_root_finishes_and_a_stop_never_advances_to_the_next_root() {
                 assert_eq!(outcome.rows[0].verified, point != "before");
                 assert_eq!(outcome.rows[1].removed, if point == "last" { 3 } else { 0 });
                 assert_eq!(last.exists(), point != "last");
+                let history = crate::history::load_with_status(10).unwrap().entries;
+                let partial: Vec<_> = history
+                    .iter()
+                    .map(|entry| serde_json::to_value(entry).unwrap())
+                    .filter(|entry| entry.get("partial_cache").is_some())
+                    .collect();
                 if point == "partial" {
                     assert_eq!(outcome.rows[0].status, "partial");
+                    assert_eq!(partial.len(), 1);
+                    assert_eq!(partial[0]["deleted"], 0);
+                    assert_eq!(partial[0]["failed"], 1);
+                    assert_eq!(partial[0]["partial_cache"]["removed"], 1);
+                    assert_eq!(partial[0]["partial_cache"]["reason"], "changed");
                     let closed = members.borrow();
                     assert_eq!(closed.len(), 1);
                     let paths = [
@@ -373,6 +384,9 @@ fn a_committed_root_finishes_and_a_stop_never_advances_to_the_next_root() {
                         "partial backup={backup} removed={:?} retained=1 second_selected_root_retained=2",
                         closed[0].file_name().unwrap()
                     );
+                }
+                if point != "partial" {
+                    assert!(partial.is_empty());
                 }
                 if matches!(point, "during" | "between") {
                     assert_eq!(outcome.rows[1].status, "stopped");

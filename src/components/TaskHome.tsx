@@ -1,4 +1,4 @@
-import { visibleHistory } from "../lib/historyRecord";
+import { visibleHistory, cacheHistoryDetail } from "../lib/historyRecord";
 import { historyDate } from "../lib/format";
 import { useEffect, useState } from "react";
 import { readRecentHistory } from "../lib/activityReads";
@@ -83,8 +83,7 @@ export function TaskHome({ activeReport, rules, monitoring, monitorRecovery, ign
       <section className="remova-home-record" aria-labelledby="task-home-record">
         <div>
           <header><h2 id="task-home-record"><ToolGlyph name="history" />{L.homeRecentCleanup}</h2>
-            <button type="button" className="remova-home-link" disabled={batchActive} onClick={onHistory}
-              aria-label={L.history}>{L.homeShowHistory}</button>
+            <button type="button" className="remova-home-link" disabled={batchActive} onClick={onHistory}>{L.homeShowHistory}</button>
           </header>
           {history && (
             <>
@@ -92,6 +91,7 @@ export function TaskHome({ activeReport, rules, monitoring, monitorRecovery, ign
                 <time dateTime={time.toISOString()}>{when}</time>
               )}</p>
               <p>{L.homeCleanupCounts(history.deleted, history.failed, history.skipped)}
+                {history.partial_cache && " · " + cacheHistoryDetail(history, L)}
                 {Boolean(history.delayed) && ` · ${L.reportPendingReboot} ${history.delayed}`}
                 {history.aborted && ` · ${L.homeCleanupInterrupted}`}
               </p>
@@ -105,6 +105,7 @@ export function TaskHome({ activeReport, rules, monitoring, monitorRecovery, ign
           <summary>{L.homeSeeDetails}</summary>
           {time && <time dateTime={time.toISOString()}>{when}</time>}
           <p>{L.reportDeleted} {entry.deleted} · {L.reportFailed} {entry.failed} · {L.reportSkipped} {entry.skipped}</p>
+          {entry.partial_cache && <p>{cacheHistoryDetail(entry,L)}</p>}
           <ReportLink active={entry === history && !historyIssue ? activeReport : undefined}
             entryId={entry.id} disabled={pendingBlocked}/>
           {session && <button type="button" className="remova-home-link" disabled={pendingBlocked}

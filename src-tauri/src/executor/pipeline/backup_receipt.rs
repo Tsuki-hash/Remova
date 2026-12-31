@@ -10,10 +10,16 @@ pub(super) enum FilesystemDeleteError {
     Inspection(io::Error),
     Unverified(String),
     ScanChanged,
-    PartialRemoval,
+    PartialRemoval(Option<Box<Self>>),
     Refused(&'static str),
     BackupUnavailable(io::Error),
     Io(io::Error),
+}
+
+impl FilesystemDeleteError {
+    pub(super) fn partial(self) -> Self {
+        Self::PartialRemoval(Some(Box::new(self)))
+    }
 }
 
 impl From<io::Error> for FilesystemDeleteError {
@@ -22,7 +28,7 @@ impl From<io::Error> for FilesystemDeleteError {
             .get_ref()
             .is_some_and(|e| e.is::<crate::fsutil::RemovalInterrupted>())
         {
-            Self::PartialRemoval
+            Self::PartialRemoval(None)
         } else {
             Self::Io(error)
         }
@@ -268,7 +274,7 @@ impl BackupReceipt {
             .hold(root_key)
             .map_err(FilesystemDeleteError::BackupUnavailable)?;
         if let Some(removed) = removed {
-            tree.remove_cache_members(before_remove, removed)
+            tree.remove_cache_members(before_remove, removed, FilesystemDeleteError::partial)
         } else {
             tree.remove_backed_up_checked(before_remove)
         }
