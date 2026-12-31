@@ -42,13 +42,19 @@ If an update is interrupted, reopen Remova and check the version. Use a package 
 
 #### 修复
 
-- 修复 Remova 将正常的当前用户 EXE 安装识别为仅支持网页下载的问题。
+- 修复 Remova 将正常的当前用户 EXE 安装识别为仅支持网页下载的问题。更新前会核对原安装目录和安装包，避免从副本更新另一处安装。
+- 检查更新会说明需要手动下载的原因，点击「去下载」才打开浏览器。下载、校验和启动安装失败时分别提示。
+- 迁移回滚后，详情和操作提醒会区分保留的副本与等待切换的目录。移除提醒失败后可继续用键盘操作，刷新成功后清除旧提示。
+- 清理孤立项时离开再返回，页面会等待操作结束后刷新。写入异常中断时会提示重启并核对操作记录。
 
 ### English 1.6.3
 
 #### Fixed
 
-- Fixed valid per-user EXE installations being sent to the release page during update checks.
+- Fixed valid per-user EXE installations being sent to the release page during update checks. Remova checks the registered folder and package before updating, so running a copy cannot update a different installation.
+- Update checks explain when a manual download is needed. The browser opens only after you choose **Download**. Separate messages identify download, verification and setup failures.
+- After a migration rollback, details and reminders distinguish retained copies from folders awaiting a switch. Keyboard focus returns after a failed removal, and refreshing clears outdated errors.
+- Returning to orphan cleanup waits for pending changes before refreshing the list. If a write is interrupted, Remova prompts you to restart and check Activity.
 
 ## [1.6.2] - 2026-12-30
 

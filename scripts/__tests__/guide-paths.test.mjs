@@ -271,3 +271,25 @@ test("uninstall guides explain when to rescan and how to review a receipt",()=>{
   assert.match(en,/selected.*success.*restart.*receipt.*automatic/i);
   assert.match(en,/unchecked.*Rescan this app.*select.*manually/i);
 });
+
+test("current transition and migration actions match the published channels and UI",()=>{
+  const configuration=read("CONFIGURATION.md").split("\n").find(line=>line.includes("**版本检查**"));
+  assert.match(configuration,/1\.6\.1.*1\.6\.2.*手动.*1\.6\.3/);
+  assert.match(configuration,/MSI.*便携.*手动/);
+  const recovery=read("RECOVERY.md");
+  for (const section of ["复制中断后","旧版在其他本地文件系统","即使目标目录为空"]) {
+    const text=recovery.split("\n").find(line=>line.includes(section));
+    assert.match(text,/操作提醒/);
+  }
+  assert.match(recovery,/1\.6\.0 打开「操作记录 → 待处理事项」/);
+  const label=read("src/i18n/en.ts").match(/pendingReviewDismiss: "([^"]+)"/)[1];
+  assert.ok(read("USAGE.en.md").includes("**"+label+"**"));
+});
+
+test("launch record instructions accept omission and require a matching pair when provided",()=>{
+  const local=read(".github/LOCAL_RELEASE.md");
+  assert.match(local,/launch records are optional/i);
+  assert.match(local,/both records/i);
+  assert.doesNotMatch(local,/until both launch records/i);
+  assert.match(read("scripts/release-approval.ps1"),/if \(\$verified\.Count -ne 0\)/);
+});

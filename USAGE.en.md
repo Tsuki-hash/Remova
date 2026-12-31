@@ -22,7 +22,7 @@ Get-FileHash -Algorithm SHA256 -LiteralPath (Read-Host 'Enter the full path to t
 - **Runtime.** Remova requires Windows 10 or 11 (x64) and Microsoft Edge WebView2. The installers can download a missing runtime. MSI uses the machine-wide runtime. Install WebView2 before launching the portable edition. For offline use, transfer the [x64 Evergreen Standalone Installer](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) from a connected machine and install the runtime first.
 - **Manual upgrades.** Download the same package type and verify its checksum. Read the [recovery guide](./RECOVERY.md) before switching channels or downgrading.
 
-**The first upgrade to 1.6.3 is manual.** The per-user EXE on 1.6.0 or earlier lacks the update verification key. Versions 1.6.1 and 1.6.2 can misidentify the installed edition. Download the matching 1.6.3 EXE, check its hash against `SHA256SUMS.txt`, and run it once as the same Windows user without elevation. Remova checks for new versions at startup. Choose **Download and install** and confirm to download a signed update. Remova verifies it before starting setup. Reopen normally if running as administrator. For the machine-wide MSI or portable ZIP, keep downloading and verifying the same package type manually. If interrupted, reopen Remova and check the version before trying again.
+**The first upgrade to 1.6.3 is manual.** The per-user EXE on 1.6.0 or earlier lacks the update verification key. Versions 1.6.1 and 1.6.2 can misidentify the installed edition. Download the matching 1.6.3 EXE, check its hash against `SHA256SUMS.txt`, and run it once as the same Windows user without elevation. Remova checks for new versions at startup. Choose **Download and install** and confirm to download a signed update. Remova verifies it before starting setup. If only **Download** appears, check the explanation before opening the release page. Start the registered copy from its original folder without administrator privileges and check again. For the machine-wide MSI or portable ZIP, keep downloading and verifying the same package type manually. If interrupted, reopen Remova and check the version before trying again.
 
 If an update fails after keyboard confirmation and the window stays open, focus returns to **Download and install**. If another task is running and **Download and install** is disabled, focus moves to **Download**. If the button remains enabled, focus returns to **Download and install**. Check the button label and wait for the task to finish before retrying.
 
@@ -30,7 +30,7 @@ If an update fails after keyboard confirmation and the window stays open, focus 
 
 New profiles start on **Uninstall apps**. Existing startup choices are preserved. Change the startup page under **Settings & help → General**. Home shows common tools, recent cleanup, and operation reminders. Press **Ctrl + K** to search all tools.
 
-**Operation reminders** shows uninstall follow-ups, folder migrations to resume or recover, and backups nearing expiry. If the original folder is in place and the migration only left a destination copy, select **Dismiss reminder** to close the reminder and keep both folders and the migration receipt.
+**Operation reminders** shows uninstall follow-ups, folder migrations to resume or recover, and backups nearing expiry. If the original folder is in place and the migration only left a destination copy, select **Remove reminder** to close the reminder and keep both folders and the migration receipt.
 
 ### Search by name, window or file
 
