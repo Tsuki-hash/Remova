@@ -120,6 +120,21 @@ test("both storage guides distinguish per-folder backups and volume counters",()
   assert.match(read("USAGE.en.md"),/same volume.*free space.*original estimate/i);
 });
 
+test("all signed channels explain the initial manual step and the portable rollback", () => {
+  const text = name => readFileSync(join(root,name),"utf8");
+  const change = text("CHANGELOG.md").split("## [1.6.3]")[1].split("## [1.6.2]")[0];
+  for (const prose of [change,text(".github/UPDATER_NOTICE.md")]) {
+    assert.match(prose,/MSI.*管理员/);
+    assert.match(prose,/ZIP.*旧版/);
+    assert.match(prose,/MSI.*administrator/i);
+    assert.match(prose,/ZIP.*previous/i);
+    assert.doesNotMatch(prose,/ZIP.*继续手动|Keep updating the all-users MSI|Continue to update the all-users MSI/);
+  }
+  assert.match(text("RECOVERY.md"),/Remova-.*previous\.exe/);
+  assert.match(text(".github/RELEASE_SIGNING.md"),/nine attachments/);
+  assert.match(text(".github/RELEASE_SIGNING.md"),/windows-x86_64-portable/);
+});
+
 test("language links reach their own release in isolation and on the full page", () => {
   const source = readFileSync(join(root,"CHANGELOG.md"),"utf8");
   const historical = source.split("## [1.6.0]")[1]?.split("\n## ")[0];

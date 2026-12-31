@@ -51,8 +51,8 @@ against the configured mode without reading signing credentials.
 
 Verify manual upgrades from 1.6.0 (no key) and 1.6.2 (key present) in
 disposable standard Windows accounts. Check both the original directory
-and the NSIS marker. MSI, portable
-and elevated sessions must retain the manual path. Check the real in-app
+and the NSIS marker. Verify that elevated sessions, unregistered MSI copies
+and incomplete portable folders retain the manual path. Check the real in-app
 transition once a higher version signed with the same key is available.
 The test fixture exercises this sequence with a temporary key.
 
@@ -149,9 +149,10 @@ The draft contains NSIS, MSI and portable packages, `SHA256SUMS.txt` and
 4. Bundle the channel-specific application into each installer. The portable
    executable retains its portable marker.
 5. If enabled, sign and verify the final installers through SignPath.
-6. For updater-enabled builds, generate Tauri signatures for the final installers
-   and verify them against the embedded public key before generating `latest.json`.
-7. Complete smoke checks and portable packaging. Extract the NSIS, MSI and
+6. Package the portable ZIP. For updater-enabled builds, generate Tauri signatures
+   for the final EXE, MSI and ZIP and verify them against the embedded public key
+   before generating `latest.json`.
+7. Complete smoke checks. Extract the NSIS, MSI and
    portable packages and compare each executable's SHA-256 with its channel's
    verified input. With SignPath enabled, use the verified signed executable.
    Otherwise, use the hash from the pre-bundle channel check in
@@ -160,7 +161,10 @@ The draft contains NSIS, MSI and portable packages, `SHA256SUMS.txt` and
    the pinned 1.6.2 installer under separate standard accounts. Updater builds
    must report 40, 45 and 40 for the original, invalid and restored markers,
    including after an update-mode reinstall. A manual build must report 43.
-   The tag workflow uploads the packages, checksums, SBOM
+   A third standard account checks the machine installation upgraded from
+   1.6.2 (46), the complete portable folder (47), an unregistered MSI copy
+   (42) and a missing portable marker (41). Manual builds must report 43
+   on valid distributions. The tag workflow uploads the packages, checksums, SBOM
    and any updater assets to a draft GitHub Release.
 8. Download the draft attachments together and generate the executable reference
    with [the acceptance tools](../scripts/acceptance/README.md). Review the
@@ -178,8 +182,8 @@ The draft contains NSIS, MSI and portable packages, `SHA256SUMS.txt` and
    approval records both digests, or an empty object if the checks were omitted.
    With application updates enabled, provide the trusted
    `TAURI_UPDATER_PUBLIC_KEY` repository
-   variable to the approval command. It verifies both installer signatures and
-   checks that `latest.json` points at the reviewed NSIS installer and signature.
+   variable to the approval command. It verifies all three signatures and
+   checks each platform in `latest.json` against the reviewed URL and signature.
 
    ```powershell
    $tag = "v$((Get-Content -Raw package.json | ConvertFrom-Json).version)"
@@ -199,7 +203,7 @@ The draft contains NSIS, MSI and portable packages, `SHA256SUMS.txt` and
        -PrivateKeyPath 'D:/private/remova-release-approval/approval-private.pem' -Reviewed
    ```
 
-   **Updater enabled (eight attachments).** Use this variant only with the two detached signatures and the update manifest. Read the repository key and stop if it is missing.
+   **Updater enabled (nine attachments).** Use this variant only with the three detached signatures and the update manifest. Read the repository key and stop if it is missing.
 
    ```powershell
    $updaterKey = gh variable get TAURI_UPDATER_PUBLIC_KEY --repo Tsuki-hash/Remova
@@ -230,8 +234,10 @@ The draft contains NSIS, MSI and portable packages, `SHA256SUMS.txt` and
    inspect the public release before retrying. If the approval includes launch
    records, keep the original pair with the acceptance evidence.
 
-The NSIS update manifest uses the custom target `windows-x86_64-nsis`.
-MSI and portable users retain manual updates. Existing releases cannot be overwritten.
+Starting with 1.6.3 the update manifest contains `windows-x86_64-nsis`,
+`windows-x86_64-msi` and `windows-x86_64-portable`. Each entry uses its
+own package URL and detached signature. Older signed releases keep their
+original eight attachments and NSIS-only feed. Existing releases cannot be overwritten.
 ### Correcting published notes
 
 Keep the original approval, public release JSON, tag commit and attachment digests. Review the exact replacement body and run the same local approval and verification commands against the original files and commit. Store the new approval separately with its actual date. For an earlier correction that lacks this record, verify the current public body and record both dates. Do not rerun the publication workflow for a notes edit.

@@ -1,15 +1,19 @@
 ### 应用内更新
 
-从 1.6.2 或更早的当前用户版升级时，请先下载本页文件名以 `x64-setup.exe` 结尾的安装包，核对 SHA-256，再用原 Windows 账户以普通权限手动安装一次。
+从 1.6.1、1.6.2 或更早版本升级时，请先手动安装一次已校验的同渠道 1.6.3。当前用户 EXE 用原账户以普通权限运行，全机 MSI 按提示安装，便携 ZIP 完整解压到新目录。
 
-该构建已嵌入更新公钥。从原安装目录启动后，你可在 Remova 中安装后续提供更新签名的版本。启动时会自动检查更新。选择「下载并安装」并确认后，Remova 会下载并验证更新包，然后关闭应用并启动安装程序。
+该构建已嵌入更新公钥。以普通权限启动后，三个版本都可在 Remova 中安装后续签名更新。选择「下载并安装」并确认，Remova 会验证与你当前版本对应的更新包。
 
-MSI 全机版和便携版请继续手动下载对应的 MSI 或 ZIP。若以管理员身份运行当前用户版，请退出并以普通权限重新打开，再使用应用内更新。
+- 当前用户 EXE 在原安装目录更新。
+- 全机 MSI 会更新所有用户的安装，Windows 可能要求管理员确认。
+- 便携 ZIP 在当前目录更新并保留旧版副本。请保留完整的四个发行文件，更新后重新打开 `Remova.exe`。
 
 ### In-app updates
 
-If you use the per-user EXE edition of Remova 1.6.2 or earlier, download the installer ending in `x64-setup.exe` from this release. Verify its SHA-256 against `SHA256SUMS.txt`, then install it once under the same Windows account without elevation.
+From 1.6.1, 1.6.2 or earlier, verify and install 1.6.3 manually once using the same package type. Run the per-user EXE under the original account without elevation, follow the installer for the all-users MSI, or extract the full portable ZIP to a new folder.
 
-This build includes the update verification key. Open Remova from its registered folder for later signed updates. Remova checks for new versions at startup. When a signed update is available, select **Download and install** and confirm. Remova will download and verify the update, then close and start the installer.
+This build includes the update verification key. Open Remova without elevation to receive later signed updates in all three editions. Choose **Download and install** and confirm. Remova verifies the package for your edition before applying it.
 
-Continue to update the all-users MSI and portable ZIP editions manually. If you launched the per-user edition as administrator, reopen it normally to use in-app updates.
+- The per-user EXE updates the original installation.
+- The MSI updates all users and Windows may ask for administrator approval.
+- The portable ZIP updates the current folder and keeps the previous files. Keep all four distribution files together and reopen `Remova.exe` after updating.
