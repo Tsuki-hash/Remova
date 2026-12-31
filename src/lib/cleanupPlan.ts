@@ -1,6 +1,6 @@
 import { canSelectCleanup } from "./decision";
 import type { Strings } from "../i18n";
-import type { CleanupItem } from "../types";
+import type { CleanupItem, FullCleanupReport } from "../types";
 
 /**
  * The frontend mirror of `fsutil::path_key`: slashes, surrounding quotes,
@@ -26,6 +26,25 @@ export function cleanupItemKey(item: Pick<CleanupItem, "kind" | "path"> & { reas
 
 export function chosenItems(items: CleanupItem[], selected: Set<string>) {
   return items.filter(item => canSelectCleanup(item) && selected.has(cleanupItemKey(item)));
+}
+
+/** Reconcile a mixed filesystem result against exactly the confirmed scan.
+ * Never transfer a partial, missing or ambiguous receipt to another choice. */
+export function completedScopeKeys(picked: CleanupItem[], report: FullCleanupReport) {
+  const expected = new Set(picked.map(cleanupItemKey));
+  const completed = new Set<string>();
+  let failed = 0;
+  if (expected.size !== picked.length) return null;
+  for (const detail of report.item_details) {
+    if (detail.kind !== "file" && detail.kind !== "dir") return null;
+    const key = cleanupItemKey({kind:detail.kind,path:detail.path});
+    if (!expected.delete(key) || detail.disposition) return null;
+    if (detail.status === "deleted") completed.add(key);
+    else if (detail.status === "failed") failed++;
+    else return null;
+  }
+  return !expected.size && completed.size === report.deleted && failed === report.failed &&
+    !report.delayed && !report.skipped ? completed : null;
 }
 
 /** Pure estimate behind the scan action bar's size/attention numbers. */

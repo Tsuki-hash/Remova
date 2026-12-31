@@ -459,7 +459,7 @@ export function CliGlobalsPanel({ onClose }: { onClose: () => void }) {
         headline={L.introCli}
         hint={L.introCliHint} art="terminal"
         back={<BackButton onClick={onClose} />} />
-      <ActionResult source={results}/>
+      <ActionResult source={results} returnTo={heading}/>
       <div className="tool-switches" role="group" aria-label={L.cliTitle}>
         {(["all", ...MANAGERS] as const).map(id => {
           const name = id === "all" ? L.introCliAll : id === "yarn" ? "Yarn Classic" : id;

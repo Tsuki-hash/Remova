@@ -1,7 +1,7 @@
-import { ToolPageHeader, useToolReload } from "./ToolPage";
+import { ToolPageHeader, useToolReload, moveReloadFocus } from "./ToolPage";
 import { ToolEmpty } from "./MoreToolCard";
 import { BackButton } from "./ui/BackButton";
-import { useCallback, useId, useState, useSyncExternalStore } from "react";
+import { useCallback, useId, useState } from "react";
 import { api } from "../lib/api";
 import { LocalItemIcon } from "./AppIcon";
 import { t } from "../i18n";
@@ -17,7 +17,7 @@ import type { ItemDetail, ScanCompleteness } from "../types";
 import { scanCoverage } from "../lib/scopedScan";
 import { ScanCompletenessNotice } from "./ScanCompletenessNotice";
 import { CleanupResultDetails } from "./CleanupResultDetails";
-import { actionResults } from "./ActionResult";
+import { actionResults, useActionReceipt } from "./ActionResult";
 
 const firewallWrites = panelWrites<number>();
 const firewallResults = actionResults<{
@@ -59,7 +59,7 @@ export function FirewallRulesPanel({
 }) {
   const L = t();
   // A scan owns the list, never the outcome of an already dispatched write.
-  const lastResult = useSyncExternalStore(firewallResults.subscribe, firewallResults.read)?.(L);
+  const lastResult = useActionReceipt(firewallResults)?.(L);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const writes = usePanelWrites(firewallWrites, "firewall");
   const {retire, busy:removing} = writes;
@@ -197,7 +197,7 @@ export function FirewallRulesPanel({
             <CleanupResultDetails owner={lastResult.failed} title={L.cleanupResultTitle} items={lastResult.failed} />
           )}
           {lastResult.backupDir && <div style={{ ...css.muted, fontSize: 12 }}>{lastResult.backupDir}</div>}
-          <button type="button" style={css.btnGhost} onClick={() => firewallResults.show(null)}>{L.actionDismiss}</button>
+          <button type="button" style={css.btnGhost} onClick={event => { moveReloadFocus(event, heading.current); firewallResults.show(null); }}>{L.actionDismiss}</button>
         </div>
       )}
       {loadError ? (

@@ -345,7 +345,7 @@ it("says a scan was cancelled instead of leaving the estimating placeholder", as
 // its still-clickable retry button on screen as if they described this attempt.
 it("clears the previous report when a cleanup cannot even be submitted", async () => {
   const L = t();
-  const items = [toolCache("C:\\cache\\uv", "dev", 2_097_152)];
+  const items = [toolCache("C:\\cache\\uv", "dev", 2_097_152), toolCache("C:\\cache\\cargo","dev",1_048_576)];
   vi.mocked(api.fullCleanup).mockResolvedValueOnce(report({
     deleted: 1, failed: 1,
     item_details: [
@@ -364,7 +364,7 @@ it("clears the previous report when a cleanup cannot even be submitted", async (
   await waitFor(() => expect(screen.queryByText(L.cleanupResultTitle)).toBeNull());
   expect(screen.queryByRole("button", { name: new RegExp(L.retryFailedItems) })).toBeNull();
   expect(screen.getByText(L.specialtyCleanupRescan)).toBeTruthy();
-  expect(screen.getByText("C:\\cache\\uv")).toBeTruthy();
+  expect(screen.getByText("C:\\cache\\cargo")).toBeTruthy();
 });
 
 it("distinguishes 'nothing found' from 'could not read the roots'", async () => {
@@ -457,11 +457,14 @@ it.each(["cancel","close","failure","remount"] as const)(
       expect(completed).toHaveBeenCalledOnce();
       expect(screen.queryByText(L.cleanupOutcome(1,0,0,0))).toBeTruthy();
     }
-    if(mode==="close"||mode==="remount"){
+    if(mode==="close"||mode==="remount"||mode==="failure"){
       await screen.findByText(path);
       expect(scan).toHaveBeenCalledTimes(2);
     }else expect(button).toHaveProperty("disabled",false);
-    if(mode==="failure")expect(banner).toHaveBeenCalledOnce();
+    if(mode==="failure"){
+      expect(banner).toHaveBeenCalledOnce();
+      expect(screen.getByRole("button",{name:L.cleanup+" (0)"})).toHaveProperty("disabled",true);
+    }
     expect(write).toHaveBeenCalledTimes(Number(mode==="failure"||mode==="remount"));
     expect(screen.getByRole("button",{name:L.scanStart})).toHaveProperty("disabled",false);
   },
@@ -480,7 +483,9 @@ it.each(["installer","toolcache"] as const)(
     ]});
     const first=failed(a,"initial");
     const retry=failed(a,"retry");
-    const next=failed(b,"both");
+    // The third attempt now includes both entries, so account for both.
+    const next=report({ report_id:"both",deleted:0,failed:2,
+      item_details:[...failed(a,"both").item_details,...failed(b,"both").item_details] });
     let finish!:()=>void;
     vi.mocked(api.diagnoseLockedPath).mockResolvedValueOnce([{name:"Fixture",pid:900,confirmation:"active",path:a+"\\helper.exe"}]);
     vi.mocked(api.endLockingProcess).mockImplementationOnce(()=>new Promise(resolve=>{finish=()=>resolve();}));
@@ -823,5 +828,45 @@ it.each(["toolcache", "installer"] as const)("shows a read-only receipt on remou
   await act(async () => finish());
   await screen.findByText(L.cleanupOutcome(0, 1, 0, 0));
   expect(screen.queryByRole("button", { name: new RegExp(L.retryFailedItems) })).toBeNull();
+  expect(api.fullCleanup).toHaveBeenCalledOnce();
+});
+
+it.each([["toolcache","main"],["installer","main"],["toolcache","retry"],["installer","retry"]] as const)("remaining targets %s %s",async(source,mode)=>{
+ const L=t(), a="C:\\Fixture\\first",b="C:\\Fixture\\second";
+ const item=source==="toolcache"?(path:string,n:number)=>toolCache(path,"dev",n):updaterDir;
+ const scan=vi.fn(async()=>result([item(a,2097152),item(b,1048576)],{scope_revision:41}));
+ const failed={path:b,kind:"dir",status:"failed",message:"os error 32"} as const;
+ const write=vi.mocked(api.fullCleanup).mockResolvedValueOnce(report({failed:1,item_details:[{path:a,kind:"dir",status:"deleted",message:"ok"},failed]})).mockResolvedValueOnce(report({deleted:0,failed:1,item_details:[failed]}));
+ render(<ScopedScanPanel title={L.toolcacheTitle} hint="" appName={L.toolcacheTitle} scan={scan} cleanupSource={source} onClose={vi.fn()} onLastReport={vi.fn()} onError={vi.fn()}/>);
+ fireEvent.click(await screen.findByText(a));fireEvent.click(screen.getByText(b));
+ fireEvent.click(screen.getByRole("button",{name:L.cleanup+" (2)"}));
+ const retry=await screen.findByRole("button",{name:L.retryFailedItems+" (1)"});
+ const current=screen.getByRole("button",{name:new RegExp("^"+L.cleanup+" \\(")});
+ const selectedSummary=document.body.textContent;
+ const checked=screen.getAllByRole<HTMLInputElement>("checkbox").filter(box=>box.checked).length;
+
+ fireEvent.click(mode==="main"?current:retry);
+ await waitFor(()=>expect(write).toHaveBeenCalledTimes(2));
+ const targets=write.mock.calls.map(([,items])=>items.map(row=>row.path));
+
+ expect(targets).toEqual([[a,b],[b]]);
+ expect(checked).toBe(1);
+ expect(selectedSummary).toContain(L.orphanSelectedMeta(1,formatSize(1048576)));
+});
+
+it.each(["missing","rejected","ambiguous"])("requires a fresh choice after a %s cleanup receipt", async mode => {
+  const items=["a","b"].map(key=>toolCache("C:\\Lab\\"+key,"dev",400));
+  const scan=vi.fn(async()=>result(items,{scope_revision:13}));
+  if (mode === "rejected") vi.mocked(api.fullCleanup).mockRejectedValueOnce("cache:rescan");
+  else vi.mocked(api.fullCleanup).mockResolvedValueOnce(report({deleted:1,failed:1,item_details:mode === "missing" ? [] : [
+    {path:items[0]!.path,kind:"dir",status:"deleted",message:"ok"},
+    {path:items[0]!.path,kind:"dir",status:"failed",message:"os error 32"},
+  ]}));
+  panel(scan);
+  await screen.findByText(items[0]!.path);
+  fireEvent.click(screen.getByRole("button",{name:t().cleanupLowRisk}));
+  fireEvent.click(screen.getByRole("button",{name:t().cleanup+" (2)"}));
+  await waitFor(()=>expect(scan).toHaveBeenCalledTimes(2));
+  expect(screen.getByRole("button",{name:t().cleanup+" (0)"})).toHaveProperty("disabled",true);
   expect(api.fullCleanup).toHaveBeenCalledOnce();
 });

@@ -89,7 +89,9 @@ it.each([true, false])("keeps the scoped scan authorization available after a fa
   const item: CleanupItem = { path: "fixture", kind: "file", score: 90, confidence: "confirmed",
     risk: "low", reason: "fixture", evidence: [] };
   const scan = vi.fn().mockResolvedValue({ items: [item], omitted: 0, degraded: [], scope_revision: 42 });
-  vi.mocked(api.fullCleanup).mockResolvedValue(report({ aborted, failed: 1 }));
+  vi.mocked(api.fullCleanup).mockResolvedValue(report({ aborted, deleted: 0, failed: 1,
+    item_details: [{ path: item.path, kind: item.kind, status: "failed", message: "locked" }],
+  }));
   const onError = vi.fn();
   render(<ScopedScanPanel title="Tool" hint="" appName="Tool" scan={scan} cleanupSource="installer"
     onClose={vi.fn()} onError={onError} onLastReport={vi.fn()} />);
@@ -104,6 +106,22 @@ it.each([true, false])("keeps the scoped scan authorization available after a fa
   expect(toast.success).not.toHaveBeenCalled();
   expect(toast.info).not.toHaveBeenCalled();
   expect(onError).toHaveBeenCalledTimes(aborted ? 1 : 0);
+});
+it.each([true, false])("invalidates a contradictory count even when aborted=%s", async aborted => {
+  const item: CleanupItem = { path: "fixture", kind: "file", score: 90, confidence: "confirmed",
+    risk: "low", reason: "fixture", evidence: [] };
+  const scan = vi.fn().mockResolvedValue({ items: [item], omitted: 0, degraded: [], scope_revision: 42 });
+  vi.mocked(api.fullCleanup).mockResolvedValue(report({ aborted, deleted: 2, failed: 1 }));
+  render(<ScopedScanPanel title="Tool" hint="" appName="Tool" scan={scan} cleanupSource="installer"
+    onClose={vi.fn()} onError={vi.fn()} onLastReport={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("checkbox"));
+  expect(toast.success).toHaveBeenCalledOnce(); // Initial scan, before the write.
+  vi.mocked(toast.success).mockClear();
+  fireEvent.click(screen.getByRole("button", { name: new RegExp(t().cleanup) }));
+  await waitFor(() => expect(scan).toHaveBeenCalledTimes(2));
+  expect(await screen.findByRole("checkbox")).toHaveProperty("checked", false);
+  expect(api.fullCleanup).toHaveBeenCalledOnce();
+  expect(toast.success).not.toHaveBeenCalled();
 });
 it("reports an open-path rejection without an unhandled promise", async () => {
   vi.mocked(api.openPath).mockRejectedValue(new Error("open denied"));

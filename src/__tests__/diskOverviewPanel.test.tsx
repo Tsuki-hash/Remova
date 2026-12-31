@@ -983,3 +983,25 @@ it("keeps a delayed cleanup receipt confined to its original cache folder", asyn
   expect(screen.queryByLabelText(L.actionResult)).toBeNull();
   expect(api.deleteRegenerableLayouts).toHaveBeenCalledOnce();
 });
+
+it.each(["overview","closed","hidden"])("keeps a receipt when cleanup finished in a %s view", async other => {
+ mockLoads();const L=t(),path="C:\\Windows\\Temp";let done!:()=>void;
+ vi.mocked(api.deleteRegenerableLayouts).mockImplementationOnce(()=>new Promise(resolve=>{done=()=>resolve({cleaned:[],skipped:[{path,message:"servicing_busy"}],reclaimed_kb:0});}));
+ const page=(target:string)=><DiskOverviewPanel key={target} onClose={vi.fn()} initialCleanup={target===path}/>;
+ const view=render(page(path));
+ fireEvent.click(await screen.findByRole('checkbox',{name:path}));
+ fireEvent.click(screen.getByRole("button",{name:L.regenClean}));
+ await waitFor(()=>expect(api.deleteRegenerableLayouts).toHaveBeenCalledOnce());
+ view.unmount();
+ const neighbor = other === "closed" ? null : render(other === "overview"
+   ? page("C:\\Other")
+   : <div hidden><DiskOverviewPanel onClose={vi.fn()} initialCleanup active={false}/></div>);
+ await act(async()=>done());
+ if(neighbor)expect(screen.queryByLabelText(L.actionResult)).toBeNull();
+ neighbor?.unmount();
+ render(page(path));
+ await screen.findByRole('checkbox',{name:path});
+ expect(api.deleteRegenerableLayouts).toHaveBeenCalledOnce();
+
+ expect(screen.getByLabelText(L.actionResult).textContent).toContain(path);
+});

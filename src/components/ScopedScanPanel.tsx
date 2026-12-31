@@ -5,10 +5,10 @@ import { useReadFailure } from "../hooks/useReadFailure";
 import { diagnostic, publishDiagnostic, useDiagnostic } from "../hooks/useDiagnostic";
 import { ToolEmpty } from "./MoreToolCard";
 import { ToolPageHeader } from "./ToolPage";
-import { actionResults } from "./ActionResult";
+import { actionResults, useActionReceipt } from "./ActionResult";
 import { ResultReview } from "./ResultReview";
 import { BackButton } from "./ui/BackButton";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type CleanupSourceId } from "../lib/api";
 import { currentLang, t, formatSize } from "../i18n";
 import { cssStyles as css } from "../styles";
@@ -32,7 +32,7 @@ import {
   riskTierLabel,
   summarizeLeftovers,
 } from "../lib/decision";
-import { chosenItems, cleanupItemKey, summarizeCleanupPlan, summarizeScanTotal } from "../lib/cleanupPlan";
+import { chosenItems, cleanupItemKey, completedScopeKeys, summarizeCleanupPlan, summarizeScanTotal } from "../lib/cleanupPlan";
 import { degradedText } from "../lib/degradedText";
 import { groupScannedItems, normalizeScopedScan } from "../lib/scopedScan";
 import type { CleanupItem, FullCleanupReport, InstalledApp, ScopedScanResult } from "../types";
@@ -120,7 +120,7 @@ export function ScopedScanPanel({
   const [scanning, setScanning] = useState(false);
   const [localCleaning, setCleaning] = useState(false);
   const receipt = receipts[cleanupSource];
-  const shared = useSyncExternalStore(receipt.subscribe, receipt.read)?.(L);
+  const shared = useActionReceipt(receipt)?.(L);
   const cleaning = localCleaning || (writes.busy && !scanning && items === null && !shared);
   const busy = scanning || writes.busy;
   const [manualChoice, setManualChoice] = useState(false);
@@ -301,6 +301,12 @@ export function ScopedScanPanel({
         publishDiagnostic(onError, msg);
       }
       toast.error(msg(), { channel: current ? channel : `${channel}-cleanup` });
+      if (current) {
+        // A lost response can follow real writes. Only a new scan can
+        // establish which targets still exist and issue a fresh revision.
+        setCleaning(false);
+        await runScan(true);
+      }
       return false;
     } finally {
       if (isCurrentScanRound(round)) setCleaning(false);
@@ -317,9 +323,18 @@ export function ScopedScanPanel({
       const {uninstall_message, errors} = report;
       publishDiagnostic(onError, () => cleanupAbortText({uninstall_message, errors}, t()));
     }
-    // Keep the authorized scan live when there are failed rows to retry.
-    if (!report.aborted && report.failed === 0) {
-      await runScan(true);
+    if (!report.aborted || report.deleted || report.delayed || report.partial_removal) {
+      const completed = !report.aborted && report.failed && !report.partial_removal
+        ? completedScopeKeys(picked, report) : null;
+      if (!completed) {
+        // A new scan retires the old retry authority. The report stays readable.
+        setResult(null);
+        await runScan(true);
+      } else if (completed.size) {
+        setItems(rows => rows?.filter(row => !completed.has(cleanupItemKey(row))) ?? null);
+        setSelected(keys => new Set([...keys].filter(key => !completed.has(key))));
+        setLastScanCount(count => count === null ? null : Math.max(0, count - completed.size));
+      }
     }
     return cleanupAccomplishedSomething(report);
   }, [slot, receipt, buildApp, cleanupSource, onError, onLastReport, runScan, channel,

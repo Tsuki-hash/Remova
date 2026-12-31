@@ -464,8 +464,8 @@ export function DiskOverviewPanel({
         danger: true,
       });
       if (!ok || !stillReviewing(review) || !operation.dispatch({before:space.revision(), scope:resultScope})) return;
-      cleanupResults.show(null);
-      showResult = cleanupResults.begin();
+      cleanupResults.show(null, resultScope);
+      showResult = cleanupResults.begin(resultScope);
       // The writer consumes the scan even if the operation fails. Never
       // retry or transfer the old selection to a fresh scan.
       setRegenSel(new Set());
@@ -481,7 +481,7 @@ export function DiskOverviewPanel({
           const reason = cause === "servicing_busy" ? labels.regenBlockServicing : cleanupItemReasonText(cause, labels);
           return `${path} · ${reason === labels.backendDetailUnavailable ? cause : reason}`;
         }).join("\n");
-        return { subject: labels.regenTitle, scope: resultScope, message, detail, error: skipped > 0 };
+        return { subject: labels.regenTitle, message, detail, error: skipped > 0 };
       };
       showResult(describe);
       const { message, detail, error } = describe(t());
@@ -491,7 +491,7 @@ export function DiskOverviewPanel({
     } catch (e) {
       const reason = diagnosticReason(e);
       const message = () => backendErrorText(formatError(reason));
-      showResult?.(labels => ({ subject: labels.regenTitle, scope: resultScope, message: message(), error: true }));
+      showResult?.(labels => ({ subject: labels.regenTitle, message: message(), error: true }));
       toast.error(message());
     } finally {
       // The native scan is consumed even on failure. Only mounted readers
@@ -718,7 +718,7 @@ export function DiskOverviewPanel({
       {tab === "cleanup" && (
         <div id={cacheOnly ? undefined : "disk-overview-panel-cleanup"} role={cacheOnly ? undefined : "tabpanel"}
           aria-labelledby={cacheOnly ? undefined : "disk-overview-tab-cleanup"}>
-          <ActionResult source={cleanupResults} scope={resultScope} />
+          {active && <ActionResult source={cleanupResults} scope={resultScope} returnTo={heading} />}
           {writes.progress?.scope === resultScope && <p role="status" className="remova-tool-note">{L.regenCleaning}</p>}
           {rows.length > 0 && !initialCleanup && <p className="remova-tool-note">{focused ? L.regenHint : L.triageHint}</p>}
           {triage?.anchor_budget_exhausted && (

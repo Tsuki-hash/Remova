@@ -401,7 +401,7 @@ export function BrokenInstallsPanel({
           : running.phase === "remove" ? L.brokenInstallsRemoving : L.brokenInstallsRunning}</span>
         {progressDetails && <div style={css.exactTarget}>{progressDetails}</div>}
       </div>}
-      <ActionResult source={results}/>
+      <ActionResult source={results} returnTo={heading}/>
       {entry && health && <div hidden={chosen!==undefined}><InstallHealthResults data={health} busy={busy} view={view}
         interruptedRead={!!loadError} refresh={retryRead} change={value=>{closeRecord();setView(value);}}
         review={(id,button)=>{writes.retire();from.current=button;choose(id);}}/></div>}
