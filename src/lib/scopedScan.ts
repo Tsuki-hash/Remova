@@ -1,3 +1,5 @@
+import { canSelectCleanup } from "./decision";
+import { cleanupItemKey } from "./cleanupPlan";
 import type { CleanupItem, OrphanScanResult, ScanCompleteness, ScopedScanResult } from "../types";
 
 export const COMPLETE_SCAN: ScanCompleteness = {
@@ -88,4 +90,18 @@ export function groupScannedItems(items: CleanupItem[]): ScannedGroup[] {
       const max = (g: ScannedGroup) => g.items.reduce((m, it) => Math.max(m, it.size_kb ?? -1), -1);
       return bucketRank(a.bucket) - bucketRank(b.bucket) || max(b) - max(a) || a.bucket.localeCompare(b.bucket);
     });
+}
+
+/** Resolve before regrouping. A missing field must not turn a failed lookup into a general scan. */
+export function resolveLocation(raw: OrphanScanResult | CleanupItem[]) {
+  if (Array.isArray(raw) || !raw?.location) return "stale";
+  if (raw.location.state !== "located") return raw.location.state;
+  const { items, completeness, cleanupAllowed, scopeRevision } = normalizeOrphanScan(raw);
+  if (completeness.status !== "complete" || raw.omitted !== 0) return "incomplete";
+  const index = raw.location.item_index;
+  const item = items[index];
+  if (!cleanupAllowed || !Number.isSafeInteger(scopeRevision) || !Number.isSafeInteger(index) ||
+      !item || item.kind !== "dir" || !item.path || item.user_library || !canSelectCleanup(item)) return "stale";
+  const key = cleanupItemKey(item);
+  return items.filter(row => cleanupItemKey(row) === key).length === 1 ? { key } : "stale";
 }

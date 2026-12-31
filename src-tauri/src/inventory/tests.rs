@@ -134,29 +134,34 @@ fn previous_location_filters_a_fresh_scan_without_arming_it() {
     for path in [&few, &nested, &custom, &root.join("Conver")] {
         old.location = path.display().to_string();
         assert_eq!(
-            check_candidate(&old, &rules, &scan).unwrap(),
-            Association::NoMatch
+            locator::candidate(&old, &rules, &scan),
+            Err(locator::Location::NoMatch)
         );
     }
     old.location = standard.display().to_string();
-    assert!(matches!(
-        check_candidate(&old, &rules, &scan).unwrap(),
-        Association::Match { .. }
-    ));
+    assert!(matches!(locator::candidate(&old, &rules, &scan), Ok(0)));
+    old.location = format!("{}/", old.location.replace('\\', "/").to_uppercase());
+    assert_eq!(locator::candidate(&old, &rules, &scan), Ok(0));
+    scan.items.push(scan.items[0].clone());
+    assert_eq!(
+        locator::candidate(&old, &rules, &scan),
+        Err(locator::Location::Occupied)
+    );
+    scan.items.pop();
     assert!(occupied(&old, &[app("Converter")]));
     let mut owner = app("Reused");
     owner.install_location = format!("{}\\New", old.location);
     assert!(occupied(&old, &[owner]));
     scan.omitted = 1;
     assert_eq!(
-        check_candidate(&old, &rules, &scan).unwrap(),
-        Association::Incomplete
+        locator::candidate(&old, &rules, &scan),
+        Err(locator::Location::Incomplete)
     );
     scan.omitted = 0;
     scan.items[0].shared = true;
     assert_eq!(
-        check_candidate(&old, &rules, &scan).unwrap(),
-        Association::Occupied
+        locator::candidate(&old, &rules, &scan),
+        Err(locator::Location::Occupied)
     );
     assert_eq!(previous, app_revision(ORPHAN_SCAN_KEY));
     assert_eq!(
@@ -225,6 +230,68 @@ fn baseline_lifecycle_matches_only_present_scan_evidence() {
             Ok(Association::Match { .. })
         ));
         assert!(associate(&later.id, 0).is_err());
+        let prepare = || match associate(&later.id, id).unwrap() {
+            Association::Match { candidate_id } => candidate_id,
+            _ => panic!("expected a unique directory"),
+        };
+        use super::locator::{self, Location};
+        use crate::scan_allow::{app_revision, ORPHAN_SCAN_KEY};
+        let previous = app_revision(ORPHAN_SCAN_KEY);
+        let first = prepare();
+        let second = prepare();
+        locator::release(&first);
+        assert_eq!(app_revision(ORPHAN_SCAN_KEY), previous);
+        let scan = locator::scan(Some(&second), false);
+        assert_eq!(scan.location, Some(Location::Located { item_index: 0 }));
+        assert!(scan.cleanup_allowed && scan.scope_revision.is_some());
+        assert_eq!(app_revision(ORPHAN_SCAN_KEY), scan.scope_revision);
+        let replay = locator::scan(Some(&second), false);
+        assert!(replay.items.is_empty() && replay.scope_revision.is_none());
+        assert_eq!(replay.location, Some(Location::Stale));
+        let next = prepare();
+        std::fs::rename(&folder, dir.join("original")).unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("helper.exe"), b"fixture").unwrap();
+        let changed = locator::scan(Some(&next), false);
+        assert_eq!(changed.location, Some(Location::Stale));
+        assert!(changed.items.is_empty() && !changed.cleanup_allowed);
+        assert_eq!(app_revision(ORPHAN_SCAN_KEY), None);
+        let ordinary = locator::scan(None, false);
+        assert!(ordinary.location.is_none() && ordinary.cleanup_allowed);
+        crate::scan_allow::retire_revision(ORPHAN_SCAN_KEY, scan.scope_revision.unwrap());
+        assert_eq!(app_revision(ORPHAN_SCAN_KEY), ordinary.scope_revision);
+        let expired = prepare();
+        locator::expire_for_test();
+        assert_eq!(
+            locator::scan(Some(&expired), false).location,
+            Some(Location::Stale)
+        );
+        let late = prepare();
+        let mut reads = 0;
+        {
+            let _reinstall = use_source(move || {
+                reads += 1;
+                let mut apps = vec![app("Editor")];
+                if reads >= 3 {
+                    apps.push(app("Converter"));
+                }
+                (apps, fresh())
+            });
+            let stale = locator::scan(Some(&late), false);
+            assert_eq!(stale.location, Some(Location::Occupied));
+            assert!(stale.items.is_empty() && stale.scope_revision.is_none());
+        }
+        let after_close = prepare();
+        let session = ACTIVE.lock().unwrap().take();
+        assert!(matches!(
+            locator::scan(Some(&after_close), false).location,
+            Some(Location::Located { .. })
+        ));
+        *ACTIVE.lock().unwrap() = session;
+        assert_eq!(
+            std::fs::read(dir.join("original/helper.exe")).unwrap(),
+            b"fixture"
+        );
         for view in ["HKLM32", "HKLM64"] {
             for late in [false, true] {
                 let mut moved = app("Converter");

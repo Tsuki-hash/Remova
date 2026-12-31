@@ -197,6 +197,15 @@ fn registration(app: &crate::apps::InstalledApp) -> Registration {
     }
 }
 
+/// A late rejection must never revoke a newer scan's grant.
+pub(crate) fn retire_revision(key: &str, revision: u64) {
+    if let Ok(mut maps) = app_maps().lock() {
+        if maps.get(key).is_some_and(|scan| scan.revision == revision) {
+            maps.remove(key);
+        }
+    }
+}
+
 pub(crate) fn retire_scan(key: &str) {
     crate::scan_task::publish(|| {
         if let Ok(mut maps) = app_maps().lock() {

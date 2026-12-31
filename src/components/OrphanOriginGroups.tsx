@@ -1,5 +1,5 @@
 import { cleanupItemKey } from "../lib/cleanupPlan";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { t, formatSize } from "../i18n";
 import { cssStyles as css } from "../styles";
 import type { OriginGroup } from "../lib/decision";
@@ -33,19 +33,29 @@ export function OrphanOriginGroups({
   selectedPaths,
   onToggle,
   onToggleMany,
-  compact = false,
+  compact = false, focusKey, focusLabel,
 }: {
   groups: OriginGroup[];
   selectedPaths: Set<string>;
   onToggle?: (path: string) => void;
   onToggleMany?: (paths: string[], select: boolean) => void;
   compact?: boolean;
+  focusKey?: string;
+  focusLabel?: string;
 }) {
   const L = t();
   const rowId = useId();
-  const [openPath, setOpenPath] = useState<string | null>(null);
+  const focus = useRef<HTMLButtonElement>(null);
+  const [openPath, setOpenPath] = useState<string | null>(() =>
+    focusKey ? groups.flatMap(g => g.items).find(item => cleanupItemKey(item) === focusKey)?.path ?? null : null);
+  useEffect(() => {
+    if (!focus.current || document.activeElement !== document.body) return;
+    focus.current.scrollIntoView?.({ block: "center" });
+    focus.current.focus({ preventScroll: true });
+  }, [focusKey]);
  // per-group expansion — the 8-item cap must not hide reachable paths.
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set(
+    focusKey ? groups.filter(g => g.items.some(item => cleanupItemKey(item) === focusKey)).map(g => g.origin) : []));
   if (groups.length === 0) return null;
   return (
     <div className={compact ? "remova-orphan-groups" : undefined} style={compact ? undefined : { display: "flex", flexDirection: "column", gap: 8, marginBottom: 10 }}>
@@ -81,6 +91,7 @@ export function OrphanOriginGroups({
                 const decision = rowDecision(it, L);
                 const descriptionId = `${rowId}-${groupIndex}-${index}`;
                 const open = openPath === it.path;
+                const located = focusKey === cleanupItemKey(it);
                 return (
                   <div key={cleanupItemKey(it)} className="remova-orphan-item"
                     data-selected={selectedPaths.has(cleanupItemKey(it)) || undefined}
@@ -109,8 +120,8 @@ export function OrphanOriginGroups({
                       <LocalItemIcon path={it.path} kind={it.kind} size={20} />
                       <span style={{ minWidth: 0, flex: 1 }}>
                         <span
-                          className="ell"
-                          style={compact ? { whiteSpace: "pre" } : {
+                          className={located ? undefined : "ell"}
+                          style={located ? { display: "block", overflowWrap: "anywhere", whiteSpace: "pre-wrap" } : compact ? { whiteSpace: "pre" } : {
                             whiteSpace: "pre",
                             display: "block",
                             fontFamily: "var(--mono)",
@@ -121,6 +132,7 @@ export function OrphanOriginGroups({
                         >
                           {it.path}
                         </span>
+                        {located && <strong style={{ display: "block", color: "var(--accent-text)" }}>{focusLabel}</strong>}
                         <span id={descriptionId} style={{ fontSize: 11.5 }}>
                           <span
                             style={{ color: decision.color, fontWeight: 650, marginRight: 8 }}>
@@ -136,6 +148,7 @@ export function OrphanOriginGroups({
                     <button
                       type="button"
                       style={{ ...css.btnGhost, height: 26, fontSize: 11.5, flexShrink: 0, alignSelf: "flex-start", borderColor: "transparent", color: "var(--accent-text)" }}
+                      ref={located ? focus : undefined}
                       onClick={() => setOpenPath(open ? null : it.path)}
                       aria-expanded={open}
                     >

@@ -3,14 +3,14 @@ import { ToolGlyph } from "./ToolIcons";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useDiagnostic } from "../hooks/useDiagnostic";
-import { useAssociationScan } from "../hooks/useAssociationScan";
+import { scanCancelled, useAssociationScan } from "../hooks/useAssociationScan";
 import { useRequestSeq } from "../hooks/useRequestSeq";
 import { currentLang, t } from "../i18n";
 import { sourceLabel } from "../lib/format";
 import { api } from "../lib/api";
 import { requestConfirm } from "../lib/confirm";
 import { dialogLayer, useDialogFocus } from "../lib/useDialogFocus";
-import type { InstalledApp, InventoryComparison, InventoryEntry, PreviousMatch } from "../types";
+import type { InstalledApp, InventoryAnchor, InventoryComparison, InventoryEntry, PreviousMatch } from "../types";
 import "./Inspection.css";
 
 function date(seconds: number | null) {
@@ -66,7 +66,20 @@ function Entry({ item }: { item: InventoryEntry }) {
   </div>;
 }
 
-export function InventoryWorkspace({ onBack, onOrphans, onSelect, apps, backLabel }: {
+function restoreRow(view: InventoryComparison, anchor: InventoryAnchor) {
+  if (view.previous !== anchor.previous || view.state !== "ready" || view.coverage.status !== "complete") return -1;
+  const entry = anchor.entry;
+  const rows = view.changes.flatMap(({ kind, before }, i) =>
+    kind === "missing" && before && before.source === entry.source && before.name === entry.name &&
+    before.publisher === entry.publisher && before.registry_key === entry.registry_key && before.version === entry.version &&
+    before.location === entry.location && before.aliases.length === entry.aliases.length &&
+    before.aliases.every((alias, index) => alias === entry.aliases[index]) ? [i] : []);
+  return rows.length === 1 ? rows[0] ?? -1 : -1;
+}
+
+export function InventoryWorkspace({ onBack, onOrphans, onSelect, apps, backLabel, onLocate, anchor }: {
+  onLocate?: (id: string, anchor: InventoryAnchor) => void;
+  anchor?: InventoryAnchor;
   backLabel?: string;
   onBack: () => void; onOrphans: () => void; onSelect: (app: InstalledApp) => void; apps: InstalledApp[];
 }) {
@@ -83,19 +96,36 @@ export function InventoryWorkspace({ onBack, onOrphans, onSelect, apps, backLabe
   const [match, setMatch] = useState<{ row: number; result: PreviousMatch }>();
   const [busy, setBusy] = useState<"read" | "match" | "write" | null>("read");
   const [error, setError] = useDiagnostic();
-  const { runReadOnly } = useAssociationScan();
+  const { runReadOnly, cancel } = useAssociationScan();
+  const pending = useRef<string | null>(null);
+  const restore = useRef(anchor);
+  const target = useRef<HTMLButtonElement>(null);
+  const [returnRow, setReturnRow] = useState<number>();
+  useEffect(() => {
+    if (returnRow === undefined || busy || !restore.current) return;
+    restore.current = undefined;
+    const focus = document.activeElement;
+    if (focus !== document.body && focus !== dialog.current && focus !== dialog.current?.querySelector("button")) return;
+    (target.current ?? dialog.current?.querySelector("h1"))?.focus();
+  }, [busy, returnRow]);
+  const release = useCallback(() => {
+    if (pending.current) void api.closeLeftoverLocator(pending.current).catch(() => {});
+    pending.current = null;
+  }, []);
   const { next, isCurrent, invalidate } = useRequestSeq();
   useDialogFocus(true, dialog, dialogLayer.overview, () => { if (!writing.current) onBack(); });
   const retire = useCallback(() => {
+    release();
     if (session.current) void api.closeInventory(session.current).catch(() => {});
     session.current = null;
-  }, []);
+  }, [release]);
   const refresh = useCallback(async () => {
     const seq = next();
     retire();
     setView(undefined);
     setError(null);
     setLimit(50);
+    setReturnRow(undefined);
     setSnapshotLimit(50);
     setShowStorage(false);
     setMatch(undefined);
@@ -107,7 +137,15 @@ export function InventoryWorkspace({ onBack, onOrphans, onSelect, apps, backLabe
         else void api.closeInventory(result.id).catch(() => {});
         return result;
       }, result => result.items.length);
-      if (isCurrent(seq)) { setShowSnapshot(false); setView(data); }
+      if (isCurrent(seq)) {
+        if (restore.current) {
+          const index = restoreRow(data, restore.current);
+          setLimit(Math.max(50, index + 1));
+          setReturnRow(index);
+        }
+        setShowSnapshot(false);
+        setView(data);
+      }
     } catch (e) {
       if (isCurrent(seq)) setError(() => message(e));
     } finally {
@@ -143,13 +181,25 @@ export function InventoryWorkspace({ onBack, onOrphans, onSelect, apps, backLabe
   async function check(row: number) {
     if (busy || !view) return;
     const seq = next();
+    release();
     setBusy("match");
     setMatch(undefined);
     try {
-      const result = await runReadOnly(id => api.matchPrevious(view.id, row, id), () => 0);
+      const result = await runReadOnly(async id => {
+        const value = await api.matchPrevious(view.id, row, id);
+        if (typeof value === "object") {
+          if (isCurrent(seq)) pending.current = value.match.candidate_id;
+          else void api.closeLeftoverLocator(value.match.candidate_id).catch(() => {});
+        }
+        return value;
+      }, () => 0);
       if (isCurrent(seq)) setMatch({ row, result });
     } catch (e) {
-      if (isCurrent(seq)) { retire(); setView(undefined); setError(() => message(e)); }
+      if (isCurrent(seq)) {
+        release();
+        if (scanCancelled(e)) setError(() => t().scanCancelledIncomplete);
+        else { retire(); setView(undefined); setError(() => message(e)); }
+      }
     } finally { if (isCurrent(seq)) setBusy(null); }
   }
   const labels = { new: L.inventoryNew, changed: L.inventoryChanged, missing: L.inventoryMissing,
@@ -164,14 +214,16 @@ export function InventoryWorkspace({ onBack, onOrphans, onSelect, apps, backLabe
         <article>
           <div role="status">{busy === "write" ? L.inventoryWriting : busy === "read" ? L.inventoryBusy :
             busy === "match" ? L.inventoryScanning : ""}</div>
+          {busy === "match" && <button onClick={() => void cancel()}>{L.cancel}</button>}
+          {returnRow === -1 && <p role="status">{L.inventoryRefreshed}</p>}
           {error && <p role="alert" className="inspect-note">{error}</p>}
           {view && <>
             <div className="home-overview page-summary inventory-intro">
               <AppStack variant="report" />
             {view.state === "first" ? <>
-              <h1>{L.inventoryPurpose}</h1>
+              <h1 tabIndex={-1}>{L.inventoryPurpose}</h1>
               <p>{L.inventoryFirstHint}</p>
-            </> : <h1>{L.inventoryCompare}</h1>}
+            </> : <h1 tabIndex={-1}>{L.inventoryCompare}</h1>}
             {view.previous && <p>{L.inventoryPrior} · {date(view.previous)} → {date(view.captured_at)}</p>}
             {view.coverage.status !== "complete" && <p className="inspect-note">{L.inventoryStorePartial}</p>}
             {view.state !== "ready" && view.state !== "first" &&
@@ -202,10 +254,17 @@ export function InventoryWorkspace({ onBack, onOrphans, onSelect, apps, backLabe
                   </>}
                   {app && <button disabled={!!busy} onClick={() => onSelect(app)}>{L.inventoryCurrentDetails}</button>}
                   {change.kind === "missing" && change.before?.location && view.coverage.status === "complete" &&
-                    <button disabled={!!busy} onClick={() => void check(row)}>{L.inventoryMatch}</button>}
+                    <button ref={returnRow === row ? target : undefined} disabled={!!busy} onClick={() => void check(row)}>{L.inventoryMatch}</button>}
                   {match?.row === row && <p role="status" className="inspect-note">{typeof match.result === "object" ?
                     L.inventoryMatchOk : match.result === "no_match" ? L.inventoryNoMatch :
                     match.result === "occupied" ? L.inventoryOccupied : L.inventoryIncomplete}</p>}
+                  {onLocate && match?.row === row && typeof match.result === "object" &&
+                    <button className="main" disabled={!!busy} onClick={() => {
+                      if (!pending.current || !view.previous || !change.before) return;
+                      const id = pending.current;
+                      pending.current = null;
+                      onLocate(id, { previous: view.previous, entry: change.before });
+                    }}>{L.locateLeftover}</button>}
                 </section>;
               })}
             </>}

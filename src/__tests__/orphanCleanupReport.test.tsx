@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { useState } from "react";
+import { StrictMode, useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { OrphanPage } from "../components/OrphanPage";
@@ -199,4 +199,28 @@ it.each(["zh", "en"] as const)("stops announcing deletion while refreshing the o
   expect(screen.getByText(t().cleanupOutcome(1, 0, 0, 0))).toBeTruthy();
   await act(async () => finish());
   expect(api.fullCleanup).toHaveBeenCalledOnce();
+});
+
+it("consumes a hint once and reveals the twelfth row without selecting or cleaning", async () => {
+  const items = Array.from({ length: 12 }, (_, i) => item(keptPath + String(i).padStart(2, "0")));
+  vi.mocked(api.orphanScan).mockResolvedValue({ items, omitted: 0, completeness: complete,
+    cleanup_allowed: true, scope_revision: 72, location: { state: "located", item_index: 11 } });
+  const request = { id: "focus", source: "inventory" as const };
+  render(<StrictMode><OrphanPage request={request} onLastReport={vi.fn()} /></StrictMode>);
+  await act(async () => {});
+  expect(api.orphanScan).toHaveBeenCalledExactlyOnceWith(101, false, "focus");
+  const check = screen.getByLabelText(items[11]!.path);
+  expect(check.closest(".remova-orphan-item")?.contains(document.activeElement)).toBe(true);
+  expect(screen.getByText(t().locatedInventory)).toBeTruthy();
+  expect(screen.queryAllByRole("checkbox", { checked: true })).toHaveLength(0);
+  expect(api.fullCleanup).not.toHaveBeenCalled();
+});
+
+it.each([[-1, 0], [1, 0], [0, 1]])("keeps a failed directed scan read-only (%i, %i)", async (index, omitted) => {
+  vi.mocked(api.orphanScan).mockResolvedValue({ items: [item(keptPath)], omitted, completeness: complete,
+    cleanup_allowed: true, scope_revision: 72, location: { state: "located", item_index: index } });
+  render(<OrphanPage request={{ id: "bad", source: "inventory" }} onLastReport={vi.fn()} />);
+  await act(async () => {});
+  expect(screen.queryByLabelText(keptPath)).toBeNull();
+  expect(api.orphanScan).toHaveBeenCalledOnce();
 });

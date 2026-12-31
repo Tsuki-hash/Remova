@@ -112,7 +112,10 @@ export type InstalledAppsSnapshot = {
 export type InventoryScan<T> = { items: T[]; completeness: ScanCompleteness };
 
 /** Orphan scans report how many candidates exceeded their cap. */
+export type InventoryAnchor = { previous: number; entry: InventoryEntry };
+export type LeftoverRequest = { id: string; source: "inventory" };
 export type OrphanScanResult = {
+  location?: { state: "located"; item_index: number } | { state: "stale" | "no_match" | "occupied" | "incomplete" };
   items: CleanupItem[];
   scope_revision?: number;
   omitted: number;

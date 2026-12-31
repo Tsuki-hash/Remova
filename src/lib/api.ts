@@ -375,8 +375,9 @@ export const api = {
     invoke<{ row: number; state: "removed" | "present" | "unknown" }[]>("verify_cleanup_report", { reportId, rows, scanId }),
   reviewRegistrySources: (reportId: string, sources: string[], scanId: number) =>
     invoke<RegistryCheckResult>("review_registry_sources", { reportId, sources, scanId }),
-  orphanScan: (scanId?: number, extended?: boolean) =>
-    invoke<OrphanScanResult | CleanupItem[]>("scan_orphan_leftovers", { scanId, extended }),
+  closeLeftoverLocator: (candidateId: string) => invoke<void>("close_leftover_locator", { candidateId }, true),
+  orphanScan: (scanId?: number, extended?: boolean, candidateId?: string) =>
+    invoke<OrphanScanResult | CleanupItem[]>("scan_orphan_leftovers", { scanId, extended, candidateId }),
   /** broken MSI install records (read-only). */
   scanInstallHealth: (signal:AbortSignal,onInventory:(read:InstallHealth)=>void)=>
     panelRead(signal,scanId=>invoke<InstallHealth>("scan_install_health",{scanId,

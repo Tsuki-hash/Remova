@@ -619,9 +619,12 @@ mod cleanup_trust_tests {
                             completeness,
                         )
                     });
-                    let scan =
-                        tauri::async_runtime::block_on(scan_orphan_leftovers(None, Some(false)))
-                            .unwrap();
+                    let scan = tauri::async_runtime::block_on(scan_orphan_leftovers(
+                        None,
+                        Some(false),
+                        None,
+                    ))
+                    .unwrap();
                     assert!(scan.cleanup_allowed, "{backup}/{case}/{moment}");
                     assert_eq!(scan.items.len(), 1);
                     let options = FullCleanupOptions {
@@ -700,9 +703,12 @@ mod cleanup_trust_tests {
                         assert!(state.lock().unwrap().held_check, "{backup}/{case}/{moment}");
                         assert_eq!(report.backup_verified, backup);
                     }
-                    let fresh =
-                        tauri::async_runtime::block_on(scan_orphan_leftovers(None, Some(false)))
-                            .unwrap();
+                    let fresh = tauri::async_runtime::block_on(scan_orphan_leftovers(
+                        None,
+                        Some(false),
+                        None,
+                    ))
+                    .unwrap();
                     if reason == orphans::OWNER_CHANGED {
                         assert!(
                             fresh.items.is_empty(),
@@ -745,8 +751,9 @@ mod cleanup_trust_tests {
                     }
                     (vec![], ScanCompleteness::complete())
                 });
-                let scan = tauri::async_runtime::block_on(scan_orphan_leftovers(None, Some(false)))
-                    .unwrap();
+                let scan =
+                    tauri::async_runtime::block_on(scan_orphan_leftovers(None, Some(false), None))
+                        .unwrap();
                 assert_eq!(scan.items.len(), 1);
                 let preview = tauri::async_runtime::block_on(run_cleanup_dry_run(
                     target.clone(),
@@ -1565,6 +1572,7 @@ fn take_pending_analyze(queue: tauri::State<'_, PendingAnalysis>) -> Option<Stri
 async fn scan_orphan_leftovers(
     scan_id: Option<u32>,
     extended: Option<bool>,
+    candidate_id: Option<String>,
 ) -> Result<orphans::OrphanScanResult, String> {
     let id = scan_id.map_or_else(scan_task::begin, Ok)?;
     let extended = extended.unwrap_or(false);
@@ -1577,11 +1585,20 @@ async fn scan_orphan_leftovers(
         let _inventory = inventory.map(apps::inventory_test_support::Fixture::enter);
         #[cfg(test)]
         let _roots = roots.map(orphans::use_test_roots);
-        scan_task::run_scoped(id, "orphan", || {
-            scan_task::checkpoint("registry", 0);
-            let inventory = apps::scan_install_owners();
-            orphans::scan_orphans_with_install_owners(&inventory, extended)
-        })
+        let mut published = None;
+        let result = scan_task::run_scoped(id, "orphan", || {
+            let scan = inventory::locator::scan(candidate_id.as_deref(), extended);
+            if candidate_id.is_some() {
+                published = scan.scope_revision;
+            }
+            scan
+        });
+        if result.is_err() {
+            if let Some(revision) = published {
+                scan_allow::retire_revision(scan_allow::ORPHAN_SCAN_KEY, revision);
+            }
+        }
+        result
     })
     .await
     .map_err(|e| e.to_string())?
@@ -2426,6 +2443,7 @@ pub fn run() {
         // `compare_install_inventory`
         // `update_install_baseline`
         // `match_previous_install`
+        // `close_leftover_locator`
         // `close_inventory`
         // `preview_config_export`
         // `export_config`
@@ -2573,6 +2591,7 @@ pub fn run() {
             inventory::compare_install_inventory,
             inventory::update_install_baseline,
             inventory::match_previous_install,
+            inventory::close_leftover_locator,
             inventory::close_inventory,
             config_export::preview_config_export,
             config_export::export_config,

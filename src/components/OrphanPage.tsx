@@ -26,25 +26,28 @@ import {
   buildCleanupRiskBits,
   formatRiskNote,
 } from "../lib/decision";
-import type { CleanupItem, FullCleanupReport, InstalledApp } from "../types";
+import type { CleanupItem, FullCleanupReport, InstalledApp, LeftoverRequest } from "../types";
 import { ScanCompletenessNotice } from "./ScanCompletenessNotice";
 import { loadRestorePointPref } from "../lib/restorePointPref";
 import { compareConvergence, type ConvergenceRound } from "../lib/residueConvergence";
 import { chosenItems, cleanupItemKey, summarizeCleanupPlan } from "../lib/cleanupPlan";
-import { normalizeOrphanScan } from "../lib/scopedScan";
+import { normalizeOrphanScan, resolveLocation } from "../lib/scopedScan";
 import { panelWrites, usePanelWrites } from "../hooks/usePanelWrites";
 import "./OrphanPage.css";
 
 const orphanWrites = panelWrites();
 
+const dispatched = new WeakSet<LeftoverRequest>();
 const ORPHAN_CHANNEL = "orphan-scan";
 
 /** Scan and review leftovers without an installed owner. */
 export function OrphanPage({
-  lastReport,
+  request, onReturn, lastReport,
   onLastReport,
   onError,
 }: {
+  request?: LeftoverRequest;
+  onReturn?: () => void;
   lastReport?: FullCleanupReport | null;
   onLastReport: (r: FullCleanupReport) => void;
   onError?: (e: string | null) => void;
@@ -65,6 +68,7 @@ export function OrphanPage({
     roots_scanned: 0,
     failed_roots: ["not_scanned"],
   });
+  const [location, setLocation] = useState<ReturnType<typeof resolveLocation> | "cancelled">();
   const [extended, setExtended] = useState(false);
   const scanButton = useRef<HTMLButtonElement>(null);
   const scanIntro = useRef<HTMLParagraphElement>(null);
@@ -85,6 +89,7 @@ export function OrphanPage({
   }, [items, selected, L]);
 
   const clearScan = () => {
+    setLocation(undefined);
     setItems(null);
     setSelected(new Set());
     setCleanupAllowed(false);
@@ -102,21 +107,34 @@ export function OrphanPage({
     roundsRef.current = [];
   };
 
-  const scan = async (quiet = false) => {
+  const scan = async (quiet = false, hint?: LeftoverRequest) => {
     if (phase !== null || (!quiet && orphanWrites.snapshot().busy)) return;
     const round = nextScanRound();
     setPhase("scanning");
     clearScan();
+    if (hint) {
+      if (!hint.id || dispatched.has(hint)) {
+        setLocation("stale");
+        setPhase(null);
+        return;
+      }
+      dispatched.add(hint);
+    }
     // One channel for the whole run — no sticky pile-up.
     const progressToast = quiet ? undefined : toast.info(L.orphanScanProgress, { channel: ORPHAN_CHANNEL });
     try {
       const raw = await runReadOnly(
-        (id: number) => api.orphanScan(id, extended),
+        (id: number) => hint ? api.orphanScan(id, false, hint.id) : api.orphanScan(id, extended),
         (r) => normalizeOrphanScan(r).items.length,
       );
       if (!isCurrentScanRound(round)) return;
       const { items: list, completeness, cleanupAllowed, scopeRevision } = normalizeOrphanScan(raw);
       reportRead(null);
+      if (hint) {
+        const result = resolveLocation(raw);
+        setLocation(result);
+        if (typeof result !== "object") return;
+      }
       setCompleteness(completeness);
       setCleanupAllowed(cleanupAllowed);
       setScopeRevision(scopeRevision);
@@ -144,6 +162,7 @@ export function OrphanPage({
     } catch (e) {
       if (!isCurrentScanRound(round)) return;
       roundsRef.current = [];
+      if (hint) setLocation(scanCancelled(e) ? "cancelled" : "stale");
       if (scanCancelled(e)) {
         if (!quiet) toast.info(t().scanCancelledIncomplete, { channel: ORPHAN_CHANNEL });
         return;
@@ -159,14 +178,16 @@ export function OrphanPage({
 
   // A remount must wait for the prior view's write before taking a snapshot.
   useEffect(() => {
+    let disposed = false;
     const start = () => {
-      if (orphanWrites.snapshot().busy) return;
+      if (disposed || orphanWrites.snapshot().busy) return;
       unsubscribe();
-      void scan();
+      void scan(false, request);
     };
     const unsubscribe = orphanWrites.subscribe(start);
-    start();
-    return () => { unsubscribe(); invalidateScanRound(); };
+    if (request) void Promise.resolve().then(start);
+    else start();
+    return () => { disposed = true; unsubscribe(); invalidateScanRound(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -284,9 +305,15 @@ export function OrphanPage({
             disabled={busy}
             onClick={event => { moveReloadFocus(event,scanIntro.current); void scan(); }}
           >
-            <ToolGlyph name="monitor" />{L.orphanScan}
+            <ToolGlyph name="monitor" />{location ? L.allLeftovers : L.orphanScan}
           </button>
         </div>
+        {request && <div>
+          <button disabled={phase === "cleaning"} onClick={onReturn}>← {L.backInventory}</button>
+          {typeof location === "string" && <p role="status">{location === "no_match" ? L.inventoryNoMatch :
+            location === "incomplete" ? L.inventoryIncomplete : location === "occupied" ? L.inventoryOccupied :
+            location === "cancelled" ? L.scanCancelledIncomplete : L.locatorStale}</p>}
+        </div>}
         <ScanProgressBar progress={progress} onCancel={cancel} stages={ORPHAN_SCAN_STAGES} />
         {items && <ScanCompletenessNotice completeness={completeness} />}
         {items && items.length > 0 && !cleanupAllowed && (
@@ -339,6 +366,9 @@ export function OrphanPage({
               </div>
             ) : (
               <OrphanOriginGroups
+                key={scopeRevision}
+                focusKey={typeof location === "object" ? location.key : undefined}
+                focusLabel={L.locatedInventory}
                 groups={groups}
                 compact
                 selectedPaths={selected}

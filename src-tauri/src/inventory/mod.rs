@@ -435,7 +435,6 @@ struct Session {
     at: Instant,
     id: String,
     expected: Option<Stamp>,
-    baseline: Vec<Entry>,
     current: Snapshot,
     changes: Vec<Change>,
 }
@@ -474,7 +473,6 @@ fn compare() -> Result<Comparison, String> {
     };
     current.bytes()?;
     let mut previous = None;
-    let mut baseline = vec![];
     let mut changes = vec![];
     let state = match old {
         None if expected.is_none() => "first",
@@ -486,7 +484,6 @@ fn compare() -> Result<Comparison, String> {
                 "different"
             } else {
                 changes = differences(&b.entries, &captured);
-                baseline = b.entries;
                 "ready"
             }
         }
@@ -511,7 +508,6 @@ fn compare() -> Result<Comparison, String> {
             at: Instant::now(),
             id,
             expected,
-            baseline,
             current,
             changes,
         })
@@ -599,87 +595,12 @@ fn still_missing(
         == 1
 }
 
-fn check_candidate(
-    old: &Entry,
-    rules: &IgnoreList,
-    scan: &crate::orphans::OrphanScanResult,
-) -> Result<Association, String> {
-    use Association::*;
-    if scan.omitted > 0
-        || scan.completeness.status != ScanStatus::Complete
-        || !scan.completeness.failed_roots.is_empty()
-    {
-        return Ok(Incomplete);
-    }
-    let mut hits = scan
-        .items
-        .iter()
-        .filter(|item| normalized(&item.path) == normalized(&old.location));
-    let Some(item) = hits.next() else {
-        return Ok(NoMatch);
-    };
-    let path = std::path::Path::new(&item.path);
-    if hits.next().is_some()
-        || item.shared
-        || item.service_bound
-        || item.user_library
-        || item.user_data
-        || !crate::safety::is_safe_fs_for_delete(path)
-        || crate::shared::is_shared_item(&old.name, &item.path, "")
-        || ignore::is_path_ignored(rules, &item.path)
-        || fsutil::local_directory_id(path).is_err()
-    {
-        return Ok(Occupied);
-    }
-    Ok(Match {
-        candidate_id: token()?,
-    })
-}
+pub(crate) mod locator;
+use locator::associate;
 
-fn associate(id: &str, row: usize) -> Result<Association, String> {
-    let (old, rules, baseline) = {
-        let state = ACTIVE.lock().map_err(|_| STALE)?;
-        let s = active(&state, id)?;
-        let old = s
-            .changes
-            .get(row)
-            .filter(|r| r.kind == Kind::Missing)
-            .and_then(|r| r.before.clone())
-            .filter(|r| !r.location.is_empty())
-            .ok_or(STALE)?;
-        (old, validate(s)?, s.baseline.clone())
-    };
-    let (raw, c) = apps::scan_install_registrations();
-    if c.status != ScanStatus::Complete || !comparable(&c) {
-        return Ok(Association::Incomplete);
-    }
-    if !still_missing(&old, &baseline, &raw, &rules) {
-        return Ok(Association::Occupied);
-    }
-    // The scan gets no historical path or name and cannot publish cleanup rights.
-    let scan = crate::orphans::review_candidates(&raw, &rules, &c);
-    let result = check_candidate(&old, &rules, &scan)?;
-    // Keep the freshly scanned candidate pinned during the final owner check.
-    let _pins = if matches!(result, Association::Match { .. }) {
-        let current = scan
-            .items
-            .iter()
-            .find(|item| normalized(&item.path) == normalized(&old.location))
-            .ok_or(STALE)?;
-        Some(fsutil::pin_local_scan_path(std::path::Path::new(&current.path)).map_err(|_| STALE)?)
-    } else {
-        None
-    };
-    let (raw, c) = apps::scan_install_registrations();
-    let state = ACTIVE.lock().map_err(|_| STALE)?;
-    validate(active(&state, id)?)?;
-    if c.status != ScanStatus::Complete || !comparable(&c) {
-        return Ok(Association::Incomplete);
-    }
-    if !still_missing(&old, &baseline, &raw, &rules) {
-        return Ok(Association::Occupied);
-    }
-    Ok(result)
+#[tauri::command]
+pub(crate) async fn close_leftover_locator(candidate_id: String) {
+    locator::release(&candidate_id);
 }
 
 #[tauri::command]

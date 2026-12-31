@@ -282,6 +282,8 @@ pub struct OrphanScanResult {
     pub cleanup_allowed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope_revision: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<crate::inventory::locator::Location>,
 }
 
 fn orphan_roots() -> Vec<std::path::PathBuf> {
@@ -500,6 +502,7 @@ fn cancelled_orphans() -> OrphanScanResult {
         omitted: 0,
         completeness: crate::scan_contract::ScanCompleteness::cancelled(0),
         cleanup_allowed: false,
+        location: None,
         scope_revision: None,
     }
 }
@@ -510,6 +513,7 @@ fn rules_unavailable() -> OrphanScanResult {
         omitted: 0,
         completeness: crate::scan_contract::ScanCompleteness::failed("inventory:rules".into()),
         cleanup_allowed: false,
+        location: None,
         scope_revision: None,
     }
 }
@@ -639,6 +643,7 @@ fn scan_candidates(
                 omitted: 0,
                 completeness: crate::scan_contract::ScanCompleteness::cancelled(roots_scanned),
                 cleanup_allowed: false,
+                location: None,
                 scope_revision: None,
             };
         }
@@ -680,6 +685,7 @@ fn scan_candidates(
                     omitted: 0,
                     completeness: crate::scan_contract::ScanCompleteness::cancelled(roots_scanned),
                     cleanup_allowed: false,
+                    location: None,
                     scope_revision: None,
                 };
             }
@@ -752,6 +758,7 @@ fn scan_candidates(
                 omitted,
                 completeness: crate::scan_contract::ScanCompleteness::cancelled(roots_scanned),
                 cleanup_allowed: false,
+                location: None,
                 scope_revision: None,
             };
         }
@@ -875,6 +882,7 @@ fn scan_candidates(
             omitted,
             completeness: crate::scan_contract::ScanCompleteness::cancelled(roots_scanned),
             cleanup_allowed: false,
+            location: None,
             scope_revision: None,
         };
     }
@@ -887,6 +895,7 @@ fn scan_candidates(
             omitted,
             completeness: crate::scan_contract::ScanCompleteness::cancelled(roots_scanned),
             cleanup_allowed: false,
+            location: None,
             scope_revision: None,
         };
     }
@@ -920,6 +929,7 @@ fn scan_candidates(
         omitted,
         completeness,
         cleanup_allowed: publish && cleanup_allowed,
+        location: None,
         scope_revision,
     }
 }

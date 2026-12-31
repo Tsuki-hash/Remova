@@ -11,7 +11,7 @@ vi.mock("../lib/api", () => ({
   api: {
     beginAssociationScan: vi.fn(async () => 42), cancelAssociationScan: vi.fn(async () => true),
     associationScanProgress: vi.fn(async () => null), compareInventory: vi.fn(),
-    updateBaseline: vi.fn(async () => {}), matchPrevious: vi.fn(), closeInventory: vi.fn(async () => {}),
+    updateBaseline: vi.fn(async () => {}), matchPrevious: vi.fn(), closeLeftoverLocator: vi.fn(async () => {}), closeInventory: vi.fn(async () => {}),
   },
 }));
 const item = { source: "HKCU", registry_key: "HKCU\\Example", name: "Example", location: "C:\\Apps\\Example",
@@ -118,4 +118,23 @@ it("preserves the original change number and resolves a reversed alias without m
   await waitFor(()=>expect(v.baseElement.querySelectorAll("details .inspect-record")).toHaveLength(50));
   fireEvent.click(screen.getByText(t().inventoryNext));
   expect(v.baseElement.querySelectorAll("details .inspect-record")).toHaveLength(52);
+});
+
+it("hands off one hint and restores the exact record beyond the first 50 rows", async () => {
+  vi.mocked(api.compareInventory).mockResolvedValue(comparison);
+  vi.mocked(api.matchPrevious).mockResolvedValueOnce({ match: { candidate_id: "focus" } });
+  const locate = vi.fn();
+  const props = { apps: [], onSelect: vi.fn(), onOrphans, onBack: vi.fn(), onLocate: locate };
+  const page = render(<InventoryWorkspace {...props} />);
+  fireEvent.click(await screen.findByText(t().inventoryMatch));
+  fireEvent.click(await screen.findByText(t().locateLeftover));
+  expect(locate).toHaveBeenCalledWith("focus", { previous: 9000, entry: item });
+  page.unmount();
+  expect(api.closeLeftoverLocator).not.toHaveBeenCalled();
+  const others = Array.from({ length: 50 }, (_, i) => ({ ...comparison.changes[0]!,
+    before: { ...item, registry_key: String(i) } }));
+  vi.mocked(api.compareInventory).mockResolvedValue({ ...comparison, changes: [...others, ...comparison.changes] });
+  render(<InventoryWorkspace {...props} anchor={{ previous: 9000, entry: item }} />);
+  await waitFor(() => expect(screen.getAllByText(t().inventoryMatch)).toHaveLength(51));
+  expect(document.activeElement).toBe(screen.getAllByText(t().inventoryMatch)[50]);
 });

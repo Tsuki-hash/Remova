@@ -33,7 +33,7 @@ const READ_ONLY_COMMANDS = new Set([
   "list_dir_children",
   "inspect_folder_references",
   "begin_window_inspection", "close_window_inspection", "list_visible_windows", "pick_window", "window_candidate_icon", "inspect_window_target", "window_folder_references", "window_startup_entries", "compare_installations", "compare_install_inventory",
-  "match_previous_install",
+  "close_leftover_locator",
   "close_inventory",
   "app_icon_data",
   "estimate_dir_size_kb",
@@ -59,7 +59,7 @@ const READ_ONLY_COMMANDS = new Set([
 // They must finish before an update starts, and cannot start at handoff.
 // Unlike disk writes they do not require a busy-exit prompt or block navigation.
 const GUARDED_READS = new Set([
-  "begin_association_scan", "analyze_associations", "run_cleanup_dry_run",
+  "match_previous_install", "begin_association_scan", "analyze_associations", "run_cleanup_dry_run",
   "begin_size_estimate", "cancel_size_estimate", "cancel_restore_preview",
   "migrate_status", "install_monitor_status", "audit_profile_root",
   "scan_junction_ledger", "analyze_component_store", "scan_space_triage", "measure_space",

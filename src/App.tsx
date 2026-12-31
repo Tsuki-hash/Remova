@@ -2,7 +2,7 @@ import { rememberPreference } from "./lib/optionalPreferences";
 import { SearchBox } from "./components/ui/SearchBox";
 import { api, type DiskUsage, type IgnoreLists } from "./lib/api";
 import { useBackupSessionRequest } from "./lib/backupSessionNavigation";
-import type { CleanupReport, FullCleanupReport, InstalledApp, InstalledAppsSnapshot } from "./types";
+import type { CleanupReport, FullCleanupReport, InstalledApp, InstalledAppsSnapshot, InventoryAnchor, LeftoverRequest } from "./types";
 import { loadLang, currentLang, t } from "./i18n";
 import { diagnostic, useDiagnostic } from "./hooks/useDiagnostic";
 import { applyTheme, type NavId } from "./lib/theme";
@@ -124,6 +124,8 @@ export default function App() {
   const [batchRequested, setBatchRequested] = useState(false);
   const [showInspector, setShowInspector] = useState(false);
   const [showInventory, setShowInventory] = useState(false);
+  const [anchor, setAnchor] = useState<InventoryAnchor>();
+  const [trip, setTrip] = useState<{ request: LeftoverRequest; from: NavId; anchor?: InventoryAnchor }>();
   const [rawOrphanReport, setOrphanReport] = useState<FullCleanupReport | null>(null);
   const coreSetReport = useCallback((value: CleanupReport | FullCleanupReport | null, expected?: FullCleanupReport) => {
     if (value && "deleted" in value && !value.dry_run && !reviewSessionFor(value)) startReportReview(value);
@@ -157,6 +159,13 @@ export default function App() {
     setCheckupOpen: shellSetCheckupOpen,
     actions: shellActions,
   } = shell;
+  useLayoutEffect(() => {
+    if (trip && nav !== "orphans") setTrip(undefined);
+    if (!showInventory && anchor) setAnchor(undefined);
+  }, [nav, trip, showInventory, anchor]);
+  useEffect(() => {
+    if (trip?.request.id) return () => { void api.closeLeftoverLocator(trip.request.id).catch(() => {}); };
+  }, [trip]);
   const ignoreRules = useMemo(() => ({publishers: ignorePub, names: ignoreName, paths: ignorePaths}),
     [ignorePub, ignoreName, ignorePaths]);
   const restore = useMoreRestore(core.setError, ignoreRules);
@@ -170,9 +179,13 @@ export default function App() {
     if (initial && savedRules.current) return;
     if (!initial && !savedRules.current) refreshRecoveredInventory.current = true;
     savedRules.current = true;
+    if (!initial) {
+      setAnchor(undefined);
+      setTrip(current => current && { from: current.from, request: { source: "inventory", id: "" } });
+    }
     coreSetIgnoreLists(lists);
     setRuleStatus("ready");
-  }, [coreSetIgnoreLists]);
+  }, [coreSetIgnoreLists, setRuleStatus, setTrip, setAnchor]);
   useEffect(() => {
     if (ruleStatus !== "retry") return;
     let live = true;
@@ -1236,7 +1249,14 @@ export default function App() {
             <ManageListPage tab="tasks" onError={core.setError} />
           )}
           {nav === "orphans" && (
-            <OrphanPage
+            <OrphanPage key={trip?.request.id ?? "all"} request={trip?.request}
+              onReturn={() => {
+                if (!trip) return;
+                setAnchor(trip.anchor);
+                setTrip(undefined);
+                goNav(trip.from);
+                setShowInventory(true);
+              }}
               lastReport={orphanReport}
               onLastReport={(r: FullCleanupReport) => {
                 setOrphanReport(r);
@@ -1370,7 +1390,11 @@ export default function App() {
           }} />
       </Suspense>}
       {showInventory && <Suspense fallback={null}>
-        <InventoryWorkspace backLabel={nav === "software" ? L.backSoftware : L.navBack} apps={apps} onBack={() => setShowInventory(false)}
+        <InventoryWorkspace anchor={anchor} onLocate={(id, entry) => {
+          setTrip({ request: { id, source: "inventory" }, from: nav, anchor: entry });
+          setShowInventory(false);
+          goNav("orphans");
+        }} backLabel={nav === "software" ? L.backSoftware : L.navBack} apps={apps} onBack={() => setShowInventory(false)}
           onOrphans={() => { setShowInventory(false); goNav("orphans"); }}
           onSelect={app => { if (taskNavigationBlocked()) return; setShowInventory(false); goNav("software"); selectApp(app); }} />
       </Suspense>}

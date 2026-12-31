@@ -25,6 +25,7 @@ const foregroundReads: [string, () => Promise<unknown>][] = [
   ["diagnose_locked_path", () => api.diagnoseLockedPath("sample")],
   ["deep_registry_check", () => api.deepRegistryCheck("sample")],
   ["suggest_ignore_rules", () => api.suggestIgnoreRules("sample", [])],
+  ["match_previous_install", () => api.matchPrevious("session", 1, 2)],
   ["scan_orphan_leftovers", api.orphanScan],
   ["begin_association_scan", api.beginAssociationScan],
   ["begin_size_estimate", api.beginSizeEstimate],
@@ -176,10 +177,10 @@ describe("update slot vs read-only commands", () => {
   it("lets read-only commands through while mutating ones see update:busy", async () => {
     const release = acquireUpdateSlot();
     expect(release).not.toBeNull();
-    for (const command of ["preview_restore_session", "list_installed_apps", "list_local_drives", "list_top_dir_sizes", "list_dir_children", "begin_window_inspection", "close_window_inspection", "list_visible_windows", "pick_window", "window_candidate_icon", "inspect_window_target", "window_folder_references", "window_startup_entries", "compare_installations", "compare_install_inventory", "match_previous_install", "close_inventory", "app_icon_data", "estimate_dir_size_kb", "list_startup_items", "list_services", "list_scheduled_tasks", "verify_cleanup_report", "review_registry_sources", "prepare_batch", "inspect_cleanup_request"]) {
+    for (const command of ["preview_restore_session", "list_installed_apps", "list_local_drives", "list_top_dir_sizes", "list_dir_children", "begin_window_inspection", "close_window_inspection", "list_visible_windows", "pick_window", "window_candidate_icon", "inspect_window_target", "window_folder_references", "window_startup_entries", "compare_installations", "compare_install_inventory", "close_leftover_locator", "close_inventory", "app_icon_data", "estimate_dir_size_kb", "list_startup_items", "list_services", "list_scheduled_tasks", "verify_cleanup_report", "review_registry_sources", "prepare_batch", "inspect_cleanup_request"]) {
       await expect(trackNativeCall(async () => "apps", command)).resolves.toBe("apps");
     }
-    for (const command of ["scan_orphan_leftovers", "take_pending_analyze", "analyze_associations", "begin_association_scan"]) {
+    for (const command of ["match_previous_install", "scan_orphan_leftovers", "take_pending_analyze", "analyze_associations", "begin_association_scan"]) {
       await expect(trackNativeCall(async () => 1, command)).rejects.toThrow(UPDATE_BUSY);
     }
     await expect(trackNativeCall(async () => 1, "delete_cleanup_history")).rejects.toThrow(UPDATE_BUSY);
