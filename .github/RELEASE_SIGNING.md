@@ -149,9 +149,11 @@ The draft contains NSIS, MSI and portable packages, `SHA256SUMS.txt` and
 5. If enabled, sign and verify the final installers through SignPath.
 6. For updater-enabled builds, generate Tauri signatures for the final installers
    and verify them against the embedded public key before generating `latest.json`.
-7. Complete smoke checks and portable packaging. With SignPath enabled, extract
-   the final packages and compare each embedded executable's SHA-256 with its
-   verified signed input. The tag workflow uploads the packages, checksums, SBOM
+7. Complete smoke checks and portable packaging. Extract the NSIS, MSI and
+   portable packages and compare each executable's SHA-256 with its channel's
+   verified input. With SignPath enabled, use the verified signed executable.
+   Otherwise, use the hash from the pre-bundle channel check in
+   `.release-signing/channel-hashes.json`. The tag workflow uploads the packages, checksums, SBOM
    and any updater assets to a draft GitHub Release.
 8. Download the draft attachments together and generate the executable reference
    with [the acceptance tools](../scripts/acceptance/README.md). Review the

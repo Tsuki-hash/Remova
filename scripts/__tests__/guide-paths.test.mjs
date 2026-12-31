@@ -315,3 +315,13 @@ test("release dates agree with the published record", () => {
   const published = read("RELEASE-STATUS.md").match(/## 1\.6\.2 \(published ([\d-]+)\)/)[1];
   assert.ok(read("CHANGELOG.md").includes("## [1.6.2] - "+published));
 });
+
+test("partial cache CSV and package reference sources are documented", () => {
+  for (const name of ["USAGE.md","USAGE.en.md","RECOVERY.md","CONFIGURATION.md"]) {
+    const body=read(name);
+    for (const field of ["cache_members_removed","cache_failure"]) assert.ok(body.includes(field), name+" "+field);
+  }
+  const signing=read(".github/RELEASE_SIGNING.md");
+  assert.match(signing,/channel-hashes\.json/);
+  assert.ok(read(".github/workflows/release.yml").includes("channel-hashes.json"));
+});
