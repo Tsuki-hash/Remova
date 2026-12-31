@@ -504,6 +504,7 @@ export const dict = {
     versionDownload: "去下载",
     versionInstallClose: "关闭并安装",
     updateManualOnlyType: "当前安装方式不支持应用内更新，请从 Releases 页面下载",
+    writerInterrupted: "上次操作异常中断。请重启 Remova，核对操作记录后重试。",
     updateManualOnlyEnvironment: "无法确认当前环境支持应用内更新。请按原安装渠道手动更新。",
     versionInstall: "下载并安装",
     versionInstallConfirm: "将下载并验证更新包，然后关闭 Remova 并启动安装程序。请先完成当前任务；安装完成后可重新打开 Remova。继续？",

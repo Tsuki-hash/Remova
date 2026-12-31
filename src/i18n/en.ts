@@ -516,6 +516,7 @@ export const dict: EnDict = {
     versionDownload: "Download",
     versionInstallClose: "Close & install",
     updateManualOnlyType: "This install type does not support in-app updates — download from the Releases page",
+    writerInterrupted: "An operation was interrupted. Restart Remova and review Activity before retrying.",
     updateManualOnlyEnvironment: "In-app update eligibility could not be confirmed. Update manually through the same installation channel.",
     versionInstall: "Download and install",
     versionInstallConfirm: "The update will be downloaded and verified. Remova will then close and launch the installer. Finish your current tasks first; reopen Remova after installation. Continue?",

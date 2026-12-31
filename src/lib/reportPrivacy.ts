@@ -65,7 +65,7 @@ export function safeUninstallOutcome(report: FullCleanupReport) {
   const exit = uninstallExit(message);
   if (exit) return exit.message;
   if ([
-    "cleanup cancelled", "cleanup cancelled during backup", "vendor:timeout", "vendor:wait", "vendor:unavailable",
+    "cleanup:interrupted", "cleanup cancelled", "cleanup cancelled during backup", "vendor:timeout", "vendor:wait", "vendor:unavailable",
     "uninstall requires reboot before verification", "system reboot pending; uninstall skipped",
     "system reboot pending; residual cleanup postponed", "official uninstaller initiated reboot; residual cleanup skipped",
     "uninstall registration still present", "uninstall registration could not be verified",

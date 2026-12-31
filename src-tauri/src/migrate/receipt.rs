@@ -160,9 +160,7 @@ pub(super) fn dismiss_copy_reminder(
     target: &Path,
     revision: &str,
 ) -> Result<(), String> {
-    let _guard = crate::executor::CLEANUP_LOCK
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
+    let _guard = crate::executor::cleanup_lock()?;
     let changed = || "migrate:reminder_changed".to_owned();
     let saved = Receipt::load(source, target).ok_or_else(changed)?;
     if saved.transition.is_some() || super::state_of(source, target) != MigrationState::Copied {

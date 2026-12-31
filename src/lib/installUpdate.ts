@@ -86,7 +86,7 @@ export async function installUpdate(
  * install-failed string. */
 export function updateErrorMessage(e: unknown): string {
   const raw = e instanceof Error ? e.message : typeof e === "string" ? e : String(e);
-  if (raw.startsWith("update:")) return formatError(raw);
+  if (raw.startsWith("update:") || raw === "cleanup:interrupted") return formatError(raw);
   return t().versionInstallFailed;
 }
 

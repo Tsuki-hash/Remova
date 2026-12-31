@@ -821,9 +821,7 @@ mod windows {
             };
         }
         let waiting_since = std::time::Instant::now();
-        let _guard = crate::executor::CLEANUP_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _guard = crate::executor::cleanup_lock()?;
         let _timing = CleanupLockTiming(std::time::Instant::now());
         log_timing("cleanup lock wait", waiting_since);
         let _parents = fsutil::pin_local_scan_path(home).map_err(|e| e.to_string())?;

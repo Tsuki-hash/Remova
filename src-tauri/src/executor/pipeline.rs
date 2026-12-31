@@ -1221,8 +1221,10 @@ fn run_full_cleanup_with_preflight(
     ) -> super::OfficialUninstallResult,
 ) -> FullCleanupReport {
     let cancelled = || super::scoped_cleanup_cancelled() == Some(true);
-    let Some(guard) = super::wait_for_cleanup_lock(cancelled).filter(|_| !cancelled()) else {
-        return ignore_read_abort(app, opts.dry_run, "cleanup cancelled".into());
+    let guard = match super::wait_for_cleanup_lock(cancelled) {
+        Ok(Some(guard)) if !cancelled() => guard,
+        Ok(_) => return ignore_read_abort(app, opts.dry_run, "cleanup cancelled".into()),
+        Err(reason) => return ignore_read_abort(app, opts.dry_run, reason.into()),
     };
     super::begin_cleanup_control();
     if super::dispatch::waiting() && !opts.dry_run {

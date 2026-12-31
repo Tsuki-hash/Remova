@@ -454,9 +454,7 @@ pub fn end_locking_process(
     if pid == 0 || pid == std::process::id() {
         return Err("refusing to end this process".into());
     }
-    let _guard = crate::executor::CLEANUP_LOCK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let _guard = crate::executor::cleanup_lock()?;
     if crate::executor::reboot::any_pending() {
         return Err(crate::executor::reboot::PENDING_MESSAGE.to_string());
     }

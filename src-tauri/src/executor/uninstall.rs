@@ -497,7 +497,7 @@ pub(crate) fn run_reviewed_uninstall(
     app: &crate::apps::InstalledApp,
     review: Option<&str>,
 ) -> Result<OfficialUninstallResult, String> {
-    let _guard = super::CLEANUP_LOCK.lock().map_err(|_| "cleanup:busy")?;
+    let _guard = super::cleanup_lock()?;
     if super::dispatch::waiting() {
         return Err("batch:running".into());
     }

@@ -329,7 +329,7 @@ pub(super) fn execute(
     // A cancelled waiter never owns the cleanup or the previous report's
     // lock diagnostics, even when a stop races acquisition of the lock.
     let Some(guard) =
-        executor::wait_for_cleanup_lock(|| task.stopped()).filter(|_| !task.stopped())
+        executor::wait_for_cleanup_lock(|| task.stopped())?.filter(|_| !task.stopped())
     else {
         return Ok(Report {
             rows: request

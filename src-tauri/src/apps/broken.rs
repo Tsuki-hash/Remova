@@ -196,9 +196,7 @@ pub fn cleanup_broken_install(
     reviewed: &BrokenInstall,
     elevated: bool,
 ) -> Result<BrokenCleanupReport, String> {
-    let _guard = crate::executor::CLEANUP_LOCK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let _guard = crate::executor::cleanup_lock()?;
     crate::executor::begin_cleanup_control();
     if crate::executor::reboot::any_pending() {
         return Err(crate::executor::reboot::PENDING_MESSAGE.into());

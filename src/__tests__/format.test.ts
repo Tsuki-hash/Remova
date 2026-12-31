@@ -193,3 +193,17 @@ it("reads both native epoch seconds and ISO history timestamps", () => {
   expect(historyDate("invalid")).toBeNull();
   expect(historyDate()).toBeNull();
 });
+
+it.each(["zh","en"] as const)("distinguishes interrupted writes from contention in %s", async lang => {
+  const {backendText}=await import("../lib/backendText");
+  const {updateErrorMessage}=await import("../lib/installUpdate");
+  const previous=currentLang();
+  setLang(lang);
+  try {
+    const message=formatError("cleanup:interrupted");
+    expect(message).toMatch(lang==="zh"?/重启 Remova/:/restart Remova/i);
+    expect(message).not.toBe(formatError("update:busy"));
+    expect(backendText("cleanup:interrupted")).toBe(message);
+    expect(updateErrorMessage("cleanup:interrupted")).toBe(message);
+  } finally { setLang(previous); }
+});

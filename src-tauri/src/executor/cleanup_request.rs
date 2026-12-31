@@ -218,6 +218,7 @@ mod tests {
                 move || {
                     request.run(|| {
                         super::super::wait_for_cleanup_lock(super::super::cleanup_cancelled)
+                            .unwrap()
                             .is_none()
                     })
                 },

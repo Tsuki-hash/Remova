@@ -181,7 +181,7 @@ fn restore_inner(
     // cleanup, and a pending 1641 reboot must finish before files are written
     // back into a half-uninstalled product directory.
     let cancelled = || crate::executor::scoped_cleanup_cancelled().unwrap_or(false);
-    let _guard = crate::executor::wait_for_cleanup_lock(cancelled)
+    let _guard = crate::executor::wait_for_cleanup_lock(cancelled)?
         .ok_or("restore cancelled before any changes")?;
     if cancelled() {
         return Err("restore cancelled before any changes".into());
@@ -1489,9 +1489,9 @@ pub fn prune_old_sessions_at(days: u64, now_override: Option<u64>) -> usize {
         }
         // Recheck eligibility under the same write lock as restore and backup.
         // A foreground write can take the lock between expired sessions.
-        let _guard = crate::executor::CLEANUP_LOCK
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
+        let Ok(_guard) = crate::executor::cleanup_lock() else {
+            break;
+        };
         if session_expiry(&p, &name, days).is_some_and(|expiry| expiry < now)
             && remove_confirmed_session(&p, None, None).is_ok()
         {
@@ -1528,7 +1528,7 @@ fn delete_inner(
 ) -> Result<(), String> {
     // Serialize with restore: deleting a session mid-restore leaves a partial
     // restore with no source to retry from.
-    let _guard = crate::executor::wait_for_cleanup_lock(|| false).ok_or(review::CHANGED)?;
+    let _guard = crate::executor::wait_for_cleanup_lock(|| false)?.ok_or(review::CHANGED)?;
     let path = session_path(name)?;
     if !path.is_dir() {
         return Err("session not found".into());

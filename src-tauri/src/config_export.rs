@@ -232,7 +232,7 @@ pub(crate) async fn preview_config_export(
     tauri::async_runtime::spawn_blocking(move || {
         // Both uninstall paths already hold this lock until dispatch has been
         // recorded. A losing export must never promise a pre-uninstall copy.
-        let _lock = executor::CLEANUP_LOCK.try_lock().map_err(|_| "copy:busy")?;
+        let _lock = executor::try_cleanup_lock("copy:busy")?;
         if paused()
             || dispatch::waiting()
             || executor::reboot::any_pending()

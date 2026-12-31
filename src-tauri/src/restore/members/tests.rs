@@ -173,7 +173,7 @@ fn expiry_is_exclusive_and_waiting_can_be_cancelled_without_affecting_restore() 
             b"item-0"
         );
         assert!(lookup(id).unwrap().check().is_ok());
-        assert!(executor::wait_for_cleanup_lock(|| false).is_some());
+        assert!(executor::wait_for_cleanup_lock(|| false).unwrap().is_some());
         println!("member wait=WouldBlock cancelled=member only staging=0 written=0 retained=0 seal=unchanged lock=reacquired");
     });
 }
@@ -224,7 +224,7 @@ fn waiting_across_the_deadline_never_creates_a_file() {
             waiting.unwrap();
             assert_eq!(thread.join().unwrap().unwrap_err(), "member:expired");
             assert!(list.check().is_ok());
-            assert!(executor::wait_for_cleanup_lock(|| false).is_some());
+            assert!(executor::wait_for_cleanup_lock(|| false).unwrap().is_some());
             println!("member wait=WouldBlock time=deadline-1->deadline result=expired retained=0 seal=unchanged lock=reacquired");
         });
         assert_eq!(fs::read_dir(&dest).unwrap().count(), 0);

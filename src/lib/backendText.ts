@@ -134,6 +134,7 @@ export function backendText(raw: string, context: "cleanup" | "scan" = "cleanup"
       raw.slice("cleanup item not from the latest analysis: ".length),
     );
   }
+  if (raw === "cleanup:interrupted") return L.writerInterrupted;
   if (raw === "cleanup cancelled") return L.backendCleanupCancelled;
   if (raw === "cleanup cancelled during backup") return L.backendCleanupCancelledBackup;
   if (raw === "yarn:insufficient_space") return L.cliYarnSpaceLow;

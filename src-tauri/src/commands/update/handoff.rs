@@ -94,7 +94,7 @@ fn consume<T>(
     launch: impl FnOnce(&[u8]) -> Result<T, String>,
 ) -> Result<T, String> {
     let signed = bytes.lock().map_err(|_| STALE)?.take().ok_or(STALE)?;
-    let _cleanup = crate::executor::CLEANUP_LOCK.try_lock().map_err(|_| BUSY)?;
+    let _cleanup = crate::executor::try_cleanup_lock(BUSY)?;
     crate::installmon::while_idle(|| {
         eligible()?;
         launch(&signed)

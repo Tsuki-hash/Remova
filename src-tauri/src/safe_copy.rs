@@ -596,7 +596,7 @@ impl CopyGuard {
         self.0.load(Ordering::Acquire)
     }
     pub(crate) fn locked<T>(&self, work: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
-        let _lock = crate::executor::wait_for_cleanup_lock(|| self.stopped()).ok_or(CANCEL)?;
+        let _lock = crate::executor::wait_for_cleanup_lock(|| self.stopped())?.ok_or(CANCEL)?;
         if self.stopped() {
             return Err(CANCEL.into());
         }

@@ -1404,7 +1404,7 @@ fn copy_phase_before_pin(
     let target = PathBuf::from(target.trim());
     // Serialized with the destructive phases: a cutover must not interleave
     // with a copy still filling the target.
-    let _guard = crate::executor::wait_for_cleanup_lock(copy_cancelled).ok_or(CANCELLED)?;
+    let _guard = crate::executor::wait_for_cleanup_lock(copy_cancelled)?.ok_or(CANCELLED)?;
     let roots = crate::triage::roots_from_env();
     let target_parent = target.parent().ok_or("target_parent_missing")?;
     let target_name = target.file_name().ok_or("target_parent_missing")?;
@@ -1702,9 +1702,18 @@ fn cutover_with_probe(
     before_top_up_pin: impl FnOnce(),
     probe_link: impl FnOnce(&Path, &Path) -> Result<(), String>,
 ) -> MigrationCutoverReport {
-    let _guard = crate::executor::CLEANUP_LOCK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let _guard = match crate::executor::cleanup_lock() {
+        Ok(lock) => lock,
+        Err(reason) => {
+            return MigrationCutoverReport {
+                ok: false,
+                junction: source.into(),
+                backup: String::new(),
+                rolled_back: false,
+                error: Some(reason.into()),
+            }
+        }
+    };
     crate::executor::begin_cleanup_control();
     if crate::executor::reboot::any_pending() {
         return MigrationCutoverReport {
@@ -1992,9 +2001,7 @@ pub fn finish(
     }
     // Destructive (drops the .bak): same exclusive lock as cutover so finish,
     // rollback and cleanup cannot interleave on the same session.
-    let _guard = crate::executor::CLEANUP_LOCK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let _guard = crate::executor::cleanup_lock()?;
     crate::executor::begin_cleanup_control();
     // Fails closed like every other destructive entry: with a pending reboot
     // (1641) the machine must not delete anything.
@@ -2105,9 +2112,17 @@ fn rollback_transaction(
 ) -> MigrationRollbackReport {
     // Exclusive like cutover/finish: removing the junction and renaming the
     // backup back must not interleave with another destructive entry.
-    let _guard = crate::executor::CLEANUP_LOCK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let _guard = match crate::executor::cleanup_lock() {
+        Ok(lock) => lock,
+        Err(reason) => {
+            return MigrationRollbackReport {
+                notice_paths: None,
+                ok: false,
+                recovery: None,
+                message: Some(reason.into()),
+            }
+        }
+    };
     crate::executor::begin_cleanup_control();
     // Fails closed like every other destructive entry: with a pending reboot
     // (1641) the machine must not move or delete anything.

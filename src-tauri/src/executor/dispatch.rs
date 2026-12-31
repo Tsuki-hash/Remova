@@ -181,9 +181,7 @@ fn guard() -> Result<(), String> {
 }
 
 fn prepare(targets: Vec<Target>) -> Result<Preflight, String> {
-    let _guard = super::CLEANUP_LOCK
-        .try_lock()
-        .map_err(|_| "batch:running")?;
+    let _guard = super::try_cleanup_lock("batch:running")?;
     guard()?;
     let (ignore, rules) = crate::inventory::visibility()?;
     let sid = crate::sysops::current_user_sid().ok_or("batch:state")?;

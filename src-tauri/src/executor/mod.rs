@@ -93,14 +93,30 @@ thread_local! {
     pub(crate) static FIRST_WAIT: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const {std::cell::RefCell::new(None)};
 }
 
+// A panic can leave multiple native operations out of sync. Never treat
+// poison as contention, silently resume a write or clear it without recovery.
+pub(crate) const INTERRUPTED: &str = "cleanup:interrupted";
+type WriteGuard = std::sync::MutexGuard<'static, ()>;
+
+pub(crate) fn cleanup_lock() -> Result<WriteGuard, &'static str> {
+    CLEANUP_LOCK.lock().map_err(|_| INTERRUPTED)
+}
+
+pub(crate) fn try_cleanup_lock(busy: &'static str) -> Result<WriteGuard, &'static str> {
+    CLEANUP_LOCK.try_lock().map_err(|error| match error {
+        std::sync::TryLockError::WouldBlock => busy,
+        std::sync::TryLockError::Poisoned(_) => INTERRUPTED,
+    })
+}
+
 pub(crate) fn wait_for_cleanup_lock(
     cancelled: impl Fn() -> bool,
-) -> Option<std::sync::MutexGuard<'static, ()>> {
+) -> Result<Option<WriteGuard>, &'static str> {
     use std::sync::TryLockError;
     while !cancelled() {
         match CLEANUP_LOCK.try_lock() {
-            Ok(guard) => return Some(guard),
-            Err(TryLockError::Poisoned(error)) => return Some(error.into_inner()),
+            Ok(guard) => return Ok(Some(guard)),
+            Err(TryLockError::Poisoned(_)) => return Err(INTERRUPTED),
             Err(TryLockError::WouldBlock) => {
                 #[cfg(test)]
                 if let Some(action) = FIRST_WAIT.take() {
@@ -110,7 +126,7 @@ pub(crate) fn wait_for_cleanup_lock(
             }
         }
     }
-    None
+    Ok(None)
 }
 
 /// Use this request's cancellation while a blocking worker owns the operation.
@@ -467,4 +483,27 @@ mod tests {
         begin_cleanup_control();
         assert!(!cleanup_cancelled());
     }
+}
+
+#[test]
+fn interrupted_writer_requires_restart_until_process_exit() {
+    crate::test_support::isolated(|| {
+        let held = cleanup_lock().unwrap();
+        assert_eq!(try_cleanup_lock("occupied").unwrap_err(), "occupied");
+        assert!(wait_for_cleanup_lock(|| true).unwrap().is_none());
+        drop(held);
+        drop(try_cleanup_lock("occupied").unwrap());
+        let lock = &CLEANUP_LOCK;
+        let fault = std::thread::spawn(move || {
+            let _held = lock.lock().unwrap();
+            panic!("simulated worker interruption");
+        });
+        assert!(fault.join().is_err());
+        assert!(lock.is_poisoned());
+        for _ in 0..2 {
+            assert_eq!(wait_for_cleanup_lock(|| false).unwrap_err(), INTERRUPTED);
+            assert_eq!(cleanup_lock().unwrap_err(), INTERRUPTED);
+            assert_eq!(try_cleanup_lock("occupied").unwrap_err(), INTERRUPTED);
+        }
+    });
 }
