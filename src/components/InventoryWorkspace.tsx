@@ -1,6 +1,6 @@
 import { AppStack } from "./AppStack";
 import { ToolGlyph } from "./ToolIcons";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useDiagnostic } from "../hooks/useDiagnostic";
 import { scanCancelled, useAssociationScan } from "../hooks/useAssociationScan";
@@ -101,7 +101,7 @@ export function InventoryWorkspace({ onBack, onOrphans, onSelect, apps, backLabe
   const restore = useRef(anchor);
   const target = useRef<HTMLButtonElement>(null);
   const [returnRow, setReturnRow] = useState<number>();
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (returnRow === undefined || busy || !restore.current) return;
     restore.current = undefined;
     const focus = document.activeElement;

@@ -68,6 +68,8 @@ vi.mock("../lib/api", () => ({ api: {
   compareInventory: vi.fn(async()=>({id:"preview",state:"first",path:"inventory.json",previous:null,
     captured_at:1,coverage:{status:"complete",roots_scanned:4,failed_roots:[]},items:[],changes:[]})),
   closeInventory: vi.fn(async()=>{}),
+  matchPrevious: vi.fn(),
+  closeLeftoverLocator: vi.fn(async()=>{}),
   auditProfileRoot: vi.fn(async () => "C:\\Users\\Fixture"),
   closeAppCache: vi.fn(async () => {}),
   reviewBeforeUninstall: vi.fn(async () => ({ id: "reviewed", reasons: [], locations: [], siblings: [] })),
@@ -3457,4 +3459,47 @@ it("keeps one visible manual update check while switching pages",async()=>{
   await act(async()=>finish());
   expect(screen.queryByRole("status",{name:i18n.t().versionCheck})).toBeNull();
   expect(native.openPath).not.toHaveBeenCalled();
+});
+
+it("keeps the missing app as the return target through the real leftovers page", async () => {
+  const L = i18n.t();
+  const { api } = await import("../lib/api");
+  const folder = "C:\\Synthetic\\Old";
+  const entry = { registry_key: "HKCU\\Old", aliases: [], name: "Former", source: "HKCU",
+    version: "1", publisher: "Example", location: folder };
+  const comparison = { id: "one", state: "ready" as const, previous: 1000, captured_at: 2000, path: "inventory.json",
+    coverage: { status: "complete" as const, roots_scanned: 4, failed_roots: [] }, items: [],
+    changes: [{ kind: "missing" as const, before: entry, after: null, moved: false, version_changed: false }] };
+  vi.mocked(api.compareInventory).mockResolvedValueOnce(comparison).mockResolvedValueOnce({ ...comparison, id: "two" });
+  vi.mocked(api.matchPrevious).mockResolvedValueOnce({ match: { candidate_id: "inventory-hint" } });
+  native.showRealOrphanPage = true;
+  native.orphanScan.mockReset().mockResolvedValueOnce({
+    items: [{ ...scan.items[0]!, path: folder }], omitted: 0, cleanup_allowed: true, scope_revision: 778,
+    location: { state: "located", item_index: 0 }, completeness: comparison.coverage,
+  });
+  await mount();
+  act(() => software().onShowInventory?.());
+  fireEvent.click(await screen.findByText(L.inventoryMatch));
+  fireEvent.click(await screen.findByText(L.locateLeftover));
+  await screen.findByText(L.locatedInventory);
+  expect(native.orphanScan).toHaveBeenCalledExactlyOnceWith(expect.any(Number), false, "inventory-hint");
+  expect(screen.getByLabelText<HTMLInputElement>(folder).checked).toBe(false);
+  fireEvent.click(screen.getByText(L.backInventory, { exact: false }));
+  await waitFor(() => expect(screen.getByText(L.inventoryMatch)).toBe(document.activeElement));
+  expect(api.closeLeftoverLocator).toHaveBeenCalledWith("inventory-hint");
+  expect(native.fullCleanup).not.toHaveBeenCalled();
+});
+
+it("returns from a stale restart lookup to the same software reminder", async () => {
+  native.showRealOrphanPage = true;
+  native.orphanScan.mockReset().mockResolvedValueOnce({ items: [], omitted: 0, cleanup_allowed: false,
+    location: { state: "stale" }, completeness: { status: "failed", roots_scanned: 0, failed_roots: [] } });
+  await mount();
+  act(() => software().reviewNavigation!.onLocate!("review-hint", "exact-row"));
+  await screen.findByText(i18n.t().locatorStale);
+  fireEvent.click(screen.getByText(i18n.t().backReview, { exact: false }));
+  await screen.findByTestId("software");
+  expect(software().reviewNavigation?.returnRef).toBe("exact-row");
+  act(() => software().reviewNavigation?.onReturned?.());
+  expect(software().reviewNavigation?.returnRef).toBeUndefined();
 });
