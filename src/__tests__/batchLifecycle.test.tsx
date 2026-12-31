@@ -920,3 +920,21 @@ async function checkManualNotice(row:Parameters<typeof BatchSummaryPanel>[0]["re
     }
   } finally {setLang("zh");}
 }
+
+it.each(["zh", "en"] as const)("routes same-name refresh actions to their own requests in %s", lang => {
+  setLang(lang);
+  try {
+    const results = [27, 29].map((operationId, index) => ({
+      key: String(operationId), name: "Editor", operationId, number: index + 4,
+      status: "unknown" as const, detail: "",
+    }));
+    const check = vi.fn(async () => {});
+    const actions = { ids: [], check, choose: vi.fn(), resume: vi.fn(), single: vi.fn() };
+    render(<BatchSummaryPanel results={results} actions={actions} onRetryFailed={vi.fn()} onDismiss={vi.fn()} />);
+    for (const row of results) {
+      const name = [t().batchRefresh, row.name, row.number].join(" · ");
+      fireEvent.click(screen.getByRole("button", { name }));
+    }
+    expect(check.mock.calls).toEqual(results.map(row => [row]));
+  } finally { setLang("zh"); }
+});

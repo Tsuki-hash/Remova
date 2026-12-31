@@ -529,6 +529,24 @@ describe("useMoreHistory", () => {
     expect(api.deleteHistory).toHaveBeenCalledExactlyOnceWith(["R2"]);
   });
 
+  it.each(["zh", "en"] as const)("opens each same-name history backup by its own accessible name (%s)", async language => {
+    setLang(language);
+    const { useBackupSessionRequest, clearBackupSessionRequest } = await import("../lib/backupSessionNavigation");
+    const rows = ["alpha", "beta"].map(name => ({
+      ...sameMinute(name, 5, 8, 0), backup_dir: "D:/Backups/" + name,
+    }));
+    const { result } = renderHook(() => useBackupSessionRequest());
+    render(<HistoryPanel history={rows} histQ="" setHistQ={vi.fn()} onDelete={vi.fn()} onClearAll={vi.fn()} onClose={vi.fn()} />);
+    for (const row of rows) {
+      const name = [t().homeShowBackup, row.app_name, historyRecordDetail(row, rows, t())].join(" · ");
+      const button = screen.getByRole("button", { name });
+      expect(name).toContain(row.id);
+      fireEvent.click(button);
+      expect(result.current?.name).toBe(row.id);
+      act(() => clearBackupSessionRequest(result.current!.id));
+    }
+  });
+
   // Two records of one app can share a second and a result, or have no time
   // at all. The button and the confirmation must still tell them apart, in
   // both languages.

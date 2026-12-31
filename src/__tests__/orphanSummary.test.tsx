@@ -220,3 +220,24 @@ it("clears old orphan targets and rejects a cancelled late success without claim
   expect(toast.success).toHaveBeenCalledTimes(1);
   expect(onError).not.toHaveBeenCalled();
 });
+
+it.each(["cancelled", "failed"])("retains focus on the scan introduction after a %s refresh", async status => {
+  render(<OrphanPage onLastReport={vi.fn()} />);
+  await screen.findByRole("checkbox", { name: "fixture-dir" });
+  let settle!: () => void;
+  vi.mocked(api.orphanScan).mockImplementationOnce(() => new Promise((resolve, reject) => {
+    settle = () => status === "failed" ? reject(new Error("scan failed")) : resolve({
+      items: [], omitted: 0, completeness: { status: "cancelled", roots_scanned: 1, failed_roots: [] },
+    });
+  }));
+  const button = screen.getByRole("button", { name: t().orphanScan });
+  button.focus();
+  fireEvent.click(button);
+  await waitFor(() => expect(api.orphanScan).toHaveBeenCalledTimes(2));
+  const intro = screen.getByText(t().orphanPageHint);
+  expect(document.activeElement).toBe(intro);
+  await act(async () => settle());
+  expect(button).toHaveProperty("disabled", false);
+  expect(document.activeElement).toBe(intro);
+  expect(api.fullCleanup).not.toHaveBeenCalled();
+});
