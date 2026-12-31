@@ -1322,3 +1322,40 @@ fn a_cancelled_cache_waiter_cannot_retire_another_cleanups_lock_diagnosis() {
         });
     }
 }
+
+#[test]
+fn a_failed_member_preserves_the_windows_error_in_history() {
+    for backup in [false, true] {
+        for (code, reason) in [(32, "locked"), (33, "locked"), (5, "access"), (1117, "io")] {
+            sample(true, |s| {
+                let decision = decide(s, backup, 1);
+                let first = decision.rows[0].path.clone();
+                let outcome = fsutil::with_disposition_failure(1, code, || {
+                    execute(decision, &Task::default(), || Ok(s.context.clone()))
+                })
+                .unwrap();
+                let row = &outcome.rows[0];
+                assert_eq!((row.status, row.removed), ("partial", 1));
+                let names = [first.join("index"), first.join("0123456789abcdef_0")];
+                assert_eq!(names.iter().filter(|p| p.is_file()).count(), 1);
+                for path in names.iter().filter(|p| p.exists()) {
+                    let expected: &[u8] = if path.ends_with("index") {
+                        b"index"
+                    } else {
+                        b"file"
+                    };
+                    assert_eq!(fs::read(path).unwrap(), expected);
+                }
+                let entries = crate::history::load_with_status(10).unwrap().entries;
+                assert_eq!(entries.len(), 1);
+                let detail = entries[0].partial_cache.as_ref().unwrap();
+                println!(
+                    "backup={backup} win32={code} removed={} reason={}",
+                    detail.removed, detail.reason
+                );
+                assert_eq!(detail.removed, 1);
+                assert_eq!(detail.reason, reason);
+            });
+        }
+    }
+}

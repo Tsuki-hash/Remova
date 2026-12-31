@@ -671,3 +671,14 @@ it.each(["zh","en"] as const)("preserves partial cache progress on home and in h
   expect(historyRecordDetail(demoEntry,[demoEntry],L)).not.toContain(L.cacheChanged);
   expect(screen.getByRole("button",{name:L.homeShowHistory})).toBeTruthy();
 });
+
+it.each(["zh","en"] as const)("distinguishes actual changes, Windows errors and unknown cache errors in %s",lang=>{
+  setLang(lang);
+  const L=t();
+  for(const [reason,label] of [["changed",L.cacheChanged],["locked",L.reportFileBusy],["access",L.cacheAccessDenied],["io",L.cacheIoError]] as const){
+    const detail=historyRecordDetail({...demoEntry,partial_cache:{removed:2,reason}},[demoEntry],L);
+    expect(detail).toContain(L.cachePartialCount(2));
+    expect(detail).toContain(label);
+    if(reason!=="changed")expect(detail).not.toContain(L.cacheChanged);
+  }
+});

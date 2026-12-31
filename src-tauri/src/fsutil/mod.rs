@@ -3059,7 +3059,20 @@ type DeleteObserver = Box<dyn FnMut(&Path, bool)>;
 
 #[cfg(test)]
 thread_local! {
+    static DISPOSITION_FAILURE: std::cell::Cell<Option<(usize,u32)>> = const { std::cell::Cell::new(None) };
     static DELETE_OBSERVER: std::cell::RefCell<Option<DeleteObserver>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(all(windows, test))]
+pub(crate) fn with_disposition_failure<T>(after: usize, code: u32, run: impl FnOnce() -> T) -> T {
+    struct Reset(Option<(usize, u32)>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            DISPOSITION_FAILURE.set(self.0);
+        }
+    }
+    let _reset = Reset(DISPOSITION_FAILURE.replace(Some((after, code))));
+    run()
 }
 
 #[cfg(test)]
@@ -3079,6 +3092,17 @@ pub(crate) fn with_delete_observer<T>(
 
 #[cfg(windows)]
 fn set_file_disposition(pin: &DirPin, delete: bool, readonly: bool) -> std::io::Result<()> {
+    #[cfg(test)]
+    if delete {
+        if let Some((left, code)) = DISPOSITION_FAILURE.take() {
+            if left == 0 {
+                return Err(std::io::Error::other(windows::core::Error::from_hresult(
+                    windows::core::HRESULT::from_win32(code),
+                )));
+            }
+            DISPOSITION_FAILURE.set(Some((left - 1, code)));
+        }
+    }
     use windows::Win32::Storage::FileSystem::{
         FileDispositionInfo, FileDispositionInfoEx, SetFileInformationByHandle,
         FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_DO_NOT_DELETE,

@@ -236,6 +236,8 @@ export const dict: EnDict = {
     cacheUnknown: "Could not verify ownership or contents. Try again later.",
     cacheUnsupported: "Cache detection is unavailable for this app",
     cacheNothing: "No supported caches found",
+    cacheAccessDenied: "Access denied. Check the cache folder permissions.",
+    cacheIoError: "The file operation failed. Check the cache folder.",
     cacheChanged: "Installation or cache changed. Check again.",
     cacheBusy: "Another operation is pending. Try again later.",
     cacheStandard: "Check again as the current standard user",

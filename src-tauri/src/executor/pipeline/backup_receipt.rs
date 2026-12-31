@@ -16,6 +16,26 @@ pub(super) enum FilesystemDeleteError {
     Io(io::Error),
 }
 
+// File handles can surface either std::io errors or wrapped Windows HRESULTs.
+// Read the original code for diagnostics without changing deletion or retry policy.
+pub(super) fn file_error_code(error: &io::Error) -> Option<i32> {
+    if let Some(code) = error.raw_os_error() {
+        return Some(code);
+    }
+    #[cfg(windows)]
+    if let Some(win) = error.get_ref()?.downcast_ref::<windows::core::Error>() {
+        let code = win.code().0 as u32;
+        return match code {
+            0xD000_0022 => Some(5),                // STATUS_ACCESS_DENIED
+            0xD000_0043 => Some(32),               // STATUS_SHARING_VIOLATION
+            0xD000_0054 | 0xD000_0055 => Some(33), // File lock conflict or lock not granted
+            _ if code >> 16 == 0x8007 => Some((code & 0xffff) as i32),
+            _ => None,
+        };
+    }
+    None
+}
+
 impl FilesystemDeleteError {
     pub(super) fn partial(self) -> Self {
         Self::PartialRemoval(Some(Box::new(self)))
@@ -254,7 +274,7 @@ impl BackupReceipt {
         .map_err(|error| {
             // A sharing failure while opening the verified tree is still
             // diagnosable. It never authorizes a reboot-time deletion.
-            if matches!(error.raw_os_error(), Some(32 | 33)) {
+            if matches!(file_error_code(&error), Some(32 | 33)) {
                 FilesystemDeleteError::Inspection(error)
             } else {
                 unverified(error.to_string())

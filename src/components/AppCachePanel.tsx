@@ -68,6 +68,7 @@ export function AppCachePanel({app,disabled=false}:{app:InstalledApp;disabled?:b
     "cache:uncertain":L.cacheUncertain,"cache:stale":L.cacheChanged,"cache:busy":L.cacheBusy,"cache:elevated":L.cacheStandard,
     "cache:shared":L.cacheShared,"cache:unsupported":L.cacheUnsupported,
     shared:L.cacheShared,personal:L.cachePersonal,protected:L.cacheProtected,limit:L.cacheLimit,backup:L.cacheBackupFailed,
+    access:L.cacheAccessDenied,io:L.cacheIoError,
     partial:L.cachePartial,changed:L.cacheChanged,done:L.cacheDone,stopped:L.cacheStopped,locked:L.reportFileBusy,
   };
   const reasons:Record<string,string>={web:L.cacheWeb,js:L.cacheJs,compiled:L.cacheCompiled};

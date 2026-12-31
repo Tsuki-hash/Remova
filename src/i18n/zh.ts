@@ -224,6 +224,8 @@ export const dict = {
     cacheUnknown: "无法核实归属或内容，请稍后重试",
     cacheUnsupported: "暂不支持单独识别这款软件的缓存",
     cacheNothing: "未找到支持的缓存",
+    cacheAccessDenied: "访问被拒绝，请检查缓存目录权限。",
+    cacheIoError: "无法完成文件操作，请核对缓存目录。",
     cacheChanged: "安装或缓存有变化，请重新检查",
     cacheBusy: "其他任务尚未结束，请稍后再试",
     cacheStandard: "请以当前普通用户身份重新检查",

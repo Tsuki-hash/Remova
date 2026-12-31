@@ -102,10 +102,13 @@ struct Work<'a> {
 }
 fn classify(err: FilesystemDeleteError) -> &'static str {
     match err {
-        FilesystemDeleteError::Io(e) | FilesystemDeleteError::Inspection(e)
-            if matches!(e.raw_os_error(), Some(32 | 33)) =>
-        {
-            "locked"
+        FilesystemDeleteError::Io(e) | FilesystemDeleteError::Inspection(e) => {
+            match super::super::backup_receipt::file_error_code(&e) {
+                Some(32 | 33) => "locked",
+                Some(5) => "access",
+                Some(2 | 3) => "changed",
+                _ => "io",
+            }
         }
         FilesystemDeleteError::PartialRemoval(Some(cause)) => classify(*cause),
         FilesystemDeleteError::PartialRemoval(None) => "unknown",

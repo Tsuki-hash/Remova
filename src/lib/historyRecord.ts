@@ -22,6 +22,8 @@ export function cacheHistoryDetail(row: RecordLike, L: Strings) {
   const partial = row.partial_cache;
   if (!partial) return "";
   const reason = partial.reason === "changed" ? L.cacheChanged
+    : partial.reason === "access" ? L.cacheAccessDenied
+    : partial.reason === "io" ? L.cacheIoError
     : partial.reason === "locked" ? L.reportFileBusy
     : partial.reason === "backup" ? L.cacheBackupFailed
     : partial.reason === "stopped" ? L.cacheStopped
