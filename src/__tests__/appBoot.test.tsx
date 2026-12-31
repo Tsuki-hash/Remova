@@ -374,7 +374,7 @@ describe("checkUpdateNow flows", () => {
     vi.clearAllMocks();
   });
 
-  it("surfaces a newer release and opens its download target", async () => {
+  it("keeps manual checks in Remova and explains the explicit download option", async () => {
     checkLatestRelease.mockResolvedValue({
       ok: true,
       info: { version: "99.0.0", downloadUrl: "https://example.com/dl" },
@@ -394,10 +394,9 @@ describe("checkUpdateNow flows", () => {
       expect.objectContaining({ version: "99.0.0" }),
     );
     expect(toast.success).toHaveBeenCalled();
-    expect(openUpdateDownload).toHaveBeenCalledWith(
-      expect.objectContaining({ version: "99.0.0", downloadUrl: "https://example.com/dl" }),
-      expect.any(Function),
-    );
+    expect(openUpdateDownload).not.toHaveBeenCalled();
+    expect(openPath).not.toHaveBeenCalled();
+    expect(toast.success).toHaveBeenCalledWith("发现新版本: v99.0.0", expect.objectContaining({detail: expect.any(String)}));
   });
 
   it("keeps in-app installs inside the app instead of opening a browser", async () => {

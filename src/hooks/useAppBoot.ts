@@ -1,7 +1,7 @@
 import { readPreference, rememberPreference } from "../lib/optionalPreferences";
 import { useEffect } from "react";
 import { api } from "../lib/api";
-import { formatError } from "../lib/format";
+import { formatError, manualUpdateMessage } from "../lib/format";
 import { diagnostic, type Diagnostic } from "./useDiagnostic";
 import { requestConfirm } from "../lib/confirm";
 import { toast } from "../lib/toast";
@@ -106,7 +106,7 @@ export function useAppBoot({
         if (!updateRequests.isCurrent(updateRequest) || !res.ok) return;
         const update = newerRelease(res.info);
         setUpdateInfo(update);
-        if (update) toast.info(`${t().versionNew}: v${update.version}`);
+        if (update) announceUpdate(update, t().versionNew, "info");
       })
       .catch(() => {});
  // Context menu --analyze handoff runs after apps load (see nav-assist hooks)
@@ -212,6 +212,12 @@ function newerRelease(info: UpdateInfo | null): UpdateInfo | null {
   return info && compareSemver(info.version, __APP_VERSION__) > 0 ? info : null;
 }
 
+function announceUpdate(info: UpdateInfo, label: string, level: "info" | "success") {
+  const title = `${label}: v${info.version}`;
+  if (info.installInApp) toast[level](title);
+  else toast[level](title, { detail: manualUpdateMessage(info.manualReason) });
+}
+
 /** Manual update check from toolbox. */
 export async function checkUpdateNow(
   setUpdateInfo: (v: UpdateInfo | null) => void,
@@ -244,18 +250,7 @@ export async function checkUpdateNow(
       return;
     }
     if (update) {
-      toast.success(`${L.versionNew}: v${info.version}`);
-      // In-app installs stay in-app: the footer install CTA takes over.
-      // Only manual installs jump to the browser.
-      if (!info.installInApp) {
-        const { openUpdateDownload } = await import("../lib/updateCheck");
-        if (!isCurrent()) return;
-        try {
-          await openUpdateDownload(info, isCurrent);
-        } catch {
-          if (isCurrent()) toast.error(labels().versionDownloadOpenFailed);
-        }
-      }
+      announceUpdate(update, L.versionNew, "success");
     } else {
       toast.success(L.versionUpToDate(__APP_VERSION__));
     }

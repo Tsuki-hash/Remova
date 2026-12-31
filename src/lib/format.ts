@@ -79,13 +79,25 @@ export function diagnosticReason(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+export function manualUpdateMessage(reason?: import("./updateCheck").ManualReason) {
+  const L = t();
+  switch (reason) {
+    case "type": return L.updateManualOnlyType;
+    case "rate_limited": return L.versionRateLimited;
+    case "elevated": return L.updateReopenNormally;
+    case "registration": return L.updateOriginalInstall;
+    case "assets": return L.updateAssetsUnavailable;
+    default: return L.updateManualOnlyEnvironment;
+  }
+}
+
 /** Stable backend error codes → user-facing text. */
 export function formatError(e: unknown, ctx: ErrorContext = "invoke"): string {
   const L = t();
   const raw = diagnosticReason(e);
+  if (raw === "cleanup:interrupted") return L.writerInterrupted;
   // update:* tokens from the update slot and the update commands — the single
   // token table (installUpdate.updateErrorMessage delegates here).
-  if (raw === "cleanup:interrupted") return L.writerInterrupted;
   if (raw === "ai:recipient_changed") return L.aiRecipientChanged;
   if (raw === "ai:filter_target_changed") return L.filterTargetChanged;
   if (raw === "cache:rescan") return L.specialtyCleanupRescan;
@@ -98,6 +110,9 @@ export function formatError(e: unknown, ctx: ErrorContext = "invoke"): string {
   if (raw === "update:busy" || raw === "scan:busy" || raw === "too many cleanup requests") return L.taskBusy;
   if (raw === "update:manual_only_type") return L.updateManualOnlyType;
   if (raw === "update:manual_only_env") return L.updateManualOnlyEnvironment;
+  if (raw === "update:download_failed") return L.updateDownloadFailed;
+  if (raw === "update:verification_failed") return L.updateVerificationFailed;
+  if (raw === "update:launch_failed") return L.updateLaunchFailed;
   if (raw === "update:version_changed") return L.versionChanged;
   if (raw === "update:network") return L.versionNetwork;
   if (raw === "update:rate_limited") return L.versionRateLimited;

@@ -121,3 +121,14 @@ describe("updateCheck", () => {
     expect(openPath).toHaveBeenCalledExactlyOnceWith("https://example/d.exe");
   });
 });
+
+it.each(["type", "environment", "rate_limited", "assets", "elevated", "registration"] as const)(
+  "keeps the manual reason for %s", async reason => {
+    vi.mocked(api.checkGithubLatest).mockResolvedValueOnce({
+      version: "1.8.0", url: RELEASES_URL, manual_reason: reason, update_assets_available: false,
+    });
+    const result = await checkLatestRelease();
+    expect(result.ok && result.info?.manualReason).toBe(reason);
+    expect(api.openPath).not.toHaveBeenCalled();
+  },
+);

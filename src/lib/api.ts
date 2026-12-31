@@ -471,7 +471,8 @@ export const api = {
   elevateRestart: (approved = false) => invoke("elevate_restart", { approved }),
   openPath: (path: string) => invoke("open_path_in_explorer", { path }),
   checkGithubLatest: () =>
-    invoke<{ version: string; url: string; download_url?: string | null; update_assets_available?: boolean } | null>(
+    invoke<{ version: string; url: string; download_url?: string | null; update_assets_available?: boolean;
+      manual_reason?: import("./updateCheck").ManualReason | null } | null>(
       "check_github_latest",
     ),
   getAiConfig: () => invoke<AiConfigView>("get_ai_config"),

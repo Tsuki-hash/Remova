@@ -54,7 +54,11 @@ export async function installUpdate(
   let verified: Awaited<ReturnType<typeof api.downloadVerifiedUpdate>> | undefined;
   try {
     onProgress({ phase: "checking" });
-    update = await check({ target: "windows-x86_64-nsis", timeout: 30000 });
+    try {
+      update = await check({ target: "windows-x86_64-nsis", timeout: 30000 });
+    } catch {
+      throw new Error("update:check_failed");
+    }
     if (!update) throw new Error("update:check_failed");
     if (compareSemver(update.version, info.version) !== 0) {
       throw new Error("update:version_changed");

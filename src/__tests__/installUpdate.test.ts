@@ -189,3 +189,13 @@ it("refuses a monitoring session started before installer handoff",async()=>{
   expect(update.install).not.toHaveBeenCalled();
   expect(update.close).toHaveBeenCalledOnce();
 });
+
+it.each(["zh","en"] as const)("distinguishes check, download, verification and launch failures in %s",async lang=>{
+  const {setLang}=await import("../i18n");
+  setLang(lang);
+  try {
+    const messages=["check_failed","download_failed","verification_failed","launch_failed"].map(stage=>updateErrorMessage("update:"+stage));
+    expect(new Set(messages).size).toBe(4);
+    for(const msg of messages) expect(msg).not.toContain("update:");
+  } finally {setLang("zh");}
+});

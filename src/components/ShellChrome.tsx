@@ -1,5 +1,6 @@
 import type { UpdateInfo } from "../lib/updateCheck";
 import { openUpdateDownload } from "../lib/updateCheck";
+import { manualUpdateMessage } from "../lib/format";
 import { ToolGlyph } from "./ToolIcons";
 import { t } from "../i18n";
 import { useId, useLayoutEffect, useRef, useState } from "react";
@@ -127,8 +128,6 @@ export function ShellFooter({
       await installUpdate(updateInfo, busyRef, () => blocked.current, setProgress, attempt.signal);
     } catch (e) {
       if (attempt.signal.aborted) return;
-      // Raw error goes to the console for diagnosis; the toast stays localized.
-      console.error("[update] install failed", e);
       const raw = e instanceof Error ? e.message : typeof e === "string" ? e : String(e);
       const L = t();
       if (raw === UPDATE_BUSY) {
@@ -201,7 +200,8 @@ export function ShellFooter({
         <button
           ref={downloadRef}
           style={linkBtn}
-          title={L.versionDownloadHint}
+          title={updateInfo.installInApp ? L.versionDownloadHint : manualUpdateMessage(updateInfo.manualReason)}
+          aria-description={updateInfo.installInApp ? undefined : manualUpdateMessage(updateInfo.manualReason)}
           onClick={() => {
             const id = nextDownload();
             const current = () => isCurrentDownload(id);

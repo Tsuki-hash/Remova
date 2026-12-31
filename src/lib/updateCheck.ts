@@ -1,11 +1,13 @@
 /** GitHub latest-release check via Rust command (WebView fetch is unreliable). */
 import { api } from "./api";
 
+export type ManualReason = "type" | "environment" | "rate_limited" | "assets" | "elevated" | "registration";
 export type UpdateInfo = {
   version: string;
   url: string;
   downloadUrl?: string;
   installInApp?: boolean;
+  manualReason?: ManualReason;
 };
 
 export type UpdateCheckResult =
@@ -21,7 +23,7 @@ export async function checkLatestRelease(): Promise<UpdateCheckResult> {
     if (!raw?.version) {
       return { ok: true, info: null };
     }
-    const installInApp = raw.update_assets_available === true
+    const installInApp = !raw.manual_reason && raw.update_assets_available === true
       && await api.onlineUpdateSupported().catch(() => false);
     return {
       ok: true,
@@ -30,6 +32,8 @@ export async function checkLatestRelease(): Promise<UpdateCheckResult> {
         url: raw.url || RELEASES_URL,
         downloadUrl: raw.download_url || undefined,
         installInApp,
+        manualReason: installInApp ? undefined : raw.manual_reason ??
+          (raw.update_assets_available ? "environment" : "assets"),
       },
     };
   } catch (e) {

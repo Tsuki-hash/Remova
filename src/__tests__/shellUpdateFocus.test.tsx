@@ -270,3 +270,40 @@ it.each(["zh","en"] as const)("uses current language for both manual download fa
   expect(open.mock.calls).toEqual([[request.downloadUrl],[request.url]]);
   expect(getToasts().at(-1)?.message).toBe(t().versionDownloadOpenFailed);
 });
+
+it.each(["zh", "en"] as const)("explains manual updates before explicit navigation in %s", async lang => {
+  setLang(lang);
+  const L = t();
+  const reasons = {
+    type: L.updateManualOnlyType,
+    rate_limited: L.versionRateLimited,
+    elevated: L.updateReopenNormally,
+    registration: L.updateOriginalInstall,
+    environment: L.updateManualOnlyEnvironment,
+    assets: L.updateAssetsUnavailable,
+  };
+  const view = render(<ShellFooter updateInfo={null} />);
+  for (const reason of Object.keys(reasons) as Array<keyof typeof reasons>) {
+    view.rerender(<ShellFooter updateInfo={{ ...info, installInApp: false, manualReason: reason }} />);
+    const button = screen.getByRole("button", { name: L.versionDownload + " v" + info.version });
+    expect(button.getAttribute("aria-description")).toBe(reasons[reason]);
+    expect(button.title).toBe(reasons[reason]);
+  }
+  expect(api.openPath).not.toHaveBeenCalled();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: L.versionDownload + " v" + info.version })); });
+  expect(api.openPath).toHaveBeenCalledExactlyOnceWith(info.url);
+});
+
+it.each(["zh", "en"] as const)("keeps plugin check errors private and actionable in %s", async lang => {
+  setLang(lang);
+  const logger = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const { confirm, opener } = await begin();
+    vi.mocked(check).mockRejectedValueOnce(new Error("internal plugin detail"));
+    await confirm();
+    expect(logger.mock.calls.flat().map(String).join(" ")).not.toContain("internal plugin detail");
+    expect(getToasts().at(-1)?.detail).toBe(t().versionCheckFailed);
+    expect(document.activeElement).toBe(opener);
+    expect(api.downloadVerifiedUpdate).not.toHaveBeenCalled();
+  } finally { logger.mockRestore(); }
+});
