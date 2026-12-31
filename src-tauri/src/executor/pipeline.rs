@@ -1168,7 +1168,7 @@ pub fn run_full_cleanup(
 }
 
 #[cfg(test)]
-fn run_full_cleanup_before_delete(
+pub(crate) fn run_full_cleanup_before_delete(
     app: &crate::apps::InstalledApp,
     items: &[CleanupItem],
     opts: &FullCleanupOptions,
