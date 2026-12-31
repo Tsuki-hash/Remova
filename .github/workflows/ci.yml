@@ -303,7 +303,7 @@ jobs:
           if (!$sevenZip) { $sevenZip = Join-Path $env:ProgramFiles '7-Zip/7z.exe' }
           $wixDark = Join-Path $env:LOCALAPPDATA 'tauri/WixTools314/dark.exe'
           $reference = & scripts/acceptance/get-package-exe-reference.ps1 -Artifacts $flat -CandidateVersion $version -SevenZip $sevenZip -WixDark $wixDark | ConvertFrom-Json -AsHashtable
-          & scripts/test-installed-channel-ci.ps1 -Installer "$flat/Remova_$($version)_x64-setup.exe" -PackageHash $reference.nsis.package_sha256 -ExeHash $reference.nsis.executable_sha256 -UpdateMode 'false'
+          & scripts/test-installed-channel-ci.ps1 -Installer "$flat/Remova_$($version)_x64-setup.exe" -PackageHash $reference.nsis.package_sha256 -ExeHash $reference.nsis.executable_sha256 -References $reference -UpdateMode 'false'
       - name: retain the Windows build record
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

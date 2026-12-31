@@ -1,7 +1,7 @@
 # Worker for a newly created, non-administrative account on the packaging runner.
 param(
     [Parameter(Mandatory)][string]$Sid,
-    [Parameter(Mandatory)][ValidateSet('fresh','upgrade')][string]$Scenario
+    [Parameter(Mandatory)][ValidateSet('fresh','upgrade','other')][string]$Scenario
 )
 $ErrorActionPreference = 'Stop'
 $log = Join-Path $PSScriptRoot "output/$Scenario.log"
@@ -22,6 +22,30 @@ try {
     if ((Test-Path -LiteralPath $folder) -or (Test-Path -LiteralPath $key) -or
         (Test-Path -LiteralPath 'HKCU:\Software\remova\Remova')) { throw 'Expected a new profile.' }
     $inputs = Get-Content -Raw -LiteralPath "$PSScriptRoot/inputs.json" | ConvertFrom-Json
+    if ($Scenario -eq 'other') {
+        function Assert-Probe($Exe, $Hash, $Expected) {
+            if ((Get-FileHash $Exe).Hash -ine $Hash) { throw 'Unexpected installed executable.' }
+            $actual = Get-InstalledChannel $Exe
+            if ($actual -ne $Expected) { throw "Expected status $Expected, got $actual on $Exe." }
+            $actual
+        }
+        $installed = Join-Path $inputs.machine 'remova.exe'
+        $msi = Assert-Probe $installed $inputs.msi $(if ($inputs.signed) {46} else {43})
+        $copy = Join-Path $env:LOCALAPPDATA 'Remova.exe'
+        Copy-Item -LiteralPath $installed -Destination $copy
+        $null = Assert-Probe $copy $inputs.msi 42
+        $zip = "$PSScriptRoot/portable.zip"
+        if ((Get-FileHash $zip).Hash -ine $inputs.zip) { throw 'Portable package changed.' }
+        Expand-Archive -LiteralPath $zip -DestinationPath $folder
+        $app = Join-Path $folder 'Remova.exe'
+        $portable = Assert-Probe $app $inputs.portable $(if ($inputs.signed) {47} else {43})
+        Rename-Item -LiteralPath "$folder/PORTABLE.txt" -NewName 'saved.txt'
+        $null = Assert-Probe $app $inputs.portable 41
+        Rename-Item -LiteralPath "$folder/saved.txt" -NewName 'PORTABLE.txt'
+        $null = Assert-Probe $app $inputs.portable $portable
+        "Installed other $($inputs.version) msi=$msi portable=$portable copies=42/41" | Set-Content -LiteralPath $log
+        exit 0
+    }
     function Install-CheckedPackage($Name, $Hash, $Version, $Options) {
         $file = Join-Path $PSScriptRoot $Name
         if ((Get-FileHash -LiteralPath $file).Hash -ine $Hash) { throw 'Installer changed before use.' }

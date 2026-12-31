@@ -30,7 +30,12 @@ $names = [ordered]@{
     portable = "Remova_${version}_x64-portable.zip"
 }
 $requiredAssets = @($names.Values) + @('SHA256SUMS.txt', 'SBOM.cdx.json')
-$updaterAssets = @('latest.json', "$($names.nsis).sig", "$($names.msi).sig")
+# Preserve verification of the original, already published attachment sets.
+$multiChannel = [version]$version -ge [version]'1.6.3'
+$platformChannels = if ($multiChannel) { 'nsis', 'msi', 'portable' } else { 'nsis' }
+$signedNames = @($names.nsis, $names.msi)
+if ($multiChannel) { $signedNames += $names.portable }
+$updaterAssets = @('latest.json') + @($signedNames | ForEach-Object { "$_.sig" })
 $launchModes = @('client', 'elevated')
 
 function Assert-SameKeys($Actual, $Expected, [string]$Context) {
@@ -66,12 +71,16 @@ if ($includesUpdater) {
     if (!$Repository) { $Repository = 'Tsuki-hash/Remova' }
     if ($Repository -notmatch '^[a-z0-9_.-]+/[a-z0-9_.-]+$') { throw 'Invalid updater release repository.' }
     $manifest = Get-Content -LiteralPath (Join-Path $BundleDir 'latest.json') -Raw | ConvertFrom-Json -AsHashtable
-    Assert-SameKeys $manifest.platforms.Keys @('windows-x86_64-nsis') 'Updater manifest platforms'
-    $platform = $manifest.platforms.'windows-x86_64-nsis'
-    $signature = (Get-Content -LiteralPath (Join-Path $BundleDir "$($names.nsis).sig") -Raw).Trim()
-    $url = "https://github.com/$Repository/releases/download/$Tag/$($names.nsis)"
-    if ($manifest.version -cne $version -or $platform.url -cne $url -or !$signature -or $platform.signature -cne $signature) {
-        throw 'Updater manifest must match the reviewed version, installer URL, and detached signature.'
+    $targets = @($platformChannels | ForEach-Object { "windows-x86_64-$_" })
+    Assert-SameKeys $manifest.platforms.Keys $targets 'Updater manifest platforms'
+    foreach ($channel in $platformChannels) {
+        $platform = $manifest.platforms["windows-x86_64-$channel"]
+        $file = $names[$channel]
+        $signature = (Get-Content -LiteralPath (Join-Path $BundleDir "$file.sig") -Raw).Trim()
+        $url = "https://github.com/$Repository/releases/download/$Tag/$file"
+        if ($manifest.version -cne $version -or $platform.url -cne $url -or !$signature -or $platform.signature -cne $signature) {
+            throw "Updater manifest must match the reviewed version, $channel URL, and detached signature."
+        }
     }
 }
 
@@ -120,7 +129,7 @@ if ($PSCmdlet.ParameterSetName -eq 'Prepare') {
         $priorUpdaterKey = $env:TAURI_UPDATER_PUBLIC_KEY
         try {
             $env:TAURI_UPDATER_PUBLIC_KEY = $UpdaterPublicKey
-            foreach ($name in @($names.nsis, $names.msi)) {
+            foreach ($name in $signedNames) {
                 $installer = Join-Path $BundleDir $name
                 if ($UpdaterVerifier) {
                     & $UpdaterVerifier --approval $installer $version | Out-Host

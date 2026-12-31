@@ -23,6 +23,29 @@ test("the installed channel gate runs after packaging and before publishing any 
   assert.match(parent, /377967e921d23951edc5a1d286cdaceeb48f41073b4b064fe1e1e106b7a0e8b2/);
 });
 
+test("each packaged channel uses an independent native probe in a disposable account", () => {
+  const read = name => readFileSync(join(root,name),"utf8");
+  const release=read(".github/workflows/release.yml");
+  assert.ok(release.indexOf("package portable zip") < release.indexOf("sign and verify final updater artifacts"));
+  assert.match(release,/\$manifest\.assets\.Count -eq 9/);
+  for (const workflow of [release,read(".github/workflows/ci.yml")]) {
+    assert.match(workflow, /test-installed-channel-ci\.ps1.*-References \$reference/);
+  }
+  const parent=read("scripts/test-installed-channel-ci.ps1");
+  const worker=read("scripts/test-installed-channel-user.ps1");
+  assert.match(parent,/9f83a4df9ea3ed3e0761470c3e5651fb3045524a02d7cfe5fae77b8807000d46/);
+  assert.match(parent,/msiexec\.exe/);
+  for (const channel of ["msi","portable"]) {
+    assert.ok(parent.includes("$References."+channel+".executable_sha256"));
+    assert.ok(parent.includes("$References."+channel+".package_sha256"));
+  }
+  assert.match(worker,/Expand-Archive/);
+  assert.match(worker,/Assert-Probe .*46/);
+  assert.match(worker,/Assert-Probe .*47/);
+  assert.match(worker,/Assert-Probe .*42/);
+  assert.match(worker,/Assert-Probe .*41/);
+});
+
 test("checks the installed bytes, restores the marker on failure and never validates a timeout", {
   skip: process.platform !== "win32",
 }, t => {

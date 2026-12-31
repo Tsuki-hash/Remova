@@ -7,7 +7,7 @@ $root = Join-Path $temp "remova-release-approval-$([guid]::NewGuid().ToString('N
 New-Item -ItemType Directory -Path $root | Out-Null
 $approvalScripts = Join-Path $root 'scripts'
 $releaseBody = @'
-## Remova 1.4.1
+## Remova 1.6.3
 
 本版提供未签名安装包，更新请手动下载。Windows 可能显示发布者或 SmartScreen 提示。
 
@@ -16,7 +16,7 @@ $releaseBody = @'
 从此发布页下载所选发行包和 `SHA256SUMS.txt`。在下载目录打开 PowerShell，将示例文件名替换为实际下载的 EXE、MSI 或 ZIP 文件名。
 
 ```powershell
-Get-FileHash -LiteralPath '.\Remova_1.4.1_x64-setup.exe' -Algorithm SHA256
+Get-FileHash -LiteralPath '.\Remova_1.6.3_x64-setup.exe' -Algorithm SHA256
 ```
 
 将输出的 Hash 与 `SHA256SUMS.txt` 中同名文件的摘要比对。一致后再运行安装程序或解压便携版。
@@ -25,7 +25,7 @@ Get-FileHash -LiteralPath '.\Remova_1.4.1_x64-setup.exe' -Algorithm SHA256
 
 An example release.
 '@
-$releaseMetadata = @{ name = 'Remova 1.4.1'; body = $releaseBody; prerelease = $false; make_latest = 'true' }
+$releaseMetadata = @{ name = 'Remova 1.6.3'; body = $releaseBody; prerelease = $false; make_latest = 'true' }
 
 # Only these fixtures use synthetic package bytes.
 function Get-AuthenticodeSignature([string]$LiteralPath) {
@@ -110,13 +110,13 @@ function Test-PortableSmoke([string]$FixtureRoot) {
     New-Item -ItemType Directory -Path $acceptance, $portable -Force | Out-Null
     Copy-Item -LiteralPath "$PSScriptRoot/smoke-portable.ps1" -Destination $scripts
     Copy-Item -LiteralPath "$PSScriptRoot/acceptance/acceptance-common.ps1" -Destination $acceptance
-    Set-Content -LiteralPath (Join-Path $FixtureRoot 'package.json') -Value '{"version":"1.4.1"}'
+    Set-Content -LiteralPath (Join-Path $FixtureRoot 'package.json') -Value '{"version":"1.6.3"}'
     Set-Content -LiteralPath (Join-Path $FixtureRoot 'LICENSE') -Value 'fixture license'
     Set-Content -LiteralPath (Join-Path $FixtureRoot 'THIRD-PARTY-NOTICES.md') -Value 'fixture notices'
     $exe = Join-Path $release 'remova.exe'
     $original = 'fixture built exe bytes'
     Set-Content -LiteralPath $exe -Value $original -NoNewline
-    $zip = Join-Path $portable 'Remova_1.4.1_x64-portable.zip'
+    $zip = Join-Path $portable 'Remova_1.6.3_x64-portable.zip'
     $smoke = Join-Path $scripts 'smoke-portable.ps1'
 
     function Write-FixtureZip([string[]]$Executables, [string]$Bytes) {
@@ -127,7 +127,7 @@ function Test-PortableSmoke([string]$FixtureRoot) {
                 foreach ($doc in @('LICENSE', 'THIRD-PARTY-NOTICES.md')) {
                     $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, (Join-Path $FixtureRoot $doc), $doc)
                 }
-                $entries = @(@{ Name = 'PORTABLE.txt'; Text = 'Remova 1.4.1 requires WebView2' })
+                $entries = @(@{ Name = 'PORTABLE.txt'; Text = 'Remova 1.6.3 requires WebView2' })
                 $entries += @($Executables | ForEach-Object { @{ Name = $_; Text = $Bytes } })
                 foreach ($entry in $entries) {
                     $writer = [IO.StreamWriter]::new($archive.CreateEntry($entry.Name).Open())
@@ -167,7 +167,7 @@ function Test-PublishDraft(
     [string]$FixtureRoot,
     [ValidateSet('true', 'false')][string]$UpdaterMode = 'false'
 ) {
-    $fixtureTag = 'v1.4.1'
+    $fixtureTag = 'v1.6.3'
     $fixtureRepository = 'fixture-org/fixture-remova'
     $fixtureActor = 'fixture-maintainer'
     $fixtureRelease = 700
@@ -425,7 +425,7 @@ $reference | ConvertTo-Json -Depth 3
     $launchFixture = New-Item -ItemType Directory -Path (Join-Path $root 'launch')
     Test-LaunchObservation $launchFixture.FullName
     Test-PortableSmoke (Join-Path $root 'portable-smoke')
-    $tag = 'v1.4.1'
+    $tag = 'v1.6.3'
     $commit = 'a' * 40
     $bundle = New-Item -ItemType Directory -Path (Join-Path $root 'bundle')
     $rsa = [Security.Cryptography.RSA]::Create(2048)
@@ -436,9 +436,9 @@ $reference | ConvertTo-Json -Depth 3
     Set-Content -LiteralPath $portableExe -Value 'fixture portable executable'
     $portableExeHash = (Get-FileHash -LiteralPath $portableExe).Hash.ToLowerInvariant()
     $names = [ordered]@{
-        nsis = 'Remova_1.4.1_x64-setup.exe'
-        msi = 'Remova_1.4.1_x64_zh-CN.msi'
-        portable = 'Remova_1.4.1_x64-portable.zip'
+        nsis = 'Remova_1.6.3_x64-setup.exe'
+        msi = 'Remova_1.6.3_x64_zh-CN.msi'
+        portable = 'Remova_1.6.3_x64-portable.zip'
     }
     $artifacts = [ordered]@{}
     $sums = foreach ($channel in $names.Keys) {
@@ -451,7 +451,7 @@ $reference | ConvertTo-Json -Depth 3
         "$hash  $name"
     }
     Set-Content -LiteralPath (Join-Path $bundle.FullName 'SHA256SUMS.txt') -Value $sums
-    Set-Content -LiteralPath (Join-Path $bundle.FullName 'SBOM.cdx.json') -Value '{"bomFormat":"CycloneDX","metadata":{"component":{"version":"1.4.1"}},"components":[{"name":"fixture"}]}'
+    Set-Content -LiteralPath (Join-Path $bundle.FullName 'SBOM.cdx.json') -Value '{"bomFormat":"CycloneDX","metadata":{"component":{"version":"1.6.3"}},"components":[{"name":"fixture"}]}'
     $exeHashes = [ordered]@{ nsis = $artifacts.nsis.sha256; msi = $artifacts.msi.sha256; portable = $portableExeHash }
     $reference = [ordered]@{}
     foreach ($channel in $names.Keys) {
@@ -465,7 +465,7 @@ $reference | ConvertTo-Json -Depth 3
             schema_version = 2
             kind = 'remova-release-launch'
             candidate_commit = $commit
-            candidate_version = '1.4.1'
+            candidate_version = '1.6.3'
             environment = @{
                 machine_sha256 = 'd' * 64
                 os_version = '10.0.26200'
@@ -473,7 +473,7 @@ $reference | ConvertTo-Json -Depth 3
                 webview2_version = '1.2.3.4'
                 elevated = $mode -eq 'elevated'
             }
-            executable = @{ path = 'C:\fixture\remova.exe'; version = '1.4.1';
+            executable = @{ path = 'C:\fixture\remova.exe'; version = '1.6.3';
                 sha256 = $portableExeHash; pid = 4321; uia_ready = $true; elevated = $mode -eq 'elevated' }
         }
         $file = Join-Path $root "$mode-launch.json"
@@ -607,23 +607,29 @@ $reference | ConvertTo-Json -Depth 3
     $verifier = Join-Path $target 'debug/verify_update.exe'
     npm exec --offline -- tauri signer generate --ci --password $probePassword --write-keys $probeKey *> $null
     if ($LASTEXITCODE) { throw 'Could not generate the update signature fixture key.' }
-    foreach ($name in @($names.nsis, $names.msi)) {
-        npm exec --offline -- tauri signer sign --private-key-path $probeKey --password $probePassword --app-version '1.4.1' (Join-Path $signedBundle.FullName $name) *> $null
+    foreach ($name in @($names.nsis, $names.msi, $names.portable)) {
+        npm exec --offline -- tauri signer sign --private-key-path $probeKey --password $probePassword --app-version '1.6.3' (Join-Path $signedBundle.FullName $name) *> $null
         if ($LASTEXITCODE) { throw 'Could not sign an approval fixture asset.' }
     }
     $signedRepository = 'fixture-org/fixture-remova'
     $manifestPath = Join-Path $signedBundle.FullName 'latest.json'
-    $manifest = @{ version = '1.4.1'; platforms = @{ 'windows-x86_64-nsis' = @{
+    $manifest = @{ version = '1.6.3'; platforms = @{ 'windows-x86_64-nsis' = @{
         signature = (Get-Content -LiteralPath $setupSignature -Raw).Trim()
         url = "https://github.com/$signedRepository/releases/download/$tag/$($names.nsis)"
     } } }
+    foreach ($channel in 'msi','portable') {
+        $manifest.platforms["windows-x86_64-$channel"] = @{
+            url = "https://github.com/$signedRepository/releases/download/$tag/$($names[$channel])"
+            signature = (Get-Content -LiteralPath (Join-Path $signedBundle.FullName "$($names[$channel]).sig") -Raw).Trim()
+        }
+    }
     $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $manifestPath
     $manifestBytes = [IO.File]::ReadAllBytes($manifestPath)
     $signedParams = @{ Tag = $tag; Commit = $commit; BundleDir = $signedBundle.FullName; Repository = $signedRepository }
     $verification = @{ UpdaterPublicKey = (Get-Content -LiteralPath "$probeKey.pub" -Raw).Trim(); UpdaterVerifier = $verifier }
     $signedApproval = & $check @signedParams @prepare @verification -UpdaterEnabled 'true'
     try {
-        $manifest.version = '1.4.2'
+        $manifest.version = '1.6.4'
         $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $manifestPath
         Must-Refuse { & $check @signedParams -ApprovalJson $signedApproval -PublicKeyPem $publicKey -UpdaterEnabled 'true' } 'Updater manifest must match'
 
@@ -634,10 +640,26 @@ $reference | ConvertTo-Json -Depth 3
         # Approval binds the original bytes, including key order and whitespace.
         [IO.File]::WriteAllBytes($manifestPath, $manifestBytes)
     }
-    $msiProof = [IO.File]::ReadAllBytes($msiSignature)
-    [IO.File]::WriteAllText($msiSignature, 'invalid fixture signature')
-    Must-Refuse { & $check @signedParams @prepare @verification -UpdaterEnabled 'true' } 'Could not verify the update signature'
-    [IO.File]::WriteAllBytes($msiSignature, $msiProof)
+    $manifest.version = '1.6.3'
+    foreach ($channel in 'msi','portable') {
+        $item = $manifest.platforms["windows-x86_64-$channel"]
+        $original = $item.signature
+        $proof = Join-Path $signedBundle.FullName "$($names[$channel]).sig"
+        $proofBytes = [IO.File]::ReadAllBytes($proof)
+        try {
+            $item.signature = $manifest.platforms.'windows-x86_64-nsis'.signature
+            $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $manifestPath
+            Must-Refuse { & $check @signedParams @prepare @verification -UpdaterEnabled 'true' } 'Updater manifest must match'
+            $item.signature = 'invalid fixture signature'
+            [IO.File]::WriteAllText($proof, $item.signature)
+            $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $manifestPath
+            Must-Refuse { & $check @signedParams @prepare @verification -UpdaterEnabled 'true' } 'Could not verify the update signature'
+        } finally {
+            $item.signature = $original
+            [IO.File]::WriteAllBytes($proof, $proofBytes)
+            [IO.File]::WriteAllBytes($manifestPath, $manifestBytes)
+        }
+    }
     $null = & $check @signedParams -ApprovalJson $signedApproval -PublicKeyPem $publicKey -UpdaterEnabled 'true'
     Test-PublishDraft 'success-updater' 'maintain' $commit $signedBundle.FullName $signedApproval $publicKey $root 'true'
     Must-Refuse { & $check @signedParams -ApprovalJson $signedApproval -PublicKeyPem $publicKey -UpdaterEnabled 'false' } 'draft includes updater attachments'
@@ -672,8 +694,8 @@ $reference | ConvertTo-Json -Depth 3
     $releaseMetadata.make_latest = 'true'
 
     $signedBody = '### 下载与校验' + ($releaseBody -split '### 下载与校验', 2)[1]
-    Assert-ReleaseDownloadNotes -Body $signedBody -Version '1.4.1'
-    Must-Refuse { Assert-ReleaseDownloadNotes -Body $signedBody -Version '1.4.1' -Unsigned } 'download verification instructions'
+    Assert-ReleaseDownloadNotes -Body $signedBody -Version '1.6.3'
+    Must-Refuse { Assert-ReleaseDownloadNotes -Body $signedBody -Version '1.6.3' -Unsigned } 'download verification instructions'
 
     # The in-app update promise is only true for a build that embedded the
     # updater public key, so it may only ship with the updater assets, and then

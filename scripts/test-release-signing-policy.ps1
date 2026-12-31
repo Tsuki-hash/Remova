@@ -196,24 +196,29 @@ try {
     $env:TAURI_SIGNING_PRIVATE_KEY = $script:fixturePrivateKey
     $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = 'test-placeholder'
     $bundle = Join-Path $temp 'src-tauri/target/release/bundle'
-    foreach ($kind in @('nsis', 'msi')) { New-Item -ItemType Directory -Path (Join-Path $bundle $kind) -Force | Out-Null }
+    foreach ($kind in @('nsis', 'msi', 'portable')) { New-Item -ItemType Directory -Path (Join-Path $bundle $kind) -Force | Out-Null }
     Set-Content -LiteralPath (Join-Path $bundle 'nsis/Remova_1.3.0_x64-setup.exe') -Value 'unsigned fixture'
     Set-Content -LiteralPath (Join-Path $bundle 'msi/Remova_1.3.0_x64.msi') -Value 'unsigned fixture'
+    Set-Content -LiteralPath (Join-Path $bundle 'portable/Remova_1.3.0_x64-portable.zip') -Value 'portable fixture'
     $finalize = Join-Path $temp 'scripts/finalize-signed-release.ps1'
     $policyState.SignCalls = 0; $policyState.VerifyCalls = 0; $policyState.FailVerification = $false
     $env:UPDATER_SIGNING_ENABLED = 'true'
     & $finalize
     Assert-PrivateKeysCleared
-    $expectedTargets = @('nsis/Remova_1.3.0_x64-setup.exe', 'msi/Remova_1.3.0_x64.msi') |
+    $expectedTargets = @('nsis/Remova_1.3.0_x64-setup.exe', 'msi/Remova_1.3.0_x64.msi', 'portable/Remova_1.3.0_x64-portable.zip') |
         ForEach-Object { [IO.Path]::GetFullPath((Join-Path $bundle $_)) } | Sort-Object
     if (($policyState.SignTargets | Sort-Object) -join '|' -cne ($expectedTargets -join '|') -or
         ($policyState.VerifyTargets | Sort-Object) -join '|' -cne ($expectedTargets -join '|')) {
-        throw 'Signing and verification must each cover the exact NSIS and MSI targets once.'
+        throw 'Signing and verification must each cover the exact NSIS, MSI and portable targets once.'
     }
     $manifest = Join-Path $bundle 'latest.json'
     $json = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
-    if ($policyState.SignCalls -ne 2 -or $policyState.VerifyCalls -ne 2 -or
-        $json.platforms.'windows-x86_64-nsis'.signature -ne 'fixture-signature') { throw 'Updater-only mode must sign and verify both installers.' }
+    if ($policyState.SignCalls -ne 3 -or $policyState.VerifyCalls -ne 3) { throw 'Expected three signed packages.' }
+    foreach ($channel in 'nsis', 'msi', 'portable') {
+        $entry = $json.platforms."windows-x86_64-$channel"
+        $file = (Get-ChildItem (Join-Path $bundle $channel) -File | Where-Object Extension -ne '.sig').Name
+        if ($entry.signature -cne 'fixture-signature' -or !$entry.url.EndsWith("/v1.3.0/$file")) { throw "Incorrect $channel platform." }
+    }
     $passed++
 
     Remove-Item -LiteralPath $manifest

@@ -268,6 +268,10 @@ jobs:
             Copy-Item -LiteralPath $files[0].FullName -Destination "src-tauri/target/release/bundle/$kind/" -Force
           }
 
+      - name: package portable zip
+        shell: pwsh
+        run: npm run package:portable
+
       - name: sign and verify final updater artifacts
         shell: pwsh
         run: pwsh -NoProfile -File scripts/finalize-signed-release.ps1
@@ -319,10 +323,6 @@ jobs:
         shell: pwsh
         run: npm run smoke:app
 
-      - name: package portable zip
-        shell: pwsh
-        run: npm run package:portable
-
       - name: portable zip smoke
         shell: pwsh
         run: npm run smoke:portable
@@ -369,7 +369,7 @@ jobs:
             }
           }
 
-          & scripts/test-installed-channel-ci.ps1 -Installer "$flat/Remova_$($env:CANDIDATE_VERSION)_x64-setup.exe" -PackageHash $reference.nsis.package_sha256 -ExeHash $reference.nsis.executable_sha256 -UpdateMode $env:UPDATE_MODE
+          & scripts/test-installed-channel-ci.ps1 -Installer "$flat/Remova_$($env:CANDIDATE_VERSION)_x64-setup.exe" -PackageHash $reference.nsis.package_sha256 -ExeHash $reference.nsis.executable_sha256 -References $reference -UpdateMode $env:UPDATE_MODE
 
       - name: generate dependency sbom
         run: node scripts/make-sbom.mjs
@@ -399,7 +399,7 @@ jobs:
           $assets = New-Item -ItemType Directory -Path "$handoff/assets"
           $inputs = @("nsis/Remova_${env:VERSION}_x64-setup.exe", "msi/Remova_${env:VERSION}_x64_zh-CN.msi", "portable/Remova_${env:VERSION}_x64-portable.zip", 'SHA256SUMS.txt', 'SBOM.cdx.json')
           if ($env:UPDATER_ENABLED -ceq 'true') {
-            $inputs += "$($inputs[0]).sig", "$($inputs[1]).sig", 'latest.json'
+            $inputs += "$($inputs[0]).sig", "$($inputs[1]).sig", "$($inputs[2]).sig", 'latest.json'
           }
           foreach ($file in $inputs) {
             Copy-Item -LiteralPath "$bundle/$file" -Destination $assets.FullName
@@ -446,7 +446,7 @@ jobs:
             "Remova_${version}_x64-setup.exe", "Remova_${version}_x64_zh-CN.msi", "Remova_${version}_x64-portable.zip",
             'SHA256SUMS.txt', 'SBOM.cdx.json'
           )
-          $expected = if ($manifest.assets.Count -eq 8) { $base + @("$($base[0]).sig", "$($base[1]).sig", 'latest.json') } else { $base }
+          $expected = if ($manifest.assets.Count -eq 9) { $base + @("$($base[0]).sig", "$($base[1]).sig", "$($base[2]).sig", 'latest.json') } else { $base }
           $files = @(Get-ChildItem -LiteralPath "$handoff/assets" -Force)
           if ($files.Count -ne $expected.Count -or $manifest.assets.Count -ne $expected.Count) {
             throw 'Unexpected draft attachment count.'

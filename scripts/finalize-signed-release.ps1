@@ -5,7 +5,9 @@ $updaterEnabled = $env:UPDATER_SIGNING_ENABLED -ceq 'true'
 $bundle = Join-Path $root 'src-tauri/target/release/bundle'
 $nsis = @(Get-ChildItem -LiteralPath (Join-Path $bundle 'nsis') -Filter '*-setup.exe')
 $msi = @(Get-ChildItem -LiteralPath (Join-Path $bundle 'msi') -Filter '*.msi')
-if ($nsis.Count -ne 1 -or $msi.Count -ne 1) { throw 'Expected exactly one final NSIS and one MSI installer.' }
+$portable = @(Get-ChildItem -LiteralPath (Join-Path $bundle 'portable') -Filter '*-portable.zip')
+if ($nsis.Count -ne 1 -or $msi.Count -ne 1 -or $portable.Count -ne 1) { throw 'Expected one final package per channel.' }
+$packages = [ordered]@{ nsis=$nsis[0]; msi=$msi[0]; portable=$portable[0] }
 
 try {
     if ($signPathEnabled -and $updaterEnabled) {
@@ -21,25 +23,29 @@ try {
         }
         $version = (Get-Content -LiteralPath (Join-Path $root 'package.json') -Raw | ConvertFrom-Json).version
         if ($env:GITHUB_REF_NAME -cne "v$version") { throw 'Version/tag mismatch.' }
-        foreach ($installer in @($nsis[0], $msi[0])) {
+        foreach ($installer in $packages.Values) {
             & npx tauri signer sign --app-version $version $installer.FullName
             if ($LASTEXITCODE -ne 0) { throw 'Tauri updater signing failed.' }
             & cargo run --quiet --locked --manifest-path (Join-Path $root 'src-tauri/Cargo.toml') --bin verify_update -- $installer.FullName $version
             if ($LASTEXITCODE -ne 0) { throw 'Updater signature does not match the key or version for this release.' }
         }
-        $url = "https://github.com/$($env:GITHUB_REPOSITORY)/releases/download/$($env:GITHUB_REF_NAME)/$($nsis[0].Name)"
+        $platforms = [ordered]@{}
+        foreach ($channel in $packages.Keys) {
+            $package = $packages[$channel]
+            $platforms["windows-x86_64-$channel"] = @{
+                url = "https://github.com/$($env:GITHUB_REPOSITORY)/releases/download/$($env:GITHUB_REF_NAME)/$($package.Name)"
+                signature = (Get-Content -LiteralPath "$($package.FullName).sig" -Raw).Trim()
+            }
+        }
         @{
             version = $version
             notes = 'See the release page for changes.'
             pub_date = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
-            platforms = @{ 'windows-x86_64-nsis' = @{
-                url = $url
-                signature = (Get-Content -LiteralPath "$($nsis[0].FullName).sig" -Raw).Trim()
-            } }
+            platforms = $platforms
         } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $bundle 'latest.json') -Encoding utf8NoBOM
         Write-Host 'Updater manifest and signatures generated and verified.'
     } else {
-        foreach ($installer in @($nsis[0], $msi[0])) {
+        foreach ($installer in $packages.Values) {
             Remove-Item -LiteralPath "$($installer.FullName).sig" -Force -ErrorAction SilentlyContinue
         }
         Remove-Item -LiteralPath (Join-Path $bundle 'latest.json') -Force -ErrorAction SilentlyContinue
