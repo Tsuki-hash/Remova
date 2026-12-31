@@ -78,15 +78,21 @@ test("the CI release check uses the repository update switch without signing cre
   assert.deepEqual(plugins.updater.endpoints, ["https://github.com/Tsuki-hash/Remova/releases/latest/download/latest.json"]);
 });
 
-test("the first update-enabled version includes both transition instructions after checksum verification", () => {
+test("the affected release notes omit in-app upgrade instructions and the fix explains the manual transition", () => {
   const changelog = readFileSync(join(root, "CHANGELOG.md"), "utf8").replaceAll("\r\n", "\n");
-  const notes = changelog.split("## [1.6.1]")[1]?.split("\n## ")[0];
-  assert.ok(notes);
-  const notice = readFileSync(join(root, ".github/UPDATER_NOTICE.md"), "utf8").replaceAll("\r\n", "\n").trim();
-  assert.ok(notes.includes(notice));
-  assert.ok(notes.indexOf("Get-FileHash") > 0 && notes.indexOf(notice) > notes.indexOf("Get-FileHash"));
-  assert.match(notes, /同一渠道/);
-  assert.match(notes, /same channel/i);
+  for (const affected of ["1.6.1", "1.6.2"]) {
+    const notes = changelog.split("## [" + affected + "]")[1]?.split("\n## ")[0];
+    assert.ok(notes);
+    assert.match(notes, /Get-FileHash/);
+    assert.doesNotMatch(notes, /应用内更新|In-app updates|下载并安装|Download and install/i);
+  }
+
+  const fixed = changelog.split("## [1.6.3]")[1]?.split("\n## ")[0];
+  assert.ok(fixed);
+  assert.match(fixed, /1\.6\.1.*1\.6\.2.*手动安装/);
+  assert.match(fixed, /1\.6\.1.*1\.6\.2.*install.*manually/i);
+  assert.match(fixed, /该构建已嵌入更新公钥/);
+  assert.match(fixed, /same channel/i);
 });
 
 

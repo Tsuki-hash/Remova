@@ -225,10 +225,9 @@ test("1.6.1 guides identify both save paths, optional backup and read-only diagn
     for(const name of ["VS Code","Notepad++","Google Chrome"]){
       assert.ok(guide.includes(name)&&intro.includes(name)&&notes.includes(name),name);
     }
-    for(const name of ["keybindings.json","shortcuts.xml","1.6.0","1.6.1","SHA256SUMS.txt","MSI","ZIP"]){
+    for(const name of ["keybindings.json","shortcuts.xml","SHA256SUMS.txt","MSI","ZIP"]){
       assert.ok(guide.includes(name),name);
     }
-    assert.ok(intro.includes("1.6.0")&&intro.includes("1.6.1"));
   }
   assert.match(read("USAGE.md"),/只清缓存.*默认不选.*备份/);
   assert.match(read("USAGE.en.md"),/Clear cache only.*no caches selected.*backup/i);
@@ -244,6 +243,13 @@ test("update guides distinguish a disabled install button from a busy task", () 
   assert.match(zh, /仍可用.*焦点.*「下载并安装」/);
   assert.match(en, /\*\*Download and install\*\* is disabled.*focus.*\*\*Download\*\*/i);
   assert.match(en, /remains enabled.*focus.*\*\*Download and install\*\*/i);
+});
+
+test("upgrade guides explain the one-time manual upgrade to the fixed version", () => {
+  assert.match(read("README.md"), /1\.6\.2.*1\.6\.3.*手动安装一次/);
+  assert.match(read("README.en.md"), /1\.6\.2.*1\.6\.3.*install the EXE once/i);
+  assert.match(read("USAGE.md"), /1\.6\.0.*1\.6\.1.*1\.6\.2.*手动下载 1\.6\.3/);
+  assert.match(read("USAGE.en.md"), /1\.6\.0.*1\.6\.1.*1\.6\.2.*Download the matching 1\.6\.3 EXE/i);
 });
 
 test("both guides distinguish a pending exit from a lost observer",()=>{

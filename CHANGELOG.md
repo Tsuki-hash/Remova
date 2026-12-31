@@ -6,8 +6,49 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-- 修复当前用户 EXE 安装版误走网页下载的问题。受影响的 1.6.1 和 1.6.2 用户需要手动安装一次含此修复的 EXE，才能在应用内安装后续更新。
-- Fixed the per-user EXE installation being sent to the downloads page during update checks. Affected 1.6.1 and 1.6.2 users need to install an EXE containing this fix once to receive subsequent updates in the app.
+## [1.6.3] - Unreleased
+
+本版提供未签名 Windows 安装包。Windows 可能显示发布者或 SmartScreen 提示。
+
+### 下载与校验
+
+从此发布页下载所选发行包和 `SHA256SUMS.txt`。在下载目录打开 PowerShell，将示例文件名替换为实际下载的 EXE、MSI 或 ZIP 文件名。
+
+```powershell
+Get-FileHash -LiteralPath '.\Remova_1.6.3_x64-setup.exe' -Algorithm SHA256
+```
+
+将输出的 Hash 与 `SHA256SUMS.txt` 中同名文件的摘要比对。一致后再运行安装程序或解压便携版。
+
+### Download and verification
+
+The Windows installers are unsigned. Windows may show an unknown publisher or SmartScreen warning. Download the EXE, MSI or ZIP and `SHA256SUMS.txt` from this release. Compare the SHA-256 from `Get-FileHash` with the entry for that exact file in `SHA256SUMS.txt`. Continue only if they match.
+
+[中文](#中文-163) · [English](#english-163)
+
+### 应用内更新
+
+从 1.6.1 或 1.6.2 升级时，请用原 Windows 账户以普通权限手动安装一次已校验的 1.6.3 当前用户 EXE。更早版本也需手动升级。该构建已嵌入更新公钥，之后可在 Remova 中安装后续提供更新签名的版本。发现签名更新后，选择「下载并安装」并确认。Remova 会先验证更新签名，再启动安装程序。全机 MSI 和便携 ZIP 继续手动更新。
+
+更新中断时请重开 Remova 并核对版本。需要重装时，请使用同一渠道的安装包。详见 [恢复说明](https://github.com/Tsuki-hash/Remova/blob/v1.6.3/RECOVERY.md)。
+
+### In-app updates
+
+If you use the per-user EXE of 1.6.1 or 1.6.2, verify and install the 1.6.3 per-user EXE manually once under the same Windows account without elevation. Earlier versions also require a manual upgrade. This build includes the public key for later signed updates. When a signed update is available, choose **Download and install** and confirm. Remova verifies the update signature before starting setup. Keep updating the all-users MSI and portable ZIP editions manually.
+
+If an update is interrupted, reopen Remova and check the version. Use a package from the same channel if you need to reinstall. See [Recovery](https://github.com/Tsuki-hash/Remova/blob/v1.6.3/RECOVERY.md).
+
+### 中文 1.6.3
+
+#### 修复
+
+- 修复 Remova 将正常的当前用户 EXE 安装识别为仅支持网页下载的问题。
+
+### English 1.6.3
+
+#### Fixed
+
+- Fixed valid per-user EXE installations being sent to the release page during update checks.
 
 ## [1.6.2] - 2026-12-30
 
@@ -28,18 +69,6 @@ Get-FileHash -LiteralPath '.\Remova_1.6.2_x64-setup.exe' -Algorithm SHA256
 The Windows installers are unsigned. Windows may show an unknown publisher or SmartScreen warning. Download the EXE, MSI or ZIP and `SHA256SUMS.txt` from this release. Compare the SHA-256 from `Get-FileHash` with the entry for that exact file in `SHA256SUMS.txt`. Continue only if they match.
 
 [中文](#中文-162) · [English](#english-162)
-
-### 应用内更新
-
-使用 1.6.1 当前用户版时，请以普通权限打开 Remova。检测到 1.6.2 后，选择「下载并安装」并确认。Remova 会先验证更新签名，再启动安装程序。该构建已嵌入更新公钥，可在 Remova 中安装后续提供更新签名的版本。MSI 全机版和便携版继续手动更新。
-
-更新中断时请重开 Remova 并核对版本。需要重装时，使用同一渠道的安装包。详见 [恢复说明](https://github.com/Tsuki-hash/Remova/blob/v1.6.2/RECOVERY.md)。
-
-### In-app updates
-
-If you use the per-user EXE edition of 1.6.1, open Remova without elevation. When 1.6.2 is available, select **Download and install** and confirm. Remova verifies the update signature before launching the installer. This build includes the key for future signed updates. Continue to update the all-users MSI and portable ZIP editions manually.
-
-If an update is interrupted, reopen Remova and check the installed version. Use a package from the same channel if you need to reinstall. See [Recovery](https://github.com/Tsuki-hash/Remova/blob/v1.6.2/RECOVERY.md).
 
 ### 中文 1.6.2
 
@@ -79,26 +108,6 @@ The Windows installers are unsigned. Windows may show an unknown publisher or Sm
 
 [中文](#中文) · [English](#english)
 
-### 应用内更新
-
-使用 1.6.0 或更早的当前用户版？请先下载本页文件名以 `x64-setup.exe` 结尾的安装包，核对 SHA-256，再用原 Windows 账户以普通权限手动安装一次。
-
-该构建已嵌入更新公钥，你可在 Remova 中安装后续提供更新签名的版本。启动时会自动检查更新。选择「下载并安装」并确认后，Remova 会下载并验证更新包，然后关闭应用并启动安装程序。
-
-MSI 全机版和便携版请继续手动下载对应的 MSI 或 ZIP。若以管理员身份运行当前用户版，请退出并以普通权限重新打开，再使用应用内更新。
-
-### In-app updates
-
-If you use the per-user EXE edition of Remova 1.6.0 or earlier, download the installer ending in `x64-setup.exe` from this release. Verify its SHA-256 against `SHA256SUMS.txt`, then install it once under the same Windows account without elevation.
-
-This build includes the update verification key. Remova checks for new versions at startup. When a signed update is available, select **Download and install** and confirm. Remova will download and verify the update, then close and start the installer.
-
-Continue to update the all-users MSI and portable ZIP editions manually. If you launched the per-user edition as administrator, reopen it normally to use in-app updates.
-
-更新中断时请先重开并核对版本。需要重装时，请下载同一渠道的安装包并校验，参阅 [恢复说明](https://github.com/Tsuki-hash/Remova/blob/v1.6.1/RECOVERY.md)。
-
-If an update is interrupted, reopen Remova and check the version. To reinstall, download and verify a package from the same channel. See [Recovery](https://github.com/Tsuki-hash/Remova/blob/v1.6.1/RECOVERY.md).
-
 ### 中文
 
 #### 新增
@@ -121,7 +130,7 @@ If an update is interrupted, reopen Remova and check the version. To reinstall, 
 - 更新检查会忽略已过期的请求，保留随后打开的确认框。更新失败后，键盘焦点会回到可用的更新按钮。
 - 协议、打开方式和 COM 诊断会保留已读到的路径及冲突。辅助信息不完整时，不会把入口判为失效。安装诊断会区分权限不足、读取超限和登记变化。
 - 失效入口诊断会核对等价的本地路径，区分未核实的变量。来源详情分别显示无效记录、首次异常和中断位置。
-- 预检返回时会保留后来打开的确认框。刷新列表时保留键盘焦点。安装变更、配置导出、删除损坏登记、批量进度和更新提示使用显示时的语言。无法确认应用内更新条件时，请按原安装渠道手动更新。
+- 预检返回时会保留后来打开的确认框。刷新列表时保留键盘焦点。安装变更、配置导出、删除损坏登记、批量进度和更新提示使用显示时的语言。
 - 诊断会保留路径中含逗号的安装引用，也会显示服务覆盖下的 COM 目标冲突。
 - 用键盘翻页、取消确认或停止清理时，焦点会留在当前操作区。在另存前的核对期间停止，应用会在创建临时文件前退出复制流程。
 
@@ -152,7 +161,7 @@ If an update is interrupted, reopen Remova and check the version. To reinstall, 
 - Stale update checks leave newer dialogs alone. Keyboard focus returns to an available update button if an update fails.
 - Protocol, Open with and COM diagnostics retain known paths and conflicts. Incomplete details prevent a missing-target verdict. Installation checks distinguish access restrictions, read limits and changed records.
 - Entry diagnostics recognize equivalent local paths and flag unresolved variables for review. Source details distinguish invalid records, the first error and the point where a scan stopped.
-- Pending checks preserve newer dialogs. Keyboard focus stays on the page during a refresh. Installation changes, export and removal prompts, batch progress and update messages use the current language. If Remova cannot confirm eligibility for in-app updates, update manually through the original installation channel.
+- Pending checks preserve newer dialogs. Keyboard focus stays on the page during a refresh. Installation changes, export and removal prompts, batch progress and update messages use the current language.
 - Diagnostics recognize installation references with commas in their paths and show conflicting COM targets even when a service takes precedence.
 - Keyboard navigation continues across diagnostic pages, cancelled prompts and cache cleanup. Stopping a save during the initial checks prevents temporary file creation.
 
