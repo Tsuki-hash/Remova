@@ -38,6 +38,13 @@ fn registration_matches(dir: &Path, recorded: &str, command: &str) -> bool {
         .is_some_and(|s| s.eq_ignore_ascii_case(&format!(r"\\?\{recorded}\uninstall.exe")))
 }
 
+fn updater_configured(config: &serde_json::Value) -> bool {
+    config["requireSignedVersion"] == true
+        && config["pubkey"]
+            .as_str()
+            .is_some_and(|s| !s.trim().is_empty())
+}
+
 /// Shared by discovery, both confirmation checks and the last native handoff.
 /// Registration is read afresh, only for eligible current-user installs.
 pub fn evaluate_install(
@@ -50,12 +57,7 @@ pub fn evaluate_install(
     if !nsis {
         return Err("type");
     }
-    if config["requireSignedVersion"] != true
-        || !config["pubkey"]
-            .as_str()
-            .is_some_and(|s| !s.trim().is_empty())
-        || elevated.is_none()
-    {
+    if !updater_configured(config) || elevated.is_none() {
         return Err("environment");
     }
     if elevated == Some(true) {
@@ -77,13 +79,37 @@ pub fn evaluate_install(
     Ok(())
 }
 
-fn eligibility(app: &tauri::AppHandle) -> Result<(), &'static str> {
+// Reserved non-zero statuses distinguish a completed check from a normal app exit.
+pub(crate) fn update_channel_exit(config: &tauri::Config) -> i32 {
+    match eligibility(config) {
+        Ok(()) => 40,
+        Err("type") => match tauri::utils::platform::bundle_type() {
+            None => 41,
+            Some(tauri::utils::config::BundleType::Msi) => 42,
+            _ => 49,
+        },
+        Err("environment")
+            if !config
+                .plugins
+                .0
+                .get("updater")
+                .is_some_and(updater_configured) =>
+        {
+            43
+        }
+        Err("elevated") => 44,
+        Err("registration") => 45,
+        _ => 49,
+    }
+}
+
+fn eligibility(config: &tauri::Config) -> Result<(), &'static str> {
     evaluate_install(
         matches!(
             tauri::utils::platform::bundle_type(),
             Some(tauri::utils::config::BundleType::Nsis)
         ),
-        app.config()
+        config
             .plugins
             .0
             .get("updater")
@@ -104,7 +130,7 @@ fn eligibility(app: &tauri::AppHandle) -> Result<(), &'static str> {
 
 #[tauri::command]
 pub fn online_update_supported(app: tauri::AppHandle) -> bool {
-    eligibility(&app).is_ok()
+    eligibility(app.config()).is_ok()
 }
 
 fn setup_url(base: &str, version: &str) -> String {
@@ -263,7 +289,7 @@ pub async fn check_github_latest(
         Ok(discover_release(
             GITHUB_RELEASES_PAGE,
             &v,
-            eligibility(&app),
+            eligibility(app.config()),
         ))
     })
     .await
@@ -271,6 +297,9 @@ pub async fn check_github_latest(
 }
 
 pub mod handoff;
+
+#[cfg(all(test, windows))]
+mod installed_channel;
 
 #[cfg(test)]
 mod tests {
@@ -418,11 +447,11 @@ mod tests {
     }
 
     /// A fixture directory that removes itself on drop, including on panic.
-    fn temp_nsis_dir(tag: &str) -> crate::test_support::TempDir {
+    pub(super) fn temp_nsis_dir(tag: &str) -> crate::test_support::TempDir {
         crate::test_support::TempDir::new(&format!("upd_{tag}"))
     }
 
-    fn nsis_uninstaller(firstheader: usize) -> Vec<u8> {
+    pub(super) fn nsis_uninstaller(firstheader: usize) -> Vec<u8> {
         const PE: usize = 216;
         const OPTIONAL: usize = PE + 24;
         const SECTION: usize = OPTIONAL + 224;

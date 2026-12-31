@@ -9,6 +9,7 @@ param(
     [Parameter(Mandatory = $true)][string]$InstallDir,
     [Parameter(Mandatory = $true)]
     [ValidatePattern('^[0-9a-fA-F]{64}$')][string]$CandidateExeSha256,
+    [ValidateSet('signed','manual')][string]$UpdateMode = 'signed',
     [string]$ConfigDir = '',
     [string[]]$FixtureFiles = @(),
     [string]$Out = '',
@@ -62,6 +63,12 @@ function Assert-MatrixInstall([string]$Step, [string]$Directory, [string]$Versio
     if ($ExpectedExeSha) {
         $actualSha = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
         Assert-MatrixResult "$Step-exe-sha256" ($actualSha -ieq $ExpectedExeSha) "exe=$actualSha; expected=$ExpectedExeSha"
+        $expected = if ($UpdateMode -eq 'signed') { 40 } else { 43 }
+        $probe = Start-Process -FilePath $exe -ArgumentList '--check-update-channel' -WindowStyle Hidden -PassThru
+        try {
+            if (!$probe.WaitForExit(15000)) { throw 'Installed channel check timed out.' }
+            Assert-MatrixResult "$Step-update-channel" ($probe.ExitCode -eq $expected) "mode=$UpdateMode status=$($probe.ExitCode)"
+        } finally { $probe.Dispose() }
     }
     Assert-MatrixResult "$Step-launches" (Test-MatrixAppLaunch $exe) 'The installed application exposes both navigation buttons for its version.'
 }

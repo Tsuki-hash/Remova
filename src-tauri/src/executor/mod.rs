@@ -103,7 +103,14 @@ pub(crate) fn cleanup_lock() -> Result<WriteGuard, &'static str> {
 }
 
 pub(crate) fn try_cleanup_lock(busy: &'static str) -> Result<WriteGuard, &'static str> {
-    CLEANUP_LOCK.try_lock().map_err(|error| match error {
+    try_writer(&CLEANUP_LOCK, busy)
+}
+
+pub(crate) fn try_writer<'a, T>(
+    lock: &'a std::sync::Mutex<T>,
+    busy: &'static str,
+) -> Result<std::sync::MutexGuard<'a, T>, &'static str> {
+    lock.try_lock().map_err(|error| match error {
         std::sync::TryLockError::WouldBlock => busy,
         std::sync::TryLockError::Poisoned(_) => INTERRUPTED,
     })

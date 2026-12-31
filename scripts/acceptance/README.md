@@ -164,6 +164,8 @@ pwsh -NoProfile -File scripts/acceptance/run-install-matrix.ps1 `
   -Out D:\acceptance\nsis-matrix -ConfirmReplaceInstalledApp
 ```
 
+升级和重新安装候选版后，脚本会用已核对摘要的应用运行 `--check-update-channel`。它读取实际渠道、内置更新配置、权限和安装登记，随后退出，不启动界面或下载更新。默认 `-UpdateMode signed` 要求已登记的普通用户安装可更新（40）。只有明确不带更新公钥的手动发行才使用 `-UpdateMode manual`（43）。41 为便携版，42 为 MSI，44 为已提权，45 为安装登记未确认，49 为未知状态。启动失败或返回非预期值会中止矩阵。
+
 默认夹具为当前用户的 `Remova\ai-config.json` 和公共应用数据目录下的 `Remova\history.jsonl`。非默认配置可传 `-ConfigDir`，或用 `-FixtureFiles` 指向真实的配置和数据夹具。脚本在失败时也写出 `install-matrix.json`。导出证据后回滚虚拟机快照，以恢复试验前的安装、注册表和配置。
 
 ---

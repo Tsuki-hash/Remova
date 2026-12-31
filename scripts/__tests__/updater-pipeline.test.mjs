@@ -48,3 +48,25 @@ test("the installed upgrade passes the same eligibility gate again before remova
   assert.match(section, /if \(\$LASTEXITCODE -ne 0\)/);
   assert.match(script, /\$parent = \[IO\.Path\]::GetFullPath\(\[IO\.Path\]::GetTempPath\(\)\)/);
 });
+
+test("the compiled desktop application reports its own channel before any startup work", () => {
+  const lib = read("src-tauri/src/lib.rs").split("pub fn run() {")[1];
+  const early = lib.split("std::thread::spawn")[0];
+  assert.match(early, /--check-update-channel/);
+  assert.match(early, /update_channel_exit\(context\.config\(\)\)/);
+  const source = read("src-tauri/src/commands/update.rs");
+  const check = source.split("fn update_channel_exit(")[1].split("\n}")[0];
+  assert.match(check, /eligibility\(config\)/);
+  assert.match(source.split("fn eligibility(")[1].split("\n}")[0], /platform::bundle_type\(\)/);
+  assert.equal((source.match(/eligibility\(app.config\(\)\)/g) || []).length, 2);
+  const ci = read(".github/workflows/ci.yml").split("\n  package:")[0];
+  assert.match(ci, /test-application-channels\.mjs/);
+  const matrix = read("scripts/acceptance/run-install-matrix.ps1");
+  assert.match(matrix, /--check-update-channel/);
+  for (const step of ["upgrade","reinstall"]) {
+    assert.ok(matrix.includes('Assert-MatrixInstall "' + step + '-$CandidateVersion" $InstallDir $CandidateVersion $CandidateExeSha256'));
+  }
+  const release = read(".github/workflows/release.yml");
+  assert.match(release, /test-application-channels\.mjs/);
+  assert.match(release, /reference\[\$channel\]\.executable_sha256/i);
+});

@@ -416,7 +416,7 @@ pub enum MonitorStatus {
 
 /// Hold the same reservation as begin_session until the installer takes over.
 pub(crate) fn while_idle<T>(work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
-    let session = SESSION.try_lock().map_err(|_| "update:busy")?;
+    let session = crate::executor::try_writer(&SESSION, "update:busy")?;
     if session.is_some() {
         return Err("update:busy".into());
     }
@@ -951,6 +951,37 @@ mod tests {
         assert_eq!(result.diff.added_files, [r"C:\Fixture\ReadOnly.txt"]);
         assert!(result.items.is_empty());
         assert_eq!(result.scope_revision, None);
+    }
+
+    #[test]
+    fn updater_distinguishes_a_poisoned_monitor_from_live_work() {
+        crate::test_support::isolated(|| {
+            let run = || while_idle(|| Ok(19));
+            assert_eq!(run(), Ok(19));
+            {
+                let mut held = SESSION.lock().unwrap();
+                assert_eq!(run().unwrap_err(), "update:busy");
+                *held = Some(FullSnapshot {
+                    fs: Default::default(),
+                    reg: vec![],
+                    reg_degraded: false,
+                    trial: None,
+                });
+            }
+            assert_eq!(run().unwrap_err(), "update:busy");
+            assert!(std::thread::spawn(|| {
+                let _guard = SESSION.lock().unwrap();
+                panic!("interrupted snapshot");
+            })
+            .join()
+            .is_err());
+            for _ in 0..2 {
+                assert_eq!(
+                    while_idle::<()>(|| panic!("must not hand off")).unwrap_err(),
+                    crate::executor::INTERRUPTED
+                );
+            }
+        });
     }
 
     #[test]

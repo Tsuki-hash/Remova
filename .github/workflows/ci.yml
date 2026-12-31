@@ -202,6 +202,13 @@ jobs:
       - name: frontend build
         run: npm run build
 
+      - name: verify desktop update channels without packaging
+        shell: pwsh
+        run: |
+          cargo build --manifest-path src-tauri/Cargo.toml --locked --bin remova
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/test-application-channels.mjs debug false
+
       - name: frontend dist smoke
         run: npm run smoke:dist
 

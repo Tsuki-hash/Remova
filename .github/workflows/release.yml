@@ -152,6 +152,14 @@ jobs:
       - name: build app before signing
         run: npx tauri build --no-bundle --config .release-signing/tauri.release.json -- --locked
 
+      - name: verify application channel detection
+        shell: pwsh
+        env:
+          UPDATE_MODE: ${{ steps.signing-config.outputs.updater-enabled }}
+        run: |
+          node scripts/test-application-channels.mjs release $env:UPDATE_MODE > .release-signing/channel-hashes.json
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
       - name: read application signing metadata
         if: steps.signing-config.outputs.signpath-enabled == 'true'
         id: app-metadata
@@ -349,12 +357,13 @@ jobs:
           if (-not $sevenZip) { $sevenZip = Join-Path $env:ProgramFiles '7-Zip/7z.exe' }
           $wixDark = Join-Path $env:LOCALAPPDATA 'tauri/WixTools314/dark.exe'
           $reference = & scripts/acceptance/get-package-exe-reference.ps1 -Artifacts $flat -CandidateVersion $env:CANDIDATE_VERSION -SevenZip $sevenZip -WixDark $wixDark | ConvertFrom-Json -AsHashtable
-          if ($env:SIGNPATH_ENABLED -ceq 'true') {
-            foreach ($channel in @('nsis', 'msi', 'portable')) {
-              $expected = (Get-FileHash -LiteralPath ".release-signing/application/$channel/remova.exe" -Algorithm SHA256).Hash
-              if ($reference[$channel].executable_sha256 -ine $expected) {
-                throw "The $channel package does not contain the exact verified signed application."
-              }
+          $checked = Get-Content -Raw .release-signing/channel-hashes.json | ConvertFrom-Json -AsHashtable
+          foreach ($channel in @('nsis', 'msi', 'portable')) {
+            $expected = if ($env:SIGNPATH_ENABLED -ceq 'true') {
+              (Get-FileHash -LiteralPath ".release-signing/application/$channel/remova.exe" -Algorithm SHA256).Hash
+            } else { $checked[$channel] }
+            if (!$expected -or $reference[$channel].executable_sha256 -ine $expected) {
+              throw "The $channel package does not contain the exact verified application."
             }
           }
 

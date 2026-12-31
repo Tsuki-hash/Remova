@@ -180,8 +180,17 @@ function Get-ItemProperty { @{DisplayVersion='1.4.1';InstallLocation=$location} 
 function Get-Item { if ($fault -ne 'missing-exe') { @{VersionInfo=@{ProductVersion=$mockProductVersion}} } }
 function Get-FileHash { @{Hash=$observedSha} }
 function Test-MatrixAppLaunch { $fault -ne 'no-start' }
+function Start-Process($FilePath,$ArgumentList) {
+    if ($ArgumentList -ne '--check-update-channel' -or $observedSha -ne 'expected') { throw 'unexpected probe' }
+    $status = if ($fault -eq 'wrong-channel') { 41 } elseif ($UpdateMode -eq 'manual') { 43 } else { 40 }
+    $p = [pscustomobject]@{ ExitCode = $status }
+    $p | Add-Member ScriptMethod WaitForExit { $fault -ne 'timeout' }
+    $p | Add-Member ScriptMethod Dispose { }
+    $p
+}
 function Assert-MatrixResult($Step, $Condition, $Detail) { if (-not $Condition) { throw $Step } }
-foreach ($fault in @('wrong-version','missing-exe','wrong-hash','no-start','healthy')) {
+foreach ($fault in @('wrong-version','missing-exe','wrong-hash','no-start','wrong-channel','timeout','manual','healthy')) {
+    $UpdateMode = if ($fault -eq 'manual') { 'manual' } else { 'signed' }
     $mockProductVersion = if ($fault -eq 'wrong-version') { '1.4.0' } else { '1.4.1' }
     $observedSha = if ($fault -eq 'wrong-hash') { 'wrong' } else { 'expected' }
     $failed = ''
@@ -191,6 +200,9 @@ foreach ($fault in @('wrong-version','missing-exe','wrong-hash','no-start','heal
         'missing-exe' { 'upgrade-version' }
         'wrong-hash' { 'upgrade-exe-sha256' }
         'no-start' { 'upgrade-launches' }
+        'wrong-channel' { 'upgrade-update-channel' }
+        'manual' { '' }
+        'timeout' { 'Installed channel check timed out.' }
         'healthy' { '' }
     }
     if ($failed -ne $expected) { throw "$fault expected '$expected', got '$failed'" }
@@ -228,7 +240,13 @@ test("the install matrix runs the selected previous release and rejects an incor
   const fake = mockRunner(root, "run-install-matrix.ps1", fakeWindows + String.raw`
 $script:installed = $false
 function Get-Process { }
-function Start-Process($FilePath) {
+function Start-Process($FilePath, $ArgumentList) {
+    if ($ArgumentList -eq '--check-update-channel') {
+        $p = [pscustomobject]@{ ExitCode = 40 }
+        $p | Add-Member ScriptMethod WaitForExit { $true }
+        $p | Add-Member ScriptMethod Dispose { }
+        return $p
+    }
     $script:installed = -not $FilePath.EndsWith('uninstall.exe')
     if (!$script:installed -and $env:TEST_CHANGED_HISTORY) {
         Set-Content -LiteralPath $FixtureFiles[1] -Value 'changed during uninstall'
@@ -280,7 +298,7 @@ exit $LASTEXITCODE
     assert.equal(summary.passed, pass);
     if (scenario === "changed-history") assert.match(summary.error, /uninstall-keeps-fixture failed/);
     else if (!pass) assert.match(summary.error, /upgrade-1\.5\.1-version failed/);
-    else for (const name of ["install-1.5.0", "upgrade-1.5.1", "rollback-1.5.0", "reinstall-1.5.1", "uninstall-1.5.1"]) {
+    else for (const name of ["install-1.5.0", "upgrade-1.5.1", "upgrade-1.5.1-update-channel", "rollback-1.5.0", "reinstall-1.5.1", "reinstall-1.5.1-update-channel", "uninstall-1.5.1"]) {
       assert(summary.steps.some(({ step, ok }) => step === name && ok));
     }
   }

@@ -8,7 +8,6 @@ use tauri_plugin_updater::{Error, Update};
 
 const MANUAL: &str = "update:manual_only_env";
 const STALE: &str = "update:version_changed";
-const FAILED: &str = "update:check_failed";
 const BUSY: &str = "update:busy";
 const TARGET: &str = "windows-x86_64-nsis";
 
@@ -72,14 +71,34 @@ pub async fn download_verified_update(
         async move {
             check_github_latest(app)
                 .await?
-                .ok_or_else(|| FAILED.to_string())
+                .ok_or_else(|| STALE.to_string())
         },
         || require_current(&webview),
-        |count, total| {
+        download_progress(|count, total| {
             let _ = progress.send((count, total));
-        },
+        }),
     )
     .await
+}
+
+// Keep the IPC delta contract. The initial indeterminate state is already
+// visible, so unknown-length chunks need no UI messages.
+fn download_progress(mut send: impl FnMut(usize, Option<u64>)) -> impl FnMut(usize, Option<u64>) {
+    let mut received = 0_usize;
+    let mut sent = 0;
+    let mut last = None;
+    move |chunk, total| {
+        received = received.saturating_add(chunk);
+        let Some(size) = total.filter(|size| *size != 0) else {
+            return;
+        };
+        let percent = (received as u128 * 100 / u128::from(size)).min(100);
+        if last != Some(percent) {
+            send(received - sent, total);
+            sent = received;
+            last = Some(percent);
+        }
+    }
 }
 
 fn download_error(error: Error) -> String {
@@ -195,6 +214,25 @@ mod tests {
         release.manual_reason = None;
         assert_eq!(release_error("1.6.2", &release), STALE);
     }
+    #[test]
+    fn download_notifications_coalesce_chunks_and_preserve_the_byte_total() {
+        for total in [Some(8192), None, Some(0)] {
+            let mut sent = vec![];
+            {
+                let mut notify = download_progress(|chunk, size| sent.push((chunk, size)));
+                for _ in 0..8192 {
+                    notify(1, total);
+                }
+            }
+            if total == Some(8192) {
+                assert_eq!(sent.len(), 101);
+                assert_eq!(sent.iter().map(|x| x.0).sum::<usize>(), 8192);
+            } else {
+                assert!(sent.is_empty());
+            }
+        }
+    }
+
     #[test]
     fn errors_distinguish_transfer_and_verification() {
         assert_eq!(

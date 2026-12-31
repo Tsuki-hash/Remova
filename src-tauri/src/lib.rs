@@ -2291,6 +2291,11 @@ fn set_tray_language(app: tauri::AppHandle, lang: String) -> Result<(), String> 
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let context = tauri::generate_context!();
+    // Read-only channel check. No caller-supplied installation path or mode.
+    if std::env::args_os().skip(1).eq(["--check-update-channel"]) {
+        std::process::exit(commands::update::update_channel_exit(context.config()));
+    }
     // One-shot Safety Vault retention (not on list/read paths).
     std::thread::spawn(|| {
         let _ = restore::prune_old_sessions(crate::constants::BACKUP_RETENTION_DAYS);
@@ -2697,7 +2702,7 @@ pub fn run() {
             commands::ai_cmd::ai_summarize_report,
             commands::ai_cmd::ai_parse_intent
         ]);
-    match builder.run(tauri::generate_context!()) {
+    match builder.run(context) {
         Ok(()) => {}
         Err(e) => {
             eprintln!("[remova] failed to run: {e}");
