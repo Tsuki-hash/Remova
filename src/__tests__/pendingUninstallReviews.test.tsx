@@ -98,3 +98,34 @@ it("drops previous identities immediately while rules change and restores them a
   view.rerender(show([]));
   expect(await screen.findByText(/Private Editor/)).toBeTruthy();
 });
+
+it.each([false, true])("preserves a verified status after a failed dismissal and moves focus only when needed (compact=%s)", async compact => {
+  const L = t();
+  let rows = [{ id: 31, name: "One", version: "1" }, { id: 32, name: "Two", version: "1" }];
+  vi.mocked(api.pendingUninstallReviews).mockImplementation(async () => rows);
+  vi.mocked(api.checkPendingUninstallReview).mockResolvedValue("removed");
+  vi.mocked(api.dismissPendingUninstallReview).mockRejectedValueOnce(new Error("write failed")).mockImplementation(async id => {
+    rows = rows.filter(row => row.id !== id);
+  });
+  render(<><button>Outside</button><PendingUninstallReviews compact={compact} busy={false} onGoOrphans={vi.fn()} /></>);
+  await screen.findByText("One · 1");
+  if (compact) fireEvent.click(document.querySelector("summary")!);
+  fireEvent.click(screen.getAllByText(L.pendingReviewCheck)[0]!);
+  await screen.findByText(L.pendingReviewRemoved);
+  const first = screen.getAllByText(L.pendingReviewDismiss)[0]!;
+  first.focus();
+  fireEvent.click(first);
+  await waitFor(() => expect(api.dismissPendingUninstallReview).toHaveBeenCalledOnce());
+  await screen.findByRole("alert");
+  expect(screen.getByText(L.pendingReviewRemoved)).toBeTruthy();
+  expect(screen.getByText(L.navOrphans)).toBeTruthy();
+  expect(document.activeElement).toBe(first);
+  fireEvent.click(first);
+  await waitFor(() => expect(screen.queryByText("One · 1")).toBeNull());
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(document.activeElement).toBe(screen.getByText(L.pendingReviewDismiss));
+  fireEvent.click(screen.getByText(L.pendingReviewDismiss));
+  screen.getByText("Outside").focus();
+  await waitFor(() => expect(screen.queryByText("Two · 1")).toBeNull());
+  expect(document.activeElement).toBe(screen.getByText("Outside"));
+});

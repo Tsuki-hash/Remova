@@ -78,7 +78,7 @@ export function PendingTasks({ inline = false, busy, monitoring, monitorRecovery
         {snapshot.gate === "unknown" && <p role="alert">{L.rebootGateUnknown}</p>}
         {snapshot.gate === "corrupt" && <div role="alert"><strong>{L.rebootGateCorruptTitle}</strong>
           <p>{L.pendingGateRepair}</p></div>}
-        <PendingUninstallReviews rules={rules} busy={busy} onGoOrphans={onGoOrphans} />
+        <PendingUninstallReviews onEmptyFocus={() => refreshButton.current?.focus()} rules={rules} busy={busy} onGoOrphans={onGoOrphans} />
         {trackPending && (
           <div className="remova-inbox-item">
             <div><strong>{L.monitorInstall}</strong><p>{monitoring ? L.pendingTrackingActive

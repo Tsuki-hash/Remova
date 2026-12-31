@@ -452,8 +452,10 @@ it.each(["cancel","close","failure","remount"] as const)(
       show();
       expect(scan).toHaveBeenCalledOnce();
       expect(screen.getByRole("button",{name:L.scanStart})).toHaveProperty("disabled",true);
+      expect.soft(screen.queryByText(L.regenCleaning, { selector: "strong" })).toBeTruthy();
       await act(async()=>finish());
       expect(completed).toHaveBeenCalledOnce();
+      expect(screen.queryByText(L.cleanupOutcome(1,0,0,0))).toBeTruthy();
     }
     if(mode==="close"||mode==="remount"){
       await screen.findByText(path);
@@ -794,4 +796,32 @@ it.each([true,false])("localizes clipboard completion after a language change (%
     else Reflect.deleteProperty(navigator,"clipboard");
     setLang("zh");
   }
+});
+
+it.each(["toolcache", "installer"] as const)("shows a read-only receipt on remount for %s", async source => {
+  const L = t();
+  const path = "C:\\Fixture\\review";
+  const scan = vi.fn(async () => result([source === "installer" ? updaterDir(path) : toolCache(path, "dev")], { scope_revision: 91 }));
+  const show = (tool: typeof source) => render(<ScopedScanPanel title="Test" hint="" appName="Example" scan={scan}
+    cleanupSource={tool} onClose={vi.fn()} onLastReport={vi.fn()} onError={vi.fn()} />);
+  let finish!: () => void;
+  vi.mocked(api.fullCleanup).mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve(report({ deleted: 0, failed: 1, item_details: [
+      { path, kind: "dir", status: "failed", message: "os error 32" },
+    ] }));
+  }));
+  const view = show(source);
+  fireEvent.click(await screen.findByText(path));
+  fireEvent.click(screen.getByRole("button", { name: L.cleanup + " (1)" }));
+  await waitFor(() => expect(api.fullCleanup).toHaveBeenCalledOnce());
+  view.unmount();
+  const other = show(source === "toolcache" ? "installer" : "toolcache");
+  await screen.findByText(path);
+  expect(screen.queryByText(L.regenCleaning)).toBeNull();
+  other.unmount();
+  show(source);
+  await act(async () => finish());
+  await screen.findByText(L.cleanupOutcome(0, 1, 0, 0));
+  expect(screen.queryByRole("button", { name: new RegExp(L.retryFailedItems) })).toBeNull();
+  expect(api.fullCleanup).toHaveBeenCalledOnce();
 });

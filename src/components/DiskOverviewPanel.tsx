@@ -87,7 +87,8 @@ function parentPath(path: string): string {
 
 type OverviewTab = "overview" | "cleanup" | "components";
 
-const cacheWrites = panelWrites<{before:number}>();
+const cacheWrites = panelWrites<{before:number; scope:string}>();
+const cleanupResults = actionResults();
 
 // A panel can close while its Windows reads are still running. Reopening
 // subscribes to the same reads, and later refreshes start fresh ones.
@@ -265,7 +266,9 @@ export function DiskOverviewPanel({
     retire();
   }, [endReview, regenScan.data, retire]);
   const regenBusy = writes.busy;
-  const [cleanupResults] = useState(() => actionResults());
+  const resultScope = JSON.stringify([focusCachePath, cacheOnly]);
+  // Keep the receipt while switching tabs, even while ActionResult is unmounted.
+  useSyncExternalStore(cleanupResults.subscribe, cleanupResults.read);
   // Row selection, bulk selection and dispatch share the same snapshot.
   const {heading,reload}=useToolReload(()=>{
     setRegenSel(new Set());
@@ -460,7 +463,7 @@ export function DiskOverviewPanel({
         confirmLabel: prompt.regenClean,
         danger: true,
       });
-      if (!ok || !stillReviewing(review) || !operation.dispatch({before:space.revision()})) return;
+      if (!ok || !stillReviewing(review) || !operation.dispatch({before:space.revision(), scope:resultScope})) return;
       cleanupResults.show(null);
       showResult = cleanupResults.begin();
       // The writer consumes the scan even if the operation fails. Never
@@ -478,7 +481,7 @@ export function DiskOverviewPanel({
           const reason = cause === "servicing_busy" ? labels.regenBlockServicing : cleanupItemReasonText(cause, labels);
           return `${path} · ${reason === labels.backendDetailUnavailable ? cause : reason}`;
         }).join("\n");
-        return { subject: labels.regenTitle, message, detail, error: skipped > 0 };
+        return { subject: labels.regenTitle, scope: resultScope, message, detail, error: skipped > 0 };
       };
       showResult(describe);
       const { message, detail, error } = describe(t());
@@ -488,7 +491,7 @@ export function DiskOverviewPanel({
     } catch (e) {
       const reason = diagnosticReason(e);
       const message = () => backendErrorText(formatError(reason));
-      showResult?.(labels => ({ subject: labels.regenTitle, message: message(), error: true }));
+      showResult?.(labels => ({ subject: labels.regenTitle, scope: resultScope, message: message(), error: true }));
       toast.error(message());
     } finally {
       // The native scan is consumed even on failure. Only mounted readers
@@ -715,8 +718,8 @@ export function DiskOverviewPanel({
       {tab === "cleanup" && (
         <div id={cacheOnly ? undefined : "disk-overview-panel-cleanup"} role={cacheOnly ? undefined : "tabpanel"}
           aria-labelledby={cacheOnly ? undefined : "disk-overview-tab-cleanup"}>
-          <ActionResult source={cleanupResults} />
-          {writes.progress !== null && <p role="status" className="remova-tool-note">{L.regenCleaning}</p>}
+          <ActionResult source={cleanupResults} scope={resultScope} />
+          {writes.progress?.scope === resultScope && <p role="status" className="remova-tool-note">{L.regenCleaning}</p>}
           {rows.length > 0 && !initialCleanup && <p className="remova-tool-note">{focused ? L.regenHint : L.triageHint}</p>}
           {triage?.anchor_budget_exhausted && (
             <p role="status" style={css.muted}>{L.triageAnchorBudgetExhausted}</p>
@@ -875,7 +878,7 @@ export function DiskOverviewPanel({
                   disabled={selectionLocked || regenSel.size === 0}
                   onClick={() => void cleanRegen()}
                 >
-                  {writes.progress !== null ? L.regenCleaning : L.regenClean}
+                  {writes.progress?.scope === resultScope ? L.regenCleaning : L.regenClean}
                 </button>
               </div>
             </>

@@ -4,6 +4,7 @@ import { cssStyles as css } from "../styles";
 
 type Outcome = {
   subject: string;
+  scope?: string;
   message?: string;
   error?: boolean;
   restart?: boolean;
@@ -46,11 +47,12 @@ export function actionResults<T = Outcome>() {
   return { subscribe, show, begin, read: () => current };
 }
 
-export function ActionResult({ source }: { source: ReturnType<typeof actionResults<Outcome>> }) {
+export function ActionResult({ source, scope }: { source: ReturnType<typeof actionResults<Outcome>>; scope?: string }) {
   const content = useSyncExternalStore(source.subscribe, source.read);
   if (!content) return null;
   const L = t();
   const outcome = content(L);
+  if (scope !== outcome.scope) return null;
   const { subject, message, detail, report } = outcome;
   const error = outcome.error || !!report?.failed.length;
   return (

@@ -179,3 +179,24 @@ it.each(["success", "aborted", "rejected"] as const)("waits for orphan cleanup a
   if (result === "success") expect(next).toBeNull();
   else expect(next).toHaveProperty("checked", false);
 });
+
+it.each(["zh", "en"] as const)("stops announcing deletion while refreshing the orphan list in %s", async lang => {
+  setLang(lang);
+  const data = { items: [item(keptPath)], omitted: 0, completeness: complete, cleanup_allowed: true, scope_revision: 12 };
+  let finish!: () => void;
+  vi.mocked(api.orphanScan).mockResolvedValueOnce(data).mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve({ ...data, items: [] });
+  }));
+  vi.mocked(api.fullCleanup).mockResolvedValueOnce({ app_name: "App", dry_run: false, backup_dir: "", uninstall_ok: false,
+    uninstall_message: "", deleted: 1, failed: 0, skipped: 0, aborted: false, restore_point_ok: false, restore_point_msg: "",
+    errors: [], item_details: [] });
+  render(<Harness />);
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("checkbox", { name: keptPath }));
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: t().cleanup + " (1)" })); });
+  expect(api.orphanScan).toHaveBeenCalledTimes(2);
+  expect.soft(screen.queryByText(t().regenCleaning)).toBeNull();
+  expect(screen.getByText(t().cleanupOutcome(1, 0, 0, 0))).toBeTruthy();
+  await act(async () => finish());
+  expect(api.fullCleanup).toHaveBeenCalledOnce();
+});

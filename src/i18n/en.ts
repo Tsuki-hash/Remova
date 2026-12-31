@@ -1167,6 +1167,7 @@ export const dict: EnDict = {
     pendingReviewHint: "The last uninstall requested a Windows restart.",
     pendingReviewCheck: "Check again",
     pendingReviewDismiss: "Remove reminder",
+    pendingReviewDismissFailed: "Could not remove the reminder. Please try again.",
     pendingReviewAwaitRestart: "Windows still needs to restart. Check again afterward.",
     pendingReviewInstalled: "A related installation was found. Check for a reinstall or another app using this folder.",
     pendingReviewRemoved: "Windows no longer lists this software. You can inspect orphaned leftovers separately.",

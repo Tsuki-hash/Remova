@@ -637,7 +637,13 @@ it.each(["tab","migration","prompt","sent"] as const)("bounds disk cleanup to th
   expect.soft(requestConfirmEx).toHaveBeenCalledTimes(Number(mode==="prompt" || mode==="sent"));
   expect.soft(api.deleteRegenerableLayouts).toHaveBeenCalledTimes(Number(mode==="sent"));
   if(mode==="prompt")expect.soft(vi.mocked(requestConfirmEx).mock.calls[0]?.[0].signal?.aborted).toBe(true);
-  if(mode==="sent")await waitFor(()=>expect(api.regenerableLayouts).toHaveBeenCalledTimes(2));
+  if(mode==="sent") {
+    await waitFor(()=>expect(api.regenerableLayouts).toHaveBeenCalledTimes(2));
+    expect(screen.queryByLabelText(L.actionResult)?.textContent).toContain(L.regenDone(1,formatSize(1200)));
+    fireEvent.click(screen.getByRole("tab",{name:L.diskOverviewTabOverview}));
+    fireEvent.click(cleanupTab);
+    expect(screen.queryByLabelText(L.actionResult)?.textContent).toContain(L.regenDone(1,formatSize(1200)));
+  }
   else expect(api.regenerableLayouts).toHaveBeenCalledOnce();
 });
 
@@ -954,4 +960,26 @@ it("explains a paused directory check without offering a futile retry",async()=>
   expect(screen.getByRole("status").textContent).toContain(t().vendorUnavailable);
   expect(screen.queryByRole("button")).toBeNull();
   expect(vi.mocked(api.regenerableLayouts).mock.calls).toHaveLength(n);
+});
+
+it("keeps a delayed cleanup receipt confined to its original cache folder", async () => {
+  mockLoads();
+  const L = t();
+  const path = "C:\\Windows\\Temp";
+  let finish!: () => void;
+  vi.mocked(api.deleteRegenerableLayouts).mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve({ cleaned: [path], skipped: [], reclaimed_kb: 1200 });
+  }));
+  const page = (target: string) => <DiskOverviewPanel onClose={vi.fn()} focusCachePath={target} />;
+  const first = render(page(path));
+  fireEvent.click(await screen.findByRole("checkbox", { name: path }));
+  fireEvent.click(screen.getByRole("button", { name: L.regenClean }));
+  await waitFor(() => expect(api.deleteRegenerableLayouts).toHaveBeenCalledOnce());
+  first.unmount();
+  const reopened = render(page(path));
+  await act(async () => finish());
+  expect((await screen.findByLabelText(L.actionResult)).textContent).toContain(L.regenDone(1, formatSize(1200)));
+  reopened.rerender(page("C:\\Other"));
+  expect(screen.queryByLabelText(L.actionResult)).toBeNull();
+  expect(api.deleteRegenerableLayouts).toHaveBeenCalledOnce();
 });

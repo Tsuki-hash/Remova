@@ -5,9 +5,10 @@ import { useReadFailure } from "../hooks/useReadFailure";
 import { diagnostic, publishDiagnostic, useDiagnostic } from "../hooks/useDiagnostic";
 import { ToolEmpty } from "./MoreToolCard";
 import { ToolPageHeader } from "./ToolPage";
+import { actionResults } from "./ActionResult";
 import { ResultReview } from "./ResultReview";
 import { BackButton } from "./ui/BackButton";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { api, type CleanupSourceId } from "../lib/api";
 import { currentLang, t, formatSize } from "../i18n";
 import { cssStyles as css } from "../styles";
@@ -48,8 +49,10 @@ function modifiedTime(item: CleanupItem, unknown: string) {
   return Number.isFinite(stamp.getTime()) ? stamp.toLocaleString(currentLang() === "zh" ? "zh-CN" : "en") : unknown;
 }
 
-/** A rendered row is either a bucket header or one cleanup candidate. */
+// A remount may inherit a receipt, never the previous scan's authority.
 const cleanupSlots = { installer: panelWrites(), toolcache: panelWrites() };
+type ReceiptView = { report?: FullCleanupReport; error?: string };
+const receipts = { installer: actionResults<ReceiptView>(), toolcache: actionResults<ReceiptView>() };
 
 type ConfirmedScope = {
   picked: CleanupItem[];
@@ -115,16 +118,19 @@ export function ScopedScanPanel({
   const slot = cleanupSlots[cleanupSource];
   const writes = usePanelWrites(slot, cleanupSource);
   const [scanning, setScanning] = useState(false);
-  const [cleaning, setCleaning] = useState(false);
+  const [localCleaning, setCleaning] = useState(false);
+  const receipt = receipts[cleanupSource];
+  const shared = useSyncExternalStore(receipt.subscribe, receipt.read)?.(L);
+  const cleaning = localCleaning || (writes.busy && !scanning && items === null && !shared);
   const busy = scanning || writes.busy;
   const [manualChoice, setManualChoice] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const scopeRevision = useRef<number | undefined>(undefined);
   /** Keep the last operation visible while the scan list refreshes. */
   const [outcome, setResult] = useState<{report: FullCleanupReport; scope: ConfirmedScope} | null>(null);
-  const result = outcome?.report;
+  const result = shared?.report;
   const [cleanupError, setCleanupError] = useDiagnostic();
-  const cleanupStatus = cleaning ? L.regenCleaning : cleanupError ?? (result && cleanupOutcomeText(result, L));
+  const cleanupStatus = cleaning ? L.regenCleaning : cleanupError ?? shared?.error ?? (result && cleanupOutcomeText(result, L));
   // the toast disappears in seconds; the header keeps the finding.
   const [lastScanCount, setLastScanCount] = useState<number | null>(null);
   const { runReadOnly, cancel, progress } = useAssociationScan();
@@ -166,7 +172,7 @@ export function ScopedScanPanel({
   const reportRead = useReadFailure(onError);
   const { open } = useOpenLocation(items, onError);
   const locationLabel = useLocationLabel(items);
-  const runScan = useCallback(async (quiet = false, recheck = false) => {
+  const runScan = useCallback(async (quiet = false, recheck = false, initial = false) => {
     const round = nextScanRound();
     setScanning(true);
     setItems(null);
@@ -178,6 +184,7 @@ export function ScopedScanPanel({
     // an explicit rescan retires the previous report and its retry list.
     // The internal post-cleanup refresh must keep them on screen.
     if (!quiet) {
+      if (!initial) receipt.show(null);
       setResult(null);
       setCleanupError(null);
       toast.info(L.scanInProgress, { channel });
@@ -220,7 +227,7 @@ export function ScopedScanPanel({
     } finally {
       if (isCurrentScanRound(round)) setScanning(false);
     }
-  }, [scan, runReadOnly, L, reportRead, channel, nextScanRound, isCurrentScanRound,
+  }, [scan, receipt, runReadOnly, L, reportRead, channel, nextScanRound, isCurrentScanRound,
       setScanning, setCleanupError, setManualChoice, setItems, setFailure, setLastScanCount, setSelected, setCoverage, setResult]);
 
   useEffect(() => {
@@ -229,7 +236,7 @@ export function ScopedScanPanel({
     const start = () => {
       if (slot.snapshot().busy) return;
       unsubscribe();
-      void runScan();
+      void runScan(false, false, true);
     };
     const unsubscribe = slot.subscribe(start);
     start();
@@ -268,6 +275,7 @@ export function ScopedScanPanel({
     const { picked, backup, revision } = scope;
     if (!picked.length || !slot.snapshot().busy) return false;
     const round = nextScanRound();
+    receipt.show(null);
     setCleaning(true);
     setCleanupError(null);
     let report: FullCleanupReport;
@@ -284,6 +292,7 @@ export function ScopedScanPanel({
       });
     } catch (e) {
       const msg = diagnostic(e, "cleanup");
+      receipt.show(() => ({ error: msg() }));
       // A missing report cannot describe this attempt or authorize a retry.
       const current = isCurrentScanRound(round);
       if (current) {
@@ -297,6 +306,7 @@ export function ScopedScanPanel({
       if (isCurrentScanRound(round)) setCleaning(false);
     }
 
+    receipt.show(() => ({ report }));
     onLastReport(report);
     const current = isCurrentScanRound(round);
     const feedbackChannel = current ? (quiet ? `${channel}-refresh` : channel) : `${channel}-cleanup`;
@@ -312,7 +322,7 @@ export function ScopedScanPanel({
       await runScan(true);
     }
     return cleanupAccomplishedSomething(report);
-  }, [slot, buildApp, cleanupSource, onError, onLastReport, runScan, channel,
+  }, [slot, receipt, buildApp, cleanupSource, onError, onLastReport, runScan, channel,
       nextScanRound, isCurrentScanRound, setCleaning, setCleanupError, setResult]);
 
   const cleanSelected = async () => {
@@ -579,7 +589,7 @@ export function ScopedScanPanel({
         )}
         empty={
           items === null
-            ? <div style={css.muted}>{scanError ?? L.scanEstimatingItems}</div>
+            ? <div style={css.muted}>{cleaning ? null : scanError ?? L.scanEstimatingItems}</div>
             : <ToolEmpty>{incompleteScope(coverage) ? L.scopePartialEmpty : L.scanEmptyNone}</ToolEmpty>
         }
       />
@@ -590,7 +600,7 @@ export function ScopedScanPanel({
           owner={result}
           items={result.item_details}
           title={L.cleanupResultTitle}
-          onRetry={result.aborted ? undefined : (paths) => retryFailed(paths)}
+          onRetry={result.aborted || outcome?.report !== result ? undefined : (paths) => retryFailed(paths)}
           beginRetry={() => writes.begin()}
           retryBusy={busy}
         />

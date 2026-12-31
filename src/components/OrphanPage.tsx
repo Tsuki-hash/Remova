@@ -223,6 +223,9 @@ export function OrphanPage({
         return;
       }
       cleanupFeedback(report, t(), channel);
+      // Only the dispatched write survives navigation. The read belongs to
+      // this view and owns its own cancellation and progress.
+      write.finish();
       if (current) await scan(true);
     } catch (e) {
       const current = isCurrentScanRound(round);

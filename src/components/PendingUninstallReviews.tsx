@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { t } from "../i18n";
 import { api, type PendingUninstallReview, type PendingUninstallReviewStatus } from "../lib/api";
 import { cssStyles as css } from "../styles";
@@ -13,6 +13,7 @@ type Props = {
   busy: boolean;
   onGoOrphans: () => void;
   showEmpty?: boolean;
+  onEmptyFocus?: () => void;
   compact?: boolean;
   rules?: import("../lib/api").IgnoreLists;
 };
@@ -24,7 +25,7 @@ export function PendingUninstallReviews(props: Props) {
   return <ReminderList key={projection} {...props} />;
 }
 
-function ReminderList({ busy, onGoOrphans, compact, showEmpty = false, rules }: Props) {
+function ReminderList({ onEmptyFocus, busy, onGoOrphans, compact, showEmpty = false, rules }: Props) {
   const L = t();
   const [rows, setRows] = useState<PendingUninstallReview[]>([]);
   const [statuses, setStatuses] = useState<Record<number, PendingUninstallReviewStatus>>({});
@@ -36,6 +37,19 @@ function ReminderList({ busy, onGoOrphans, compact, showEmpty = false, rules }: 
   const hiddenNames = useMemo(() => new Set(rules?.names.map(name => name.trim().toLowerCase())), [rules]);
   const [retry, setRetry] = useState(0);
   const operation = useRef(false);
+  const [dismissError, setDismissError] = useState<number | null>(null);
+  const dismissButtons = useRef(new Map<number, HTMLButtonElement>());
+  const focusAfter = useRef<{ id: number; index: number; opener: HTMLButtonElement } | null>(null);
+  useLayoutEffect(() => {
+    const next = focusAfter.current;
+    if (!next || active !== null) return;
+    focusAfter.current = null;
+    if (!next.opener.isConnected && document.activeElement !== document.body) return;
+    if (next.opener.isConnected && document.activeElement !== next.opener) return;
+    const row = rows.find(item => item.id === next.id) ?? rows[Math.min(next.index, rows.length - 1)];
+    if (row) dismissButtons.current.get(row.id)?.focus({ preventScroll: true });
+    else onEmptyFocus?.();
+  }, [active, rows, onEmptyFocus]);
   useEffect(() => {
     if (busy || active !== null || resetting) return;
     let live = true;
@@ -81,6 +95,9 @@ function ReminderList({ busy, onGoOrphans, compact, showEmpty = false, rules }: 
   async function review(id: number, dismiss: boolean) {
     if (busy || operation.current) return;
     operation.current = true;
+    const opener = dismissButtons.current.get(id);
+    const focused = dismiss && opener === document.activeElement;
+    setDismissError(null);
     setActive(id);
     try {
       if (dismiss) {
@@ -96,8 +113,12 @@ function ReminderList({ busy, onGoOrphans, compact, showEmpty = false, rules }: 
         setStatuses(current => ({ ...current, [id]: status }));
       }
     } catch {
-      setStatuses(current => ({ ...current, [id]: "unverified" }));
+      if (dismiss) setDismissError(id);
+      else setStatuses(current => ({ ...current, [id]: "unverified" }));
     } finally {
+      if (focused && opener && document.activeElement === opener) {
+        focusAfter.current = { id, index: rows.findIndex(row => row.id === id), opener };
+      }
       operation.current = false;
       setActive(null);
     }
@@ -135,8 +156,10 @@ function ReminderList({ busy, onGoOrphans, compact, showEmpty = false, rules }: 
           <button type="button" style={css.btnGhost} disabled={busy || active !== null}
             onClick={() => void review(row.id, false)}>{L.pendingReviewCheck}</button>
           {status === "removed" && <button type="button" style={css.btnGhost} onClick={onGoOrphans}>{L.navOrphans}</button>}
-          <button type="button" style={css.btnGhost} disabled={busy || active !== null}
+          <button type="button" style={css.btnGhost} disabled={busy} aria-disabled={active !== null || undefined}
+            ref={button => { if (button) dismissButtons.current.set(row.id, button); else dismissButtons.current.delete(row.id); }}
             onClick={() => void review(row.id, true)}>{L.pendingReviewDismiss}</button>
+          {dismissError === row.id && <span role="alert">{L.pendingReviewDismissFailed}</span>}
         </div>;
       })}
     </Container>

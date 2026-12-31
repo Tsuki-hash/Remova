@@ -1169,6 +1169,7 @@ export const dict = {
     pendingReviewHint: "上次卸载要求重启 Windows。",
     pendingReviewCheck: "重新检查",
     pendingReviewDismiss: "移除提醒",
+    pendingReviewDismissFailed: "未能移除提醒，请重试。",
     pendingReviewAwaitRestart: "Windows 仍需重启，完成重启后可重新检查。",
     pendingReviewInstalled: "检测到相关安装登记。请核对软件是否重装，或目录是否被其他软件使用。",
     pendingReviewRemoved: "Windows 已无该软件的安装登记，可另行查看孤儿残留。",
