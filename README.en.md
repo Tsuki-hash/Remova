@@ -70,6 +70,8 @@ If Remova cannot save your preferences, you can still change languages and filte
 
 To upgrade the per-user EXE from 1.6.2 or earlier to 1.6.3, verify and install the EXE once under the same Windows account without elevation. Start Remova from its original installation folder to install later signed updates in the app. If a manual download is needed, the update check explains why. Check again if the release changes during confirmation. For the all-users MSI and portable ZIP, also upgrade manually to 1.6.3 once. Both then support in-app updates. Windows may request administrator approval for the MSI. Keep all four portable files together. Updates retain the previous files.
 
+**In development for 1.6.4** — Locate the original folder from Software changes or a restart reminder. The new scan leaves all items unchecked. Search a verified backup by file name or relative path and save one file to an empty folder. [See the guide](./USAGE.en.md)
+
 ## Safety and privacy
 
 - **Review the scope.** Use **Check cleanup plan** for a preview. Services and scheduled tasks start unchecked. Removal also requires ownership, identity and permission checks.

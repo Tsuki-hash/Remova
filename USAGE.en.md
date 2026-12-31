@@ -55,6 +55,12 @@ New profiles start on **Uninstall apps**. Existing startup choices are preserved
 
 ## Uninstall and cleanup
 
+### Locate leftovers from a comparison or restart reminder (1.6.4)
+
+In **Software changes**, find a **Not seen** entry and choose **Scan and filter by previous location**. If a match appears, select **Locate in Leftovers**. Remova scans again and expands the evidence on the matching row. Check the full path and contents before selecting anything. Going back refreshes the comparison. Keep the files if the folder changed, has another owner or the scan was incomplete. A missing match only describes this scan.
+
+If an uninstall requests a restart, restart Windows and check **Uninstall follow-up** in the app list or pending tasks in **Activity**. Once Windows no longer lists the app, use **Check original folder** if the previous location is available. Otherwise you can open the general scan. Viewing or cleaning leftovers keeps the reminder until you dismiss it.
+
 **Export important data from the app first.** Its uninstaller may remove personal files. A Remova cleanup backup cannot undo what the vendor removes.
 
 | Action | What happens after confirmation |
@@ -102,6 +108,8 @@ Standard cleanup backups are off by default. A requested backup must succeed bef
 - **Pending restart.** A Windows Installer restart (1641) blocks cleanup and restore until restart. Remova treats an unreadable restart record as pending.
 
 ### Retrieve one file
+
+**1.6.4** Search all folders in the current backup by file name or relative path, such as `Profiles/Shortcuts.json`. Either slash works, case is ignored and an asterisk is literal. Use up to 128 characters. Press Enter to search now or Esc to clear the query and reload the previous folder page. Results show up to 200 files per page. Check the full relative path for duplicate names. Files with unknown sizes cannot be retrieved. Reopen the preview if it expires.
 
 Preview the session in **Activity → Restore backup**. Choose **Retrieve a file**, browse folders in pages of up to 200 items and check the relative path and size. Select **Retrieve this file** and choose an empty private local folder. Only regular files with verified digests are eligible. This leaves newer originals, the registry, PATH and full restore eligibility unchanged. Keep your copy separately. The seven-day backup cleanup does not remove it.
 
