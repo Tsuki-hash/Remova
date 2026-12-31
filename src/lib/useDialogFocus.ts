@@ -20,7 +20,12 @@ type Dialog = {
 
 const dialogs: Dialog[] = [];
 const popupMenus = new Map<HTMLElement, HTMLElement | null>();
-let pageFocus: HTMLElement | null = null;
+let pageFocus: HTMLElement | (() => void) | null = null;
+
+/** A control replaced behind a dialog must wait for the last dialog to close. */
+export function replaceDialogOpener(opener: HTMLElement, restore: () => void) {
+  if (pageFocus === opener) pageFocus = restore;
+}
 
 function topDialog() {
   return dialogs.reduce<Dialog | undefined>((top, dialog) =>
@@ -153,8 +158,10 @@ export function useDialogFocus(
       } else {
         window.removeEventListener("keydown", handleKeyDown, true);
         document.removeEventListener("focusin", containFocus);
-        if (pageFocus?.isConnected) pageFocus.focus();
+        const restore = pageFocus;
         pageFocus = null;
+        if (typeof restore === "function") restore();
+        else if (restore?.isConnected) restore.focus();
       }
     };
   }, [open, containerRef, layer]);

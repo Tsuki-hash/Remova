@@ -10,7 +10,7 @@ import {
   updateErrorMessage,
   type UpdateProgress,
 } from "../lib/installUpdate";
-import { dialogLayer, useDialogFocus } from "../lib/useDialogFocus";
+import { dialogLayer, replaceDialogOpener, useDialogFocus } from "../lib/useDialogFocus";
 import { UPDATE_BUSY } from "../lib/nativeActivity";
 import { toast } from "../lib/toast";
 import { useRequestSeq } from "../hooks/useRequestSeq";
@@ -116,19 +116,25 @@ export function ShellFooter({
   const downloadRef = useRef<HTMLButtonElement>(null);
   const installRef = useRef<HTMLButtonElement>(null);
   const replaceFocusedCheck = useRef(false);
+  const focusUpdateAction = useCallback(() => {
+    const install = installRef.current;
+    const action = install && !install.disabled ? install : downloadRef.current;
+    replaceFocusedCheck.current = !action || action.disabled;
+    if (action && !action.disabled) action.focus();
+  }, []);
   const registerCheck = useCallback((node: HTMLButtonElement | null) => {
     if (!node && checkRef.current) {
       replaceFocusedCheck.current = document.activeElement === checkRef.current;
+      replaceDialogOpener(checkRef.current, focusUpdateAction);
     }
     checkRef.current = node;
-  }, []);
+  }, [focusUpdateAction]);
   useLayoutEffect(() => {
     if (!replaceFocusedCheck.current || checkingUpdate) return;
     replaceFocusedCheck.current = false;
     if (document.activeElement !== document.body || document.querySelector('[aria-modal="true"], dialog[open]')) return;
-    const install = installRef.current;
-    (install && !install.disabled ? install : downloadRef.current)?.focus();
-  }, [stale, updateInfo, checkingUpdate]);
+    focusUpdateAction();
+  }, [stale, updateInfo, checkingUpdate, focusUpdateAction]);
   const [returnFocus, setReturnFocus] = useState<{ opener: HTMLButtonElement; release: UpdateInfo } | null>(null);
   // The progress overlay disables its opener before the dialog can remember it.
   // Restore only after the controls have settled, without overriding another view.

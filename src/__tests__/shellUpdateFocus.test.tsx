@@ -392,3 +392,47 @@ it("waits for the new action to become usable before handing back focus",async()
   show(false,next,false);
   expect(document.activeElement).toBe(screen.getByRole("button",{name:t().versionInstall+" v2.0.3"}));
 });
+
+for (const lang of ["zh", "en"] as const) {
+  it.each(["install", "manual", "away", "pending"])(
+    "restores the live update action after the window decision in " + lang + " (%s)", async mode => {
+      setLang(lang);
+      vi.mocked(check).mockResolvedValueOnce(null);
+      const { confirm, show, other } = await begin();
+      await confirm();
+      const retry = screen.getByRole("button", { name: t().versionCheck });
+      fireEvent.click(retry);
+      if (mode === "away") other.focus();
+      render(<CloseChoiceHost />);
+      act(() => { void requestCloseChoice(); });
+      try {
+        const active = document.activeElement;
+        const next = { ...info, version: "2.1.1", installInApp: mode !== "manual" };
+        show(false, next, mode === "pending");
+        expect(document.activeElement).toBe(active);
+        fireEvent.keyDown(window, { key: "Escape" });
+        if (mode === "pending") show(false, next, false);
+        const name = (mode === "manual" ? t().versionDownload : t().versionInstall) + " v" + next.version;
+        expect(document.activeElement).toBe(mode === "away" ? other : screen.getByRole("button", { name }));
+        expect(api.openPath).not.toHaveBeenCalled();
+      } finally { act(() => settleCloseChoice("cancel")); }
+    },
+  );
+}
+
+it("retires a pending manual download fallback when a new check starts", async () => {
+  const old = { ...info, downloadUrl: info.url + "/old" };
+  const next = { ...info, version: "2.2.0", downloadUrl: info.url + "/new" };
+  let fail!: () => void;
+  const open = vi.mocked(api.openPath).mockImplementationOnce(() =>
+    new Promise((_, reject) => { fail = () => reject(new Error("offline")); }));
+  const view = render(<ShellFooter updateInfo={old} />);
+  fireEvent.click(screen.getByRole("button", { name: t().versionDownload + " v" + old.version }));
+  view.rerender(<ShellFooter updateInfo={old} checkingUpdate />);
+  await act(async () => fail());
+  expect(open.mock.calls).toEqual([[old.downloadUrl]]);
+  expect(getToasts()).toHaveLength(0);
+  view.rerender(<ShellFooter updateInfo={next} />);
+  fireEvent.click(screen.getByRole("button", { name: t().versionDownload + " v" + next.version }));
+  expect(open.mock.calls).toEqual([[old.downloadUrl], [next.downloadUrl]]);
+});
