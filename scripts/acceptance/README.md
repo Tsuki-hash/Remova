@@ -151,14 +151,15 @@ pwsh -NoProfile -File scripts/acceptance/run-acceptance.ps1 -Suite elevated -Can
 
 每个 fixture 必须自建、可清理，且不得指向真实用户目录或系统目录。
 
-普通用户的 NSIS 路径还可用以下矩阵脚本复验。先用应用产生非空 AI 设置和测试清理历史，并关闭 Remova。使用同一批附件生成的 `package-exe-reference.json` 中 `nsis.executable_sha256`。脚本断言实际 EXE 版本、候选 EXE SHA-256、安装位置、WebView2 导航是否就绪和夹具字节是否保留。
+普通用户的 NSIS 路径还可用以下矩阵脚本复验。先按本次发行附件选择模式。下面示例采用仅手动下载的 `manual`，附带签名更新清单及三份签名时将 `$updateMode` 改为 `'signed'`。先用应用产生非空 AI 设置和测试清理历史，并关闭 Remova。使用同一批附件生成的 `package-exe-reference.json` 中 `nsis.executable_sha256`。脚本断言实际 EXE 版本、候选 EXE SHA-256、安装位置、WebView2 导航是否就绪和夹具字节是否保留。
 
 ```powershell
 $reference = Get-Content -Raw 'D:/acceptance/package-exe-reference.json' | ConvertFrom-Json
 $tag = '<vX.Y.Z>'
 $candidateVersion = $tag.Substring(1)
+$updateMode = 'manual'
 pwsh -NoProfile -File scripts/acceptance/run-install-matrix.ps1 `
-  -PreviousInstaller D:\stable\Remova_1.5.0_x64-setup.exe -PreviousVersion 1.5.0 `
+  -PreviousInstaller D:\stable\Remova_1.6.3_x64-setup.exe -PreviousVersion 1.6.3 -UpdateMode $updateMode `
   -CandidateInstaller "D:\artifacts\Remova_${candidateVersion}_x64-setup.exe" -CandidateVersion $candidateVersion `
   -InstallDir D:\vm-fixture\Remova -CandidateExeSha256 $reference.nsis.executable_sha256 `
   -Out D:\acceptance\nsis-matrix -ConfirmReplaceInstalledApp
@@ -172,7 +173,14 @@ GitHub 托管的 Windows 打包任务使用独立临时普通账户，分别验�
 
 普通 CI 的无更新公钥候选预期返回 43。启用签名更新的标签任务在生成草稿前验证 EXE 原始标记、错误标记和恢复标记依次返回 40、45、40，并用同一安装包验证更新模式重装。候选 MSI 与便携版分别返回 46、47。以上试验不修改待发布包，也不能证明公开源在线更新已成功。
 
-正式版可见后，分别在隔离快照中从已校验的 1.6.3 启动应用内更新。每个渠道记录确认和交接的包名、版本、摘要、授权结果、重开后的原目录、版本及渠道。核对合成清单、待办、设置、历史和备份预览。便携目录另核对个人文件、`Remova-1.6.3.previous.exe` 和三个 `.1.6.3.previous` 文档副本。另存一份检查结果后按[恢复说明](../../RECOVERY.md)回退，复核相同数据。保留取消授权和回退失败的现场，禁止在个人日常安装上运行自动安装脚本。
+1.6.3 升级样本使用同一临时账户启动三份旧程序。按当前用户版、全机版、便携版分别重开候选和回退版本，在辅助功能树中核对就绪的导航按钮和恰好一条卸载复查提醒，再核对程序摘要、版本、渠道与合成提醒文件的字节。便携版手动解压到新目录，核对旧四件和同目录个人样本。回退 MSI 时卸载本次候选再装原包。界面启动和文件摘要不能证明所有旧数据可读。
+
+正式版可见后，按实际发行模式分别执行。使用隔离快照，保留取消授权和回退失败的现场，禁止在个人日常安装上运行自动安装脚本。
+
+- **仅手动下载**（五份附件）　核对校验和后分别运行同渠道 EXE、MSI，便携版解压到新目录并保留原目录。核对版本、原数据、个人文件及[回退](../../RECOVERY.md)结果。此模式不要求更新清单、在线安装或旧文件的自动副本。
+- **签名更新**（九份附件）　从三份已校验的原版 1.6.3 发起应用内更新。记录确认和交接的包名、版本、摘要、授权结果、重开后的原目录和渠道。便携目录额外比对个人文件、`Remova-1.6.3.previous.exe` 和三个 `.1.6.3.previous` 文档副本。再按[恢复说明](../../RECOVERY.md)分别回退。
+
+两种模式都要核对实际读取的清单、待办、设置、忽略规则、历史和备份预览。保存每次重开、升级及回退的结果。
 
 默认夹具为当前用户的 `Remova\ai-config.json` 和公共应用数据目录下的 `Remova\history.jsonl`。非默认配置可传 `-ConfigDir`，或用 `-FixtureFiles` 指向真实的配置和数据夹具。脚本在失败时也写出 `install-matrix.json`。导出证据后回滚虚拟机快照，以恢复试验前的安装、注册表和配置。
 

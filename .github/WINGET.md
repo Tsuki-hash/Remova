@@ -6,7 +6,10 @@ The [1.6.0 manifest set](../manifests/t/Tsuki-hash/Remova/1.6.0/) is the metadat
 The per-user NSIS and portable editions remain available on the
 [release page](https://github.com/Tsuki-hash/Remova/releases). Keep the MSI and NSIS
 editions in separate directories. MSI installations continue to use the MSI
-channel for upgrades. Signed in-app updates remain limited to eligible NSIS installs.
+channel for upgrades. Starting with 1.6.3, eligible NSIS, MSI and portable
+installations can each use their own channel when the release includes
+signed update assets. For a manual release, download and verify the matching
+package as described in the [upgrade guide](../USAGE.en.md).
 
 ## Verify a public release
 

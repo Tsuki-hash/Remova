@@ -27,12 +27,14 @@ The Windows installers are unsigned. Windows may show an unknown publisher or Sm
 ### 中文 · 1.6.4
 
 - 从「软件变化」定位本次未见的软件目录。重启 Windows 后，也可从已核实移除的卸载提醒复查原目录。残留页会重新扫描，展开判断依据，默认不勾选。
+- 可以用键盘展开卸载提醒。返回时会回到原先的提醒，扫描繁忙或取消失败时可以重试。读取到编号异常的提醒时会保留原文件。
 - 在当前备份的所有目录中搜索文件名或相对路径。按完整路径区分同名文件，再将需要的一份另存到独立空目录。
 - 从 1.6.2 或更早版本升级时，请先手动安装已校验的同渠道 1.6.3。更新或回退前请保留原目录和备份。
 
 ### English · 1.6.4
 
 - Locate a missing app's previous folder from Software changes or a verified uninstall reminder after restarting Windows. Leftovers scans again and expands the evidence without selecting any files.
+- Expand uninstall reminders with the keyboard and return to the original reminder after locating a folder. Retry a busy scan or a failed cancellation. Reminders with invalid sequence numbers are left intact on disk.
 - Search file names and relative paths across a single backup. Compare matching paths and save one file to a separate empty folder.
 - From 1.6.2 or earlier, manually install a verified copy of 1.6.3 from the same channel first. Keep the original directory and backups before upgrading or rolling back.
 

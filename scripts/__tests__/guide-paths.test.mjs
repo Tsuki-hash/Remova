@@ -325,3 +325,14 @@ test("partial cache CSV and package reference sources are documented", () => {
   assert.match(signing,/channel-hashes\.json/);
   assert.ok(read(".github/workflows/release.yml").includes("channel-hashes.json"));
 });
+
+test("upgrade instructions distinguish manual packages from signed in-app updates", () => {
+  const matrix = read("scripts/acceptance/README.md");
+  assert.match(matrix, /-UpdateMode \$updateMode/);
+  assert.match(matrix, /手动下载[^\n]+新目录[^\n]+回退/);
+  assert.match(matrix, /签名更新[^\n]+\.previous\.exe/);
+  const signing = read(".github/RELEASE_SIGNING.md");
+  assert.match(signing, /1\.6\.3[\s\S]+fourth standard account/i);
+  assert.doesNotMatch(read(".github/WINGET.md"), /updates remain limited to eligible NSIS/i);
+  assert.match(read(".github/WINGET.md"), /1\.6\.3[\s\S]*MSI[\s\S]*portable/);
+});

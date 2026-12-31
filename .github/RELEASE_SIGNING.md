@@ -161,11 +161,15 @@ The draft contains NSIS, MSI and portable packages, `SHA256SUMS.txt` and
    the pinned 1.6.2 installer under separate standard accounts. Updater builds
    must report 40, 45 and 40 for the original, invalid and restored markers,
    including after an update-mode reinstall. A manual build must report 43.
-   A third standard account checks the machine installation upgraded from
-   1.6.2 (46), the complete portable folder (47), an unregistered MSI copy
-   (42) and a missing portable marker (41). Manual builds must report 43
-   on valid distributions. For the MSI upgrade, pass the custom directory
-   only to the first installer and check that the second reuses it. Use
+   A third standard account starts from the published 1.6.3 packages.
+   It reopens the installed, upgraded and restored executables, checks
+   navigation and the loaded reminder count, and checks the original portable files.
+   The fourth standard account checks the MSI upgraded from 1.6.3 (46),
+   the complete portable folder (47), an unregistered MSI copy (42) and
+   a missing portable marker (41). Manual builds report 43 on valid
+   distributions. See the [channel matrix](../scripts/acceptance/README.md)
+   for manual and signed update checks. For each MSI upgrade, pass the
+   custom directory only at first install and check that the upgrade reuses it. Use
    native absolute paths for both packages. If Windows Installer returns
    1619, check the path passed to msiexec even if the file hash matched.
    The tag workflow uploads the packages, checksums, SBOM and any updater
