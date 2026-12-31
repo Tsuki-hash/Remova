@@ -2,7 +2,9 @@
 import { api } from "./api";
 
 export type ManualReason = "type" | "environment" | "rate_limited" | "assets" | "elevated" | "registration";
+export type UpdateChannel = "nsis" | "msi" | "portable";
 export type UpdateInfo = {
+  channel?: UpdateChannel;
   version: string;
   url: string;
   downloadUrl?: string;
@@ -38,6 +40,7 @@ async function discoverLatestRelease(): Promise<UpdateCheckResult> {
       ok: true,
       info: {
         version: raw.version,
+        channel: raw.channel ?? undefined,
         url: raw.url || RELEASES_URL,
         downloadUrl: raw.download_url || undefined,
         installInApp,

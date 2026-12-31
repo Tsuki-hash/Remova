@@ -35,7 +35,8 @@ export async function installUpdate(
   if (!(await requestConfirm({
     signal,
     title: `${L.versionInstall} v${info.version}`,
-    message: L.versionInstallConfirm,
+    message: info.channel === "portable" ? L.versionPortableConfirm :
+      info.channel === "msi" ? L.versionMsiConfirm : L.versionInstallConfirm,
     confirmLabel: L.versionInstallClose,
     cancelLabel: L.cancel,
   }))) return;
@@ -55,7 +56,7 @@ export async function installUpdate(
   try {
     onProgress({ phase: "checking" });
     try {
-      update = await check({ target: "windows-x86_64-nsis", timeout: 30000 });
+      update = await check({ target: `windows-x86_64-${info.channel ?? "nsis"}`, timeout: 30000 });
     } catch {
       throw new Error("update:check_failed");
     }

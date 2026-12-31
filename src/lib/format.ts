@@ -112,6 +112,7 @@ export function formatError(e: unknown, ctx: ErrorContext = "invoke"): string {
   if (raw === "update:manual_only_env") return L.updateManualOnlyEnvironment;
   if (raw === "update:download_failed") return L.updateDownloadFailed;
   if (raw === "update:verification_failed") return L.updateVerificationFailed;
+  if (raw === "update:portable_failed") return L.updatePortableFailed;
   if (raw === "update:launch_failed") return L.updateLaunchFailed;
   if (raw === "update:version_changed") return L.versionChanged;
   if (raw === "update:network") return L.versionNetwork;

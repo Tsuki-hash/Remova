@@ -186,6 +186,16 @@ describe("update token contract", () => {
   });
 });
 
+it.each(["zh","en"] as const)("explains a failed portable replacement in %s", lang=>{
+  const previous=currentLang();
+  setLang(lang);
+  try {
+    const message = formatError("update:portable_failed");
+    expect(message).toMatch(/ZIP/);
+    expect(message).toMatch(lang==="zh"?/新目录/:/new folder/i);
+  } finally { setLang(previous); }
+});
+
 it("reads both native epoch seconds and ISO history timestamps", () => {
   const expected = "2026-12-01T00:00:00.000Z";
   expect(historyDate("1796083200")?.toISOString()).toBe(expected);

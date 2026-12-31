@@ -37,6 +37,18 @@ beforeEach(() => {
 });
 
 describe("safe online update", () => {
+  it.each(["msi","portable"] as const)("confirms and requests only the %s channel", async channel => {
+    await installUpdate({ ...info, channel }, { current: false }, () => false, vi.fn());
+    expect(check).toHaveBeenCalledWith({ target: "windows-x86_64-" + channel, timeout: 30000 });
+    expect(vi.mocked(requestConfirm).mock.calls[0]?.[0].message).toMatch(channel === "msi" ? /MSI/ : /ZIP/);
+    expect(update.install).toHaveBeenCalledOnce();
+  });
+  it.each(["msi","portable"] as const)("stops %s after eligibility changes during confirmation", async channel => {
+    vi.mocked(api.onlineUpdateSupported).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    await expect(installUpdate({ ...info, channel }, {current:false},()=>false,vi.fn())).rejects.toThrow("update:manual_only_env");
+    expect(check).not.toHaveBeenCalled();
+    expect(update.install).not.toHaveBeenCalled();
+  });
   it("holds the native slot through verification and installation, then releases it", async () => {
     const busy = { current: false };
     update.download.mockImplementation(async () => {

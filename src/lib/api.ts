@@ -472,6 +472,7 @@ export const api = {
   openPath: (path: string) => invoke("open_path_in_explorer", { path }),
   checkGithubLatest: () =>
     invoke<{ version: string; url: string; download_url?: string | null; update_assets_available?: boolean;
+      channel?: import("./updateCheck").UpdateChannel | null;
       manual_reason?: import("./updateCheck").ManualReason | null } | null>(
       "check_github_latest",
     ),

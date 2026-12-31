@@ -16,6 +16,15 @@ describe("updateCheck", () => {
     vi.clearAllMocks();
   });
 
+  it.each(["nsis","msi","portable"] as const)("preserves the native %s channel through discovery", async channel => {
+    vi.mocked(api.checkGithubLatest).mockResolvedValueOnce({
+      version:"1.6.4", url:RELEASES_URL, channel, update_assets_available:true,
+    });
+    vi.mocked(api.onlineUpdateSupported).mockResolvedValueOnce(true);
+    const result = await checkLatestRelease();
+    expect(result).toMatchObject({ok:true,info:{channel,installInApp:true}});
+  });
+
   it("maps a version payload to UpdateInfo", async () => {
     (api.checkGithubLatest as ReturnType<typeof vi.fn>).mockResolvedValue({
       version: "1.3.0",
