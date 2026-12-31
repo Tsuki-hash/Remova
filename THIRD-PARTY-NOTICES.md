@@ -33,6 +33,7 @@ Regenerate from the repository root after installing the locked dependencies wit
 - cfb 0.14.0 (pkg:cargo/cfb@0.14.0) — MIT. [`LICENSE`](#text-ebaac853b53fec0ed475796f533ce676912a4df9ad9d8a621fa76d5060591e10).
 - cfb 0.7.3 (pkg:cargo/cfb@0.7.3) — MIT. [`LICENSE`](#text-ebaac853b53fec0ed475796f533ce676912a4df9ad9d8a621fa76d5060591e10).
 - cfg-if 1.0.4 (pkg:cargo/cfg-if@1.0.4) — MIT OR Apache-2.0. [`LICENSE-APACHE`](#text-a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2), [`LICENSE-MIT`](#text-378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397).
+- constant_time_eq 0.6.2 (pkg:cargo/constant_time_eq@0.6.2) — CC0-1.0 OR MIT-0 OR Apache-2.0. [`LICENSE-APACHE`](#text-62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a), [`LICENSE-CC0`](#text-a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499), [`LICENSE-MIT0`](#text-9a3aeb3f63659c4c6302d315e1d98784d1e8559858a47ff9562e091bb922d28d).
 - cookie 0.18.3 (pkg:cargo/cookie@0.18.3) — MIT OR Apache-2.0. [`LICENSE-APACHE`](#text-2773e20df8f4c52a026b5b578c7f2457341f5aa3fb6612fd87e1d2e1bd8f48ad), [`LICENSE-MIT`](#text-f28420c1906af38be726cd7842798f0194b27c41d6051c0d1e9ee348b8a4a0ea).
 - cpufeatures 0.2.17 (pkg:cargo/cpufeatures@0.2.17) — MIT OR Apache-2.0. [`LICENSE-APACHE`](#text-a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5), [`LICENSE-MIT`](#text-ae9baa7beea910273c2f384c2a6b721fb7bd02bda3436074a1072e4ee689f985).
 - crc32fast 1.5.1 (pkg:cargo/crc32fast@1.5.1) — MIT OR Apache-2.0. [`LICENSE-APACHE`](#text-c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08), [`LICENSE-MIT`](#text-61d383b05b87d78f94d2937e2580cce47226d17823c0430fbcad09596537efcf).
@@ -223,6 +224,7 @@ Regenerate from the repository root after installing the locked dependencies wit
 - tracing 0.1.44 (pkg:cargo/tracing@0.1.44) — MIT. [`LICENSE`](#text-898b1ae9821e98daf8964c8d6c7f61641f5f5aa78ad500020771c0939ee0dea1).
 - tray-icon 0.25.1 (pkg:cargo/tray-icon@0.25.1) — MIT OR Apache-2.0. [`LICENSE-APACHE`](#text-a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2), [`LICENSE-MIT`](#text-2ab5537b8c0cb1d475e2145b6a7994b04e7c71e6e5bd836f7f9c47c221a5ad9a), [`LICENSE.spdx`](#text-6c1e5d0ccf5e8951401cb964036ae664d52fc8d1148173b53bc54fc534f5d404).
 - try-lock 0.2.5 (pkg:cargo/try-lock@0.2.5) — MIT. [`LICENSE`](#text-c816a0749cdc6bf062a5111c159723de51b2bfac66a1dac2655abd9e6b1583eb).
+- typed-path 0.13.0 (pkg:cargo/typed-path@0.13.0) — MIT OR Apache-2.0. [`LICENSE-APACHE`](#text-62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a), [`LICENSE-MIT`](#text-23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3).
 - typeid 1.0.3 (pkg:cargo/typeid@1.0.3) — MIT OR Apache-2.0. [`LICENSE-APACHE`](#text-62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a), [`LICENSE-MIT`](#text-23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3).
 - typenum 1.20.1 (pkg:cargo/typenum@1.20.1) — MIT OR Apache-2.0. [`LICENSE`](#text-db11fec9946737df39ca3898d9cd8c10ec6f6c3a884a6802b0ad0b81b4e8f23a), [`LICENSE-APACHE`](#text-516b24e051bf5630880ebbd55c40a25ce9552ebaf8970a53e8976eb70e522406), [`LICENSE-MIT`](#text-a825bd853ab71619a4923d7b4311221427848070ff44d990da39b0b274c1683f).
 - unicode-ident 1.0.24 (pkg:cargo/unicode-ident@1.0.24) — (MIT OR Apache-2.0) AND Unicode-3.0. [`LICENSE-APACHE`](#text-62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a), [`LICENSE-MIT`](#text-23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3), [`LICENSE-UNICODE`](#text-f7db81051789b729fea528a63ec4c938fdcb93d9d61d97dc8cc2e9df6d47f2a1).
@@ -281,7 +283,7 @@ Regenerate from the repository root after installing the locked dependencies wit
 - zerotrie 0.2.5 (pkg:cargo/zerotrie@0.2.5) — Unicode-3.0. [`LICENSE`](#text-f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2).
 - zerovec-derive 0.11.6 (pkg:cargo/zerovec-derive@0.11.6) — Unicode-3.0. [`LICENSE`](#text-f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2).
 - zerovec 0.11.8 (pkg:cargo/zerovec@0.11.8) — Unicode-3.0. [`LICENSE`](#text-f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2).
-- zip 4.6.1 (pkg:cargo/zip@4.6.1) — MIT. [`LICENSE`](#text-04dc52136d82400b11df5f474949863a70a5d05d2278dec45b99c479494450a6).
+- zip 9.10.1 (pkg:cargo/zip@9.10.1) — MIT. [`LICENSE`](#text-58545fed1565e42d687aecec6897d35c6d37ccb71479a137c0deb2203e125c79).
 - zmij 1.0.23 (pkg:cargo/zmij@1.0.23) — MIT. [`LICENSE-MIT`](#text-23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3).
 - @tanstack/react-virtual 3.14.12 (pkg:npm/%40tanstack/react-virtual@3.14.12) — MIT. [`LICENSE`](#text-a405ee70c632bb938acb7ac5f210e814409b3760ea9d2329d8ed8ffcfd11a0e7).
 - @tanstack/virtual-core 3.17.10 (pkg:npm/%40tanstack/virtual-core@3.17.10) — MIT. [`LICENSE`](#text-a405ee70c632bb938acb7ac5f210e814409b3760ea9d2329d8ed8ffcfd11a0e7).
@@ -664,35 +666,6 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-```
-
-### Text 04dc52136d82400b11df5f474949863a70a5d05d2278dec45b99c479494450a6
-
-```text
-The MIT License (MIT)
-
-Copyright (c) 2014 Mathijs van de Nes
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-Some files in the "tests/data" subdirectory of this repository are under other
-licences; see files named LICENSE.*.txt for details.
 ```
 
 ### Text 070dbc7dda03a29296f2d58bdb9b7331af90f2abc9f31df22875d1eabaf29852
@@ -8484,6 +8457,25 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
    of your accepting any such warranty or additional liability.
 
 END OF TERMS AND CONDITIONS
+```
+
+### Text 9a3aeb3f63659c4c6302d315e1d98784d1e8559858a47ff9562e091bb922d28d
+
+```text
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
 ### Text 9c5a80639a57c1c945570e7ebbca0706305849ce3c098021325cca9db2f7acc4

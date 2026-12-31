@@ -7,7 +7,11 @@ fn archive(names: &[&str], version: &str) -> Vec<u8> {
     let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     for name in names {
         writer
-            .start_file(*name, zip::write::SimpleFileOptions::default())
+            .start_file(
+                *name,
+                zip::write::SimpleFileOptions::default()
+                    .compression_method(zip::CompressionMethod::Deflated),
+            )
             .unwrap();
         let data = match *name {
             "Remova.exe" => b"MZ portable fixture".to_vec(),
@@ -75,7 +79,16 @@ fn portable_rejects_wrong_archives_changed_sources_and_modified_neighbors() {
     let root = layout();
     let exe = root.join("Remova.exe");
     let id = identity(&exe).unwrap();
+    let mut damaged = zip.clone();
+    let start = zip::ZipArchive::new(std::io::Cursor::new(&zip))
+        .unwrap()
+        .by_name("LICENSE")
+        .unwrap()
+        .data_start()
+        .unwrap() as usize;
+    damaged[start] ^= 0x10;
     for bad in [
+        &damaged[..],
         &zip[..13],
         &archive(&NAMES, "9.0.0"),
         &archive(&["../other", "Remova.exe"], NEXT),
