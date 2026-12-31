@@ -19,6 +19,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/acceptance-common.ps1"
+. "$PSScriptRoot/installed-channel.ps1"
 
 function Add-MatrixResult([string]$Step, [bool]$Ok, [string]$Detail) {
     $records.Add([ordered]@{ step = $Step; ok = $Ok; detail = $Detail; at = (Get-Date).ToString('o') })
@@ -64,18 +65,8 @@ function Assert-MatrixInstall([string]$Step, [string]$Directory, [string]$Versio
         $actualSha = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
         Assert-MatrixResult "$Step-exe-sha256" ($actualSha -ieq $ExpectedExeSha) "exe=$actualSha; expected=$ExpectedExeSha"
         $expected = if ($UpdateMode -eq 'signed') { 40 } else { 43 }
-        $probe = Start-Process -FilePath $exe -ArgumentList '--check-update-channel' -WindowStyle Hidden -PassThru
-        try {
-            if (!$probe.WaitForExit(15000)) {
-                # Retain the original process handle. Never look up or stop a running user instance.
-                try { $probe.Kill() } catch [System.InvalidOperationException] {
-                    if (!$probe.HasExited) { throw }
-                }
-                if (!$probe.WaitForExit(10000)) { throw 'Installed channel check could not be stopped.' }
-                throw 'Installed channel check timed out.'
-            }
-            Assert-MatrixResult "$Step-update-channel" ($probe.ExitCode -eq $expected) "mode=$UpdateMode status=$($probe.ExitCode)"
-        } finally { $probe.Dispose() }
+        $status = Get-InstalledChannel $exe
+        Assert-MatrixResult "$Step-update-channel" ($status -eq $expected) "mode=$UpdateMode status=$status"
     }
     Assert-MatrixResult "$Step-launches" (Test-MatrixAppLaunch $exe) 'The installed application exposes both navigation buttons for its version.'
 }

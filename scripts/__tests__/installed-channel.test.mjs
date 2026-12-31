@@ -1,0 +1,79 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = fileURLToPath(new URL("../../", import.meta.url));
+test("the installed channel gate runs after packaging and before publishing any draft", () => {
+  const flow = name => readFileSync(join(root, ".github/workflows", name + ".yml"), "utf8");
+  const release = flow("release");
+  const gate = release.indexOf("test-installed-channel-ci.ps1");
+  assert.ok(gate > release.indexOf("get-package-exe-reference.ps1") && gate < release.indexOf("create GitHub release draft"));
+  assert.match(release.slice(gate, gate + 370), /reference\.nsis\.executable_sha256/);
+  assert.match(release.slice(gate, gate + 370), /UPDATE_MODE/);
+  const ci = flow("ci");
+  assert.ok(ci.indexOf("test-installed-channel-ci.ps1") > ci.indexOf("npm run smoke:portable"));
+  const parent = readFileSync(join(root, "scripts/test-installed-channel-ci.ps1"), "utf8");
+  assert.match(parent, /github-hosted/);
+  assert.match(parent, /-LoadUserProfile/);
+  assert.match(parent, /'fresh', 'upgrade'/);
+  assert.match(parent, /377967e921d23951edc5a1d286cdaceeb48f41073b4b064fe1e1e106b7a0e8b2/);
+});
+
+test("checks the installed bytes, restores the marker on failure and never validates a timeout", {
+  skip: process.platform !== "win32",
+}, t => {
+  const dir = mkdtempSync(join(tmpdir(), "remova-channel-tests-"));
+  t.after(() => rmSync(dir, {recursive:true, force:true}));
+  const harness = join(dir, "exercise.ps1");
+  writeFileSync(harness, String.raw`
+param($Source)
+$ErrorActionPreference = 'Stop'
+. $Source
+$exe = Join-Path $PSScriptRoot 'remova.exe'
+$marker = Join-Path $PSScriptRoot '.remova-install-channel'
+[IO.File]::WriteAllText($exe, 'only a test file')
+$hash = (Get-FileHash $exe).Hash
+function Start-Process($FilePath,$ArgumentList) {
+    if ($FilePath -ne $exe -or $ArgumentList -ne '--check-update-channel') { throw 'unexpected file' }
+    $valid = [IO.File]::ReadAllText($marker) -ceq 'nsis-current-user-v1'
+    $status = if ($fault -eq 'manual') { 43 } elseif ($fault -eq 'wrong') { 41 }
+        elseif (!$valid -and $fault -ne 'accept-invalid') { 45 }
+        elseif ($script:calls -eq 2 -and $fault -eq 'bad-restore') { 45 } else { 40 }
+    $script:calls++
+    $p=[pscustomobject]@{ExitCode=$status}
+    $p | Add-Member ScriptMethod WaitForExit { $fault -ne 'timeout' -or $script:calls -ne 2 -or $script:killed }
+    $p | Add-Member ScriptMethod Kill { $script:killed=$true }
+    $p | Add-Member ScriptMethod Dispose { $script:disposed++ }
+    $p
+}
+foreach ($fault in 'wrong','wrong-hash','bad-marker','accept-invalid','bad-restore','timeout','manual','valid') {
+    $script:calls=$script:disposed=0
+    $script:killed=$false
+    $inputMarker=if ($fault -eq 'bad-marker') {'broken'} else {'nsis-current-user-v1'}
+    [IO.File]::WriteAllText($marker,$inputMarker)
+    $expected=if ($fault -eq 'wrong-hash') {'a'*64} else {$hash}
+    $message=''
+    try { Assert-InstalledChannel $PSScriptRoot $expected ($fault -ne 'manual') }
+    catch { $message=$_.Exception.Message }
+    $count=switch ($fault) {
+        'wrong-hash' {0}
+        'bad-marker' {0}
+        'manual' {1}
+        'wrong' {1}
+        'accept-invalid' {2}
+        'timeout' {2}
+        default {3}
+    }
+    if (($message -eq '') -ne ($fault -in 'valid','manual') -or $script:calls -ne $count -or
+        $script:disposed -ne $count -or $script:killed -ne ($fault -eq 'timeout') -or
+        [IO.File]::ReadAllText($marker) -cne $inputMarker) { throw "$fault calls=$script:calls expected=$count error=$message" }
+}
+`);
+  const run=spawnSync("pwsh",["-NoProfile","-NonInteractive","-File",harness,join(root,"scripts/acceptance/installed-channel.ps1")],
+    {encoding:"utf8",timeout:25000});
+  assert.equal(run.status,0,run.stdout+run.stderr);
+});

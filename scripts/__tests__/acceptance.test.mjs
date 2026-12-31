@@ -33,6 +33,7 @@ function fixture(t) {
 function mockRunner(root, script, functions) {
   const target = join(root, script);
   copyFileSync(join(source, script), target);
+  copyFileSync(join(source, "installed-channel.ps1"), join(root, "installed-channel.ps1"));
   writeFileSync(join(root, "acceptance-common.ps1"),
     readFileSync(join(source, "acceptance-common.ps1"), "utf8") + "\n" + functions);
   return target;
@@ -173,6 +174,7 @@ $ErrorActionPreference = 'Stop'
 $ast = [Management.Automation.Language.Parser]::ParseFile($Source, [ref]$null, [ref]$null)
 $fn = $ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Assert-MatrixInstall'}, $true)
 . ([scriptblock]::Create($fn.Extent.Text))
+. (Join-Path (Split-Path $Source) 'installed-channel.ps1')
 $uninstallKey = 'mock'
 $location = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
 $location = [IO.Path]::TrimEndingDirectorySeparator($location)

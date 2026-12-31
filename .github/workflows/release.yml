@@ -347,6 +347,8 @@ jobs:
       - name: verify packaged executables and licenses
         shell: pwsh
         env:
+          REMOVA_RUNNER: ${{ runner.environment }}
+          UPDATE_MODE: ${{ steps.signing-config.outputs.updater-enabled }}
           CANDIDATE_VERSION: ${{ steps.signing-config.outputs.version }}
           SIGNPATH_ENABLED: ${{ steps.signing-config.outputs.signpath-enabled }}
         run: |
@@ -366,6 +368,8 @@ jobs:
               throw "The $channel package does not contain the exact verified application."
             }
           }
+
+          & scripts/test-installed-channel-ci.ps1 -Installer "$flat/Remova_$($env:CANDIDATE_VERSION)_x64-setup.exe" -PackageHash $reference.nsis.package_sha256 -ExeHash $reference.nsis.executable_sha256 -UpdateMode $env:UPDATE_MODE
 
       - name: generate dependency sbom
         run: node scripts/make-sbom.mjs

@@ -51,7 +51,9 @@ test("the installed upgrade passes the same eligibility gate again before remova
 
 test("the compiled desktop application reports its own channel before any startup work", () => {
   const lib = read("src-tauri/src/lib.rs").split("pub fn run() {")[1];
-  const early = lib.split("std::thread::spawn")[0];
+  const [early, primary] = lib.split("instance::primary(");
+  assert.match(primary, /builder,\s*start_maintenance,/);
+  assert.doesNotMatch(early, /std::thread::spawn|start_maintenance\(/);
   assert.match(early, /--check-update-channel/);
   assert.match(early, /update_channel_exit\(context\.config\(\)\)/);
   const source = read("src-tauri/src/commands/update.rs");
@@ -62,7 +64,8 @@ test("the compiled desktop application reports its own channel before any startu
   const ci = read(".github/workflows/ci.yml").split("\n  package:")[0];
   assert.match(ci, /test-application-channels\.mjs/);
   const matrix = read("scripts/acceptance/run-install-matrix.ps1");
-  assert.match(matrix, /--check-update-channel/);
+  assert.match(matrix, /Get-InstalledChannel \$exe/);
+  assert.match(read("scripts/acceptance/installed-channel.ps1"), /Invoke-ChannelProcess \$Exe @\('--check-update-channel'\)/);
   for (const step of ["upgrade","reinstall"]) {
     assert.ok(matrix.includes('Assert-MatrixInstall "' + step + '-$CandidateVersion" $InstallDir $CandidateVersion $CandidateExeSha256'));
   }

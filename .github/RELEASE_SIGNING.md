@@ -153,7 +153,12 @@ The draft contains NSIS, MSI and portable packages, `SHA256SUMS.txt` and
    portable packages and compare each executable's SHA-256 with its channel's
    verified input. With SignPath enabled, use the verified signed executable.
    Otherwise, use the hash from the pre-bundle channel check in
-   `.release-signing/channel-hashes.json`. The tag workflow uploads the packages, checksums, SBOM
+   `.release-signing/channel-hashes.json`. Before creating the draft, the
+   hosted runner checks a fresh per-user installation and an upgrade from
+   the pinned 1.6.2 installer under separate standard accounts. Updater builds
+   must report 40, 45 and 40 for the original, invalid and restored markers,
+   including after an update-mode reinstall. A manual build must report 43.
+   The tag workflow uploads the packages, checksums, SBOM
    and any updater assets to a draft GitHub Release.
 8. Download the draft attachments together and generate the executable reference
    with [the acceptance tools](../scripts/acceptance/README.md). Review the
