@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import {act,cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
 import {it,expect,vi,afterEach} from "vitest";
+import {validMemberQuery} from "../components/BackupMembers";
 import {RestorePanel} from "../components/RestorePanel";
 import {ConfirmHost} from "../components/ui/ConfirmHost";
 import {api} from "../lib/api";
@@ -399,4 +400,33 @@ it("rejects too many scalars without truncation and only saves a selected search
   fireEvent.click(get);
   await act(async()=>settleConfirm(true));
   expect(retrieve).toHaveBeenCalledExactlyOnceWith("preview-v1","match",expect.any(String));
+});
+
+it("stops reading an invalid search as soon as its first invalid scalar is known", () => {
+  let visited = 0;
+  function* paste() {
+    for (let i = 0; i < 10000; i++) { visited++; yield "😀"; }
+  }
+  expect(validMemberQuery(paste())).toBe(false);
+  expect(visited).toBe(129);
+  expect(validMemberQuery("😀".repeat(128))).toBe(true);
+  expect(validMemberQuery("a"+String.fromCharCode(0x009f)+"b")).toBe(false);
+  expect(validMemberQuery("a"+String.fromCharCode(0x007f)+"b")).toBe(false);
+});
+
+it("refuses a large paste and accepts exactly 128 supplementary characters", async () => {
+  vi.spyOn(api, "listBackupMembers").mockResolvedValue({items:[],next:null});
+  const search = vi.spyOn(api, "searchBackupMembers").mockResolvedValue({page:0,total:0,items:[]});
+  render(<RestorePanel {...props}/>);
+  fireEvent.click(screen.getByText(t().memberBrowse));
+  const box = await screen.findByRole("searchbox");
+  fireEvent.change(box, {target: {value: "a".repeat(100000)}});
+  fireEvent.keyDown(box, {key: "Enter"});
+  expect(screen.getByText(t().memberQuery)).toBeTruthy();
+  expect(search).not.toHaveBeenCalled();
+  const valid = "😀".repeat(128);
+  fireEvent.change(box, {target: {value: valid}});
+  fireEvent.keyDown(box, {key: "Enter"});
+  await screen.findByText(t().memberNoMatches);
+  expect(search).toHaveBeenCalledExactlyOnceWith("preview-v1", valid, 0, expect.any(AbortSignal));
 });

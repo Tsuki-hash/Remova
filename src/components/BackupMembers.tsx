@@ -6,6 +6,15 @@ import { cssStyles as css } from "../styles";
 import { t } from "../i18n";
 import type {CopyReceipt} from "../hooks/useMemberCopy";
 
+export function validMemberQuery(value: Iterable<string>) {
+  let length = 0;
+  for (const char of value) {
+    const code = char.codePointAt(0)!;
+    if (++length > 128 || code < 32 || (code >= 127 && code <= 159)) return false;
+  }
+  return true;
+}
+
 export function memberMessage(error:unknown) {
   switch (String(error).replace(/^Error: /,"")) {
     case "member:expired": return t().memberExpired;
@@ -115,10 +124,7 @@ export function BackupMembers({version,label,busy,setCopying,refresh,expired=fal
     if (value && !query) scroll.current = list.current?.scrollTop ?? 0;
     setQuery(value);
     if (composing.current) return;
-    if (Array.from(value).length > 128 || Array.from(value).some(char => {
-      const code = char.codePointAt(0)!;
-      return code < 32 || (code >= 127 && code <= 159);
-    })) {
+    if (!validMemberQuery(value)) {
       setSearchError("query");
       return;
     }
