@@ -985,7 +985,10 @@ mod tests {
 
     #[test]
     fn residual_receipts_share_only_the_current_preflight() {
-        let app = sample_app();
+        // Receipts are process-wide and keyed by registration, not location.
+        // A concurrent reinstall fixture must never replace this ticket.
+        let mut app = sample_app();
+        app.registry_key.push_str("-preflight-batch");
         let ticket = super::super::uninstall_review::issue(
             ScannedApp {
                 app: app.clone(),
