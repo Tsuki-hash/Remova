@@ -156,6 +156,7 @@ export function MorePage({
   const [launchPage, setLaunchPage] = useState(loadNav);
   // A triage row can hand its path straight to the migration tool; opening
   // the card directly starts from a clean form instead.
+  const [migrationRequest, setMigrationRequest] = useState(0);
   const [migrateSeed, setMigrateSeed] = useState("");
   const [migrateTarget, setMigrateTarget] = useState("");
   const [migrateFromOverview, setMigrateFromOverview] = useState<"regen" | "diskoverview" | null>(null);
@@ -244,6 +245,8 @@ export function MorePage({
     if (openTool === "history" && tool !== "history") closeHistory();
     setMigrateFromOverview(null);
     if (tool === "migrate") {
+      // Reopening the same reminder must replace an edited local draft too.
+      setMigrationRequest(request => request + 1);
       setMigrateSeed(migration?.source ?? "");
       setMigrateTarget(migration?.target ?? "");
       setMigrateExplicit(Boolean(migration));
@@ -661,7 +664,7 @@ export function MorePage({
         <CliGlobalsPanel onClose={returnToRoot} />
       )}
       {openTool === "migrate" && (
-        <MigratePanel key={`${migrateSeed}|${migrateTarget}`} onClose={migrateFromOverview ? () => {
+        <MigratePanel key={JSON.stringify([migrationRequest, migrateSeed, migrateTarget])} onClose={migrateFromOverview ? () => {
           if (getConfirm()) return;
           setMigrateFromOverview(null);
           tools.setOpenTool(migrateFromOverview);

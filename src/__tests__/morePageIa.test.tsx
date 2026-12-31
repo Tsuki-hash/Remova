@@ -31,6 +31,7 @@ vi.mock("../lib/api", () => ({
     junctionLedger: vi.fn(async () => ({ entries: [], omitted: 0, degraded_roots: [] })),
     regenerableLayouts: vi.fn(async () => ({ items: [], omitted: 0, degraded_roots: [] })),
     spaceTriage: vi.fn(),
+    migrateStatus: vi.fn(async () => "idle"),
   },
 }));
 
@@ -776,3 +777,29 @@ for (const lang of ["zh","en"] as const) {
     expect(api.retrieveBackupFile).not.toHaveBeenCalled();
   });
 }
+
+it.each(["A","C"])("reopens migration %s from reminders after editing the source", async next=>{
+  const open=(suffix:string)=>({tool:"migrate" as const,migration:{source:"C:\\Lab\\"+suffix,target:"D:\\Lab\\"+suffix}});
+  function Page({request}:{request:ReturnType<typeof open>|null}){
+    const restore=useMoreRestore(props.onError);
+    return <MorePage {...props} area="space" restore={restore} toolRequest={request}/>;
+  }
+  let finishOld!: () => void;
+  const reads = vi.mocked(api.migrateStatus).mockClear()
+    .mockResolvedValueOnce("copied")
+    .mockImplementationOnce(() => new Promise(resolve => { finishOld = () => resolve("cutover"); }))
+    .mockResolvedValueOnce("copied");
+  const view=render(<Page request={open("A")}/>);
+  await waitFor(()=>expect(reads).toHaveBeenCalledTimes(1));
+  view.rerender(<Page request={null}/>);
+  fireEvent.change(screen.getByDisplayValue(open("A").migration.source),{target:{value:open("B").migration.source}});
+  await waitFor(()=>expect(reads).toHaveBeenCalledTimes(2));
+  view.rerender(<Page request={open(next)}/>);
+  view.rerender(<Page request={null}/>);
+  await waitFor(()=>expect(reads).toHaveBeenCalledTimes(3));
+  const {source,target}=open(next).migration;
+  await act(async () => finishOld());
+  expect(reads).toHaveBeenLastCalledWith(source,target);
+  expect(screen.queryByRole("button", {name:t().migrateFinish})).toBeNull();
+  expect(screen.getByDisplayValue(source)).toBeTruthy();
+});

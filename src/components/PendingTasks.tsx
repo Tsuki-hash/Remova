@@ -24,6 +24,8 @@ export function PendingTasks({ inline = false, busy, monitoring, monitorRecovery
   onGoOrphans: () => void;
 }) {
   const L = t();
+  const sources = new Set<string>();
+  const repeated = new Set<string>();
   const dialogRef = useRef<HTMLDivElement>(null);
   const refreshButton = useRef<HTMLButtonElement>(null);
   const removing = useRef(false);
@@ -73,6 +75,10 @@ export function PendingTasks({ inline = false, busy, monitoring, monitorRecovery
       setDismissing(false);
     }
   };
+  for (const {source} of snapshot.migrations) {
+    if (sources.has(source)) repeated.add(source);
+    sources.add(source);
+  }
   const backupCount = snapshot.backupCount ?? 0;
   const trackPending = monitoring || monitorRecovery !== null;
   const content = <>
@@ -96,16 +102,17 @@ export function PendingTasks({ inline = false, busy, monitoring, monitorRecovery
         )}
         {snapshot.migrations.map(move => {
           const { source, target, state, manual_only, copy_reminder } = move;
+          const identity = repeated.has(source) ? `${source} → ${target}` : source;
           return (
             <div className="remova-inbox-item" key={`${source}\n${target}`}>
               <div><strong>{L.toolboxMigrate}</strong><p style={css.exactTarget}>{source} → {target}</p>
                 <p>{migrationReminderText(move, L)}</p></div>
               {!manual_only && <div className="remova-inbox-actions">
                 <button type="button" style={css.btnGhost} disabled={busy || dismissing}
-                  aria-label={`${L.pendingOpenMove} ${source}`}
+                  aria-label={`${L.pendingOpenMove} ${identity}`}
                   onClick={() => onOpenTool({ tool: "migrate", migration: { source, target } })}>{L.pendingOpenMove}</button>
                 {state === "copied" && copy_reminder && <button type="button" style={css.btnGhost}
-                  aria-label={`${L.pendingReviewDismiss} ${source}`} aria-disabled={dismissing || undefined}
+                  aria-label={`${L.pendingReviewDismiss} ${identity}`} aria-disabled={dismissing || undefined}
                   disabled={busy} onClick={event => void dismiss(move, event.currentTarget)}>{L.pendingReviewDismiss}</button>}
               </div>}
             </div>

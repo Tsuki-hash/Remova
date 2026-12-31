@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, act, waitFor } from "@testing-libra
 import { HomeReminders } from "../components/HomeReminders";
 import { PendingTasks } from "../components/PendingTasks";
 import { api } from "../lib/api";
-import { t } from "../i18n";
+import { setLang, t } from "../i18n";
 import { watchPendingWrite } from "../lib/pendingSources";
 import { notifyHistoryChanged } from "../lib/historyRevision";
 
@@ -262,4 +262,23 @@ it.each([true, false])("retires confirmation with the latest refresh and ignores
   expect(screen.queryByText(L.pendingSourcesIncomplete)).toBeNull();
   expect(screen.queryByText(L.pendingMoveDismissed)).toBeNull();
   expect(frames.filter(text => text.includes(L.pendingMoveCutover) && text.includes(L.pendingMoveDismissed))).toEqual([]);
+});
+
+it.each(["zh","en"] as const)("names each target for repeated migration sources in %s",async lang=>{
+  setLang(lang);
+  try {
+    const source="C:\\Lab\\A";
+    const entries=["B","C"].map(key=>({source,target:"D:\\Lab\\"+key,state:"copied" as const,copy_reminder:key}));
+    vi.mocked(api.pendingMigrations).mockResolvedValueOnce({entries,incomplete:false});
+    const open = vi.fn();
+    render(<PendingTasks {...inbox.props} onOpenTool={open}/>);
+    await screen.findByText(source+" → D:\\Lab\\C");
+    for(const {target} of entries) for(const label of [t().pendingOpenMove,t().pendingReviewDismiss]){
+      const control = screen.getByRole("button",{name:label+" "+source+" → "+target});
+      if (label === t().pendingOpenMove) {
+        fireEvent.click(control);
+        expect(open).toHaveBeenLastCalledWith({tool:"migrate",migration:{source,target}});
+      }
+    }
+  } finally {setLang("zh");}
 });

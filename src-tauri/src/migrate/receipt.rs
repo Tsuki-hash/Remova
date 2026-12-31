@@ -87,12 +87,48 @@ fn reminder_root(root: &Path) -> PathBuf {
 // Reminder metadata never participates in migration authorization. Bind it
 // to the published receipt version, so replacing that receipt retires it.
 #[cfg(windows)]
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(from = "ReminderRecord", into = "ReminderRecord")]
 struct CopyReminder {
     revision: String,
     // Missing evidence is neither an affirmative rollback nor a fresh copy.
     source_restored: Option<bool>,
     dismissed: bool,
+}
+
+// Older readers require a boolean. Preserve the third state separately so
+// they can still honor dismissal, without claiming a rollback on upgrade.
+#[cfg(windows)]
+#[derive(Serialize, Deserialize)]
+struct ReminderRecord {
+    revision: String,
+    source_restored: Option<bool>,
+    #[serde(default)]
+    restoration_unknown: bool,
+    dismissed: bool,
+}
+
+#[cfg(windows)]
+impl From<CopyReminder> for ReminderRecord {
+    fn from(value: CopyReminder) -> Self {
+        Self {
+            revision: value.revision,
+            source_restored: Some(value.source_restored.unwrap_or(false)),
+            restoration_unknown: value.source_restored.is_none(),
+            dismissed: value.dismissed,
+        }
+    }
+}
+
+#[cfg(windows)]
+impl From<ReminderRecord> for CopyReminder {
+    fn from(value: ReminderRecord) -> Self {
+        Self {
+            revision: value.revision,
+            source_restored: value.source_restored.filter(|_| !value.restoration_unknown),
+            dismissed: value.dismissed,
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -538,6 +574,40 @@ fn pending_receipts_include_verified_copy_and_flag_unreadable_entries() {
             && entry.target == expected_current_path(&idle_target)
             && entry.source == expected_current_path(&idle_source)
     }));
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn dismissed_copy_reminders_survive_downgrade_without_inventing_a_transition() {
+    #[derive(Deserialize)]
+    struct Legacy {
+        source_restored: bool,
+        dismissed: bool,
+    }
+    for state in [None, Some(false), Some(true)] {
+        let reminder = CopyReminder {
+            revision: "r".into(),
+            source_restored: state,
+            dismissed: true,
+        };
+        let file = crate::test_support::TempDir::new("reminder-roundtrip");
+        let path = file.join("reminder.json");
+        reminder.save(&path).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let legacy: Legacy = serde_json::from_slice(&bytes).unwrap();
+        assert!(legacy.dismissed);
+        assert_eq!(legacy.source_restored, state == Some(true));
+        let current: CopyReminder = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(current.source_restored, state);
+        assert!(current.dismissed);
+        let prior = serde_json::json!({"revision":"r","source_restored":state,"dismissed":true});
+        assert_eq!(
+            serde_json::from_value::<CopyReminder>(prior)
+                .unwrap()
+                .source_restored,
+            state
+        );
+    }
 }
 
 #[cfg(all(test, windows))]
