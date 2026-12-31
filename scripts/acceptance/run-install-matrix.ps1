@@ -66,7 +66,14 @@ function Assert-MatrixInstall([string]$Step, [string]$Directory, [string]$Versio
         $expected = if ($UpdateMode -eq 'signed') { 40 } else { 43 }
         $probe = Start-Process -FilePath $exe -ArgumentList '--check-update-channel' -WindowStyle Hidden -PassThru
         try {
-            if (!$probe.WaitForExit(15000)) { throw 'Installed channel check timed out.' }
+            if (!$probe.WaitForExit(15000)) {
+                # Retain the original process handle. Never look up or stop a running user instance.
+                try { $probe.Kill() } catch [System.InvalidOperationException] {
+                    if (!$probe.HasExited) { throw }
+                }
+                if (!$probe.WaitForExit(10000)) { throw 'Installed channel check could not be stopped.' }
+                throw 'Installed channel check timed out.'
+            }
             Assert-MatrixResult "$Step-update-channel" ($probe.ExitCode -eq $expected) "mode=$UpdateMode status=$($probe.ExitCode)"
         } finally { $probe.Dispose() }
     }

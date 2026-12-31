@@ -184,13 +184,15 @@ function Start-Process($FilePath,$ArgumentList) {
     if ($ArgumentList -ne '--check-update-channel' -or $observedSha -ne 'expected') { throw 'unexpected probe' }
     $status = if ($fault -eq 'wrong-channel') { 41 } elseif ($UpdateMode -eq 'manual') { 43 } else { 40 }
     $p = [pscustomobject]@{ ExitCode = $status }
-    $p | Add-Member ScriptMethod WaitForExit { $fault -ne 'timeout' }
+    $p | Add-Member ScriptMethod WaitForExit { $fault -ne 'timeout' -or $script:stopped }
+    $p | Add-Member ScriptMethod Kill { $script:stopped = $true }
     $p | Add-Member ScriptMethod Dispose { }
     $p
 }
 function Assert-MatrixResult($Step, $Condition, $Detail) { if (-not $Condition) { throw $Step } }
 foreach ($fault in @('wrong-version','missing-exe','wrong-hash','no-start','wrong-channel','timeout','manual','healthy')) {
     $UpdateMode = if ($fault -eq 'manual') { 'manual' } else { 'signed' }
+    $script:stopped = $false
     $mockProductVersion = if ($fault -eq 'wrong-version') { '1.4.0' } else { '1.4.1' }
     $observedSha = if ($fault -eq 'wrong-hash') { 'wrong' } else { 'expected' }
     $failed = ''
@@ -205,6 +207,7 @@ foreach ($fault in @('wrong-version','missing-exe','wrong-hash','no-start','wron
         'timeout' { 'Installed channel check timed out.' }
         'healthy' { '' }
     }
+    if ($script:stopped -ne ($fault -eq 'timeout')) { throw "Unexpected process cleanup for $fault" }
     if ($failed -ne $expected) { throw "$fault expected '$expected', got '$failed'" }
 }
 `);
