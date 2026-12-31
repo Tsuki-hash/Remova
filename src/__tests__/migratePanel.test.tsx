@@ -1460,3 +1460,14 @@ it.each(["zh", "en"] as const)("keeps restored copies distinct after rollback an
   expect(requestConfirmEx).toHaveBeenCalledTimes(2);
   expect(api.migrateCutover).not.toHaveBeenCalled();
 });
+
+it("leaves a retained copy neutral if the rollback reminder cannot be read", async () => {
+  vi.mocked(api.migrateStatus).mockResolvedValue({ source_restored: false });
+  render(<MigratePanel onClose={vi.fn()} />);
+  type();
+  await screen.findByText(t().introMoveVerified);
+  expect(screen.queryByText(t().pendingMoveRestored)).toBeNull();
+  expect(screen.queryByRole("list", { name: t().introSteps })).toBeNull();
+  expect(screen.getByRole("button", { name: t().migrateCutover })).toBeTruthy();
+  expect(api.migrateCutover).not.toHaveBeenCalled();
+});

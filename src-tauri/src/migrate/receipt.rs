@@ -90,7 +90,8 @@ fn reminder_root(root: &Path) -> PathBuf {
 #[derive(Serialize, Deserialize)]
 struct CopyReminder {
     revision: String,
-    source_restored: bool,
+    // Missing evidence is neither an affirmative rollback nor a fresh copy.
+    source_restored: Option<bool>,
     dismissed: bool,
 }
 
@@ -131,7 +132,7 @@ impl CopyReminder {
             note,
             existing.unwrap_or(Self {
                 revision,
-                source_restored: saved.restored,
+                source_restored: saved.restored.then_some(true),
                 dismissed: false,
             }),
         ))
@@ -145,13 +146,12 @@ impl CopyReminder {
 }
 
 #[cfg(windows)]
-pub(super) fn source_restored(source: &Path, target: &Path) -> bool {
-    Receipt::load(source, target)
-        .and_then(|saved| {
-            let root = receipt_root(target).ok()?;
-            CopyReminder::read(&root, &saved).ok()
-        })
-        .is_some_and(|(_, reminder)| reminder.source_restored)
+pub(super) fn copy_display(saved: &Receipt, target: &Path) -> Option<bool> {
+    if saved.restored {
+        return Some(true);
+    }
+    let root = receipt_root(target).ok()?;
+    CopyReminder::read(&root, saved).ok()?.1.source_restored
 }
 
 #[cfg(windows)]
@@ -371,7 +371,10 @@ fn pending_entries(
                 target: saved.target,
                 state,
                 #[cfg(windows)]
-                source_restored: reminder.as_ref().is_some_and(|entry| entry.source_restored),
+                source_restored: saved.restored
+                    || reminder
+                        .as_ref()
+                        .is_some_and(|entry| entry.source_restored == Some(true)),
                 #[cfg(windows)]
                 copy_reminder: reminder.map(|entry| entry.revision),
             });
@@ -535,6 +538,54 @@ fn pending_receipts_include_verified_copy_and_flag_unreadable_entries() {
             && entry.target == expected_current_path(&idle_target)
             && entry.source == expected_current_path(&idle_source)
     }));
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn copied_status_reads_one_authority_and_never_promotes_an_uncertain_copy() {
+    for mode in ["modern", "legacy", "full", "blocked", "corrupt"] {
+        let tmp = crate::test_support::TempDir::new("copy-status");
+        let source = tmp.subdir("source");
+        let target = tmp.subdir("target");
+        std::fs::write(target.join("keep"), b"retained").unwrap();
+        let mut copy = Receipt::new(&source, &target).unwrap();
+        copy.complete = true;
+        let root = receipt_root(&target).unwrap();
+        let notes = reminder_root(&root);
+        let note = notes.join(identity_filename(copy.target_id));
+        if mode == "blocked" {
+            std::fs::write(&notes, b"occupied").unwrap();
+        }
+        copy.save(&target).unwrap();
+        if mode == "blocked" || mode == "corrupt" {
+            copy.clone().complete_rollback(&target).unwrap();
+            if mode == "corrupt" {
+                std::fs::write(&note, b"broken").unwrap();
+            }
+            let value = serde_json::to_value(super::status(&source, &target)).unwrap();
+            assert_eq!(
+                value,
+                serde_json::json!({"source_restored":false}),
+                "{mode}"
+            );
+            assert_eq!(super::state_of(&source, &target), MigrationState::Copied);
+            assert!(!Receipt::load(&source, &target).unwrap().restored);
+            assert_eq!(std::fs::read(target.join("keep")).unwrap(), b"retained");
+            continue;
+        }
+        if mode != "modern" {
+            legacy_copy_record(&target);
+        }
+        if mode == "full" {
+            fill_history(&root);
+        }
+        RECEIPT_READS.set(0);
+        assert_eq!(super::state_of(&source, &target), MigrationState::Copied);
+        let one = RECEIPT_READS.get();
+        RECEIPT_READS.set(0);
+        let _ = super::status(&source, &target);
+        assert_eq!(RECEIPT_READS.get(), one, "{mode}");
+    }
 }
 
 #[cfg(all(test, windows))]
@@ -3081,21 +3132,14 @@ impl Receipt {
     pub(super) fn complete_rollback(mut self, target: &Path) -> io::Result<()> {
         self.restored = std::fs::read_dir(target).is_ok_and(|mut entries| entries.next().is_none());
         self.transition = None;
-        self.save(target)?;
-        let note = receipt_root(target)
-            .and_then(|root| CopyReminder::read(&root, &self))
-            .and_then(|(path, mut reminder)| {
-                reminder.source_restored = true;
-                reminder.dismissed = false;
-                reminder.save(&path)
-            });
-        if note.is_err() {
-            eprintln!("migration reminder: could not record the completed rollback");
-        }
-        Ok(())
+        self.save_with_display(target, true)
     }
 
     pub(super) fn save(&self, target: &Path) -> io::Result<()> {
+        self.save_with_display(target, false)
+    }
+
+    fn save_with_display(&self, target: &Path, rolled_back: bool) -> io::Result<()> {
         let root = receipt_root(target)?;
         let pins = fsutil::create_dirs_pinned(&root)?;
         let path = root.join(identity_filename(self.target_id));
@@ -3160,7 +3204,22 @@ impl Receipt {
             }
             serde_json::to_vec(&normalized)?
         };
-        fsutil::write_index_record(&path, &bytes, replace)
+        fsutil::write_index_record(&path, &bytes, replace)?;
+        // Existing releases reject unknown receipt fields. Keep the display
+        // hint revision-bound and outside the authorization record. Losing it
+        // must leave a neutral copy, never a suggested cutover.
+        #[cfg(windows)]
+        if self.complete && !self.cleanup_pending && self.transition.is_none() {
+            let note = CopyReminder::read(&root, self).and_then(|(path, mut reminder)| {
+                reminder.source_restored = Some(rolled_back);
+                reminder.dismissed = false;
+                reminder.save(&path)
+            });
+            if note.is_err() {
+                eprintln!("migration reminder: copy status unavailable");
+            }
+        }
+        Ok(())
     }
 }
 

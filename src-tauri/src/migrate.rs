@@ -2296,22 +2296,26 @@ fn metadata_or_absent(path: &Path) -> std::io::Result<Option<std::fs::Metadata>>
 #[serde(untagged)]
 pub enum MigrationStatus {
     State(MigrationState),
-    RestoredCopy { source_restored: bool },
+    RetainedCopy { source_restored: bool },
     ReviewSource { original_source: String },
     Refused { reason: &'static str },
 }
 
 pub fn status(source: &Path, target: &Path) -> MigrationStatus {
-    let status = status_from(source, target, receipt::Lookup::Live);
-    // Presentation metadata never authorizes a transition. The receipt remains
-    // reserved even when the user dismisses the reminder for this revision.
+    let mut copy = None;
+    let status = status_from(source, target, receipt::Lookup::Live, &mut copy);
+    // Only the UI consumes reminder metadata. The state and hint must refer
+    // to the same receipt, including during historical-directory lookups.
     #[cfg(windows)]
-    if matches!(status, MigrationStatus::State(MigrationState::Copied))
-        && receipt::source_restored(source, target)
-    {
-        return MigrationStatus::RestoredCopy {
-            source_restored: true,
-        };
+    if let Some(saved) = copy {
+        match receipt::copy_display(&saved, target) {
+            Some(false) => {}
+            hint => {
+                return MigrationStatus::RetainedCopy {
+                    source_restored: hint == Some(true),
+                }
+            }
+        }
     }
     status
 }
@@ -2321,16 +2325,21 @@ pub fn state_of(source: &Path, target: &Path) -> MigrationState {
 }
 
 fn state_from(source: &Path, target: &Path, receipts: receipt::Lookup<'_>) -> MigrationState {
-    match status_from(source, target, receipts) {
+    match status_from(source, target, receipts, &mut None) {
         MigrationStatus::State(state) => state,
-        MigrationStatus::RestoredCopy { .. } => MigrationState::Copied,
+        MigrationStatus::RetainedCopy { .. } => MigrationState::Copied,
         MigrationStatus::ReviewSource { .. } | MigrationStatus::Refused { .. } => {
             MigrationState::Inconsistent
         }
     }
 }
 
-fn status_from(source: &Path, target: &Path, receipts: receipt::Lookup<'_>) -> MigrationStatus {
+fn status_from(
+    source: &Path,
+    target: &Path,
+    receipts: receipt::Lookup<'_>,
+    copy: &mut Option<receipt::Receipt>,
+) -> MigrationStatus {
     let src = match inspect_entry(source, true) {
         Ok((_, Some(original))) => {
             return MigrationStatus::ReviewSource {
@@ -2343,7 +2352,7 @@ fn status_from(source: &Path, target: &Path, receipts: receipt::Lookup<'_>) -> M
     if let Err(reason) = receipt::Receipt::check_record_location(source, target) {
         return MigrationStatus::Refused { reason };
     }
-    MigrationStatus::State(derive_state(source, target, receipts, src))
+    MigrationStatus::State(derive_state(source, target, receipts, src, copy))
 }
 
 fn derive_state(
@@ -2351,6 +2360,7 @@ fn derive_state(
     target: &Path,
     receipts: receipt::Lookup<'_>,
     src: Option<std::fs::Metadata>,
+    copy: &mut Option<receipt::Receipt>,
 ) -> MigrationState {
     let backup = backup_path(source);
     let pending = pending_path(source);
@@ -2447,7 +2457,10 @@ fn derive_state(
         // Plain source, no target yet (or rolled back with the target gone).
         (true, _, false, false) => MigrationState::Idle,
         (true, _, false, true) => match receipts.load(source, target) {
-            Some(receipt) if receipt.complete => MigrationState::Copied,
+            Some(receipt) if receipt.complete => {
+                *copy = Some(receipt);
+                MigrationState::Copied
+            }
             Some(_) => MigrationState::CopyPending,
             None => MigrationState::Idle,
         },
