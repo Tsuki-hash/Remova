@@ -6,6 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.6.4] - Unreleased
+
+本版提供未签名 Windows 安装包。Windows 可能显示发布者或 SmartScreen 提示。
+
+### 下载与校验
+
+从此发布页下载所选发行包和 `SHA256SUMS.txt`。在下载目录打开 PowerShell，将示例文件名替换为实际下载的 EXE、MSI 或 ZIP 文件名。
+
+```powershell
+Get-FileHash -LiteralPath '.\Remova_1.6.4_x64-setup.exe' -Algorithm SHA256
+```
+
+将输出的 Hash 与 `SHA256SUMS.txt` 中同名文件的摘要比对。一致后再运行安装程序或解压便携版。
+
+### Download and verification
+
+The Windows installers are unsigned. Windows may show an unknown publisher or SmartScreen warning. Download the EXE, MSI or ZIP and `SHA256SUMS.txt` from this release. Compare the SHA-256 from `Get-FileHash` with the entry for that exact file in `SHA256SUMS.txt`. Continue only if they match.
+
+[恢复说明](https://github.com/Tsuki-hash/Remova/blob/v1.6.4/RECOVERY.md) · [Recovery guide](https://github.com/Tsuki-hash/Remova/blob/v1.6.4/RECOVERY.md)
+
 ## [1.6.3] - 2026-12-31
 
 本版提供未签名 Windows 安装包。Windows 可能显示发布者或 SmartScreen 提示。
