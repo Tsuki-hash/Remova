@@ -1,8 +1,14 @@
 # Remova Release Status
 
+## 1.6.2 (published 2026-12-31)
+
+- **Downloads.** [Remova 1.6.2](https://github.com/Tsuki-hash/Remova/releases/tag/v1.6.2) is the latest Windows x64 release. Its eight attachments include NSIS and MSI installers without Authenticode signatures, the portable ZIP, SHA-256 checksums, a software bill of materials, two updater signatures, and the updater manifest.
+- **Verification.** Tag v1.6.2 points to commit 618813c8104d54d7591f48e8616fda5d0ae4b402. [CI](https://github.com/Tsuki-hash/Remova/actions/runs/52726662047), the [signed build](https://github.com/Tsuki-hash/Remova/actions/runs/52876218939), and [publication verification](https://github.com/Tsuki-hash/Remova/actions/runs/52879304103) passed. The public downloads match the approved digests. Both updater signatures verify and the manifest points to the current-user NSIS installer.
+- **Upgrades.** Users of the 1.6.1 per-user EXE can install 1.6.2 in Remova without elevation. Users of 1.6.0 or earlier need a verified manual installation once. MSI and portable ZIP editions still use manual downloads. See the [recovery guide](RECOVERY.md).
+
 ## 1.6.1 (published 2026-12-30)
 
-- **Downloads.** [Remova 1.6.1](https://github.com/Tsuki-hash/Remova/releases/tag/v1.6.1) is the latest public release for Windows x64. The eight attachments include the unsigned Windows NSIS and MSI installers, portable ZIP, SHA-256 checksums, software bill of materials, two updater signatures and the updater manifest.
+- **Downloads.** [Remova 1.6.1](https://github.com/Tsuki-hash/Remova/releases/tag/v1.6.1) is available for Windows x64. The eight attachments include the unsigned Windows NSIS and MSI installers, portable ZIP, SHA-256 checksums, software bill of materials, two updater signatures and the updater manifest.
 - **Verification.** Tag `v1.6.1` points to `d4ba64690f61cdac205dfd41883e61a4ba9401d9`. [CI](https://github.com/Tsuki-hash/Remova/actions/runs/52702728665), the [signed build](https://github.com/Tsuki-hash/Remova/actions/runs/52707257312) and the [publication workflow](https://github.com/Tsuki-hash/Remova/actions/runs/52717374520) passed. The public attachments match the approved SHA-256 digests. Both detached signatures verify, and the updater manifest identifies the NSIS installer.
 - **Upgrades.** The current-user EXE on 1.6.0 or earlier needs one manual upgrade. Later signed updates require confirmation. Keep using the corresponding manual download for MSI and portable ZIP. See the [recovery guide](RECOVERY.md).
 
