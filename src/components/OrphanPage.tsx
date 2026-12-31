@@ -31,7 +31,10 @@ import { loadRestorePointPref } from "../lib/restorePointPref";
 import { compareConvergence, type ConvergenceRound } from "../lib/residueConvergence";
 import { chosenItems, cleanupItemKey, summarizeCleanupPlan } from "../lib/cleanupPlan";
 import { normalizeOrphanScan } from "../lib/scopedScan";
+import { panelWrites, usePanelWrites } from "../hooks/usePanelWrites";
 import "./OrphanPage.css";
+
+const orphanWrites = panelWrites();
 
 const ORPHAN_CHANNEL = "orphan-scan";
 
@@ -49,7 +52,8 @@ export function OrphanPage({
   const reportRead = useReadFailure(onError);
   const [items, setItems] = useState<CleanupItem[] | null>(null);
   const [phase, setPhase] = useState<"scanning" | "cleaning" | null>(null);
-  const busy = phase !== null;
+  const writes = usePanelWrites(orphanWrites, ORPHAN_CHANNEL);
+  const busy = phase !== null || writes.busy;
   const [cleanupError, setCleanupError] = useDiagnostic();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [cleanupAllowed, setCleanupAllowed] = useState(false);
@@ -96,7 +100,7 @@ export function OrphanPage({
   };
 
   const scan = async (quiet = false) => {
-    if (busy) return;
+    if (phase !== null || (!quiet && orphanWrites.snapshot().busy)) return;
     const round = nextScanRound();
     setPhase("scanning");
     clearScan();
@@ -150,16 +154,17 @@ export function OrphanPage({
     }
   };
 
- // Start immediately when the page opens so the click always shows work happening.
-  const startedRef = useRef(false);
+  // A remount must wait for the prior view's write before taking a snapshot.
   useEffect(() => {
-    if (startedRef.current) return;
-    startedRef.current = true;
-    void scan();
-    // Unmounting retires every in-flight round so a late scan cannot publish.
-    return () => { startedRef.current = false; invalidateScanRound(); };
- // Mount-only: the scan starts once; a later prop change must not restart it.
- // eslint-disable-next-line react-hooks/exhaustive-deps
+    const start = () => {
+      if (orphanWrites.snapshot().busy) return;
+      unsubscribe();
+      void scan();
+    };
+    const unsubscribe = orphanWrites.subscribe(start);
+    start();
+    return () => { unsubscribe(); invalidateScanRound(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const cleanSelected = async () => {
@@ -178,6 +183,8 @@ export function OrphanPage({
       checkbox: { label: L.confirmBackupBeforeCleanup, defaultChecked: false, status: L.cleanupBackupStatus },
     });
     if (!ok || !isCurrentScanRound(round)) return;
+    const write = writes.begin();
+    if (!write) return;
     setPhase("cleaning");
     setCleanupError(null);
     try {
@@ -194,6 +201,7 @@ export function OrphanPage({
         install_date: "",
         display_icon: "",
       };
+      if (!write.dispatch()) return;
       const report = await api.fullCleanup(app, picked, {
         dry_run: false,
         skip_official_uninstall: true,
@@ -223,6 +231,7 @@ export function OrphanPage({
       const msg = publishDiagnostic(current ? onError : undefined, reason);
       toast.error(msg, { channel: current ? ORPHAN_CHANNEL : `${ORPHAN_CHANNEL}-cleanup` });
     } finally {
+      write.finish();
       if (isCurrentScanRound(round)) setPhase(null);
     }
   };
@@ -288,6 +297,7 @@ export function OrphanPage({
           </div>
         )}
       </header>
+      {writes.busy && !items && <p role="status">{L.regenCleaning}</p>}
       {cleanupError && <p role="alert" className="remova-orphan-cleanup-result">{cleanupError}</p>}
       {lastReport && (
         <section className="remova-orphan-cleanup-result" aria-label={L.orphanCleanupResult}>

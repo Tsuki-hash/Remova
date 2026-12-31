@@ -2281,12 +2281,24 @@ fn metadata_or_absent(path: &Path) -> std::io::Result<Option<std::fs::Metadata>>
 #[serde(untagged)]
 pub enum MigrationStatus {
     State(MigrationState),
+    RestoredCopy { source_restored: bool },
     ReviewSource { original_source: String },
     Refused { reason: &'static str },
 }
 
 pub fn status(source: &Path, target: &Path) -> MigrationStatus {
-    status_from(source, target, receipt::Lookup::Live)
+    let status = status_from(source, target, receipt::Lookup::Live);
+    // Presentation metadata never authorizes a transition. The receipt remains
+    // reserved even when the user dismisses the reminder for this revision.
+    #[cfg(windows)]
+    if matches!(status, MigrationStatus::State(MigrationState::Copied))
+        && receipt::source_restored(source, target)
+    {
+        return MigrationStatus::RestoredCopy {
+            source_restored: true,
+        };
+    }
+    status
 }
 
 pub fn state_of(source: &Path, target: &Path) -> MigrationState {
@@ -2296,6 +2308,7 @@ pub fn state_of(source: &Path, target: &Path) -> MigrationState {
 fn state_from(source: &Path, target: &Path, receipts: receipt::Lookup<'_>) -> MigrationState {
     match status_from(source, target, receipts) {
         MigrationStatus::State(state) => state,
+        MigrationStatus::RestoredCopy { .. } => MigrationState::Copied,
         MigrationStatus::ReviewSource { .. } | MigrationStatus::Refused { .. } => {
             MigrationState::Inconsistent
         }

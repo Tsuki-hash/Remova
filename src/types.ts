@@ -286,7 +286,7 @@ export type MigrationState =
   | "recovery_pending";
 
 /** A source suggestion is read-only. Recheck the edited pair before offering any action. */
-export type MigrationStatus = MigrationState | { original_source: string }
+export type MigrationStatus = MigrationState | { source_restored: true } | { original_source: string }
   | { reason: "migration_record_store" | "target_migration_unverified" };
 
 /** M4E.2: one install vector of a product family (read-only). */

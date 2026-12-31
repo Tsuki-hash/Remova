@@ -1,8 +1,8 @@
 import { TaskIntro } from "./ToolPage";
 import { ToolGlyph } from "./ToolIcons";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { migrationReminderText, refreshPending, usePendingScope } from "../lib/pendingSources";
+import { currentPendingScope, migrationReminderText, refreshPending, usePendingScope } from "../lib/pendingSources";
 import { useTaskSources } from "../lib/activityReads";
 import { useDialogFocus, dialogLayer } from "../lib/useDialogFocus";
 import { api, type PendingMigration } from "../lib/api";
@@ -31,7 +31,20 @@ export function PendingTasks({ inline = false, busy, monitoring, monitorRecovery
   const [dismissed, setDismissed] = useState(false);
   const [dismissError, setDismissError] = useDiagnostic();
   const titleId = useId();
-  const snapshot = useTaskSources(usePendingScope(rules));
+  const scope = usePendingScope(rules);
+  const snapshot = useTaskSources(scope);
+  const refreshRequest = useRef<string | null>(null);
+  const refresh = () => {
+    refreshPending();
+    refreshRequest.current = currentPendingScope(rules);
+  };
+  useEffect(() => {
+    if (refreshRequest.current !== scope || snapshot.loading) return;
+    refreshRequest.current = null;
+    if (snapshot.incomplete || snapshot.gate === "unknown") return;
+    setDismissError(null);
+    setDismissed(false);
+  }, [scope, snapshot.loading, snapshot.incomplete, snapshot.gate, setDismissError]);
   const { loading } = snapshot;
   useDialogFocus(!inline, dialogRef, dialogLayer.overview, onClose);
 
@@ -39,6 +52,7 @@ export function PendingTasks({ inline = false, busy, monitoring, monitorRecovery
     if (busy || removing.current || move.manual_only || move.state !== "copied" || !move.copy_reminder) return;
     const doc = button.ownerDocument;
     const ownsFocus = doc.activeElement === button;
+    refreshRequest.current = null;
     removing.current = true;
     setDismissing(true);
     setDismissError(null);
@@ -46,12 +60,13 @@ export function PendingTasks({ inline = false, busy, monitoring, monitorRecovery
     try {
       await api.dismissMigrationReminder(move.source, move.target, move.copy_reminder);
       setDismissed(true);
-      if (ownsFocus && (doc.activeElement === button || doc.activeElement === doc.body)) {
-        refreshButton.current?.focus({ preventScroll: true });
-      }
     } catch (error) {
       setDismissError(diagnostic(error));
     } finally {
+      // Both outcomes invalidate the list, including a stale revision.
+      if (ownsFocus && (doc.activeElement === button || doc.activeElement === doc.body)) {
+        refreshButton.current?.focus({ preventScroll: true });
+      }
       removing.current = false;
       setDismissing(false);
     }
@@ -99,7 +114,7 @@ export function PendingTasks({ inline = false, busy, monitoring, monitorRecovery
         {loading && <p role="status">{L.loadingGeneric}</p>}
         {snapshot.incomplete ? <p role="status">{L.pendingSourcesIncomplete}</p>
           : !loading && snapshot.gate === "clear" && !trackPending && !snapshot.backupCount && !snapshot.migrations.length && <p>{L.pendingNoneOther}</p>}
-        <button type="button" ref={refreshButton} style={css.btnGhost} disabled={busy} onClick={refreshPending}>{L.pendingRefresh}</button>
+        <button type="button" ref={refreshButton} style={css.btnGhost} disabled={busy} onClick={refresh}>{L.pendingRefresh}</button>
   </>;
   if (inline) return <>
     <TaskIntro title={L.introPending} hint={L.introPendingHint} art="report" />

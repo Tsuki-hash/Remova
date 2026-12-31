@@ -143,3 +143,39 @@ it.each(cases)("keeps orphan cleanup details after $outcome and a $refresh refre
   if (refresh === "error") expect(screen.queryByText(t().orphanScanEmpty)).toBeNull();
   expect(api.fullCleanup).toHaveBeenCalledOnce();
 });
+
+it.each(["success", "aborted", "rejected"] as const)("waits for orphan cleanup across remounts before scanning (%s)", async result => {
+  vi.useRealTimers();
+  const scan = vi.mocked(api.orphanScan);
+  const data = { items: [item(keptPath)], omitted: 0, completeness: complete, cleanup_allowed: true, scope_revision: 71 };
+  scan.mockResolvedValue(data);
+  let finish!: () => void;
+  vi.mocked(api.fullCleanup).mockReturnValueOnce(new Promise((resolve, reject) => {
+    finish = () => result === "rejected" ? reject(new Error("cache:rescan")) : resolve({
+      app_name: "Fixture", dry_run: false, backup_dir: "", uninstall_ok: false, uninstall_message: "",
+      deleted: result === "success" ? 1 : 0, failed: 0, skipped: 0, aborted: result === "aborted",
+      restore_point_ok: false, restore_point_msg: "", errors: [], item_details: [],
+    });
+  }));
+  const view = render(<Harness />);
+  fireEvent.click(await screen.findByRole("checkbox", { name: keptPath }));
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: t().cleanup + " (1)" })); });
+  expect(api.fullCleanup).toHaveBeenCalledOnce();
+  view.unmount();
+  const second = render(<Harness />);
+  await act(async () => {});
+  second.unmount();
+  render(<Harness />);
+  await act(async () => {});
+  expect.soft(scan).toHaveBeenCalledOnce();
+  expect.soft(screen.queryByText(t().regenCleaning)).toBeTruthy();
+  expect.soft(screen.queryByRole("checkbox", { name: keptPath })).toBeNull();
+  scan.mockResolvedValue({ ...data, items: result === "success" ? [] : data.items, scope_revision: 72 });
+  await act(async () => finish());
+  expect(scan).toHaveBeenCalledTimes(2);
+  expect(api.fullCleanup).toHaveBeenCalledOnce();
+  expect(screen.queryByText(t().regenCleaning)).toBeNull();
+  const next = screen.queryByRole("checkbox", { name: keptPath });
+  if (result === "success") expect(next).toBeNull();
+  else expect(next).toHaveProperty("checked", false);
+});

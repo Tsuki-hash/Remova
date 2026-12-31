@@ -1434,3 +1434,29 @@ it.each(["zh","en"] as const)("requires a fresh review of the real source name i
   expect(api.migratePlan).toHaveBeenCalledTimes(2);
   expect(api.migrateCopy).not.toHaveBeenCalled();
 });
+
+it.each(["zh", "en"] as const)("keeps restored copies distinct after rollback and reopening (%s)", async lang => {
+  setLang(lang);
+  const L = t();
+  const read = vi.mocked(api.migrateStatus);
+  read.mockResolvedValue("cutover");
+  vi.mocked(api.migrateRollback).mockImplementationOnce(async () => {
+    read.mockResolvedValue({ source_restored: true });
+    return { ok: true, message: null };
+  });
+  const view = render(<MigratePanel onClose={vi.fn()} />);
+  type();
+  fireEvent.click(await screen.findByRole("button", { name: L.migrateRollback }));
+  await screen.findByText(L.pendingMoveRestored);
+  expect(screen.queryByText(L.introMoveVerified)).toBeNull();
+  expect(api.migrateCutover).not.toHaveBeenCalled();
+  view.unmount();
+  render(<MigratePanel onClose={vi.fn()} />);
+  type();
+  await screen.findByText(L.pendingMoveRestored);
+  expect(screen.queryByText(L.migrateCutover)).toBeNull();
+  vi.mocked(requestConfirmEx).mockResolvedValueOnce({ok:false,checked:false});
+  fireEvent.click(screen.getByRole("button", { name: L.migrateSwitchAgain }));
+  expect(requestConfirmEx).toHaveBeenCalledTimes(2);
+  expect(api.migrateCutover).not.toHaveBeenCalled();
+});

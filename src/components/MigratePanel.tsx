@@ -214,7 +214,8 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
   const recoveryChannel = migrationChannel(source, target);
   const [plan, setPlan] = useState<MigrationPlan | null>(null);
   const [status, setState] = useState<MigrationStatus | null>(null);
-  const state = status !== null && typeof status === "object" ? "inconsistent" : status;
+  const restoredCopy = status !== null && typeof status === "object" && "source_restored" in status && status.source_restored;
+  const state = restoredCopy ? "copied" : status !== null && typeof status === "object" ? "inconsistent" : status;
   const refusal = status !== null && typeof status === "object" && "reason" in status ? status.reason : null;
   const sourceReview = status !== null && typeof status === "object" && "original_source" in status ? status.original_source : null;
   const sourceField = useRef<HTMLInputElement>(null);
@@ -572,13 +573,13 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
     <section style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }} aria-label={L.migrateTitle}>
       <ToolPageHeader tool="migrate" title={L.toolboxMigrate} titleRef={title}
         headline={sourceReview ? L.introMove : recoveryPending || cleanupPending || copyPending || state === "inconsistent" ? L.introMoveRecover
-          : state === "copied" ? L.introMoveVerified : state === "cutover" ? L.introMoved
+          : restoredCopy ? L.pendingMoveRestored : state === "copied" ? L.introMoveVerified : state === "cutover" ? L.introMoved
           : state === "finished" ? L.introMoveFinished : L.introMove}
-        hint={state === "finished" || recoveryPending || cleanupPending || state === "inconsistent" ? undefined
+        hint={restoredCopy || state === "finished" || recoveryPending || cleanupPending || state === "inconsistent" ? undefined
           : !hasPaths ? L.introMoveHint : L.migrateNote} art="cache"
         back={<BackButton onClick={onClose} />} />
 
-      {(!hasPaths || state !== null) && !recoveryPending && state !== "inconsistent" && (() => {
+      {!restoredCopy && (!hasPaths || state !== null) && !recoveryPending && state !== "inconsistent" && (() => {
         const steps = [L.stepPlan, L.stepCopy, L.stepCutover, L.stepFinish];
         // The current step is the action the user takes NEXT: after a copy
         // the cutover is next; after a cutover the finish is next.
@@ -635,7 +636,7 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
         {!sourceReview && (!hasPaths || state !== null || busy) && <button
           ref={primaryAction}
           type="button"
-          style={{ ...css.btn, height: 34 }}
+          style={{ ...(restoredCopy ? css.btnGhost : css.btn), height: 34 }}
           disabled={busy || waiting || !hasPaths || state === null || state === "finished" || state === "inconsistent"}
           onClick={({ currentTarget }) => {
             if (recoveryPending) void withBusy(currentTarget, runRollback);
@@ -649,7 +650,7 @@ export function MigratePanel({ onClose, initialSource = "", initialTarget = "", 
             : recoveryPending
               ? L.migrateRecover
               : state === "copied"
-                ? L.migrateCutover
+                ? restoredCopy ? L.migrateSwitchAgain : L.migrateCutover
                 : cleanupPending
                   ? L.migrateRetryCleanup
                   : state === "cutover" ? L.migrateFinish : copyPending ? L.migrateResumeCopy : L.migrateStart}

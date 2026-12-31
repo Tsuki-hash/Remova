@@ -145,6 +145,16 @@ impl CopyReminder {
 }
 
 #[cfg(windows)]
+pub(super) fn source_restored(source: &Path, target: &Path) -> bool {
+    Receipt::load(source, target)
+        .and_then(|saved| {
+            let root = receipt_root(target).ok()?;
+            CopyReminder::read(&root, &saved).ok()
+        })
+        .is_some_and(|(_, reminder)| reminder.source_restored)
+}
+
+#[cfg(windows)]
 pub(super) fn dismiss_copy_reminder(
     source: &Path,
     target: &Path,
@@ -565,6 +575,11 @@ fn rollback_copy_reminder_is_separate_from_the_receipt_and_scoped_to_its_revisio
         .find(|entry| entry.state == MigrationState::Copied)
         .unwrap();
     assert!(restored.source_restored);
+    let current_display = || serde_json::to_value(super::status(&source, &target)).unwrap();
+    assert_eq!(
+        current_display(),
+        serde_json::json!({"source_restored":true})
+    );
     assert!(
         !Receipt::load(&source, &target).unwrap().restored,
         "a nonempty target remains reserved"
@@ -585,6 +600,10 @@ fn rollback_copy_reminder_is_separate_from_the_receipt_and_scoped_to_its_revisio
             b"same data"
         );
     }
+    assert_eq!(
+        current_display(),
+        serde_json::json!({"source_restored":true})
+    );
     let remaining = pending_at(&root).unwrap().entries;
     assert_eq!(remaining.len(), 1);
     assert_eq!(remaining[0].state, MigrationState::CopyPending);
@@ -598,6 +617,7 @@ fn rollback_copy_reminder_is_separate_from_the_receipt_and_scoped_to_its_revisio
         .find(|entry| entry.state == MigrationState::Copied)
         .unwrap();
     assert!(!fresh.source_restored);
+    assert_eq!(current_display(), "copied");
     assert_ne!(fresh.copy_reminder.as_deref(), Some(revision.as_str()));
     assert!(dismiss_copy_reminder(&source, &target, &revision).is_err());
 }

@@ -203,3 +203,28 @@ it.each(["pending","corrupt","unknown","clear"])("keeps restart state visible ac
   expect(screen.queryByText(L.rebootGateCorruptReset)).toBeNull();
   expect(api.clearCorruptRebootGate).not.toHaveBeenCalled();
 });
+
+it.each([true, false])("returns focus after a stale copy and retires feedback on a successful refresh (inline %s)", async inline => {
+  const L = t();
+  const move = { source: "C:\\Fixture\\First", target: "D:\\Fixture\\Second", copy_reminder: "old" };
+  const reads = vi.mocked(api.pendingMigrations);
+  reads.mockResolvedValueOnce({ entries: [{ ...move, state: "copied" }], incomplete: false })
+    .mockResolvedValueOnce({ entries: [{ ...move, state: "cutover" }], incomplete: false })
+    .mockRejectedValueOnce(new Error("unavailable"))
+    .mockResolvedValueOnce({ entries: [], incomplete: false });
+  vi.mocked(api.dismissMigrationReminder).mockImplementationOnce(() =>
+    watchPendingWrite("dismiss_migration_reminder", Promise.reject(new Error("migrate:reminder_changed"))));
+  render(<PendingTasks {...inbox.props} inline={inline} />);
+  const button = await screen.findByRole("button", {name: L.pendingReviewDismiss + " " + move.source});
+  button.focus();
+  fireEvent.click(button);
+  await screen.findByText(L.pendingMoveCutover);
+  const refresh = screen.getByText(L.pendingRefresh);
+  expect.soft(document.activeElement).toBe(refresh);
+  fireEvent.click(refresh);
+  await screen.findByText(L.pendingSourcesIncomplete);
+  expect(screen.getByText(L.pendingMoveChanged)).toBeTruthy();
+  fireEvent.click(refresh);
+  await screen.findByText(L.pendingNoneOther);
+  expect(screen.queryByText(L.pendingMoveChanged)).toBeNull();
+});
