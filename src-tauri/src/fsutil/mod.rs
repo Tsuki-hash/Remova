@@ -2388,6 +2388,10 @@ impl PinnedLocalDeleteTree {
     }
 
     pub(crate) fn with_entry_limit(path: &Path, limit: usize) -> std::io::Result<Self> {
+        #[cfg(test)]
+        if let Some(kind) = TREE_OPEN_FAILURE.take() {
+            return Err(std::io::Error::new(kind, "relative open"));
+        }
         Self::collect_with(path, limit, 0x10081, &mut |_| Ok(()))
     }
 
@@ -3059,8 +3063,21 @@ type DeleteObserver = Box<dyn FnMut(&Path, bool)>;
 
 #[cfg(test)]
 thread_local! {
+    static TREE_OPEN_FAILURE: std::cell::Cell<Option<std::io::ErrorKind>> = const { std::cell::Cell::new(None) };
     static DISPOSITION_FAILURE: std::cell::Cell<Option<(usize,u32)>> = const { std::cell::Cell::new(None) };
     static DELETE_OBSERVER: std::cell::RefCell<Option<DeleteObserver>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(all(windows, test))]
+pub(crate) fn with_tree_open_failure<T>(kind: std::io::ErrorKind, run: impl FnOnce() -> T) -> T {
+    struct Reset(Option<std::io::ErrorKind>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            TREE_OPEN_FAILURE.set(self.0);
+        }
+    }
+    let _reset = Reset(TREE_OPEN_FAILURE.replace(Some(kind)));
+    run()
 }
 
 #[cfg(all(windows, test))]

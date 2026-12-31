@@ -107,6 +107,9 @@ fn classify(err: FilesystemDeleteError) -> &'static str {
                 Some(32 | 33) => "locked",
                 Some(5) => "access",
                 Some(2 | 3) => "changed",
+                // Handle-relative opens may carry only an ErrorKind.
+                _ if e.kind() == std::io::ErrorKind::PermissionDenied => "access",
+                _ if e.kind() == std::io::ErrorKind::NotFound => "changed",
                 _ => "io",
             }
         }

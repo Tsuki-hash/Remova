@@ -1355,6 +1355,53 @@ fn a_failed_member_preserves_the_windows_error_in_history() {
                 );
                 assert_eq!(detail.removed, 1);
                 assert_eq!(detail.reason, reason);
+                let csv =
+                    tauri::async_runtime::block_on(crate::commands::export_history_csv()).unwrap();
+                assert_eq!(csv.lines().count(), 2);
+                assert!(csv
+                    .lines()
+                    .nth(1)
+                    .unwrap()
+                    .ends_with(&format!(",1,{reason}")));
+            });
+        }
+    }
+}
+
+#[test]
+fn delete_tree_open_failures_describe_the_source_without_a_removal() {
+    use std::io::ErrorKind;
+    for backup in [false, true] {
+        for (kind, expected) in [
+            (ErrorKind::PermissionDenied, "access"),
+            (ErrorKind::NotFound, "changed"),
+            (ErrorKind::Other, "io"),
+        ] {
+            sample(true, |s| {
+                let decision = decide(s, backup, 1);
+                let first = decision.rows[0].path.clone();
+                let report = fsutil::with_tree_open_failure(kind, || {
+                    execute(decision, &Task::default(), || Ok(s.context.clone()))
+                })
+                .unwrap();
+                let row = &report.rows[0];
+                println!(
+                    "backup={backup} open={kind:?} status={} removed={}",
+                    row.status, row.removed
+                );
+                assert_eq!(row.status, expected);
+                assert_eq!(row.removed, 0);
+                assert_eq!(row.backup.is_some(), backup);
+                assert!(serde_json::to_value(row).unwrap()["unverified_backup"].is_null());
+                assert_eq!(fs::read(first.join("index")).unwrap(), b"index");
+                assert_eq!(fs::read(first.join("0123456789abcdef_0")).unwrap(), b"file");
+                let entries = crate::history::load_with_status(10).unwrap().entries;
+                assert_eq!(entries.len(), 1);
+                assert_eq!((entries[0].deleted, entries[0].failed), (0, 1));
+                assert!(entries[0].partial_cache.is_none());
+                let csv =
+                    tauri::async_runtime::block_on(crate::commands::export_history_csv()).unwrap();
+                assert!(csv.lines().nth(1).unwrap().ends_with(",,"));
             });
         }
     }

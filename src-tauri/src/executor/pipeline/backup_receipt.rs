@@ -272,9 +272,10 @@ impl BackupReceipt {
             },
         )
         .map_err(|error| {
-            // A sharing failure while opening the verified tree is still
-            // diagnosable. It never authorizes a reboot-time deletion.
-            if matches!(file_error_code(&error), Some(32 | 33)) {
+            // Cache reports distinguish failure to open the source from a
+            // failed backup. Preserve the ordinary deletion policy, where
+            // only sharing conflicts are reported as inspection failures.
+            if removed.is_some() || matches!(file_error_code(&error), Some(32 | 33)) {
                 FilesystemDeleteError::Inspection(error)
             } else {
                 unverified(error.to_string())
