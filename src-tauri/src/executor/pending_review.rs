@@ -140,11 +140,23 @@ fn decode(bytes: &[u8]) -> Result<Reminders, String> {
         return Err(CORRUPT.into());
     }
     let saved: Reminders = serde_json::from_slice(bytes).map_err(|_| CORRUPT)?;
+    validate_ids(&saved)?;
+    Ok(saved)
+}
+
+// Removed reminders leave gaps. A future allocation must never collide
+// with a live row, even when the persisted counter was damaged.
+fn validate_ids(saved: &Reminders) -> Result<(), String> {
     let mut ids = std::collections::HashSet::new();
-    if saved.rows.len() > MAX_RECORDS || saved.rows.iter().any(|r| !ids.insert(r.id)) {
+    if saved.rows.len() > MAX_RECORDS
+        || saved
+            .rows
+            .iter()
+            .any(|r| r.id == 0 || r.id > saved.sequence || !ids.insert(r.id))
+    {
         return Err(CORRUPT.into());
     }
-    Ok(saved)
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -203,7 +215,8 @@ fn commit(
     state: &Reminders,
     generation: &mut Option<Generation>,
 ) -> Result<(), String> {
-    let json = serde_json::to_vec(&state).map_err(|_| UNAVAILABLE)?;
+    validate_ids(state)?;
+    let json = serde_json::to_vec(state).map_err(|_| UNAVAILABLE)?;
     if json.len() > MAX_BYTES {
         return Err(UNAVAILABLE.into());
     }
@@ -589,6 +602,62 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn inconsistent_reminder_sequence_never_overwrites_the_recoverable_file() {
+        let _profile = PROFILE.lock().unwrap_or_else(|e| e.into_inner());
+        let root = crate::test_support::TempDir::new("reminder-sequence");
+        let file = root.join("reminders.json");
+        let mut app = Reminder {
+            id: 0,
+            boot: None,
+            name: "First".into(),
+            version: "1".into(),
+            publisher: "Example".into(),
+            source: "HKCU".into(),
+            registry_key: r"HKCU\First".into(),
+            install_location: String::new(),
+            aliases: vec![],
+        }
+        .scanned();
+        save(&file, &app, None).unwrap();
+        let mut state = load(&file).unwrap();
+        app.app.name = "Next".to_string();
+        for (sequence, id) in [(0, 1), (1, 0), (3, 4)] {
+            state.sequence = sequence;
+            state.rows[0].id = id;
+            let damaged = serde_json::to_vec(&state).unwrap();
+            std::fs::write(&file, &damaged).unwrap();
+            assert_eq!(save(&file, &app, None).unwrap_err(), CORRUPT);
+            assert_eq!(std::fs::read(&file).unwrap(), damaged);
+            assert!(quarantine_corrupt(&file).unwrap());
+            assert!(std::fs::read_dir(root.path())
+                .unwrap()
+                .any(|entry| std::fs::read(entry.unwrap().path()).unwrap() == damaged));
+        }
+        save(&file, &app, None).unwrap();
+        state.sequence = 8;
+        state.rows[0].id = 3;
+        std::fs::write(&file, serde_json::to_vec(&state).unwrap()).unwrap();
+        save(&file, &app, None).unwrap();
+        let mut state = load(&file).unwrap();
+        assert_eq!(state.rows.iter().map(|r| r.id).collect::<Vec<_>>(), [9, 3]);
+        let intact = std::fs::read(&file).unwrap();
+        assert_eq!(
+            transact(&file, |s| {
+                s.rows[0].id = s.rows[1].id;
+                Ok(())
+            })
+            .unwrap_err(),
+            CORRUPT
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), intact);
+        state.sequence = u32::MAX;
+        let full = serde_json::to_vec(&state).unwrap();
+        std::fs::write(&file, &full).unwrap();
+        assert_eq!(save(&file, &app, None).unwrap_err(), UNAVAILABLE);
+        assert_eq!(std::fs::read(&file).unwrap(), full);
     }
 
     #[test]
