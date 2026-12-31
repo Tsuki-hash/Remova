@@ -1,6 +1,6 @@
 import { TaskIntro } from "./ToolPage";
 import { ToolGlyph } from "./ToolIcons";
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { currentPendingScope, migrationReminderText, refreshPending, usePendingScope } from "../lib/pendingSources";
 import { useTaskSources } from "../lib/activityReads";
@@ -33,18 +33,20 @@ export function PendingTasks({ inline = false, busy, monitoring, monitorRecovery
   const titleId = useId();
   const scope = usePendingScope(rules);
   const snapshot = useTaskSources(scope);
-  const refreshRequest = useRef<string | null>(null);
+  const [refreshRequest, setRefreshRequest] = useState<string | null>(null);
   const refresh = () => {
     refreshPending();
-    refreshRequest.current = currentPendingScope(rules);
+    setRefreshRequest(currentPendingScope(rules));
   };
-  useEffect(() => {
-    if (refreshRequest.current !== scope || snapshot.loading) return;
-    refreshRequest.current = null;
-    if (snapshot.incomplete || snapshot.gate === "unknown") return;
-    setDismissError(null);
-    setDismissed(false);
-  }, [scope, snapshot.loading, snapshot.incomplete, snapshot.gate, setDismissError]);
+  // Retire feedback before committing the refreshed list. A passive effect
+  // would expose the previous alert alongside the new result to live regions.
+  if (refreshRequest === scope && !snapshot.loading) {
+    setRefreshRequest(null);
+    if (!snapshot.incomplete && snapshot.gate !== "unknown") {
+      setDismissError(null);
+      setDismissed(false);
+    }
+  }
   const { loading } = snapshot;
   useDialogFocus(!inline, dialogRef, dialogLayer.overview, onClose);
 
@@ -52,7 +54,7 @@ export function PendingTasks({ inline = false, busy, monitoring, monitorRecovery
     if (busy || removing.current || move.manual_only || move.state !== "copied" || !move.copy_reminder) return;
     const doc = button.ownerDocument;
     const ownsFocus = doc.activeElement === button;
-    refreshRequest.current = null;
+    setRefreshRequest(null);
     removing.current = true;
     setDismissing(true);
     setDismissError(null);

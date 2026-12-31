@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
+import { Profiler } from "react";
 import { cleanup, fireEvent, render, screen, act, waitFor } from "@testing-library/react";
 import { HomeReminders } from "../components/HomeReminders";
 import { PendingTasks } from "../components/PendingTasks";
@@ -214,7 +215,10 @@ it.each([true, false])("returns focus after a stale copy and retires feedback on
     .mockResolvedValueOnce({ entries: [], incomplete: false });
   vi.mocked(api.dismissMigrationReminder).mockImplementationOnce(() =>
     watchPendingWrite("dismiss_migration_reminder", Promise.reject(new Error("migrate:reminder_changed"))));
-  render(<PendingTasks {...inbox.props} inline={inline} />);
+  const frames: string[] = [];
+  render(<Profiler id="reminders" onRender={() => frames.push(document.body.textContent ?? "")}>
+    <PendingTasks {...inbox.props} inline={inline} />
+  </Profiler>);
   const button = await screen.findByRole("button", {name: L.pendingReviewDismiss + " " + move.source});
   button.focus();
   fireEvent.click(button);
@@ -227,4 +231,35 @@ it.each([true, false])("returns focus after a stale copy and retires feedback on
   fireEvent.click(refresh);
   await screen.findByText(L.pendingNoneOther);
   expect(screen.queryByText(L.pendingMoveChanged)).toBeNull();
+  expect(frames.filter(text => text.includes(L.pendingNoneOther) && text.includes(L.pendingMoveChanged))).toEqual([]);
+});
+
+it.each([true, false])("retires confirmation with the latest refresh and ignores late failures (inline %s)", async inline => {
+  const L = t();
+  const move = { source: "C:\\Fixture\\Source", target: "D:\\Fixture\\Copy", copy_reminder: "copy" };
+  let reject!: (reason: Error) => void;
+  const reads = vi.mocked(api.pendingMigrations);
+  reads.mockResolvedValueOnce({ entries: [{ ...move, state: "copied" }], incomplete: false })
+    .mockResolvedValueOnce({ entries: [], incomplete: false })
+    .mockReturnValueOnce(new Promise((_, fail) => { reject = fail; }))
+    .mockResolvedValueOnce({ entries: [{ ...move, state: "cutover" }], incomplete: false });
+  vi.mocked(api.dismissMigrationReminder).mockImplementationOnce(() =>
+    watchPendingWrite("dismiss_migration_reminder", Promise.resolve()));
+  const frames: string[] = [];
+  render(<Profiler id="reminders" onRender={() => frames.push(document.body.textContent ?? "")}>
+    <PendingTasks {...inbox.props} inline={inline} />
+  </Profiler>);
+  fireEvent.click(await screen.findByRole("button", { name: L.pendingReviewDismiss + " " + move.source }));
+  await screen.findByText(L.pendingMoveDismissed);
+  await screen.findByText(L.pendingNoneOther);
+  const refresh = screen.getByText(L.pendingRefresh);
+  fireEvent.click(refresh);
+  expect(screen.getByText(L.pendingMoveDismissed)).toBeTruthy();
+  fireEvent.click(refresh);
+  await screen.findByText(L.pendingMoveCutover);
+  await act(async () => reject(Error("obsolete")));
+  expect(reads).toHaveBeenCalledTimes(4);
+  expect(screen.queryByText(L.pendingSourcesIncomplete)).toBeNull();
+  expect(screen.queryByText(L.pendingMoveDismissed)).toBeNull();
+  expect(frames.filter(text => text.includes(L.pendingMoveCutover) && text.includes(L.pendingMoveDismissed))).toEqual([]);
 });
