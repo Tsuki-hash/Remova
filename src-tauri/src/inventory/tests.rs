@@ -230,18 +230,42 @@ fn baseline_lifecycle_matches_only_present_scan_evidence() {
             Ok(Association::Match { .. })
         ));
         assert!(associate(&later.id, 0).is_err());
-        let prepare = || match associate(&later.id, id).unwrap() {
+        let prepare = || match locator::run(scan_task::begin().unwrap(), || {
+            associate(&later.id, id)
+        })
+        .unwrap()
+        {
             Association::Match { candidate_id } => candidate_id,
             _ => panic!("expected a unique directory"),
         };
         use super::locator::{self, Location};
         use crate::scan_allow::{app_revision, ORPHAN_SCAN_KEY};
         let previous = app_revision(ORPHAN_SCAN_KEY);
+        // A cancelled successor retires the old hint even if it never makes a match.
+        let retired = prepare();
+        let cancelled = scan_task::begin().unwrap();
+        let interrupted = locator::run(cancelled, || {
+            assert!(scan_task::cancel(cancelled).unwrap());
+            Ok(Association::NoMatch)
+        });
+        assert_eq!(interrupted.unwrap_err(), "scan:cancelled");
+        assert_eq!(
+            locator::scan(Some(&retired), false).location,
+            Some(Location::Stale)
+        );
         let first = prepare();
+        let late_worker = scan_task::begin().unwrap();
         let second = prepare();
+        assert_eq!(
+            locator::run(late_worker, || panic!("superseded worker")).unwrap_err(),
+            "scan:cancelled"
+        );
         locator::release(&first);
         assert_eq!(app_revision(ORPHAN_SCAN_KEY), previous);
-        let scan = locator::scan(Some(&second), false);
+        let scan = scan_task::run_scoped(scan_task::begin().unwrap(), "orphan", || {
+            locator::scan(Some(&second), false)
+        })
+        .unwrap();
         assert_eq!(scan.location, Some(Location::Located { item_index: 0 }));
         assert!(scan.cleanup_allowed && scan.scope_revision.is_some());
         assert_eq!(app_revision(ORPHAN_SCAN_KEY), scan.scope_revision);

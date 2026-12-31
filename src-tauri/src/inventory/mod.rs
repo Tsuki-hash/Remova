@@ -627,12 +627,10 @@ pub(crate) async fn match_previous_install(
     scan_id: u32,
 ) -> Result<Association, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        scan_task::run_scoped(scan_id, "inventory-match", || {
-            associate(&comparison_id, row_id)
-        })
+        locator::run(scan_id, || associate(&comparison_id, row_id))
     })
     .await
-    .map_err(|_| STALE)??
+    .map_err(|_| STALE)?
 }
 #[tauri::command]
 pub(crate) async fn close_inventory(comparison_id: String) {

@@ -182,6 +182,18 @@ pub fn progress(id: u32) -> Option<Progress> {
 
 /// New scans supersede only their own source. IDs also reject out-of-order workers.
 pub fn run_scoped<T>(id: u32, scope: &'static str, work: impl FnOnce() -> T) -> Result<T, String> {
+    run_scoped_with_reset(id, scope, || {}, work)
+}
+
+/// Retire the previous transient result as part of admitting its successor.
+/// Reset only in-memory state. Never call task APIs or perform I/O here.
+/// The worker remains cancellable until it publishes its one final result.
+pub(crate) fn run_scoped_with_reset<T>(
+    id: u32,
+    scope: &'static str,
+    reset: impl FnOnce(),
+    work: impl FnOnce() -> T,
+) -> Result<T, String> {
     {
         let mut tasks = locked_tasks()?;
         let mut latest = latest().lock().map_err(|_| "scan:state")?;
@@ -203,6 +215,7 @@ pub fn run_scoped<T>(id: u32, scope: &'static str, work: impl FnOnce() -> T) -> 
             }
         });
         latest.insert(scope, id);
+        reset();
     }
     run(id, work)
 }
@@ -622,6 +635,25 @@ mod tests {
         assert_eq!(run_scoped(new, "session-commit", || "new"), Ok("new"));
         proceed.send(()).unwrap();
         assert_eq!(worker.join().unwrap(), Ok(Ok(42)));
+    }
+
+    #[test]
+    fn resetting_transient_state_does_not_grant_a_second_commit() {
+        let _reservations = RESERVATIONS.lock().unwrap_or_else(|e| e.into_inner());
+        let id = begin().unwrap();
+        let mut events = vec![];
+        let result = run_scoped_with_reset(
+            id,
+            "reset-test",
+            || {},
+            || {
+                publish(|| events.push("published"));
+                assert!(!cancel(id).unwrap());
+                publish(|| events.push("duplicate"));
+            },
+        );
+        assert_eq!(result, Err("scan:cancelled".into()));
+        assert_eq!(events, ["published"]);
     }
 
     #[test]

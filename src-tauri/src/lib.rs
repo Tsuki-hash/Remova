@@ -2271,12 +2271,10 @@ async fn match_pending_install(
     scan_id: u32,
 ) -> Result<inventory::Association, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        scan_task::run_scoped(scan_id, "inventory-match", || {
-            inventory::locator::pending(id, review_ref)
-        })
+        inventory::locator::run(scan_id, || inventory::locator::pending(id, review_ref))
     })
     .await
-    .map_err(|_| "pending_review:unavailable")??
+    .map_err(|_| "pending_review:unavailable")?
 }
 
 #[tauri::command]

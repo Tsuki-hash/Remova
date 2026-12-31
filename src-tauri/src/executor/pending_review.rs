@@ -711,11 +711,20 @@ mod tests {
                 check(row.id, &row.review_ref).unwrap(),
                 ReviewStatus::Removed
             );
-            let prepare = || match locator::pending(row.id, row.review_ref.clone()).unwrap() {
+            use crate::scan_task;
+            let prepare = || match locator::run(scan_task::begin().unwrap(), || {
+                locator::pending(row.id, row.review_ref.clone())
+            })
+            .unwrap()
+            {
                 Association::Match { candidate_id } => candidate_id,
                 _ => panic!("no match"),
             };
-            let scan = locator::scan(Some(&prepare()), false);
+            let hint = prepare();
+            let scan = scan_task::run_scoped(scan_task::begin().unwrap(), "orphan", || {
+                locator::scan(Some(&hint), false)
+            })
+            .unwrap();
             assert_eq!(
                 scan.location,
                 Some(locator::Location::Located { item_index: 0 })

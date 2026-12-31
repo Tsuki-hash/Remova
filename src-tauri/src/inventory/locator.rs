@@ -61,8 +61,23 @@ fn digest(row: &Entry) -> Result<String, String> {
     storage::digest(&serde_json::to_vec(row).map_err(|_| STALE)?)
 }
 
+pub(crate) fn run(
+    scan_id: u32,
+    work: impl FnOnce() -> Result<Association, String>,
+) -> Result<Association, String> {
+    scan_task::run_scoped_with_reset(
+        scan_id,
+        "inventory-match",
+        || {
+            if let Ok(mut pending) = PENDING.lock() {
+                *pending = None;
+            }
+        },
+        work,
+    )?
+}
+
 pub(super) fn associate(id: &str, row: usize) -> Result<Association, String> {
-    reset();
     let (old, stamp, account, rules) = {
         let state = ACTIVE.lock().map_err(|_| STALE)?;
         let s = active(&state, id)?;
@@ -102,7 +117,6 @@ pub(super) fn associate(id: &str, row: usize) -> Result<Association, String> {
 }
 
 pub(crate) fn pending(id: u32, reference: String) -> Result<Association, String> {
-    reset();
     let source = Source::Review(pending_review::Target::new(id, reference)?);
     let marker = visibility()?.1;
     prepare(source, scope()?, marker, || Ok(())).map_err(|e| {
@@ -112,14 +126,6 @@ pub(crate) fn pending(id: u32, reference: String) -> Result<Association, String>
             e
         }
     })
-}
-
-fn reset() {
-    scan_task::publish(|| {
-        if let Ok(mut pending) = PENDING.lock() {
-            *pending = None;
-        }
-    });
 }
 
 impl Source {
