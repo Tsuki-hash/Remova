@@ -232,6 +232,7 @@ it("unstarted row D sent for separate review: after timeout it must have read-on
   const row = props().ops.batchResults[1]!;
   expect(row.status).toBe("unknown");
   expect(screen.queryByText(t().batchRefresh)).toBeTruthy();
+  expect(screen.getByText(t().batchRefresh).getAttribute("aria-label")).toContain(t().batchRefresh+" · ");
   expect(row.operationId).toBe(52);
   expect(screen.getByText(new RegExp(t().batchUnknown + " 1"))).toBeTruthy();
   delayedCheck = Promise.resolve();
@@ -768,7 +769,7 @@ it.each(["retry","hidden"] as const)("shares the native visibility retry with th
     await act(async()=>fireEvent.click(retry));
     view.rerender(panel());
     if(mode==="retry"){
-      fireEvent.click(await screen.findByRole("button",{name:t().batchRefresh}));
+      fireEvent.click(await screen.findByRole("button",{name:label=>label.startsWith(t().batchRefresh+" · ")}));
       await waitFor(()=>expect(props().ops.batchResults[0]!.status).toBe("ok"));
     }else{
       expect(screen.queryByText(t().batchRefresh)).toBeNull();

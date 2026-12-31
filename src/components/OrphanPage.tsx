@@ -3,6 +3,7 @@ import { diagnostic, publishDiagnostic, useDiagnostic } from "../hooks/useDiagno
 import { AppStack } from "./AppStack";
 import { reviewSource } from "../lib/reportSource";
 import { ResultReview } from "./ResultReview";
+import { moveReloadFocus } from "./ToolPage";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { t, formatSize } from "../i18n";
@@ -65,6 +66,8 @@ export function OrphanPage({
     failed_roots: ["not_scanned"],
   });
   const [extended, setExtended] = useState(false);
+  const scanButton = useRef<HTMLButtonElement>(null);
+  const scanIntro = useRef<HTMLParagraphElement>(null);
   const roundsRef = useRef<ConvergenceRound[]>([]);
   const [convergenceRounds, setConvergenceRounds] = useState(0);
   const [converged, setConverged] = useState<boolean | null>(null);
@@ -266,7 +269,7 @@ export function OrphanPage({
         <AppStack variant="cache" />
         <div className="remova-orphan-toolbar">
           <div className="remova-orphan-intro">
-            <p>{L.orphanPageHint}</p>
+            <p ref={scanIntro} tabIndex={-1}>{L.orphanPageHint}</p>
             {!busy && lastScanCount !== null && lastScanCount > 0 && completeness.status === "complete" && (
               <span>{`${L.orphanJustScanned} · ${lastScanCount}`}</span>
             )}
@@ -276,10 +279,10 @@ export function OrphanPage({
             {L.orphanExtendedScope}
           </label>
           <button
-            className="remova-orphan-scan-button"
+            ref={scanButton} className="remova-orphan-scan-button"
             style={{ ...css.btn, height: 38 }}
             disabled={busy}
-            onClick={() => void scan()}
+            onClick={event => { moveReloadFocus(event,scanIntro.current); void scan(); }}
           >
             <ToolGlyph name="monitor" />{L.orphanScan}
           </button>
@@ -358,7 +361,7 @@ export function OrphanPage({
               </button>
               <button
                 style={{ ...css.btnGhost, height: 28 }}
-                onClick={() => setSelected(new Set())}
+                onClick={event => { moveReloadFocus(event,scanButton.current); setSelected(new Set()); }}
                 disabled={busy || selected.size === 0}
               >
                 {L.clearSelection}

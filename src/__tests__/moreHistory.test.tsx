@@ -552,6 +552,7 @@ describe("useMoreHistory", () => {
     // The list says the same thing as the detail, and the confirmation repeats it.
     const onDelete = vi.fn();
     render(<HistoryPanel history={[twin, other]} histQ="" setHistQ={vi.fn()} onDelete={onDelete} onClearAll={vi.fn()} onClose={vi.fn()} />);
+    expect(screen.getByRole("button", {name:L.homeShowBackup+" · "+twin.app_name+" · "+historyRecordDetail(twin,[twin,other],L)})).toBeTruthy();
     const labels = screen.getAllByRole("button", { name: name => name.startsWith(L.deleteHistoryFor("Same app", "")) })
       .map(button => button.getAttribute("aria-label"));
     expect(new Set(labels).size).toBe(2);

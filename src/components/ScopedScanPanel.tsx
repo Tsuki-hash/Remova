@@ -4,7 +4,7 @@ import { panelWrites, usePanelWrites } from "../hooks/usePanelWrites";
 import { useReadFailure } from "../hooks/useReadFailure";
 import { diagnostic, publishDiagnostic, useDiagnostic } from "../hooks/useDiagnostic";
 import { ToolEmpty } from "./MoreToolCard";
-import { ToolPageHeader } from "./ToolPage";
+import { ToolPageHeader, moveReloadFocus } from "./ToolPage";
 import { actionResults, useActionReceipt } from "./ActionResult";
 import { ResultReview } from "./ResultReview";
 import { BackButton } from "./ui/BackButton";
@@ -125,6 +125,8 @@ export function ScopedScanPanel({
   const busy = scanning || writes.busy;
   const [manualChoice, setManualChoice] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const scanButton = useRef<HTMLButtonElement>(null);
   const scopeRevision = useRef<number | undefined>(undefined);
   /** Keep the last operation visible while the scan list refreshes. */
   const [outcome, setResult] = useState<{report: FullCleanupReport; scope: ConfirmedScope} | null>(null);
@@ -426,12 +428,13 @@ export function ScopedScanPanel({
         : incompleteScope(coverage) ? "partial" : "complete")}
       style={{ ...css.card, marginBottom: 16, padding: 16, fontSize: 13 }}>
       <ToolPageHeader tool={cleanupSource === "installer" ? "installers" : "toolcache"}
-        title={title} back={<BackButton onClick={onClose} />} art="cache"
+        title={title} titleRef={titleRef} back={<BackButton onClick={onClose} />} art="cache"
         headline={cleanupSource === "installer" ? L.spaceInstallerHint : L.spaceCacheHint}
         hint={summaryText || hint}>
         {!busy && lastScanCount !== null && <span style={css.muted}>{L.orphanJustScanned} · {lastScanCount}</span>}
         {hint && summaryText && <details className="tool-scope"><summary>{L.introScope}</summary>{hint}</details>}
-        <button style={css.btnGhost} disabled={busy} onClick={() => void runScan()}>{L.scanStart}</button>
+        <button ref={scanButton} style={css.btnGhost} disabled={busy}
+          onClick={event => { moveReloadFocus(event,titleRef.current); void runScan(); }}>{L.scanStart}</button>
       </ToolPageHeader>
       {cleanupSource==="toolcache" && <SpaceReview/>}
       <div className="remova-tool-selection">
@@ -449,7 +452,7 @@ export function ScopedScanPanel({
           <button
             style={{ ...css.btnGhost, height: 30 }}
             disabled={busy || selected.size === 0}
-            onClick={() => setSelected(new Set())}
+            onClick={event => { moveReloadFocus(event,scanButton.current); setSelected(new Set()); }}
           >
             {L.clearSelection}
           </button>
@@ -583,7 +586,7 @@ export function ScopedScanPanel({
             </span>
           </label>
           {scopeBlock(row.item) && <button type="button" style={css.btnGhost} disabled={busy}
-            title={L.scopeCheckHint} onClick={() => void runScan(false, true)}>{L.scopeCheckAgain}</button>}
+            title={L.scopeCheckHint} onClick={event => { moveReloadFocus(event,titleRef.current); void runScan(false, true); }}>{L.scopeCheckAgain}</button>}
           <button
             type="button"
             style={{ ...css.btnGhost, height: 26, padding: "0 8px", flexShrink: 0, alignSelf: "flex-start" }}

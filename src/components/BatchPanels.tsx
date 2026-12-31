@@ -159,7 +159,8 @@ export function BatchSummaryPanel({
             </span>
             {r.number && <span style={css.muted}>{r.number}. </span>}{r.app ? targetLabel(r.app) : r.name}
             {actions && r.status === "unknown" && r.operationId &&
-              <button style={css.btnGhost} onClick={() => void actions.check(results[i]!)}>{L.batchRefresh}</button>}
+              <button style={css.btnGhost} aria-label={[L.batchRefresh, r.app ? targetLabel(r.app) : r.name, r.number ?? i + 1].join(" · ")}
+                onClick={() => void actions.check(results[i]!)}>{L.batchRefresh}</button>}
             {launch && actions && !r.readOnly && r.app && (r.status === "review" || eligible(r,"resume")) &&
               <button style={css.btnGhost} aria-label={L.batchSeparate + " · " + targetLabel(r.app)} onClick={() => void actions.single(results[i]!, launch)}>{L.batchSeparate}</button>}
             {r.detail ? <span style={css.muted}> · {r.detail}</span> : null}

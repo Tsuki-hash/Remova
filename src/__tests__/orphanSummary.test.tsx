@@ -116,7 +116,13 @@ it("keeps orphan statistics read-only and its existing selection action working"
   render(<OrphanPage onLastReport={vi.fn()} />);
   expect(await screen.findByText(t().bucketSafe, { selector: ".remova-orphan-summary span" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: t().conclusionCleanSafe(1) })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: t().clearSelection }));
+  const clear = screen.getByRole("button", { name: t().clearSelection });
+  expect(clear).toHaveProperty("disabled",true);
+  fireEvent.click(screen.getByRole("checkbox",{name:"fixture-dir"}));
+  clear.focus();
+  expect(document.activeElement).toBe(clear);
+  fireEvent.click(clear);
+  expect(document.activeElement).toBe(screen.getByRole("button",{name:t().orphanScan}));
   expect(screen.getByRole("button", { name: t().cleanup }).hasAttribute("disabled")).toBe(true);
   const selection = screen.getByRole("status").parentElement!;
   const selectSafe = within(selection).getByRole("button", { name: t().cleanupLowRisk });

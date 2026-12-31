@@ -233,6 +233,7 @@ export function HistoryPanel({
               </div>
               {u.h.backup_dir?.split(/[\\/]/).filter(Boolean).at(-1) && <button type="button"
                 style={css.btnGhost} disabled={mutating}
+                aria-label={L.homeShowBackup+" · "+u.h.app_name+" · "+u.detail}
                 onClick={() => requestBackupSession(u.h.backup_dir.split(/[\\/]/).filter(Boolean).at(-1)!)}>
                 {L.homeShowBackup}
               </button>}

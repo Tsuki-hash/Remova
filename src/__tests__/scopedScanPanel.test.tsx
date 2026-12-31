@@ -98,7 +98,10 @@ it("requires a fresh choice after a read-only scope check, including newly eligi
   const scan = vi.fn().mockResolvedValueOnce(result([blocked])).mockResolvedValueOnce(result([item]));
   panel(scan);
   await screen.findByText(item.path);
-  fireEvent.click(screen.getByRole("button", { name: t().scopeCheckAgain }));
+  const check = screen.getByRole("button", { name: t().scopeCheckAgain });
+  check.focus();
+  fireEvent.click(check);
+  expect(document.activeElement?.textContent).toBe(t().toolcacheTitle);
   await waitFor(() => expect(scan).toHaveBeenCalledTimes(2));
   const checkbox = (await screen.findByText(item.path)).closest("label")!.querySelector("input")!;
   expect(checkbox.disabled).toBe(false);
@@ -869,4 +872,20 @@ it.each(["missing","rejected","ambiguous"])("requires a fresh choice after a %s 
   await waitFor(()=>expect(scan).toHaveBeenCalledTimes(2));
   expect(screen.getByRole("button",{name:t().cleanup+" (0)"})).toHaveProperty("disabled",true);
   expect(api.fullCleanup).toHaveBeenCalledOnce();
+});
+
+it.each(["zh","en"] as const)("keeps a stable keyboard target after clearing or scanning (%s)",async lang=>{
+  setLang(lang);
+  const L=t();
+  panel(async()=>result([toolCache("C:\\Fixture\\test","dev",22)]));
+  fireEvent.click(await screen.findByRole("checkbox"));
+  const clear=screen.getByRole("button",{name:L.clearSelection});
+  clear.focus();
+  fireEvent.click(clear);
+  const scan=screen.getByRole("button",{name:L.scanStart});
+  expect(document.activeElement).toBe(scan);
+  fireEvent.click(scan);
+  expect(document.activeElement?.textContent).toBe(L.toolcacheTitle);
+  await screen.findByRole("checkbox");
+  expect(document.activeElement?.textContent).toBe(L.toolcacheTitle);
 });
