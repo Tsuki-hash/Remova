@@ -519,6 +519,7 @@ export const dict = {
     versionInstalling: "正在启动更新安装程序…",
     versionInstallFailed: "更新未完成，可重试或使用「去下载」手动安装",
     versionChanged: "发布版本已变化，请重新检查更新后再安装",
+    versionChecking: "正在检查更新…",
     versionCheck: "检查更新",
     versionCheckHint: "检查是否有新版本",
     versionUpToDate: (v: string) => `已是最新版本（v${v}）`,

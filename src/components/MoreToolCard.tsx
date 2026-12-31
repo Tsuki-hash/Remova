@@ -40,6 +40,7 @@ export type ToolItem = {
   badge?: string;
   disabled?: boolean;
   directAction?: boolean;
+  pending?: boolean;
 };
 
 const icons = {
@@ -95,7 +96,9 @@ export function ToolCard({
       aria-description={item.badge ? `${item.desc} · ${item.badge}` : item.desc}
       aria-expanded={item.directAction ? undefined : active}
       aria-controls={active ? "remova-more-tool-panel" : undefined}
-      onClick={item.action}
+      aria-disabled={item.pending || undefined}
+      aria-busy={item.pending || undefined}
+      onClick={item.pending ? undefined : item.action}
     >
       <ToolIcon tool={item.id} large={quick} />
       <span className="remova-tool-label">

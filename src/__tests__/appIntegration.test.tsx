@@ -3443,3 +3443,18 @@ describe("optional preferences", () => {
     expect(native.officialUninstall).not.toHaveBeenCalled();
   });
 });
+
+it("keeps one visible manual update check while switching pages",async()=>{
+  await mount();
+  await nav("more");
+  const before=native.checkLatestRelease.mock.calls.length;
+  let finish!:()=>void;
+  native.checkLatestRelease.mockImplementationOnce(()=>new Promise(resolve=>{finish=()=>resolve({ok:false,reason:"offline"});}));
+  act(()=>{more().onCheckUpdate();more().onCheckUpdate();});
+  expect(native.checkLatestRelease).toHaveBeenCalledTimes(before+1);
+  await nav("software");
+  expect(screen.getByRole("status",{name:i18n.t().versionCheck})).toBeTruthy();
+  await act(async()=>finish());
+  expect(screen.queryByRole("status",{name:i18n.t().versionCheck})).toBeNull();
+  expect(native.openPath).not.toHaveBeenCalled();
+});

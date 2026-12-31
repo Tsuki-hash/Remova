@@ -30,13 +30,13 @@ afterEach(() => {
   setLang("zh");
 });
 
-async function begin() {
+async function begin(onCheckUpdate = vi.fn()) {
   const busyRef = { current: false };
   const L = t();
   const scene = (blocked = false, update: typeof info | null = info) => <>
     <ConfirmHost />
     <button>Other task</button>
-    <ShellFooter updateInfo={update} busyRef={busyRef} updateBlocked={blocked} />
+    <ShellFooter updateInfo={update} busyRef={busyRef} updateBlocked={blocked} onCheckUpdate={onCheckUpdate} />
   </>;
   const view = render(scene());
   const opener = screen.getByRole("button", { name: L.versionInstall + " v" + info.version });
@@ -87,8 +87,13 @@ for (const lang of ["zh", "en"] as const) {
       expect(check).toHaveBeenCalledOnce();
       expect(api.downloadVerifiedUpdate).toHaveBeenCalledTimes(mode === "check" ? 0 : 1);
       expect(install).toHaveBeenCalledTimes(mode === "complete" || mode === "handoff" ? 1 : 0);
-      expect(opener.matches(":enabled")).toBe(true);
-      expect(document.activeElement).toBe(opener);
+      if (mode === "check") {
+        expect(opener.isConnected).toBe(false);
+        expect(document.activeElement).toBe(screen.getByRole("button",{name:t().versionCheck}));
+      } else {
+        expect(opener.matches(":enabled")).toBe(true);
+        expect(document.activeElement).toBe(opener);
+      }
     },
   );
 }
@@ -306,4 +311,35 @@ it.each(["zh", "en"] as const)("keeps plugin check errors private and actionable
     expect(document.activeElement).toBe(opener);
     expect(api.downloadVerifiedUpdate).not.toHaveBeenCalled();
   } finally { logger.mockRestore(); }
+});
+
+for (const lang of ["zh","en"] as const) {
+  it.each(["changed","missing","native","assets"])("retires stale update actions in "+lang+" (%s)", async mode=>{
+    setLang(lang);
+    const close = vi.fn(async()=>{});
+    vi.mocked(check).mockResolvedValueOnce(mode==="missing"?null:{
+      version:mode==="changed"?"2.0.1":info.version,rid:17,close
+    } as unknown as Metadata);
+    vi.mocked(api.downloadVerifiedUpdate).mockRejectedValueOnce(mode==="assets"?"update:assets":"update:version_changed");
+    const recheck = vi.fn();
+    const {confirm,manual,opener,show}=await begin(recheck);
+    await confirm();
+    expect(manual.isConnected).toBe(false);
+    expect(opener.isConnected).toBe(false);
+    expect(api.openPath).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalledTimes(mode==="missing"?0:1);
+    expect(document.activeElement).toBe(screen.getByRole("button",{name:t().versionCheck}));
+    fireEvent.click(screen.getByRole("button",{name:t().versionCheck}));
+    expect(recheck).toHaveBeenCalledOnce();
+    expect(api.openPath).not.toHaveBeenCalled();
+    show(false,{...info,version:"2.0.2"});
+    expect(screen.getByText(t().versionInstall+" v2.0.2")).toBeTruthy();
+  });
+}
+it("does not recommend waiting or a manual install after an interrupted writer", async()=>{
+  const {confirm}=await begin();
+  vi.mocked(check).mockResolvedValueOnce({rid:7,version:info.version,close:vi.fn(async()=>{})} as unknown as Metadata);
+  vi.mocked(api.downloadVerifiedUpdate).mockRejectedValueOnce("cleanup:interrupted");
+  await confirm();
+  expect(getToasts().at(-1)?.message).toBe(t().writerInterrupted);
 });

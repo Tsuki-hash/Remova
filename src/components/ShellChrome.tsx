@@ -67,6 +67,8 @@ export function ShellStatus({
 
 export function ShellFooter({
   updateInfo,
+  checkingUpdate,
+  onCheckUpdate,
   selectedCount,
   totalCount,
   estimating,
@@ -77,6 +79,8 @@ export function ShellFooter({
   updateBlockedReason,
 }: {
   updateInfo: UpdateInfo | null;
+  checkingUpdate?: boolean;
+  onCheckUpdate?: () => void;
   selectedCount?: number;
   totalCount?: number;
   estimating?: boolean;
@@ -90,6 +94,9 @@ export function ShellFooter({
   const L = t();
   const { next: nextDownload, isCurrent: isCurrentDownload, invalidate: invalidateDownload } = useRequestSeq();
   useLayoutEffect(() => invalidateDownload, [updateInfo, invalidateDownload]);
+  const [expired, setExpired] = useState<UpdateInfo | null>(null);
+  const stale = !!updateInfo && expired === updateInfo;
+  const checkRef = useRef<HTMLButtonElement>(null);
   const [progress, setProgress] = useState<UpdateProgress | null>(null);
   const blockedReasonId = useId();
   const overlayRef = useRef<HTMLDivElement>(null);
@@ -112,10 +119,11 @@ export function ShellFooter({
     setReturnFocus(null);
     const { opener, release } = returnFocus;
     const doc = opener.ownerDocument;
-    if (release !== updateInfo || !opener.isConnected || installing.current ||
+    if (release !== updateInfo || installing.current ||
         doc.activeElement !== doc.body || doc.querySelector('[aria-modal="true"]')) return;
-    (opener.disabled ? downloadRef.current : opener)?.focus();
-  }, [returnFocus, progress, updateInfo]);
+    if (stale) checkRef.current?.focus();
+    else if (opener.isConnected) (opener.disabled ? downloadRef.current : opener)?.focus();
+  }, [returnFocus, progress, updateInfo, stale]);
 
   const blocked = useRef(false);
   blocked.current = Boolean(updateBlocked);
@@ -130,7 +138,13 @@ export function ShellFooter({
       if (attempt.signal.aborted) return;
       const raw = e instanceof Error ? e.message : typeof e === "string" ? e : String(e);
       const L = t();
-      if (raw === UPDATE_BUSY) {
+      if (raw === "update:version_changed" || raw === "update:assets") {
+        invalidateDownload();
+        setExpired(updateInfo);
+        toast.error(updateErrorMessage(e), { sticky: true });
+      } else if (raw === "cleanup:interrupted") {
+        toast.error(L.writerInterrupted, { sticky: true });
+      } else if (raw === UPDATE_BUSY) {
         // Nothing failed — another task holds the slot. Not an error.
         toast.info(L.taskBusy);
       } else {
@@ -182,7 +196,12 @@ export function ShellFooter({
           </div>
         </div>
       )}
-      {updateInfo?.installInApp && busyRef && (
+      {checkingUpdate && <span role="status" aria-label={L.versionCheck}>{L.versionChecking}</span>}
+      {stale && <button type="button" ref={checkRef} style={linkBtn}
+        aria-disabled={checkingUpdate || undefined} onClick={checkingUpdate ? undefined : onCheckUpdate}>
+        {L.versionCheck}
+      </button>}
+      {!stale && updateInfo?.installInApp && busyRef && (
         <button
           style={disabledReason ? { ...linkBtn, opacity: 0.55, cursor: "not-allowed" } : linkBtn}
           disabled={!!progress || updateBlocked}
@@ -193,12 +212,13 @@ export function ShellFooter({
           {L.versionInstall} v{updateInfo.version}
         </button>
       )}
-      {updateInfo?.installInApp && disabledReason && (
+      {!stale && updateInfo?.installInApp && disabledReason && (
         <span id={blockedReasonId} style={{ color: "var(--muted)", fontSize: 12 }}>{disabledReason}</span>
       )}
-      {updateInfo && (
+      {!stale && updateInfo && (
         <button
           ref={downloadRef}
+          disabled={!!progress}
           style={linkBtn}
           title={updateInfo.installInApp ? L.versionDownloadHint : manualUpdateMessage(updateInfo.manualReason)}
           aria-description={updateInfo.installInApp ? undefined : manualUpdateMessage(updateInfo.manualReason)}

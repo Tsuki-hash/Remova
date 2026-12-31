@@ -59,18 +59,23 @@ export async function installUpdate(
     } catch {
       throw new Error("update:check_failed");
     }
-    if (!update) throw new Error("update:check_failed");
-    if (compareSemver(update.version, info.version) !== 0) {
+    if (signal.aborted) return;
+    if (!update || compareSemver(update.version, info.version) !== 0) {
       throw new Error("update:version_changed");
     }
     let downloaded = 0;
+    let lastPercent: number | undefined;
     if (isMonitoring()) throw new Error(UPDATE_BUSY);
     onProgress({ phase: "downloading" });
     verified = await api.downloadVerifiedUpdate(update.rid, update.version, (length, total) => {
       downloaded += length;
-      onProgress({ phase: "downloading", percent: total ? Math.min(100, Math.floor(downloaded * 100 / total)) : undefined });
+      const percent = total ? Math.min(100, Math.floor(downloaded * 100 / total)) : undefined;
+      if (percent === lastPercent || signal.aborted) return;
+      lastPercent = percent;
+      onProgress({ phase: "downloading", percent });
     });
     if (!(await api.onlineUpdateSupported())) throw new Error("update:manual_only_env");
+    if (signal.aborted) return;
     if (isMonitoring()) throw new Error(UPDATE_BUSY);
     onProgress({ phase: "installing" });
     // The native command consumes its own signed payload exactly once.

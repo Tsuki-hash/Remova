@@ -531,6 +531,7 @@ export const dict: EnDict = {
     versionInstalling: "Launching update installer…",
     versionInstallFailed: "Update did not complete. Retry or use Download to install manually",
     versionChanged: "The release changed. Check for updates again before installing",
+    versionChecking: "Checking for updates…",
     versionCheck: "Check for updates",
     versionCheckHint: "Check for a newer version",
     versionUpToDate: (v: string) => `You're up to date (v${v})`,

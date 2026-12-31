@@ -724,7 +724,7 @@ export default function App() {
     aiActions,
   });
 
-  const checkUpdate = useAppBoot({
+  const requestUpdate = useAppBoot({
     startInventoryRequest,
     setInventory,
     setLoading: core.setLoading,
@@ -740,6 +740,18 @@ export default function App() {
     setUpdateInfo,
     busyRef,
   });
+
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const manualCheck = useRef(false);
+  const checkUpdate = () => {
+    if (manualCheck.current) return;
+    manualCheck.current = true;
+    setCheckingUpdate(true);
+    void requestUpdate().finally(() => {
+      manualCheck.current = false;
+      setCheckingUpdate(false);
+    });
+  };
 
  // language loads once on mount; the theme effect only applies
  // the theme — switching themes must not rebuild every copy object.
@@ -1118,6 +1130,8 @@ export default function App() {
         footer={
           <ShellFooter
             updateInfo={updateInfo}
+            checkingUpdate={checkingUpdate}
+            onCheckUpdate={checkUpdate}
             busyRef={busyRef}
             updateBlocked={monitoring || monitorSnapshotBusy || scanning || !!uninstallingKey}
             updateBlockedReason={
@@ -1310,7 +1324,8 @@ export default function App() {
                 }).then(ok => { if (ok) exportHtmlReport(lastReport, L); });
               }}
               onError={core.setError}
-              onCheckUpdate={() => void checkUpdate()}
+              onCheckUpdate={checkUpdate}
+              checkingUpdate={checkingUpdate}
               onReopenOnboarding={reopenSafety}
               onStartGuide={startGuide}
               onOpenRecord={tool => openHomeTool({ tool })}

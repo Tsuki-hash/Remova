@@ -202,3 +202,20 @@ it.each(["zh","en"] as const)("distinguishes check, download, verification and l
     for(const msg of messages) expect(msg).not.toContain("update:");
   } finally {setLang("zh");}
 });
+
+it.each([true,false])("publishes distinct download percentages for tiny chunks (known %s)", async known => {
+  const count = 8192;
+  vi.mocked(api.downloadVerifiedUpdate).mockImplementation(async (_rid,_version,chunk) => {
+    for(let i=0;i<count;i++) chunk(1024,known ? count*1024 : undefined);
+    return {install:update.install, close:releasePayload};
+  });
+  const progress = vi.fn();
+  await installUpdate(info,{current:false},()=>false,progress);
+  const phases = progress.mock.calls.map(([value])=>value);
+  const values = phases.filter(p=>p?.phase==="downloading").map(p=>p.percent);
+  expect(values.length).toBe(new Set(values).size);
+  expect(values.at(-1)).toBe(known ? 100 : undefined);
+  expect(phases.at(-2)?.phase).toBe("installing");
+  expect(phases.at(-1)).toBeNull();
+  expect(update.install).toHaveBeenCalledOnce();
+});

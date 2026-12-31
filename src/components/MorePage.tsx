@@ -82,6 +82,7 @@ export function MorePage({
   onExportReport,
   onError,
   onCheckUpdate,
+  checkingUpdate,
   onReopenOnboarding, onStartGuide, onOpenRecord,
   onGoSoftware,
   onInspectFolder,
@@ -128,6 +129,7 @@ export function MorePage({
   onExportReport: () => void;
   onError: (msg: string) => void;
   onCheckUpdate: () => void;
+  checkingUpdate?: boolean;
   onReopenOnboarding?: () => void;
   onStartGuide?: () => void;
   activeReport?: ActiveReport;
@@ -464,7 +466,8 @@ export function MorePage({
       id: "releases",
       directAction: true,
       title: L.versionCheck,
-      desc: L.versionCheckHint,
+      desc: checkingUpdate ? L.versionChecking : L.versionCheckHint,
+      pending: checkingUpdate,
       action: onCheckUpdate,
     },
     {
