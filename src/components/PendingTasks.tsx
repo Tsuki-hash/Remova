@@ -51,7 +51,7 @@ export function PendingTasks({ inline = false, busy, monitoring, monitorRecovery
     }
   }
   const { loading } = snapshot;
-  useDialogFocus(!inline, dialogRef, dialogLayer.overview, onClose);
+  useDialogFocus(!inline, dialogRef, dialogLayer.overview, onClose, reviewNavigation?.restoreOpener);
 
   const dismiss = async (move: PendingMigration, button: HTMLButtonElement) => {
     if (busy || removing.current || move.manual_only || move.state !== "copied" || !move.copy_reminder) return;
@@ -89,8 +89,8 @@ export function PendingTasks({ inline = false, busy, monitoring, monitorRecovery
           <p>{L.pendingGateRepair}</p></div>}
         <PendingUninstallReviews {...reviewNavigation}
           onLocate={reviewNavigation?.onLocate && ((id, reference) => {
-            if (!inline) releaseDialogOpener(dialogRef.current);
-            reviewNavigation.onLocate?.(id, reference);
+            if (inline) reviewNavigation.onLocate?.(id, reference);
+            else reviewNavigation.onLocate?.(id, reference, releaseDialogOpener(dialogRef.current));
           })}
           onEmptyFocus={() => refreshButton.current?.focus()} rules={rules} busy={busy} onGoOrphans={onGoOrphans} />
         {trackPending && (

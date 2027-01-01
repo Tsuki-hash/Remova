@@ -30,7 +30,11 @@ export function replaceDialogOpener(opener: HTMLElement, restore: () => void) {
 /** A page transition takes focus from the closing dialog. Other dialogs
  * must still restore their own opener. */
 export function releaseDialogOpener(element: HTMLElement | null) {
-  if (dialogs.length === 1 && dialogs[0]?.element === element) pageFocus = null;
+  if (dialogs.length !== 1 || dialogs[0]?.element !== element) return;
+  const opener = pageFocus;
+  pageFocus = null;
+  if (typeof opener === "function") return opener;
+  if (opener) return () => { if (opener.isConnected) opener.focus(); };
 }
 
 function topDialog() {
@@ -130,9 +134,14 @@ export function useDialogFocus(
   containerRef: RefObject<HTMLElement | null>,
   layer: number,
   onEscape?: () => void,
+  restoreOpener?: () => void,
 ) {
   const escape = useRef(onEscape);
-  useLayoutEffect(() => { escape.current = onEscape; }, [onEscape]);
+  const opener = useRef(restoreOpener);
+  useLayoutEffect(() => {
+    escape.current = onEscape;
+    opener.current = restoreOpener;
+  }, [onEscape, restoreOpener]);
 
   useLayoutEffect(() => {
     const element = containerRef.current;
@@ -140,7 +149,8 @@ export function useDialogFocus(
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const previous = topDialog();
     if (!previous) {
-      pageFocus = previousFocus;
+      // Capture once on open, even if the child consumes the return hint.
+      pageFocus = opener.current ?? previousFocus;
       window.addEventListener("keydown", handleKeyDown, true);
       document.addEventListener("focusin", containFocus);
     }

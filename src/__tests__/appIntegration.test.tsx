@@ -3505,7 +3505,8 @@ it("returns from a stale restart lookup to the same software reminder", async ()
   expect(software().reviewNavigation?.returnRef).toBeUndefined();
 });
 
-it.each(["software", "more"] as const)("returns a sidebar lookup to its dialog over %s", async page => {
+it.each(["software", "more", "early"] as const)("returns a sidebar lookup to its dialog over %s", async scenario => {
+  const page = scenario === "early" ? "software" : scenario;
   const L = i18n.t();
   const { api } = await import("../lib/api");
   const folder = "C:\\Example\\Former";
@@ -3533,10 +3534,31 @@ it.each(["software", "more"] as const)("returns a sidebar lookup to its dialog o
     const label = await screen.findByText(L.locatedReview);
     expect.soft(label.closest(".remova-orphan-item")?.contains(document.activeElement)).toBe(true);
     expect.soft(document.activeElement?.getAttribute("aria-label")).toContain(folder);
+    let finish!: () => void;
+    if (scenario === "early") {
+      vi.mocked(api.pendingUninstallReviews).mockImplementation(() => new Promise(resolve => {
+        finish = () => resolve([row]);
+      }));
+    }
     fireEvent.click(screen.getByText(L.backReview, { exact: false }));
     const restored = await screen.findByRole("dialog", { name: L.homePending });
-    const check = await within(restored).findByText(L.pendingReviewCheck);
-    await waitFor(() => expect(document.activeElement).toBe(check));
+    if (scenario === "early") {
+      fireEvent.click(within(restored).getByText(L.pendingClose));
+      await act(async () => finish());
+      vi.mocked(api.pendingUninstallReviews).mockResolvedValue([row]);
+      sidebar.focus();
+      fireEvent.click(sidebar);
+      const reopened = await screen.findByRole("dialog", { name: L.homePending });
+      await within(reopened).findByText(L.pendingReviewCheck);
+      expect(document.activeElement).toBe(within(reopened).getByText(L.pendingClose));
+    } else {
+      const check = await within(restored).findByText(L.pendingReviewCheck);
+      await waitFor(() => expect(document.activeElement).toBe(check));
+    }
+    if (scenario === "software") fireEvent.keyDown(document, {key:"Escape"});
+    else fireEvent.click(screen.getByText(L.pendingClose));
+    expect(screen.queryByRole("dialog", {name:L.homePending})).toBeNull();
+    expect(document.activeElement).toBe(sidebar);
     expect(software().reviewNavigation?.returnRef).toBeUndefined();
     expect(native.fullCleanup).not.toHaveBeenCalled();
   } finally {

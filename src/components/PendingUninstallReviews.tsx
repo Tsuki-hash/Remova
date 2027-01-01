@@ -12,7 +12,8 @@ import { sharePendingRead, usePendingScope } from "../lib/pendingSources";
 export const readReviews = sharePendingRead(async () => api.pendingUninstallReviews());
 
 export type ReviewNavigation = {
-  onLocate?: (id: string, reference: string) => void;
+  onLocate?: (id: string, reference: string, restoreOpener?: () => void) => void;
+  restoreOpener?: () => void;
   returnRef?: string;
   onReturned?: () => void;
 };

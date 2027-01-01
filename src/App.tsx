@@ -125,8 +125,8 @@ export default function App() {
   const [showInspector, setShowInspector] = useState(false);
   const [showInventory, setShowInventory] = useState(false);
   const [anchor, setAnchor] = useState<InventoryAnchor>();
-  const [trip, setTrip] = useState<{ request: LeftoverRequest; from: NavId; anchor?: InventoryAnchor; review?: string; dialog?: boolean }>();
-  const [reviewReturn, setReviewReturn] = useState<{ reference: string; dialog: boolean }>();
+  const [trip, setTrip] = useState<{ request: LeftoverRequest; from: NavId; anchor?: InventoryAnchor; review?: string; dialog?: boolean; restoreOpener?: () => void }>();
+  const [reviewReturn, setReviewReturn] = useState<{ reference: string; from: NavId; dialog: boolean; restoreOpener?: () => void }>();
   const [rawOrphanReport, setOrphanReport] = useState<FullCleanupReport | null>(null);
   const coreSetReport = useCallback((value: CleanupReport | FullCleanupReport | null, expected?: FullCleanupReport) => {
     if (value && "deleted" in value && !value.dry_run && !reviewSessionFor(value)) startReportReview(value);
@@ -374,6 +374,11 @@ export default function App() {
   const morePage = useRef<MorePageHandle>(null);
   const [toolRequest, setToolRequest] = useState<ToolboxRequest | null>(null);
   const [pendingOpen, setPendingOpen] = useState(false);
+  useLayoutEffect(() => {
+    if (reviewReturn && (reviewReturn.from !== nav || (reviewReturn.dialog && !pendingOpen))) {
+      setReviewReturn(undefined);
+    }
+  }, [reviewReturn, nav, pendingOpen]);
   const handleToolRequest = useCallback((request: ToolboxRequest) => {
     setToolRequest(current => current === request ? null : current);
   }, []);
@@ -1101,11 +1106,12 @@ export default function App() {
     // The sidebar can open above any page, including an inline list.
     // Only the originating list may consume the return reference.
     const navigation = (dialog: boolean) => ({
-      onLocate(id: string, review: string) {
-        setTrip({ request: { id, source: "review" }, from: nav, review, dialog });
+      onLocate(id: string, review: string, restoreOpener?: () => void) {
+        setTrip({ request: { id, source: "review" }, from: nav, review, dialog, restoreOpener });
         setPendingOpen(false);
         goNav("orphans");
       },
+      restoreOpener: dialog ? reviewReturn?.restoreOpener : undefined,
       returnRef: reviewReturn?.dialog === dialog ? reviewReturn.reference : undefined,
       onReturned: () => setReviewReturn(undefined),
     });
@@ -1275,7 +1281,9 @@ export default function App() {
                   goNav(trip.from);
                   setShowInventory(true);
                 } else {
-                  setReviewReturn(trip.review ? { reference: trip.review, dialog: !!trip.dialog } : undefined);
+                  setReviewReturn(trip.review ? {
+                    reference: trip.review, from: trip.from, dialog: !!trip.dialog, restoreOpener: trip.restoreOpener,
+                  } : undefined);
                   if (!trip.dialog && trip.from === "records") openHomeTool({ tool: "pending" });
                   else {
                     goNav(trip.from);
