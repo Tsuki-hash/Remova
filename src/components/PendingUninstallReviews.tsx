@@ -70,7 +70,7 @@ function ReminderList({ onLocate, returnRef, onReturned, onEmptyFocus, busy, onG
   const hiddenNames = useMemo(() => new Set(rules?.names.map(name => name.trim().toLowerCase())), [rules]);
   const [retry, setRetry] = useState(0);
   const operation = useRef(false);
-  const [dismissError, setDismissError] = useState<number | null>(null);
+  const [dismissError, setDismissError] = useState<string | null>(null);
   const dismissButtons = useRef(new Map<number, HTMLButtonElement>());
   const focusAfter = useRef<{ id: number; index: number; opener: HTMLButtonElement } | null>(null);
   useLayoutEffect(() => {
@@ -92,12 +92,14 @@ function ReminderList({ onLocate, returnRef, onReturned, onEmptyFocus, busy, onG
         if (!live) return;
         setRows(data ?? []);
         const keys = new Set(data?.map(keyOf));
+        setDismissError(current => current !== null && keys.has(current) ? current : null);
         setStatuses(current => Object.fromEntries(Object.entries(current).filter(([key]) => keys.has(key))));
         setLoadError(null);
       } catch (error) {
         if (!live) return;
         setRows([]);
         setStatuses({});
+        setDismissError(null);
         const code = error instanceof Error ? error.message : error;
         setLoadError(code === "pending_review:corrupt" ? "corrupt" : "unavailable");
       } finally {
@@ -192,7 +194,7 @@ function ReminderList({ onLocate, returnRef, onReturned, onEmptyFocus, busy, onG
         setStatuses(current => ({ ...current, [key]: status }));
       }
     } catch {
-      if (dismiss) setDismissError(id);
+      if (dismiss) setDismissError(key);
       else setStatuses(current => ({ ...current, [key]: "unverified" }));
     } finally {
       if (focused && opener && document.activeElement === opener) {
@@ -244,7 +246,7 @@ function ReminderList({ onLocate, returnRef, onReturned, onEmptyFocus, busy, onG
           <button type="button" style={css.btnGhost} disabled={busy} aria-disabled={active !== null || undefined}
             ref={button => { if (button) dismissButtons.current.set(row.id, button); else dismissButtons.current.delete(row.id); }}
             onClick={() => void review(row, true)}>{L.pendingReviewDismiss}</button>
-          {dismissError === row.id && <span role="alert">{L.pendingReviewDismissFailed}</span>}
+          {dismissError === key && <span role="alert">{L.pendingReviewDismissFailed}</span>}
         </div>;
       })}
     </Container>

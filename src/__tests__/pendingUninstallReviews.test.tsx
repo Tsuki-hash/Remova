@@ -200,3 +200,28 @@ it("returns to a persistent control when the last reminder disappeared", async (
   await waitFor(() => expect(returned).toHaveBeenCalledOnce());
   expect(document.activeElement).toBe(screen.getByText("Outside"));
 });
+
+it.each(["replaced", "removed", "unreadable"])("retires dismissal errors when a reminder is %s", async change => {
+  const L = t();
+  const original = { id: 7, name: "First", version: "1", review_ref: "ref-a" };
+  const read = vi.mocked(api.pendingUninstallReviews).mockResolvedValue([original]);
+  const dismiss = vi.mocked(api.dismissPendingUninstallReview).mockRejectedValue(new Error("write failed"));
+  const view = (busy: boolean) => <PendingUninstallReviews busy={busy} onGoOrphans={vi.fn()} showEmpty />;
+  const page = render(view(false));
+  const refresh = () => { page.rerender(view(true)); page.rerender(view(false)); };
+  fireEvent.click(await screen.findByText(L.pendingReviewDismiss));
+  await screen.findByText(L.pendingReviewDismissFailed);
+  expect(dismiss).toHaveBeenCalledExactlyOnceWith(7, "ref-a");
+  await waitFor(() => expect(read.mock.calls.length).toBeGreaterThan(1));
+  expect(screen.getByText(L.pendingReviewDismissFailed)).toBeTruthy();
+  if (change === "unreadable") read.mockRejectedValueOnce(new Error("unavailable"));
+  else read.mockResolvedValueOnce(change === "removed" ? [] : [{ ...original, name: "Second", review_ref: "ref-b" }]);
+  refresh();
+  await waitFor(() => expect(screen.queryByText("First · 1")).toBeNull());
+  if (change === "replaced") expect(screen.getByText("Second · 1")).toBeTruthy();
+  expect(screen.queryByText(L.pendingReviewDismissFailed)).toBeNull();
+  refresh();
+  await screen.findByText("First · 1");
+  expect(screen.queryByText(L.pendingReviewDismissFailed)).toBeNull();
+  expect(dismiss).toHaveBeenCalledOnce();
+});
