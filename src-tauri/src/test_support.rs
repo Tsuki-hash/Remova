@@ -131,20 +131,26 @@ impl TempDir {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        let base = std::env::temp_dir();
-        let path = base.join(format!("remova_{tag}_{}_{nonce}", std::process::id()));
-        // Validate before either deletion or creation, not only in Drop: the
-        // caller-supplied tag must not turn pre-cleanup into a delete elsewhere.
-        assert!(
-            path.parent() == Some(base.as_path()),
-            "test fixture tag escapes the temp root: {tag:?}"
-        );
-        // A stale directory from an earlier leaked run must not be mistaken for
-        // this run's fixture.
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path)
-            .unwrap_or_else(|e| panic!("test fixture {tag}: create {path:?}: {e}"));
-        Self { path, base }
+        Self::create(tag, std::env::temp_dir(), nonce)
+    }
+
+    fn create(tag: &str, base: PathBuf, nonce: u128) -> Self {
+        // The clock can return the same tick on multiple worker threads.
+        // Only a successful exclusive creation grants ownership for Drop.
+        for offset in 0..1024 {
+            let id = nonce.wrapping_add(offset);
+            let path = base.join(format!("remova_{tag}_{}_{id}", std::process::id()));
+            assert!(
+                path.parent() == Some(base.as_path()),
+                "test fixture tag escapes the temp root: {tag:?}"
+            );
+            match std::fs::create_dir(&path) {
+                Ok(()) => return Self { path, base },
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => panic!("test fixture {tag}: create {path:?}: {error}"),
+            }
+        }
+        panic!("test fixture {tag}: no free directory name");
     }
 
     pub fn path(&self) -> &Path {
@@ -441,6 +447,31 @@ mod tests {
             assert!(d.is_dir());
             assert_eq!(d.parent(), Some(std::env::temp_dir().as_path()));
         }
+    }
+
+    #[test]
+    fn simultaneous_fixtures_preserve_each_other_and_preexisting_files() {
+        let base = TempDir::new("fixture-owner");
+        let existing = base.join(format!("remova_shared_{}_42", std::process::id()));
+        std::fs::create_dir(&existing).unwrap();
+        std::fs::write(existing.join("sentinel"), b"original").unwrap();
+        let (first, second) = std::thread::scope(|s| {
+            let claim = || TempDir::create("shared", base.path().to_owned(), 42);
+            let other = s.spawn(claim);
+            (claim(), other.join().unwrap())
+        });
+        assert_ne!(first.path(), second.path());
+        std::fs::write(first.join("copy"), b"first").unwrap();
+        std::fs::write(second.join("copy"), b"second").unwrap();
+        assert_eq!(std::fs::read(second.join("copy")).unwrap(), b"second");
+        drop(second);
+        assert_eq!(std::fs::read(first.join("copy")).unwrap(), b"first");
+        drop(first);
+        assert_eq!(
+            std::fs::read(existing.join("sentinel")).unwrap(),
+            b"original"
+        );
+        assert_eq!(std::fs::read_dir(base.path()).unwrap().count(), 1);
     }
 
     /// The whole point of the RAII type: a panic inside the test body must still
