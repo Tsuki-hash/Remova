@@ -464,3 +464,12 @@ for (const lang of ["zh", "en"] as const) {
     expect(document.activeElement).toBe(target);
   });
 }
+
+it("distinguishes empty, singular and plural backup search counts in English", () => {
+  setLang("en");
+  const L = t();
+  expect(L.memberNoMatches).toBe("No matching files in this backup.");
+  expect(L.memberRange(1, 1, 1, 1)).toBe("1 file · Page 1 · 1–1");
+  expect(L.memberRange(2, 1, 1, 2)).toBe("2 files · Page 1 · 1–2");
+  expect(L.memberRange(201, 2, 201, 201)).toBe("201 files · Page 2 · 201–201");
+});

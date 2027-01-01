@@ -186,7 +186,7 @@ export const dict: EnDict = {
     memberQuery: "Use up to 128 characters without control characters.",
     memberPageError: "Page unavailable. Retry from the first page.",
     memberSearchStopped: "Search stopped.",
-    memberRange: (total: number, page: number, start: number, end: number) => `${total} files · Page ${page} · ${start}–${end}`,
+    memberRange: (total: number, page: number, start: number, end: number) => `${total} ${total === 1 ? "file" : "files"} · Page ${page} · ${start}–${end}`,
     memberBrowse: "Retrieve a file",
     memberGet: "Retrieve this file",
     memberPrevious: "Previous page",
