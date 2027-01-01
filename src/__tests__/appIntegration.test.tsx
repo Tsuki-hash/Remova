@@ -3505,8 +3505,8 @@ it("returns from a stale restart lookup to the same software reminder", async ()
   expect(software().reviewNavigation?.returnRef).toBeUndefined();
 });
 
-it.each(["software", "more", "early"] as const)("returns a sidebar lookup to its dialog over %s", async scenario => {
-  const page = scenario === "early" ? "software" : scenario;
+it.each(["software", "more", "early", "home", "tools"] as const)("returns a sidebar lookup to its dialog over %s", async scenario => {
+  const page = scenario === "tools" || scenario === "more" ? "more" : "software";
   const L = i18n.t();
   const { api } = await import("../lib/api");
   const folder = "C:\\Example\\Former";
@@ -3524,8 +3524,20 @@ it.each(["software", "more", "early"] as const)("returns a sidebar lookup to its
     await mount();
     if (page !== "software") await nav(page);
     const sidebar = screen.getByRole("button", {name:L.homePending});
-    sidebar.focus();
-    fireEvent.click(sidebar);
+    if (scenario === "home") {
+      fireEvent.click(screen.getByRole("button", {name:L.navHome}));
+      const button = await screen.findByRole("button", {name:L.homeOpenPending});
+      button.focus();
+      fireEvent.click(button);
+    } else if (scenario === "tools") {
+      const button = document.createElement("button");
+      screen.getByTestId("more").append(button);
+      button.focus();
+      act(() => more().onShortcut!("pending"));
+    } else {
+      sidebar.focus();
+      fireEvent.click(sidebar);
+    }
     const dialog = await screen.findByRole("dialog", { name: L.homePending });
     fireEvent.click(await within(dialog).findByText(L.pendingReviewCheck));
     const find = await within(dialog).findByText(L.pendingLocate);
@@ -3555,7 +3567,7 @@ it.each(["software", "more", "early"] as const)("returns a sidebar lookup to its
       const check = await within(restored).findByText(L.pendingReviewCheck);
       await waitFor(() => expect(document.activeElement).toBe(check));
     }
-    if (scenario === "software") fireEvent.keyDown(document, {key:"Escape"});
+    if (scenario === "software" || scenario === "home") fireEvent.keyDown(document, {key:"Escape"});
     else fireEvent.click(screen.getByText(L.pendingClose));
     expect(screen.queryByRole("dialog", {name:L.homePending})).toBeNull();
     expect(document.activeElement).toBe(sidebar);

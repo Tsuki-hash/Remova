@@ -29,12 +29,15 @@ export function replaceDialogOpener(opener: HTMLElement, restore: () => void) {
 
 /** A page transition takes focus from the closing dialog. Other dialogs
  * must still restore their own opener. */
-export function releaseDialogOpener(element: HTMLElement | null) {
+export function releaseDialogOpener(element: HTMLElement | null, fallback?: () => void) {
   if (dialogs.length !== 1 || dialogs[0]?.element !== element) return;
   const opener = pageFocus;
   pageFocus = null;
   if (typeof opener === "function") return opener;
-  if (opener) return () => { if (opener.isConnected) opener.focus(); };
+  if (opener || fallback) return () => {
+    if (opener?.isConnected) opener.focus();
+    if (!opener || document.activeElement !== opener) fallback?.();
+  };
 }
 
 function topDialog() {

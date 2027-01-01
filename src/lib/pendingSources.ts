@@ -42,7 +42,7 @@ export function refreshPendingFromUser() {
   manualRefresh++;
   refreshPending();
 }
-const readManualRefresh = () => manualRefresh;
+export const readManualRefresh = () => manualRefresh;
 export function usePendingRefresh() {
   return useSyncExternalStore(subscribe, readManualRefresh);
 }

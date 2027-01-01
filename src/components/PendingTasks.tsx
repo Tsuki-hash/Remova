@@ -90,7 +90,7 @@ export function PendingTasks({ inline = false, busy, monitoring, monitorRecovery
         <PendingUninstallReviews {...reviewNavigation}
           onLocate={reviewNavigation?.onLocate && ((id, reference) => {
             if (inline) reviewNavigation.onLocate?.(id, reference);
-            else reviewNavigation.onLocate?.(id, reference, releaseDialogOpener(dialogRef.current));
+            else reviewNavigation.onLocate?.(id, reference, releaseDialogOpener(dialogRef.current, reviewNavigation.restoreFallback));
           })}
           onEmptyFocus={() => refreshButton.current?.focus()} rules={rules} busy={busy} onGoOrphans={onGoOrphans} />
         {trackPending && (

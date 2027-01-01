@@ -373,6 +373,7 @@ export default function App() {
   const busyRef = useRef(false);
   const morePage = useRef<MorePageHandle>(null);
   const [toolRequest, setToolRequest] = useState<ToolboxRequest | null>(null);
+  const pendingShortcut = useRef<HTMLButtonElement>(null);
   const [pendingOpen, setPendingOpen] = useState(false);
   useLayoutEffect(() => {
     if (reviewReturn && (reviewReturn.from !== nav || (reviewReturn.dialog && !pendingOpen))) {
@@ -1111,6 +1112,7 @@ export default function App() {
         setPendingOpen(false);
         goNav("orphans");
       },
+      restoreFallback: () => pendingShortcut.current?.focus(),
       restoreOpener: dialog ? reviewReturn?.restoreOpener : undefined,
       returnRef: reviewReturn?.dialog === dialog ? reviewReturn.reference : undefined,
       onReturned: () => setReviewReturn(undefined),
@@ -1189,7 +1191,7 @@ export default function App() {
           <>
             <ShellStatus disk="" admin={admin} busy={workspaceBusy}
               onElevate={() => { if (!taskNavigationBlocked()) void elevate(); }} />
-            <button type="button" className="shell-shortcut" disabled={workspaceBusy} onClick={() => { if (!taskNavigationBlocked()) setPendingOpen(true); }}
+            <button ref={pendingShortcut} type="button" className="shell-shortcut" disabled={workspaceBusy} onClick={() => { if (!taskNavigationBlocked()) setPendingOpen(true); }}
               aria-haspopup="dialog" title={L.homePending} aria-label={L.homePending}>
               <ToolGlyph name="inbox" /><span className="remova-navigation-label">{L.homePending}</span>
             </button>

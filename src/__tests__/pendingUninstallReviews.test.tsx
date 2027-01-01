@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { PendingUninstallReviews } from "../components/PendingUninstallReviews";
-import { t } from "../i18n";
+import { setLang, t } from "../i18n";
 import { toast } from "../lib/toast";
 import { api } from "../lib/api";
 import { requestConfirmEx } from "../lib/confirm";
@@ -224,4 +224,61 @@ it.each(["replaced", "removed", "unreadable"])("retires dismissal errors when a 
   await screen.findByText("First · 1");
   expect(screen.queryByText(L.pendingReviewDismissFailed)).toBeNull();
   expect(dismiss).toHaveBeenCalledOnce();
+});
+
+it.each(["zh","en"] as const)("distinguishes identical reminders and restores focus after references rotate in %s",async lang => {
+  setLang(lang);
+  try {
+    const L = t();
+    const rows = [7,8].map(id=>({id,name:"Same",version:"2",review_ref:"ref-"+id,has_location:true}));
+    const hidden = {id:9,name:"Private",version:"hidden version",hidden:true,review_ref:"hidden"};
+    const list = vi.mocked(api.pendingUninstallReviews).mockResolvedValue([...rows,hidden]);
+    vi.mocked(api.checkPendingUninstallReview).mockResolvedValue("removed");
+    const dismiss = vi.mocked(api.dismissPendingUninstallReview).mockImplementationOnce(async () => {
+      list.mockResolvedValue([{...rows[1]!,review_ref:"rotated"},hidden]);
+    });
+    render(<PendingUninstallReviews busy={false} onGoOrphans={vi.fn()} onLocate={vi.fn()} />);
+    await screen.findAllByText(L.pendingReviewCheck);
+    const first = "Same · 2 · #7";
+    const second = "Same · 2 · #8";
+    expect.soft(screen.queryByText(first)).not.toBeNull();
+    expect.soft(screen.queryByText(second)).not.toBeNull();
+    fireEvent.click(screen.getAllByText(L.pendingReviewCheck)[0]!);
+    const locate = await screen.findByText(L.pendingLocate);
+    for (const button of [locate,screen.getAllByText(L.pendingReviewCheck)[0]!,screen.getAllByText(L.pendingReviewDismiss)[0]!]) {
+      expect.soft(button.getAttribute("aria-label")).toContain(first);
+    }
+    const firstDismiss = screen.getAllByText(L.pendingReviewDismiss)[0]!;
+    firstDismiss.focus();
+    fireEvent.click(firstDismiss);
+    await waitFor(() => expect(screen.getAllByText(L.pendingReviewDismiss)).toHaveLength(2));
+    await waitFor(() => expect(screen.queryByText(L.pendingReviewRemoved)).toBeNull());
+    expect(dismiss).toHaveBeenCalledExactlyOnceWith(7,"ref-7");
+    expect(document.activeElement).toBe(screen.getAllByText(L.pendingReviewDismiss)[0]);
+    expect(document.body.innerHTML).not.toContain("Private");
+    expect(document.body.innerHTML).not.toContain("hidden version");
+    expect(screen.queryByText(L.pendingLocate)).toBeNull();
+  } finally { setLang("zh"); }
+});
+
+it.each([false,true])("keeps keyboard focus during a delayed reminder reload (move away=%s)", async moveAway => {
+  const L = t();
+  const rows = [1,2].map(id => ({id, name:"App " + id, version:"1", review_ref:"old-" + id}));
+  const list = vi.mocked(api.pendingUninstallReviews).mockResolvedValue(rows);
+  let finish!: () => void;
+  vi.mocked(api.dismissPendingUninstallReview).mockImplementationOnce(async () => {
+    list.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve([{ ...rows[1]!, review_ref:"next", version:"2" }]);
+    }));
+  });
+  render(<><button>Outside</button><PendingUninstallReviews busy={false} onGoOrphans={vi.fn()} /></>);
+  const first = (await screen.findAllByText(L.pendingReviewDismiss))[0]!;
+  first.focus();
+  fireEvent.click(first);
+  await waitFor(() => expect(finish).toBeTypeOf("function"));
+  expect.soft(document.activeElement).toBe(screen.getByText(L.pendingReviewDismiss));
+  if (moveAway) screen.getByText("Outside").focus();
+  finish();
+  await screen.findByText("App 2 · 2");
+  expect(document.activeElement).toBe(screen.getByText(moveAway ? "Outside" : L.pendingReviewDismiss));
 });

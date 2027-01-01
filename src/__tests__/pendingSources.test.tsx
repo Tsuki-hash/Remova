@@ -12,7 +12,7 @@ import { notifyHistoryChanged } from "../lib/historyRevision";
 vi.mock("../lib/api", () => ({api:{
   backupSessions:vi.fn(async()=>[]), pendingMigrations:vi.fn(async()=>({entries:[],incomplete:false})),
   pendingUninstallReviews:vi.fn(async()=>[]), rebootGateStatus:vi.fn(async()=>"clear"),
-  checkPendingUninstallReview:vi.fn(),
+  checkPendingUninstallReview:vi.fn(), dismissPendingUninstallReview:vi.fn(),
   clearCorruptRebootGate:vi.fn(), dismissMigrationReminder:vi.fn(async()=>{})
 }}));
 afterEach(()=>{cleanup(); vi.clearAllMocks();});
@@ -315,5 +315,37 @@ it.each([false, true])("refresh retires the previous verification even for an un
   } finally {
     list.mockResolvedValue([]);
     check.mockReset();
+  }
+});
+
+it.each(["failed", "success", "replaced"])("refresh preserves a pending dismissal and its outcome (%s)", async phase => {
+  const L = t();
+  const row = {id:19,name:"Pending demo",version:"1",review_ref:"a"};
+  const list = vi.mocked(api.pendingUninstallReviews).mockResolvedValue([row]);
+  const dismiss = vi.mocked(api.dismissPendingUninstallReview);
+  let finish!: () => void;
+  dismiss.mockImplementationOnce(() => new Promise<void>((resolve,reject) => {
+    finish = () => phase === "success" ? resolve() : reject(new Error("failed"));
+  }));
+  try {
+    render(inbox);
+    fireEvent.click(await screen.findByText(L.pendingReviewDismiss));
+    const refresh = screen.getByText(L.pendingRefresh);
+    refresh.focus();
+    await act(async () => { fireEvent.click(refresh); });
+    fireEvent.click(screen.getByText(L.pendingReviewDismiss));
+    expect(dismiss).toHaveBeenCalledExactlyOnceWith(19, "a");
+    if (phase === "success") list.mockResolvedValue([]);
+    if (phase === "replaced") list.mockResolvedValue([{...row, version:"2", review_ref:"b"}]);
+    await act(async () => finish());
+    if (phase === "failed") await screen.findByText(L.pendingReviewDismissFailed);
+    else expect(screen.queryByText(L.pendingReviewDismissFailed)).toBeNull();
+    if (phase === "success") expect(screen.queryByText(L.pendingReviewDismiss)).toBeNull();
+    if (phase === "replaced") await screen.findByText("Pending demo · 2");
+    expect(document.activeElement).toBe(refresh);
+    expect(dismiss).toHaveBeenCalledOnce();
+  } finally {
+    list.mockResolvedValue([]);
+    dismiss.mockReset();
   }
 });
