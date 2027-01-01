@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { api } from "../lib/api";
+import { onUpdateFinished } from "../lib/nativeActivity";
 import { getConfirm, subscribeConfirm } from "../lib/confirm";
 import type { InstalledApp } from "../types";
 import { toast } from "../lib/toast";
@@ -78,16 +79,18 @@ export function usePendingAnalyze({
       }
     };
     wake.current = () => { void drain(); };
-    const unsubscribeConfirm = subscribeConfirm(() => {
+    const resume = () => {
       clearTimeout(resumeAfterConfirm);
       resumeAfterConfirm = undefined;
       if (getConfirm()) return;
       // Give the confirmation handler a turn to start its operation first.
       resumeAfterConfirm = setTimeout(() => {
         resumeAfterConfirm = undefined;
-        void drain();
+        if (notified || next !== null) void drain();
       }, 0);
-    });
+    };
+    const unsubscribeConfirm = subscribeConfirm(resume);
+    const unsubscribeUpdate = onUpdateFinished(resume);
     void import("@tauri-apps/api/event")
       .then(({ listen }) => listen("pending-analyze", () => { void drain(); }))
       .then(stop => {
@@ -102,6 +105,7 @@ export function usePendingAnalyze({
       disposed = true;
       clearTimeout(resumeAfterConfirm);
       unsubscribeConfirm();
+      unsubscribeUpdate();
       unlisten?.();
     };
   }, [busyRef]);

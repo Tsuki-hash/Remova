@@ -217,8 +217,13 @@ describe("update slot vs read-only commands", () => {
     const release = acquireUpdateSlot();
     expect(acquireUpdateSlot()).toBeNull();
     release?.();
-    expect(acquireUpdateSlot()).not.toBeNull();
-    release?.();
+    const next = acquireUpdateSlot();
+    try {
+      expect(next).not.toBeNull();
+      // A late cleanup from the old owner must not release its successor.
+      release?.();
+      expect(acquireUpdateSlot()).toBeNull();
+    } finally { next?.(); }
   });
 });
 

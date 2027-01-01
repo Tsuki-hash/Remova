@@ -43,17 +43,19 @@ export async function installUpdate(
   // Recheck after confirmation. No other dialog may inherit this approval.
   if (signal.aborted) return;
   if (busyRef.current || isMonitoring()) throw new Error(UPDATE_BUSY);
+  // Reserve synchronously after approval. Closing the confirmation wakes the
+  // analysis queue, which must not race the following eligibility round trip.
   const stillIdle = captureConfirmIdle();
-  const supported = await api.onlineUpdateSupported();
-  if (!canContinue(signal, stillIdle)) return;
-  if (!supported) throw new Error("update:manual_only_env");
-  if (busyRef.current || isMonitoring()) throw new Error(UPDATE_BUSY);
   const release = acquireUpdateSlot();
   if (!release) throw new Error(UPDATE_BUSY);
   busyRef.current = true;
   let update: Awaited<ReturnType<typeof check>> = null;
   let verified: Awaited<ReturnType<typeof api.downloadVerifiedUpdate>> | undefined;
   try {
+    const supported = await api.onlineUpdateSupported();
+    if (!canContinue(signal, stillIdle)) return;
+    if (!supported) throw new Error("update:manual_only_env");
+    if (isMonitoring()) throw new Error(UPDATE_BUSY);
     onProgress({ phase: "checking" });
     try {
       update = await check({ target: `windows-x86_64-${info.channel ?? "nsis"}`, timeout: 30000 });

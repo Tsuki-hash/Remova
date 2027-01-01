@@ -131,9 +131,23 @@ export function updateSlotAvailable(): boolean {
   return !updating && !exiting && active === 0;
 }
 
+const updateFinished = new Set<() => void>();
+
+/** Resume deferred shell requests if an approved update returns to the app. */
+export function onUpdateFinished(listener: () => void) {
+  updateFinished.add(listener);
+  return () => { updateFinished.delete(listener); };
+}
+
 export function acquireUpdateSlot(): (() => void) | null {
   if (!updateSlotAvailable()) return null;
   updating = true;
   writeGeneration++;
-  return () => { updating = false; };
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    updating = false;
+    updateFinished.forEach(listener => listener());
+  };
 }
