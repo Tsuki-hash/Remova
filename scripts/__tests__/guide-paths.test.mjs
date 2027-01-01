@@ -336,3 +336,18 @@ test("upgrade instructions distinguish manual packages from signed in-app update
   assert.doesNotMatch(read(".github/WINGET.md"), /updates remain limited to eligible NSIS/i);
   assert.match(read(".github/WINGET.md"), /1\.6\.3[\s\S]*MSI[\s\S]*portable/);
 });
+
+test("backup search guides describe lowercase matching in both languages", () => {
+  assert.match(read("USAGE.md"), /转为小写.*星号/);
+  assert.match(read("USAGE.en.md"), /lowercase.*asterisk/i);
+});
+
+test("both reminder guides put the recheck before locating the original folder", () => {
+  assert.match(read("USAGE.en.md"), /Uninstall follow-up.*Check again.*Check original folder/);
+  assert.match(read("USAGE.md"), /卸载后待复查.*重新检查.*复查原安装目录/);
+});
+
+test("the MSI checklist distinguishes rollback from the two starting versions", () => {
+  const matrix = read("scripts/acceptance/README.md");
+  assert.match(matrix, /1\.6\.2.*1\.6\.3.*回退重装.*第四个.*升级/);
+});
