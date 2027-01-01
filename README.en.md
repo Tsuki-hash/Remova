@@ -23,7 +23,7 @@ Suppose you select two cache folders after uninstalling a video editor. Just bef
 
 ## Download
 
-**[Download the latest release](https://github.com/Tsuki-hash/Remova/releases/latest)** for Windows 10 or 11 (x64) · [1.6.3 release notes](https://github.com/Tsuki-hash/Remova/releases/tag/v1.6.3)
+**[Download the latest release](https://github.com/Tsuki-hash/Remova/releases/latest)** for Windows 10 or 11 (x64) · [1.6.4 release notes](https://github.com/Tsuki-hash/Remova/releases/tag/v1.6.4)
 
 | Choose | File | Best for |
 |---|---|---|
@@ -60,7 +60,7 @@ Remova requires [Microsoft Edge WebView2](https://developer.microsoft.com/en-us/
 
 [Step-by-step instructions](./USAGE.en.md) · [Upgrade and recovery guide (Chinese)](./RECOVERY.md)
 
-**Version 1.6.4 has been withdrawn.** Downloads currently point to [1.6.3](https://github.com/Tsuki-hash/Remova/releases/tag/v1.6.3). If you already have 1.6.4, you can keep it while waiting for the fix. See the [recovery instructions](./RECOVERY.md) before rolling back.
+**Version 1.6.4 has been reissued.** This build fixes a background check that could prevent a confirmed update from starting. Locate the original folder from Software changes or a verified restart reminder and search a backup by file name or relative path. [Release notes](https://github.com/Tsuki-hash/Remova/releases/tag/v1.6.4)
 
 You can save the default shortcut file from VS Code or Notepad++ before uninstalling, or retrieve one verified file from a backup. Clear selected private caches for VS Code and Google Chrome, check disk usage without double counting and compare conflicting installation records and file associations. [See supported cases and limits](./USAGE.en.md#uninstall-and-cleanup).
 
@@ -70,7 +70,7 @@ If Remova cannot save your preferences, you can still change languages and filte
 
 To upgrade the per-user EXE from 1.6.2 or earlier to 1.6.3, verify and install the EXE once under the same Windows account without elevation. Start Remova from its original installation folder to install later signed updates in the app. If a manual download is needed, the update check explains why. Check again if the release changes during confirmation. For the all-users MSI and portable ZIP, also upgrade manually to 1.6.3 once. Both then support in-app updates. Windows may request administrator approval for the MSI. Keep all four portable files together. Updates retain the previous files.
 
-If 1.6.3 or 1.6.4 repeatedly reports a busy task after confirmation, wait for active tasks to finish. If the app is idle, [verify and install the update manually](./USAGE.en.md) using the same package type.
+If you installed the original 1.6.4, the app will not offer this same-version update. Download a fresh copy, verify the checksum and [reinstall manually](./USAGE.en.md). If 1.6.3 still reports a busy task while idle, use the same manual steps for your edition.
 
 ## Safety and privacy
 

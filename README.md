@@ -23,7 +23,7 @@ Remova 是一款开源的 Windows 卸载工具。它会说明文件为什么被�
 
 ## 下载安装
 
-**[下载最新正式版](https://github.com/Tsuki-hash/Remova/releases/latest)**　Windows 10 / 11（x64） · [1.6.3 发行说明](https://github.com/Tsuki-hash/Remova/releases/tag/v1.6.3)
+**[下载最新正式版](https://github.com/Tsuki-hash/Remova/releases/latest)**　Windows 10 / 11（x64） · [1.6.4 发行说明](https://github.com/Tsuki-hash/Remova/releases/tag/v1.6.4)
 
 | 选择 | 下载文件 | 适用场景 |
 |---|---|---|
@@ -60,7 +60,7 @@ Remova 需要 [Microsoft Edge WebView2](https://developer.microsoft.com/en-us/mi
 
 [详细操作步骤](./USAGE.md) · [升级、降级与恢复](./RECOVERY.md)
 
-**1.6.4 已撤回。** 下载暂时恢复至 [1.6.3](https://github.com/Tsuki-hash/Remova/releases/tag/v1.6.3)。已安装 1.6.4 的用户可保留现有版本，等待修复版。需要回退时，请先阅读[恢复步骤](./RECOVERY.md)。
+**1.6.4 已重新发布。** 修复了确认更新后误报「已有任务进行中」、下载无法开始的问题。可从软件变化或重启后的卸载提醒定位原目录，也可按文件名或相对路径搜索备份。[发行说明](https://github.com/Tsuki-hash/Remova/releases/tag/v1.6.4)
 
 卸载前可另存 VS Code 或 Notepad++ 的默认快捷键文件，也可从已验证的备份单独取回文件。「只清缓存」支持核实 VS Code 和 Google Chrome 的部分专属缓存。体检可去重，安装诊断和打开方式检查可对比各来源。[查看操作与限制](./USAGE.md#卸载与清理)。
 
@@ -70,7 +70,7 @@ Remova 需要 [Microsoft Edge WebView2](https://developer.microsoft.com/en-us/mi
 
 从 1.6.2 或更早的当前用户版升级到 1.6.3 时，请用原账户以普通权限手动安装一次已校验的 EXE。此后从原安装目录启动，即可在 Remova 内确认安装后续签名更新。若需要手动更新，检查结果会说明原因。确认时版本已变化，请重新检查更新。全机 MSI 和便携 ZIP 也需先手动升级到 1.6.3。此后两者都支持应用内更新。MSI 可能要求管理员确认。便携版请完整解压，更新时会保留旧版副本。
 
-如果 1.6.3 或 1.6.4 确认更新后反复提示「已有任务进行中」，请先等实际任务结束。空闲时仍无法更新，可按[手动更新步骤](./USAGE.md)校验并安装同渠道的包。
+已装原 1.6.4 的用户不会收到同版本更新提示。请重新下载并校验，按[重新安装步骤](./RECOVERY.md)手动覆盖。若 1.6.3 空闲时仍提示「已有任务进行中」，请按[手动更新步骤](./USAGE.md)安装同渠道的包。
 
 ## 安全与隐私
 
