@@ -108,9 +108,13 @@ fn registration_directory(raw: &str) -> &str {
         .unwrap_or(raw)
 }
 
+fn normalized_registration(raw: &str) -> String {
+    normalized(registration_directory(raw))
+}
+
 pub(crate) fn overlaps(a: &str, b: &str) -> bool {
-    let a = normalized(registration_directory(a));
-    let b = normalized(registration_directory(b));
+    let a = normalized_registration(a);
+    let b = normalized_registration(b);
     !a.is_empty()
         && !b.is_empty()
         && (std::path::Path::new(&a).starts_with(&b) || std::path::Path::new(&b).starts_with(&a))
@@ -145,6 +149,12 @@ fn leaf(k: &str) -> &str {
 
 // Do not use the ordinary list's legacy alias map as product evidence.
 pub(crate) fn duplicate_views(a: &InstalledApp, b: &InstalledApp) -> bool {
+    matching_views(a, b, normalized)
+}
+
+// Only the inventory display folds quoted roots. Execution, protection and
+// uninstall decisions keep their existing stricter registration comparison.
+fn matching_views(a: &InstalledApp, b: &InstalledApp, location: fn(&str) -> String) -> bool {
     matches!(
         (a.source.as_str(), b.source.as_str()),
         ("HKLM32", "HKLM64") | ("HKLM64", "HKLM32")
@@ -153,7 +163,7 @@ pub(crate) fn duplicate_views(a: &InstalledApp, b: &InstalledApp) -> bool {
         && a.name.eq_ignore_ascii_case(&b.name)
         && a.version == b.version
         && a.publisher.eq_ignore_ascii_case(&b.publisher)
-        && normalized(&a.install_location) == normalized(&b.install_location)
+        && location(&a.install_location) == location(&b.install_location)
         && a.uninstall_string == b.uninstall_string
         && a.quiet_uninstall_string == b.quiet_uninstall_string
         && (crate::shared::first_guid(leaf(&a.registry_key))
@@ -211,14 +221,16 @@ fn capture(raw: &[InstalledApp], rules: &IgnoreList) -> Capture {
             }
             result.other_keys.insert(key);
             if !a.install_location.is_empty() {
-                result.other_roots.insert(normalized(&a.install_location));
+                result
+                    .other_roots
+                    .insert(normalized_registration(&a.install_location));
             }
             continue;
         }
         if a.source != "HKCU" {
             let id = leaf(&a.registry_key).to_lowercase();
             if let Some(&(i, earlier)) = view.get(&id) {
-                if duplicate_views(a, earlier) {
+                if matching_views(a, earlier, normalized_registration) {
                     result.entries[i].aliases.push(entry.registry_key);
                     continue;
                 }
@@ -256,7 +268,9 @@ impl Change {
             before: before.cloned(),
             after: after.cloned(),
             version_changed: pair.is_some_and(|(a, b)| a.version != b.version),
-            moved: pair.is_some_and(|(a, b)| normalized(&a.location) != normalized(&b.location)),
+            moved: pair.is_some_and(|(a, b)| {
+                normalized_registration(&a.location) != normalized_registration(&b.location)
+            }),
         }
     }
 }
@@ -274,7 +288,9 @@ impl Index {
                 idx.keys.entry(k).or_default().push(i);
             }
             if !r.location.is_empty() {
-                *idx.roots.entry(normalized(&r.location)).or_default() += 1;
+                *idx.roots
+                    .entry(normalized_registration(&r.location))
+                    .or_default() += 1;
             }
         }
         idx
@@ -288,7 +304,7 @@ impl Index {
     }
     fn conflict(&self, r: &Entry) -> bool {
         self.roots
-            .get(&normalized(&r.location))
+            .get(&normalized_registration(&r.location))
             .is_some_and(|n| *n > 1)
             || r.keys()
                 .any(|k| self.keys.get(&k).is_some_and(|v| v.len() != 1))
@@ -339,7 +355,9 @@ fn differences(old: &[Entry], capture: &Capture) -> Vec<Change> {
             || prev.hits(new).len() != 1
             || !row.name.eq_ignore_ascii_case(&new.name)
             || !row.publisher.eq_ignore_ascii_case(&new.publisher)
-            || capture.other_roots.contains(&normalized(&new.location))
+            || capture
+                .other_roots
+                .contains(&normalized_registration(&new.location))
             || row.keys().any(|k| capture.other_keys.contains(&k))
         {
             Kind::Review
@@ -349,7 +367,7 @@ fn differences(old: &[Entry], capture: &Capture) -> Vec<Change> {
         {
             Kind::Information
         } else if row.version != new.version
-            || normalized(&row.location) != normalized(&new.location)
+            || normalized_registration(&row.location) != normalized_registration(&new.location)
         {
             Kind::Changed
         } else {
@@ -368,7 +386,9 @@ fn differences(old: &[Entry], capture: &Capture) -> Vec<Change> {
         }
         let name = row.name.to_lowercase();
         let kind = if next.conflict(row)
-            || prev.roots.contains_key(&normalized(&row.location))
+            || prev
+                .roots
+                .contains_key(&normalized_registration(&row.location))
             || unpaired_names.contains(&name)
             || row
                 .keys()
@@ -380,7 +400,9 @@ fn differences(old: &[Entry], capture: &Capture) -> Vec<Change> {
                     .get(&key)
                     .is_some_and(|codes| !codes.is_disjoint(&previous_codes))
             })
-            || capture.other_roots.contains(&normalized(&row.location))
+            || capture
+                .other_roots
+                .contains(&normalized_registration(&row.location))
         {
             Kind::Review
         } else {
@@ -398,8 +420,12 @@ fn differences(old: &[Entry], capture: &Capture) -> Vec<Change> {
                 .keys()
                 .filter_map(|key| product_code(&key))
                 .any(|id| current_codes.contains(&id))
-            || next.roots.contains_key(&normalized(&row.location))
-            || capture.other_roots.contains(&normalized(&row.location))
+            || next
+                .roots
+                .contains_key(&normalized_registration(&row.location))
+            || capture
+                .other_roots
+                .contains(&normalized_registration(&row.location))
             || row.keys().any(|k| capture.other_keys.contains(&k))
         {
             Kind::Review

@@ -530,3 +530,43 @@ fn active_product_evidence_vetoes_stale_association() {
         }
     }
 }
+
+#[test]
+fn registration_quotes_change_neither_inventory_movement_nor_the_owner() {
+    let plain = app("Editor");
+    let mut quoted = plain.clone();
+    quoted.install_location = format!(r#""{}""#, plain.install_location);
+    for (before, after) in [(&plain, &quoted), (&quoted, &plain)] {
+        let baseline = rows(std::slice::from_ref(before));
+        let current = rows(std::slice::from_ref(after));
+        let changes = differences(&baseline.entries, &current);
+        assert!(
+            changes.is_empty(),
+            "only quotes changed: {:?}",
+            changes.iter().map(|c| c.kind).collect::<Vec<_>>()
+        );
+        let mut other = app("Other");
+        other.install_location = after.install_location.clone();
+        let rules = IgnoreList::default();
+        assert!(occupied(&baseline.entries[0], std::slice::from_ref(&other)));
+        assert!(!still_missing(
+            &baseline.entries[0],
+            &baseline.entries,
+            std::slice::from_ref(&other),
+            &rules
+        ));
+        let conflict = differences(&baseline.entries, &rows(&[other]));
+        assert_eq!(conflict.len(), 2);
+        assert!(conflict.iter().all(|change| change.kind == Kind::Review));
+        let mut moved = after.clone();
+        moved.install_location = r#""D:\Apps\Editor""#.into();
+        let result = differences(&baseline.entries, &rows(&[moved]));
+        assert_eq!(result.len(), 1);
+        assert!(result[0].moved);
+        let mut alias = after.clone();
+        alias.source = "HKLM32".into();
+        alias.registry_key = alias.registry_key.replace("64", "32");
+        assert!(!duplicate_views(before, &alias));
+        assert_eq!(rows(&[before.clone(), alias]).entries.len(), 1);
+    }
+}

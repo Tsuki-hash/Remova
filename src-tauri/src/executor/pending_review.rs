@@ -402,6 +402,11 @@ fn review_registration(scanned: &ScannedApp) -> RegistrationState {
     if result != RegistrationState::Removed {
         return result;
     }
+    // The reminder did not record the original expansion. Today's environment
+    // cannot prove a replacement, but direct registration above still can.
+    if app.install_location.matches('%').nth(1).is_some() {
+        return RegistrationState::Unverified;
+    }
     let (rows, completeness) = scan_install_registrations();
     let state = replacement_state(app, &rows);
     if state != RegistrationState::Present
@@ -564,6 +569,39 @@ mod tests {
             get(&dir.join("UNKNOWN~").display().to_string(), false),
             ReviewStatus::Unverified
         );
+    }
+
+    #[test]
+    fn old_registration_variable_cannot_prove_a_replacement_after_restart() {
+        let _lock = crate::test_support::EnvLock::new();
+        let dir = crate::test_support::TempDir::new("old-review-root");
+        let old_root = dir.subdir("Old");
+        let new_root = dir.subdir("Current");
+        let _before = crate::test_support::EnvVar::set("REMOVA_REVIEW_ROOT", old_root.as_os_str());
+        let saved = Reminder {
+            id: 1, boot: Some("before".into()), name: "Historical sample".into(),
+            version: "1".into(), publisher: "Fixture".into(), source:"HKCU".into(),
+            registry_key: r"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\RemovaReviewFixtureNeverInstalled".into(),
+            install_location: r"%REMOVA_REVIEW_ROOT%\App".into(), aliases:vec![],
+        }.scanned();
+        let _after = crate::test_support::EnvVar::set("REMOVA_REVIEW_ROOT", new_root.as_os_str());
+        let mut other = saved.app.clone();
+        other.registry_key.push_str("-other");
+        other.name = "Other".into();
+        for location in [new_root.join("App"), old_root.join("App")] {
+            other.install_location = location.display().to_string();
+            let live = other.clone();
+            let _source = crate::apps::inventory_test_support::use_source(move || {
+                (
+                    vec![live.clone()],
+                    crate::scan_contract::ScanCompleteness::complete(),
+                )
+            });
+            let status = inspect(Some("old"), Some("new"), GateStatus::Clear, || {
+                review_registration(&saved)
+            });
+            assert_eq!(status, ReviewStatus::Unverified);
+        }
     }
 
     #[test]
