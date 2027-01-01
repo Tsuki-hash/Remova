@@ -1,8 +1,14 @@
 # Remova Release Status
 
+## 1.6.4 (published 2027-01-01 UTC)
+
+- **Downloads.** [Remova 1.6.4](https://github.com/Tsuki-hash/Remova/releases/tag/v1.6.4) is the latest release for Windows x64. It includes the per-user EXE, all-users MSI, portable ZIP, checksums, SBOM, three updater signatures and the update manifest. The Windows installers do not carry Authenticode signatures.
+- **Verification.** Tag `v1.6.4` points to `b9c53e14492e500b0591c12eac9da00a802ef4e3`. [CI](https://github.com/Tsuki-hash/Remova/actions/runs/53086930375), the [release build](https://github.com/Tsuki-hash/Remova/actions/runs/53090107012) and [publication verification](https://github.com/Tsuki-hash/Remova/actions/runs/53093089176) passed. All nine public files match the approved digests. The manifest URLs and signatures match the packages for all three channels.
+- **Upgrades.** From 1.6.3, open the official build without elevation from its original folder and check for updates. If you need to upgrade manually, verify the download for the same channel. From 1.6.2 or earlier, manually install the verified 1.6.3 package for that channel first. Keep all four portable files together. See the [recovery guide](RECOVERY.md).
+
 ## 1.6.3 (published 2026-12-31 UTC)
 
-- **Downloads.** [Remova 1.6.3](https://github.com/Tsuki-hash/Remova/releases/tag/v1.6.3) is the latest Windows x64 release. It includes the per-user EXE, all-users MSI, portable ZIP, SHA-256 checksums, SBOM, three updater signatures and the updater manifest. The Windows installers do not carry Authenticode signatures.
+- **Downloads.** [Remova 1.6.3](https://github.com/Tsuki-hash/Remova/releases/tag/v1.6.3) was released for Windows x64. It includes the per-user EXE, all-users MSI, portable ZIP, SHA-256 checksums, SBOM, three updater signatures and the updater manifest. The Windows installers do not carry Authenticode signatures.
 - **Verification.** Tag `v1.6.3` points to `1ee4421ffa0a53706d51fd503a39ea540454d2ed`. [CI](https://github.com/Tsuki-hash/Remova/actions/runs/52944495874), the [signed build](https://github.com/Tsuki-hash/Remova/actions/runs/52993259262) and [publication verification](https://github.com/Tsuki-hash/Remova/actions/runs/52997226930) passed. The public files match the approved digests. All three updater signatures verify. The manifest binds each target to its own package.
 - **Upgrades.** From 1.6.2 or earlier, verify and upgrade manually once with the matching package. All three editions can receive later signed updates without changing channels. Start Remova without elevation. Windows may request administrator approval for the MSI. Keep all four portable files together. See the [recovery guide](RECOVERY.md).
 
