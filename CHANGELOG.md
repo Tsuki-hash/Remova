@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-## [1.6.4] - Unreleased
+## [1.6.4] - 2027-01-01
 
 本版提供未签名 Windows 安装包。Windows 可能显示发布者或 SmartScreen 提示。
 
@@ -26,16 +26,20 @@ The Windows installers are unsigned. Windows may show an unknown publisher or Sm
 
 ### 中文 · 1.6.4
 
+使用正式版 1.6.3 的用户可从原安装位置以普通权限打开 Remova，检查更新并确认「下载并安装」。当前用户 EXE 使用原账户和目录，全机 MSI 可能要求管理员确认，便携版需保留完整的四个文件。该构建已嵌入更新公钥，可在 Remova 中安装后续签名更新。若提示手动更新，请下载并核对同一渠道的包。
+
 - 从「软件变化」定位本次未见的软件目录。重启 Windows 后，也可从已核实移除的卸载提醒复查原目录。残留页会重新扫描，展开判断依据，默认不勾选。
 - 可以用键盘展开卸载提醒。返回时会回到原先的提醒，扫描繁忙或取消失败时可以重试。读取到编号异常的提醒时会保留原文件。
-- 在当前备份的所有目录中搜索文件名或相对路径。按完整路径区分同名文件，再将需要的一份另存到独立空目录。
+- 在当前备份的所有目录中搜索文件名或相对路径。按完整路径区分同名文件，再将需要的一份另存到独立空目录。重试搜索时，焦点会回到搜索框。搜索希腊字母时，词尾和词中的字母形式都能匹配。
 - 从 1.6.2 或更早版本升级时，请先手动安装已校验的同渠道 1.6.3。更新或回退前请保留原目录和备份。
 
 ### English · 1.6.4
 
+If you use the official 1.6.3 release, start Remova without elevation from its original location and check for updates. Keep the original account and folder for the per-user EXE. Windows may ask for administrator approval for the all-users MSI. Keep all four portable files together. This build includes the public key for verifying signed updates. If prompted to update manually, download and verify the package for the same channel.
+
 - Locate a missing app's previous folder from Software changes or a verified uninstall reminder after restarting Windows. Leftovers scans again and expands the evidence without selecting any files.
 - Expand uninstall reminders with the keyboard and return to the original reminder after locating a folder. Retry a busy scan or a failed cancellation. Reminders with invalid sequence numbers are left intact on disk.
-- Search file names and relative paths across a single backup. Compare matching paths and save one file to a separate empty folder.
+- Search file names and relative paths across a single backup. Compare matching paths and save one file to a separate empty folder. Retrying a search returns focus to the search field. Search also matches both forms of Greek lowercase sigma.
 - From 1.6.2 or earlier, manually install a verified copy of 1.6.3 from the same channel first. Keep the original directory and backups before upgrading or rolling back.
 
 [恢复说明](https://github.com/Tsuki-hash/Remova/blob/v1.6.4/RECOVERY.md) · [Recovery guide](https://github.com/Tsuki-hash/Remova/blob/v1.6.4/RECOVERY.md)
