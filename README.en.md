@@ -23,7 +23,7 @@ Suppose you select two cache folders after uninstalling a video editor. Just bef
 
 ## Download
 
-**[Download the latest release](https://github.com/Tsuki-hash/Remova/releases/latest)** for Windows 10 or 11 (x64) · [1.6.4 release notes](https://github.com/Tsuki-hash/Remova/releases/tag/v1.6.4)
+**[Download the latest release](https://github.com/Tsuki-hash/Remova/releases/latest)** for Windows 10 or 11 (x64) · [1.6.3 release notes](https://github.com/Tsuki-hash/Remova/releases/tag/v1.6.3)
 
 | Choose | File | Best for |
 |---|---|---|
@@ -60,7 +60,7 @@ Remova requires [Microsoft Edge WebView2](https://developer.microsoft.com/en-us/
 
 [Step-by-step instructions](./USAGE.en.md) · [Upgrade and recovery guide (Chinese)](./RECOVERY.md)
 
-**Version 1.6.4 is available.** Locate the original folder from Software changes or a verified restart reminder. The new scan leaves all items unchecked. Search a verified backup by file name or relative path and save one file to an empty folder. [See the guide](./USAGE.en.md) · [Release notes](https://github.com/Tsuki-hash/Remova/releases/tag/v1.6.4)
+**Version 1.6.4 has been withdrawn.** Downloads currently point to [1.6.3](https://github.com/Tsuki-hash/Remova/releases/tag/v1.6.3). If you already have 1.6.4, you can keep it while waiting for the fix. See the [recovery instructions](./RECOVERY.md) before rolling back.
 
 You can save the default shortcut file from VS Code or Notepad++ before uninstalling, or retrieve one verified file from a backup. Clear selected private caches for VS Code and Google Chrome, check disk usage without double counting and compare conflicting installation records and file associations. [See supported cases and limits](./USAGE.en.md#uninstall-and-cleanup).
 
