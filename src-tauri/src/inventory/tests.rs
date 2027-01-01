@@ -138,7 +138,27 @@ fn previous_location_filters_a_fresh_scan_without_arming_it() {
             Err(locator::Location::NoMatch)
         );
     }
+    for invalid in [
+        format!(r#""{}"#, standard.display()),
+        format!(r#"{}""#, standard.display()),
+        format!(r#""""{}""""#, standard.display()),
+        r"%ProgramFiles%\Converter".into(),
+        r"%UNKNOWN_REMOVA_DIR%\Converter".into(),
+    ] {
+        old.location = invalid;
+        assert_eq!(
+            locator::candidate(&old, &rules, &scan),
+            Err(locator::Location::NoMatch)
+        );
+    }
+    old.location = format!(r#""{}""#, standard.display());
+    assert_eq!(locator::candidate(&old, &rules, &scan), Ok(0));
+    let mut live = app("Renamed");
+    live.install_location = standard.join("Nested").display().to_string();
+    assert!(occupied(&old, &[live.clone()]));
     old.location = standard.display().to_string();
+    live.install_location = format!(r#""{}""#, live.install_location);
+    assert!(occupied(&old, &[live]));
     assert!(matches!(locator::candidate(&old, &rules, &scan), Ok(0)));
     old.location = format!("{}/", old.location.replace('\\', "/").to_uppercase());
     assert_eq!(locator::candidate(&old, &rules, &scan), Ok(0));
@@ -188,6 +208,15 @@ fn native_registration_time() {
 
 #[test]
 fn baseline_lifecycle_matches_only_present_scan_evidence() {
+    check_baseline_location(false);
+}
+
+#[test]
+fn quoted_registration_in_baseline_preserves_location_checks() {
+    check_baseline_location(true);
+}
+
+fn check_baseline_location(quoted: bool) {
     use crate::apps::inventory_test_support::use_source;
     let _lock = crate::scan_allow::test_lock();
     let dir = crate::test_support::TempDir::new("comparison_workflow");
@@ -203,7 +232,11 @@ fn baseline_lifecycle_matches_only_present_scan_evidence() {
         ..Default::default()
     };
     let mut first = app("Converter");
-    first.install_location = folder.display().to_string();
+    first.install_location = if quoted {
+        format!(r#""{}""#, folder.display())
+    } else {
+        folder.display().to_string()
+    };
     let _source = use_source(move || (vec![first.clone(), app("Editor")], fresh()));
     ignore::with_test_ignore_path(rules.clone(), || {
         let start = compare().unwrap();

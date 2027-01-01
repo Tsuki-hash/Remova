@@ -97,9 +97,20 @@ pub(crate) fn paired_install_root(
     paired.then(|| parent.to_owned())
 }
 
+// A registry value may wrap its absolute directory in one pair of quotes.
+// Keep the saved bytes unchanged. Resolving variables now cannot establish
+// their values when the snapshot or restart reminder was written.
+fn registration_directory(raw: &str) -> &str {
+    raw.trim()
+        .strip_prefix('"')
+        .and_then(|inner| inner.strip_suffix('"'))
+        .filter(|inner| !inner.contains('"') && std::path::Path::new(inner).is_absolute())
+        .unwrap_or(raw)
+}
+
 pub(crate) fn overlaps(a: &str, b: &str) -> bool {
-    let a = normalized(a);
-    let b = normalized(b);
+    let a = normalized(registration_directory(a));
+    let b = normalized(registration_directory(b));
     !a.is_empty()
         && !b.is_empty()
         && (std::path::Path::new(&a).starts_with(&b) || std::path::Path::new(&b).starts_with(&a))

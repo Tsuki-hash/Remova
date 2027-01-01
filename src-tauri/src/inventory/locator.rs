@@ -238,7 +238,7 @@ pub(super) fn candidate(
     {
         return Err(Location::Incomplete);
     }
-    let location = normalized(&old.location);
+    let location = normalized(registration_directory(&old.location));
     let mut hits = scan
         .items
         .iter()

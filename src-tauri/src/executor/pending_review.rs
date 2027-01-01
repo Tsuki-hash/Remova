@@ -740,6 +740,15 @@ mod tests {
 
     #[test]
     fn restarted_reminder_locates_without_inventory_and_does_not_dismiss() {
+        check_review_location(false);
+    }
+
+    #[test]
+    fn quoted_registration_in_reminder_preserves_location_checks() {
+        check_review_location(true);
+    }
+
+    fn check_review_location(quoted: bool) {
         let _profile = PROFILE.lock().unwrap_or_else(|e| e.into_inner());
         use crate::inventory::{locator, Association};
         let _lock = crate::scan_allow::test_lock();
@@ -763,7 +772,7 @@ mod tests {
         crate::ignore::with_test_ignore_path(dir.join("rules.json"), || {
             let app=Reminder{id:0,boot:None,name:"ReviewTarget".into(),version:"1".into(),publisher:"Example".into(),
                 source:"HKCU".into(), registry_key:r"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\RemovaReviewFixtureNeverInstalled".into(),
-                install_location:folder.display().to_string(),aliases:vec![]}.scanned();
+                install_location:if quoted {format!(r#""{}""#, folder.display())} else {folder.display().to_string()},aliases:vec![]}.scanned();
             let current = reboot::system_boot_id().unwrap();
             for (boot, status) in [
                 (current, ReviewStatus::AwaitingRestart),
