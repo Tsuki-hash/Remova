@@ -7,7 +7,7 @@ import { lookupFailure } from "../lib/scopedScan";
 import { useAssociationScan } from "../hooks/useAssociationScan";
 import { toast } from "../lib/toast";
 
-import { sharePendingRead, usePendingScope } from "../lib/pendingSources";
+import { sharePendingRead, usePendingRefresh, usePendingScope } from "../lib/pendingSources";
 
 export const readReviews = sharePendingRead(async () => api.pendingUninstallReviews());
 
@@ -32,7 +32,8 @@ type Props = ReviewNavigation & {
 export function PendingUninstallReviews(props: Props) {
   // Clear the preceding projection synchronously, including when a reload
   // has to wait for an operation to finish. Never send rule text to the DOM.
-  const projection = useMemo(() => JSON.stringify(props.rules), [props.rules]);
+  const refresh = usePendingRefresh();
+  const projection = useMemo(() => JSON.stringify([refresh, props.rules]), [refresh, props.rules]);
   return <ReminderList key={projection} {...props} />;
 }
 

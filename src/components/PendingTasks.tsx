@@ -2,7 +2,7 @@ import { TaskIntro } from "./ToolPage";
 import { ToolGlyph } from "./ToolIcons";
 import { useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { currentPendingScope, migrationReminderText, refreshPending, usePendingScope } from "../lib/pendingSources";
+import { currentPendingScope, migrationReminderText, refreshPendingFromUser, usePendingScope } from "../lib/pendingSources";
 import { useTaskSources } from "../lib/activityReads";
 import { useDialogFocus, dialogLayer, releaseDialogOpener } from "../lib/useDialogFocus";
 import { api, type PendingMigration } from "../lib/api";
@@ -38,7 +38,7 @@ export function PendingTasks({ inline = false, busy, monitoring, monitorRecovery
   const snapshot = useTaskSources(scope);
   const [refreshRequest, setRefreshRequest] = useState<string | null>(null);
   const refresh = () => {
-    refreshPending();
+    refreshPendingFromUser();
     setRefreshRequest(currentPendingScope(rules));
   };
   // Retire feedback before committing the refreshed list. A passive effect

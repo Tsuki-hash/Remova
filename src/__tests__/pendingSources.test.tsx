@@ -12,6 +12,7 @@ import { notifyHistoryChanged } from "../lib/historyRevision";
 vi.mock("../lib/api", () => ({api:{
   backupSessions:vi.fn(async()=>[]), pendingMigrations:vi.fn(async()=>({entries:[],incomplete:false})),
   pendingUninstallReviews:vi.fn(async()=>[]), rebootGateStatus:vi.fn(async()=>"clear"),
+  checkPendingUninstallReview:vi.fn(),
   clearCorruptRebootGate:vi.fn(), dismissMigrationReminder:vi.fn(async()=>{})
 }}));
 afterEach(()=>{cleanup(); vi.clearAllMocks();});
@@ -281,4 +282,38 @@ it.each(["zh","en"] as const)("names each target for repeated migration sources 
       }
     }
   } finally {setLang("zh");}
+});
+
+it.each([false, true])("refresh retires the previous verification even for an unchanged reminder (late=%s)", async late => {
+  const L = t();
+  const row = {id:7,name:"Demo",version:"1",review_ref:"same",has_location:true};
+  const list = vi.mocked(api.pendingUninstallReviews).mockResolvedValue([row]);
+  let done!: () => void;
+  const check = vi.mocked(api.checkPendingUninstallReview);
+  if (late) check.mockImplementationOnce(() => new Promise(resolve => { done = () => resolve("removed"); }));
+  else check.mockResolvedValueOnce("removed");
+  check.mockResolvedValueOnce("installed");
+  try {
+    render(<PendingTasks inline monitoring={false} busy={false} monitorRecovery={null}
+      onClose={vi.fn()} onGoOrphans={vi.fn()} onOpenTool={vi.fn()} reviewNavigation={{onLocate:vi.fn()}}/>);
+    fireEvent.click(await screen.findByText(L.pendingReviewCheck));
+    if (!late) await screen.findByText(L.pendingLocate);
+    const reads = list.mock.calls.length;
+    const refresh = screen.getByText(L.pendingRefresh);
+    refresh.focus();
+    fireEvent.click(refresh);
+    if (late) await act(async () => done());
+    await waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(reads));
+    await screen.findByText("Demo · 1");
+    expect(screen.queryByText(L.pendingReviewRemoved)).toBeNull();
+    expect(screen.queryByText(L.pendingLocate)).toBeNull();
+    expect(document.activeElement).toBe(refresh);
+    fireEvent.click(screen.getByText(L.pendingReviewCheck));
+    await screen.findByText(L.pendingReviewInstalled);
+    expect(screen.queryByText(L.pendingLocate)).toBeNull();
+    expect(check).toHaveBeenCalledTimes(2);
+  } finally {
+    list.mockResolvedValue([]);
+    check.mockReset();
+  }
 });

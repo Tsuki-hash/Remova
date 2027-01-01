@@ -35,6 +35,18 @@ export function refreshPending() {
   generation++;
   listeners.forEach(fn => fn());
 }
+// Only an explicit refresh discards the user's last verification. Background
+// reads after a failed write must preserve the error for the same reminder.
+let manualRefresh = 0;
+export function refreshPendingFromUser() {
+  manualRefresh++;
+  refreshPending();
+}
+const readManualRefresh = () => manualRefresh;
+export function usePendingRefresh() {
+  return useSyncExternalStore(subscribe, readManualRefresh);
+}
+
 // Vendor observation affects every broken-registration row. Publish the
 // transition even when the initiating panel is no longer mounted.
 const vendorChanges = new Set<() => void>();
