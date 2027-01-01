@@ -169,6 +169,36 @@ pub(crate) struct SearchPage {
     total: usize,
 }
 
+// A substring must normalize identically inside a path and on its own.
+// str::to_lowercase uses surrounding letters for some word endings. Use
+// scalar mappings instead, with a shared lowercase representative for
+// variants of one capital. Never expand a capital mapping like ß -> SS.
+fn search_key(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
+    text.chars()
+        .flat_map(char::to_lowercase)
+        .map(|ch| {
+            if ch.is_ascii() || !ch.is_lowercase() {
+                return ch;
+            }
+            let mut upper = ch.to_uppercase();
+            let Some(capital) = upper.next() else {
+                return ch;
+            };
+            if upper.next().is_some() {
+                return ch;
+            }
+            let mut lower = capital.to_lowercase();
+            match (lower.next(), lower.next()) {
+                (Some(single), None) => single,
+                _ => ch,
+            }
+        })
+        .collect()
+}
+
 fn normalize_query(query: &str) -> Result<String, Error> {
     if query.len() > 512
         || query.chars().count() > 128
@@ -177,7 +207,7 @@ fn normalize_query(query: &str) -> Result<String, Error> {
     {
         return Err("member:query".into());
     }
-    Ok(query.trim().replace('\\', "/").to_lowercase())
+    Ok(search_key(&query.trim().replace('\\', "/")))
 }
 
 static INDEXES: Mutex<VecDeque<Arc<Index>>> = Mutex::new(VecDeque::new());
@@ -501,7 +531,7 @@ impl Index {
             if i % 256 == 0 {
                 self.deadline()?;
             }
-            if node.digest.is_some() && node.relative.to_lowercase().contains(needle) {
+            if node.digest.is_some() && search_key(&node.relative).contains(needle) {
                 if total >= offset && positions.len() < PAGE {
                     positions.push(i);
                 }

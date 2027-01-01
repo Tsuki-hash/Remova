@@ -902,6 +902,42 @@ fn member_search_counts_only_files_bounds_pages_and_rejects_retired_indexes() {
 }
 
 #[test]
+fn member_search_is_independent_of_the_letters_after_the_query() {
+    fixture(false, false, 3, |_, _, id, _| {
+        {
+            // Vary only labels participating in matching. Keep sealed paths intact.
+            let mut indexes = INDEXES.lock().unwrap();
+            let list =
+                Arc::get_mut(indexes.iter_mut().find(|index| index.id == id).unwrap()).unwrap();
+            let files = list.nodes.iter_mut().filter(|node| node.digest.is_some());
+            for (file, label) in files.zip(["ΦΩΣ.txt", "φως.txt", "φωσ.txt"]) {
+                file.relative = label.into();
+            }
+        }
+        let list = lookup(id).unwrap();
+        for (query, expected) in [
+            ("ΦΩΣ", 3),
+            ("φως.TXT", 3),
+            ("ΦΩΣ.txt", 3),
+            ("ς", 3),
+            ("Σ", 3),
+            ("σ", 3),
+            ("Ωσ.", 3),
+            ("*.txt", 0),
+            ("φωτ", 0),
+        ] {
+            let needle = normalize_query(query).unwrap();
+            let (positions, total) = list.matching(&needle, 0, &|| false).unwrap();
+            assert_eq!((positions.len(), total), (expected, expected), "{query}");
+        }
+        assert_ne!(
+            normalize_query("ß").unwrap(),
+            normalize_query("ss").unwrap()
+        );
+    });
+}
+
+#[test]
 fn literal_search_validates_the_original_scalars_before_normalizing() {
     assert_eq!(normalize_query(r"  中文\A B.*  ").unwrap(), "中文/a b.*");
     assert!(normalize_query(&"😀".repeat(128)).is_ok());
