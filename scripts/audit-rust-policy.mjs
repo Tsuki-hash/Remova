@@ -42,8 +42,8 @@ export function checkScope(lock, all, windows) {
       "5cd0cb5c412a5071b69bab6a6df1583cbb89460d4a83b6a24769b08d15b6b1e1");
     requireEdge(graph, root, instance, null);
     if (graph === all) {
-      const bus = lockedPackage(lock, graph, "zbus", "5.19.2",
-        "ab2f4ff70bd33dde7eeb4f4cc8d227d919fdbb45227c26ea72e4e343fb9ffd7b");
+      const bus = lockedPackage(lock, graph, "zbus", "5.19.3",
+        "02fe17943936ef422f1e867126531aff27e0380c0d7e4485deb083601536085b");
       requireEdge(graph, instance, bus, 'cfg(target_os = "linux")');
     }
   }
