@@ -430,3 +430,37 @@ it("refuses a large paste and accepts exactly 128 supplementary characters", asy
   await screen.findByText(t().memberNoMatches);
   expect(search).toHaveBeenCalledExactlyOnceWith("preview-v1", valid, 0, expect.any(AbortSignal));
 });
+
+for (const lang of ["zh", "en"] as const) {
+  it.each(["scan:busy", "scan:cancelled", "member:page"])("keeps focus on the search field when retrying in "+lang+" (%s)", async reason => {
+    setLang(lang);
+    const L = t();
+    vi.spyOn(api, "listBackupMembers").mockResolvedValue({items:[],next:null});
+    const search = vi.spyOn(api, "searchBackupMembers");
+    if (reason === "member:page") {
+      search.mockResolvedValueOnce({page:0, total:201, items:[{id:"a",relative:"A.txt",directory:false,bytes:1}]});
+    }
+    let finish!: () => void;
+    search.mockRejectedValueOnce(new Error(reason)).mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({page:0, total:0, items:[]});
+    }));
+    render(<><RestorePanel {...props}/><button>Outside</button></>);
+    fireEvent.click(screen.getByText(L.memberBrowse));
+    const box = await screen.findByRole("searchbox");
+    box.focus();
+    fireEvent.change(box, {target:{value:"txt"}});
+    fireEvent.keyDown(box, {key:"Enter"});
+    if (reason === "member:page") fireEvent.click(await screen.findByText(L.memberNext));
+    const retry = await screen.findByRole("button", {name:L.retry});
+    retry.focus();
+    expect(document.activeElement).toBe(retry);
+    fireEvent.click(retry);
+    expect(document.activeElement).toBe(box);
+    expect(search).toHaveBeenLastCalledWith("preview-v1", "txt", 0, expect.any(AbortSignal));
+    const target = reason === "scan:busy" ? screen.getByText("Outside") : box;
+    target.focus();
+    await act(async () => finish());
+    await screen.findByText(L.memberNoMatches);
+    expect(document.activeElement).toBe(target);
+  });
+}

@@ -166,6 +166,12 @@ export function BackupMembers({version,label,busy,setCopying,refresh,expired=fal
     else void run();
   }
 
+  function showSearchPage(number: number) {
+    // Retry and paging controls disappear while the request is in flight.
+    input.current?.focus();
+    find(query, number, 0);
+  }
+
   async function load(steps:Position[], restoring = false) {
     if (expired || busy || getConfirm()) return;
     current.current?.abort();
@@ -257,7 +263,7 @@ export function BackupMembers({version,label,busy,setCopying,refresh,expired=fal
             invalidateSearch(); setSearchError("stopped"); input.current?.focus();
           }}>{L.cancelScan}</button>}
           {searchError && searchError !== "query" && <button type="button" disabled={busy}
-            onClick={() => find(query, 0, 0)}>{L.retry}</button>}
+            onClick={() => showSearchPage(0)}>{L.retry}</button>}
         </div>
         {query ? <>
           <p role="status" aria-live="polite" style={css.muted}>
@@ -267,7 +273,7 @@ export function BackupMembers({version,label,busy,setCopying,refresh,expired=fal
               L.memberRange(result.total, result.page + 1, result.page * 200 + 1, result.page * 200 + result.items.length))}
           </p>
           {result && result.page > 0 && <button type="button" style={css.btnGhost} disabled={busy}
-            onClick={() => { input.current?.focus(); find(query, result.page - 1, 0); }}>{L.memberPrevious}</button>}
+            onClick={() => showSearchPage(result.page - 1)}>{L.memberPrevious}</button>}
         </> : <>
         <p role="status" style={css.muted}>{position?.title ?? L.memberNote}</p>
         {level>0 && <button type="button" style={css.btnGhost} disabled={busy} onClick={()=>void load(trail.slice(0,level))}>{L.memberBack}</button>}
@@ -288,7 +294,7 @@ export function BackupMembers({version,label,busy,setCopying,refresh,expired=fal
           </li>)}
         </ul>
         {result && (result.page + 1) * 200 < result.total && <button type="button" style={css.btnGhost}
-          disabled={busy} onClick={() => { input.current?.focus(); find(query, result.page + 1, 0); }}>{L.memberNext}</button>}
+          disabled={busy} onClick={() => showSearchPage(result.page + 1)}>{L.memberNext}</button>}
         {!query && page.next && <button style={css.btnGhost} disabled={busy}
           onClick={()=>void load([...trail,{...position,cursor:page.next!}])}>{L.memberNext}</button>}
       </>}
