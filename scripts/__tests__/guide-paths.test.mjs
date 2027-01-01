@@ -343,8 +343,8 @@ test("backup search guides describe lowercase matching in both languages", () =>
 });
 
 test("both reminder guides put the recheck before locating the original folder", () => {
-  assert.match(read("USAGE.en.md"), /Uninstall follow-up.*Check again.*Check original folder/);
-  assert.match(read("USAGE.md"), /卸载后待复查.*重新检查.*复查原安装目录/);
+  assert.match(read("USAGE.en.md"), /Uninstall follow-up.*Activity.*Operation reminders.*Check again.*Check original folder/);
+  assert.match(read("USAGE.md"), /卸载后待复查.*操作记录 → 操作提醒.*重新检查.*复查原安装目录/);
 });
 
 test("the MSI checklist distinguishes rollback from the two starting versions", () => {
