@@ -342,6 +342,13 @@ test("backup search guides describe lowercase matching in both languages", () =>
   assert.match(read("USAGE.en.md"), /lowercase.*asterisk/i);
 });
 
+test("the restart guides explain when reminders can be saved and how to proceed without one", () => {
+  for (const file of ["USAGE.md", "CONFIGURATION.md"]) {
+    assert.match(read(file), /系统.*msiexec.*3010.*1641.*尝试.*厂商.*没有提醒.*软件列表.*普通残留扫描/);
+  }
+  assert.match(read("USAGE.en.md"), /system.*msiexec.*3010.*1641.*tries.*vendor.*no reminder.*app list.*general scan/);
+});
+
 test("both reminder guides put the recheck before locating the original folder", () => {
   assert.match(read("USAGE.en.md"), /Uninstall follow-up.*Activity.*Operation reminders.*Check again.*Check original folder/);
   assert.match(read("USAGE.md"), /卸载后待复查.*操作记录 → 操作提醒.*重新检查.*复查原安装目录/);

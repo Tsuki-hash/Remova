@@ -59,7 +59,9 @@ New profiles start on **Uninstall apps**. Existing startup choices are preserved
 
 In **Software changes**, find a **Not seen** entry and choose **Scan and filter by previous location**. If a match appears, select **Locate in Leftovers**. Remova scans again and expands the evidence on the matching row. Check the full path and contents before selecting anything. Going back refreshes the comparison. Keep the files if the folder changed, has another owner or the scan was incomplete. A missing match only describes this scan.
 
-If an uninstall requests a restart, restart Windows and open **Uninstall follow-up** in the app list or go to **Activity → Operation reminders**. Select **Check again**. Using **Refresh reminders** clears the previous check, so check again after a refresh. Once Remova confirms that Windows no longer lists the app, use **Check original folder** if the previous location is available. Otherwise you can open the general scan. Viewing or cleaning leftovers keeps the reminder until you dismiss it.
+When the system Windows Installer (`msiexec`) returns 3010 or 1641 during uninstall, Remova tries to save a restart reminder. Remova treats the same codes from a vendor uninstaller as failures and does not create a reminder. If saving fails or there is no reminder, restart Windows as instructed, check the app list manually and run a general scan if needed after confirming removal.
+
+If you have a reminder, restart Windows and open **Uninstall follow-up** in the app list or go to **Activity → Operation reminders**. Select **Check again**. Using **Refresh reminders** clears the previous check, so check again after a refresh. Once Remova confirms that Windows no longer lists the app, use **Check original folder** if the previous location is available. Otherwise you can open the general scan. Viewing or cleaning leftovers keeps the reminder until you dismiss it.
 
 **Export important data from the app first.** Its uninstaller may remove personal files. A Remova cleanup backup cannot undo what the vendor removes.
 

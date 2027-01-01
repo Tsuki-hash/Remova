@@ -103,7 +103,8 @@
 在「系统痕迹与便携应用」登记的便携程序清单保存在当前 Remova WebView2 的本地存储中，记录完整 EXE 路径和匹配规则名。可在清单中使用「移除登记」清除此记录，并保留程序文件。
 
 - 磁盘雷达只在点击「记住这次占用」（Save this scan as a baseline）或「用本次结果替换基线」（Replace baseline with this scan）后保存扫描范围、Windows 卷标识和本次显示的目录与体积。当前账户的 WebView 本地存储保留一份快照，点「清除基线」（Clear baseline）即可移除。同卷同范围下，只有两次都完整测量且都出现在结果里的目录才计算变化。
-- 原厂卸载器要求重启时，Remova 会把软件登记身份和当时的启动标识保存到 `%LOCALAPPDATA%\Remova\pending-uninstall-reviews.v1.json`。软件页重新检查当前启动及安装登记，点「移除提醒」可清除已处理的记录。确认重置损坏提醒时，原文件会在同一目录保留为 `pending-uninstall-reviews.corrupt-<时间>.json`。检查完内容后可手动删除该归档。
+- 只有系统 Windows Installer（`msiexec`）卸载时返回 3010 或 1641，Remova 才会尝试保存重启复查提醒。普通厂商卸载程序返回相同代码时，Remova 会按失败处理，不会生成提醒。若保存失败或没有提醒，请按卸载提示重启 Windows，手动核对软件列表，确认已卸载后再按需运行普通残留扫描。
+- 保存提醒时，Remova 会把软件登记身份和当时的启动标识保存到 `%LOCALAPPDATA%\Remova\pending-uninstall-reviews.v1.json`。软件页重新检查当前启动及安装登记，点「移除提醒」可清除已处理的记录。确认重置损坏提醒时，原文件会在同一目录保留为 `pending-uninstall-reviews.corrupt-<时间>.json`。检查完内容后可手动删除该归档。
 
 ## 7. 软件变化、窗口定位与复核（1.6.0）
 
