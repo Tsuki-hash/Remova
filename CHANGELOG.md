@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- 修复确认更新后后台查询可能抢先运行、导致提示「已有任务进行中」的问题。取消或更新失败后，待分析的路径会继续处理。
+- Fixed a race that could report a busy task after update confirmation. Queued analysis requests resume after cancellation or a failed update.
+
 ## [1.6.4] - 2027-01-01
 
 本版提供未签名 Windows 安装包。Windows 可能显示发布者或 SmartScreen 提示。

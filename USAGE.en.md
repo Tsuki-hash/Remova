@@ -30,6 +30,8 @@ Get-FileHash -Algorithm SHA256 -LiteralPath (Read-Host 'Enter the full path to t
 
 **For later updates**, start Remova without elevation. Remova checks at startup. You can also select **Check for updates** under **Settings & help → Help & updates**. When a signed update for your edition is available, select **Download and install** and confirm. After verification, EXE and MSI editions start setup. The portable edition keeps the previous files. Reopen `Remova.exe` when it finishes.
 
+**If confirmation reports that a task is already running**, wait for any cleanup, restore, migration or installation tracking to finish. Versions 1.6.3 and 1.6.4 can also show this message during a background check. If Remova is idle and the download still does not start, select **Download**, verify the SHA-256 of the package for your edition, exit Remova normally and upgrade manually. For a per-user installation, run the EXE without elevation under the original account and keep the installation folder.
+
 If only **Download** appears, read the reason and check again from the original folder without elevation. The button may download the installer directly or open the release page. Verify the installer or ZIP against `SHA256SUMS.txt` for that release. If interrupted, keep the original folder and backups, reopen Remova, check the version and see [Recovery](./RECOVERY.md).
 
 If the version changes or signed files are missing after keyboard confirmation, the old buttons disappear and focus returns to **Check for updates**. For other failures, if the install button remains enabled, focus returns to **Download and install**. If **Download and install** is disabled, focus moves to **Download**. Wait for other tasks to finish before retrying.
