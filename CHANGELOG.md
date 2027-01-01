@@ -6,10 +6,55 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-- 修复确认更新后后台查询可能抢先运行、导致提示「已有任务进行中」的问题。取消或更新失败后，待分析的路径会继续处理。
-- Fixed a race that could report a busy task after update confirmation. Queued analysis requests resume after cancellation or a failed update.
+## [1.6.5] - 2027-01-01
+
+本版提供未签名 Windows 安装包。Windows 可能显示发布者或 SmartScreen 提示。
+
+### 下载与校验
+
+从此发布页下载所选发行包和 `SHA256SUMS.txt`。在下载目录打开 PowerShell，将示例文件名替换为实际下载的 EXE、MSI 或 ZIP 文件名。
+
+```powershell
+Get-FileHash -LiteralPath '.\Remova_1.6.5_x64-setup.exe' -Algorithm SHA256
+```
+
+将输出的 Hash 与 `SHA256SUMS.txt` 中同名文件的摘要比对。一致后再运行安装程序或解压便携版。
+
+### Download and verification
+
+The Windows installers are unsigned. Windows may show an unknown publisher or SmartScreen warning. Download the EXE, MSI or ZIP and `SHA256SUMS.txt` from this release. Compare the SHA-256 from `Get-FileHash` with the entry for that exact file in `SHA256SUMS.txt`. Continue only if they match.
+
+### 中文 · 1.6.5
+
+1.6.5 替代已撤回的 1.6.4。修复了确认更新后后台查询抢先运行，导致误报「已有任务进行中」且不开始下载的问题。真正的清理、还原等任务仍会阻止更新。若取消或下载失败，排队的路径会继续处理。
+
+**从 1.6.3 或原 1.6.4 升级**　若确认后无下载进度，先等当前任务结束。空闲时仍提示忙，请选「去下载」，按上方说明核对同渠道文件后正常退出 Remova。当前用户 EXE 用原账户以普通权限安装到原目录，全机 MSI 核对原目录并按系统提示授权，便携 ZIP 将四个文件完整解压至新的可写目录，保留旧目录。
+
+该构建已嵌入更新公钥，可在 Remova 中安装后续签名更新。如需回退，请先备份数据，再按恢复说明安装同渠道的 [1.6.3](https://github.com/Tsuki-hash/Remova/releases/tag/v1.6.3)。
+
+- 从「软件变化」定位本次未见的软件目录。重启 Windows 后，也可从已核实移除的卸载提醒复查原目录。残留页会重新扫描，展开判断依据，默认不勾选。
+- 安装路径仅增减外层引号时，软件变化不会误报目录移动。可用键盘展开卸载提醒，同名同版本的提醒会显示不同编号。刷新事项后需重新检查。返回时会回到原先的提醒，扫描繁忙或取消失败时可以重试。读取到编号异常的提醒时会保留原文件。
+- 在当前备份的所有目录中搜索文件名或相对路径。按完整路径区分同名文件，再将需要的一份另存到独立空目录。重试搜索时，焦点会回到搜索框。搜索希腊字母时，词尾和词中的字母形式都能匹配。
+- 从 1.6.2 或更早版本升级时，请先手动安装已校验的同渠道 1.6.3。更新或回退前请保留原目录和备份。
+
+### English · 1.6.5
+
+1.6.5 replaces the withdrawn 1.6.4 release. A background check could start immediately after confirmation, report a busy task and prevent the download from starting. This is fixed. Active operations still block updates. Queued analysis requests resume after cancellation or a failed download.
+
+**Upgrading from 1.6.3 or the original 1.6.4**. Wait for active tasks to finish. If the app still reports a busy task before the download starts, choose **Download**, verify the matching package as described above and exit Remova normally. Run the per-user EXE without elevation under the original account and keep the same folder. Confirm the original folder and any administrator prompt for the all-users MSI. Extract all four files from the portable ZIP to a new writable folder and keep the old folder.
+
+This build includes the public key for signed in-app updates. To roll back, back up your data and follow the recovery guide for [1.6.3](https://github.com/Tsuki-hash/Remova/releases/tag/v1.6.3) from the same channel.
+
+- Locate a missing app's previous folder from Software changes or a verified uninstall reminder after restarting Windows. Leftovers scans again and expands the evidence without selecting any files.
+- Software changes no longer reports a move when only the quotes around an installation path change. Expand reminders with the keyboard, distinguish identical names and versions by number, and return to the original reminder after locating a folder. Check again after refreshing the list. Retry a busy scan or a failed cancellation. Reminders with invalid sequence numbers are left intact on disk.
+- Search file names and relative paths across a single backup. Compare matching paths and save one file to a separate empty folder. Retrying a search returns focus to the search field. Search also matches both forms of Greek lowercase sigma.
+- From 1.6.2 or earlier, manually install a verified copy of 1.6.3 from the same channel first. Keep the original directory and backups before upgrading or rolling back.
+
+[恢复说明](https://github.com/Tsuki-hash/Remova/blob/v1.6.5/RECOVERY.md) · [Recovery guide](https://github.com/Tsuki-hash/Remova/blob/v1.6.5/RECOVERY.md)
 
 ## [1.6.4] - 2027-01-01
+
+> 已撤回，请使用 1.6.5。Withdrawn and replaced by 1.6.5.
 
 本版提供未签名 Windows 安装包。Windows 可能显示发布者或 SmartScreen 提示。
 
